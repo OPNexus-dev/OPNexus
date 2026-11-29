@@ -7,7 +7,7 @@ import { useEffect, useRef } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
 import { IconButton } from "@/components/ui/IconButton";
 import { Logo } from "@/components/Logo";
-import { matchesNav, navGroups, navLabelKey } from "@/components/Nav";
+import { matchesNav, navLabelKey, useVisibleNavGroups } from "@/components/Nav";
 import { OPEN_COMMAND_PALETTE_EVENT } from "@/lib/events";
 import { APP_CODENAME, APP_VERSION } from "@/lib/version";
 
@@ -33,6 +33,7 @@ export function NavDrawer({
   onLogout: () => void;
   id: string;
 }) {
+  const groups = useVisibleNavGroups();
   const { t } = useLanguage();
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -88,7 +89,7 @@ export function NavDrawer({
           <span className="flex-1">{t("nav.searchShort")}</span>
         </button>
         <nav aria-label={t("nav.mainNavigation")} className="flex-1 overflow-y-auto px-3 py-3">
-          {navGroups.map((group) => {
+          {groups.map((group) => {
             const items = group.items.filter((item) => !item.hideInNav);
             return (
               <div key={group.key} className="mb-3">

@@ -1,4 +1,5 @@
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
@@ -6,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.errors import ErrorCode, api_error
+from app.services import vpn_management_guard
 from app.database import get_db
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, IpsecTunnelRevision
@@ -136,6 +138,19 @@ async def edit_tunnel(tunnel_id: uuid.UUID, payload: IpsecTunnelEdit, db: AsyncS
     return _to_read(tunnel, tunnel.deployments)
 
 
+@router.get("/{tunnel_id}/management-check")
+async def management_check(tunnel_id: uuid.UUID, action: Literal["deploy", "remove", "delete"] = "deploy", host_id: uuid.UUID | None = None,
+                           db: AsyncSession = Depends(get_db)):
+    """Read-only hint next to the preview (R12): does a management source reach this firewall THROUGH this VPN? There is no way
+    back for a VPN change, so a doubtful answer counts like a sure one. Reads the firewalls, writes nothing."""
+    tunnel = await _load_tunnel(db, tunnel_id)
+    if action == "deploy":
+        hosts = [h for h in effective_hosts(tunnel) if h.enabled]
+    else:
+        hosts = [d.host for d in tunnel.deployments if d.host is not None and (action == "delete" or d.host_id == host_id)]
+    return await vpn_management_guard.check_vpn(db, "ipsec", tunnel, hosts)
+
+
 @router.get("/{tunnel_id}/preview")
 async def preview_tunnel(tunnel_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     return preview(await _load_tunnel(db, tunnel_id))
@@ -162,6 +177,7 @@ async def deploy(tunnel_id: uuid.UUID, approval: IpsecDeployApproval, db: AsyncS
     hosts = [h for h in effective_hosts(tunnel) if h.enabled]
     if not hosts:
         raise api_error(400, ErrorCode.TUNNEL_HAT_KEINE_ZIEL_HOSTS)
+    await vpn_management_guard.refuse_unless_acknowledged(db, "ipsec", tunnel, hosts, approval.acknowledge_management_risk)
     await deploy_tunnel(db, tunnel, hosts)
     await db.refresh(tunnel, attribute_names=["deployments"])
     for d in tunnel.deployments:
@@ -170,8 +186,9 @@ async def deploy(tunnel_id: uuid.UUID, approval: IpsecDeployApproval, db: AsyncS
 
 
 @router.delete("/{tunnel_id}", status_code=204)
-async def delete_tunnel(tunnel_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+async def delete_tunnel(tunnel_id: uuid.UUID, acknowledge_management_risk: bool = False, db: AsyncSession = Depends(get_db)):
     tunnel = await _load_tunnel(db, tunnel_id)
+    await vpn_management_guard.refuse_unless_acknowledged(db, "ipsec", tunnel, [d.host for d in tunnel.deployments if d.host is not None], acknowledge_management_risk)
     try:
         await undeploy_tunnel(db, tunnel)
     except OpnsenseAPIError as exc:
@@ -197,6 +214,7 @@ async def remove_previous_target(tunnel_id: uuid.UUID, host_id: uuid.UUID, appro
         deployment = next(d for d in tunnel.deployments if d.host_id == host_id)
         from app.services.host_maintenance_service import ensure_no_open_cleanup
         await ensure_no_open_cleanup(db, [deployment.host])  # a rule cleanup (1.31) owns the firewall: no other writes
+        await vpn_management_guard.refuse_unless_acknowledged(db, "ipsec", tunnel, [deployment.host], approval.acknowledge_management_risk)
         from app.services import opnsense_client
         try:
             if deployment.opnsense_child_uuid:

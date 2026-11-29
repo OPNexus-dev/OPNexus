@@ -6,16 +6,19 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.role import OidcRoleMapping
 
 from app.database import get_db
 from app.errors import ErrorCode, api_error
 from app.models.user import AdminUser
 from app.routers.auth import _set_session_cookie, client_ip, current_user
 from app.config import settings
-from app.schemas.oidc import OidcSettingsRead, OidcSettingsUpdate
+from app.schemas.oidc import OidcSettingsRead, OidcSettingsUpdate, RoleMapping
 from app.security_middleware import _origin_allowed
-from app.services import auth_service, notification_secret_store, oidc_service
+from app.services import auth_service, notification_secret_store, oidc_service, permission_service
 
 logger = logging.getLogger(__name__)
 
@@ -122,25 +125,36 @@ async def callback(request: Request, code: str = "", state: str = "", error: str
     return response
 
 
-def _require_admin(user: AdminUser) -> None:
-    if user.role != "admin":
-        raise api_error(403, ErrorCode.ADMIN_REQUIRED)
-
-
 @router.get("/settings/oidc", response_model=OidcSettingsRead)
 async def read(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    _require_admin(user)
     return await oidc_service.get_settings(db)
 
 
 @router.put("/settings/oidc", response_model=OidcSettingsRead)
-async def update(payload: OidcSettingsUpdate, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    _require_admin(user)
+async def update(payload: OidcSettingsUpdate, request: Request, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
     cfg = await oidc_service.get_settings(db)
-    for field in ("enabled", "display_name", "issuer", "client_id", "scopes", "groups_claim", "admin_group", "operator_group", "read_only_group"):
+    for field in ("enabled", "display_name", "issuer", "client_id", "scopes", "groups_claim"):
         value = getattr(payload, field)
         if value is not None:
             setattr(cfg, field, value.strip() if isinstance(value, str) else value)
+    rows = payload.role_mappings
+    if rows is None and any(g is not None for g in (payload.admin_group, payload.operator_group, payload.read_only_group)):
+        # The three old fields: they stand for the same three rows, most privileged first.
+        old = {"admin": payload.admin_group, "operator": payload.operator_group, "read_only": payload.read_only_group}
+        rows = [RoleMapping(group=g.strip(), role=role) for role, g in old.items() if g and g.strip()]
+    held = getattr(request.state, "permissions", frozenset())
+    # A group may only lead to a role the person editing could hand out themselves. Also the rows that stay: whoever can change
+    # the provider (issuer, client, claim) decides who arrives with which group, so the whole list must be theirs to give.
+    for role in dict.fromkeys(row.role for row in rows) if rows is not None else dict.fromkeys(r for _, r in oidc_service.mappings(cfg)):
+        await permission_service.ensure_role_assignable(db, role, held)
+    if rows is not None:
+        await db.execute(delete(OidcRoleMapping))
+        db.add_all([OidcRoleMapping(position=i, group=row.group.strip(), role_key=row.role) for i, row in enumerate(rows, 1) if row.group.strip()])
+        first: dict[str, str] = {}
+        for row in rows:
+            first.setdefault(row.role, row.group.strip())
+        # The old three fields follow the list (first row of each built-in role), so a client that still reads them sees the same.
+        cfg.admin_group, cfg.operator_group, cfg.read_only_group = first.get("admin"), first.get("operator"), first.get("read_only")
     if payload.clear_client_secret:
         notification_secret_store.delete_secret(oidc_service.SECRET_NAME)
         cfg.client_secret_set = False
@@ -149,13 +163,12 @@ async def update(payload: OidcSettingsUpdate, db: AsyncSession = Depends(get_db)
         cfg.client_secret_set = True
     await db.commit()
     oidc_service.clear_caches()
-    return cfg
+    return await oidc_service.get_settings(db)
 
 
 @router.post("/settings/oidc/test")
 async def test(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
     """Fetch the provider's discovery document and signing keys: proves the issuer URL, not the login."""
-    _require_admin(user)
     cfg = await oidc_service.get_settings(db)
     if not cfg.issuer:
         raise api_error(422, ErrorCode.OIDC_TEST_FAILED, reason="Kein Aussteller eingetragen")

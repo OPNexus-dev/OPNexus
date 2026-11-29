@@ -70,7 +70,9 @@ async def test_me_reports_authenticated_state(anon_client, client):
     assert resp.json()["authenticated"] is False
 
     resp = await client.get("/api/auth/me")
-    assert resp.json() == {"authenticated": True, "username": settings.admin_username, "role": "admin"}
+    body = resp.json()
+    assert (body["authenticated"], body["username"], body["role"]) == (True, settings.admin_username, "admin")
+    assert "users.manage" in body["permissions"] and "policy.deploy" in body["permissions"]       # what the account may do (R29)
 
 
 @pytest.mark.asyncio

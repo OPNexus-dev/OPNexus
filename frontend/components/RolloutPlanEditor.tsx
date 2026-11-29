@@ -46,7 +46,7 @@ export function RolloutPlanEditor({ plan, groups, windows, onClose, onSaved }: {
     setError("");
     const body = { ...form, auto_start: autoStartPossible && form.auto_start };
     try {
-      onSaved(plan ? await api.updateRolloutPlan(plan.id, body) : await api.createRolloutPlan(body));
+      onSaved(plan ? await api.updateRolloutPlan(plan.id, { ...body, expected_updated_at: plan.updated_at }) : await api.createRolloutPlan(body));
     } catch (e) {
       setError(errorMessage(e, "common.saveFailed"));
     } finally {

@@ -204,10 +204,10 @@ async def test_rollback_on_a_carp_master_is_refused_like_a_reboot(client, respx_
 
 
 async def test_the_rollback_endpoint_needs_the_deploy_right_like_every_maintenance_execute():
-    from app.services import api_token_service
+    from tests import access
 
-    assert api_token_service.is_rollout("POST", "/api/hosts/x/maintenance/execute")
-    assert not api_token_service.is_rollout("POST", "/api/hosts/x/maintenance/preview")
+    assert access.is_rollout("POST", "/api/hosts/x/maintenance/execute")
+    assert not access.is_rollout("POST", "/api/hosts/x/maintenance/preview")
 
 
 async def test_rollback_saves_the_current_configuration_first_and_refuses_without_it(client, respx_mock):

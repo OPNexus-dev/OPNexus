@@ -7,7 +7,7 @@ import { useToast } from "@/components/ui/Toast";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
 import { api, SystemSetting } from "@/lib/api";
-import { useNotAdmin } from "@/lib/useReadOnly";
+import { useCan } from "@/lib/usePermissions";
 import { RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -28,7 +28,7 @@ function draftOf(items: SystemSetting[]): Draft {
 export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (typeof GROUPS)[number][] }) {
   const { t, errorMessage } = useLanguage();
   const toast = useToast();
-  const readOnly = useNotAdmin();
+  const readOnly = !useCan("settings.write");
   const [items, setItems] = useState<SystemSetting[] | null>(null);
   const [draft, setDraft] = useState<Draft>({});
   const [saving, setSaving] = useState<string | null>(null);

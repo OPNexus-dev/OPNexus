@@ -19,11 +19,6 @@ from app.services.s3_client import S3Error
 router = APIRouter(tags=["backups"])
 
 
-def _require_admin(user: AdminUser) -> None:
-    if user.role != "admin":
-        raise api_error(403, ErrorCode.ADMIN_REQUIRED)
-
-
 @router.get("/backups/status", response_model=BackupStatusRead)
 async def status(db: AsyncSession = Depends(get_db)):
     return await svc.get_settings(db)
@@ -37,13 +32,11 @@ async def run_now(db: AsyncSession = Depends(get_db)):
 
 @router.get("/settings/backups", response_model=BackupSettingsRead)
 async def read(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    _require_admin(user)
     return await svc.get_settings(db)
 
 
 @router.put("/settings/backups", response_model=BackupSettingsRead)
 async def update(payload: BackupSettingsUpdate, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    _require_admin(user)
     row = await svc.get_settings(db)
     for field in ("scheduled_enabled", "interval_hours", "keep_count", "offsite_enabled", "s3_region", "s3_path_style"):
         value = getattr(payload, field)
@@ -69,7 +62,6 @@ async def update(payload: BackupSettingsUpdate, db: AsyncSession = Depends(get_d
 @router.post("/settings/backups/test-offsite")
 async def test_offsite(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
     """Write, read back and delete a probe object in the bucket."""
-    _require_admin(user)
     cfg = await svc.get_settings(db)
     try:
         key = "/".join(p for p in (cfg.s3_prefix.strip("/"), f".opnexus-test-{int(datetime.now(timezone.utc).timestamp())}") if p)

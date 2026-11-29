@@ -1,6 +1,7 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
+import { withManagementAck } from "@/lib/managementAck";
 import { api, OpenVpnPreview, OpenVpnInstance, OpenVpnInstanceBase, OpenVpnInstanceRevision } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
@@ -59,7 +60,11 @@ export function OpenVpnInstanceReview({ instance, mode, onClose, onDeployed, onR
   async function push() {
     if (!plan || !armed) return;
     setBusy(true); setError(null);
-    try { await api.deployOpenVpnInstance(instance.id, plan.token); toast.show(t("review.instance.deployed", { name: instance.description }), "success"); onDeployed(); }
+    try {
+      const done = await withManagementAck((ack) => api.deployOpenVpnInstance(instance.id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      if (done.declined) return;
+      toast.show(t("review.instance.deployed", { name: instance.description }), "success"); onDeployed();
+    }
     catch (e) { setError(errorMessage(e, "review.pushFailed")); setPlan(null); setArmed(false); }
     finally { setBusy(false); }
   }
@@ -69,7 +74,8 @@ export function OpenVpnInstanceReview({ instance, mode, onClose, onDeployed, onR
     if (!(await confirmAction(t("review.instance.removeConfirm", { name: instance.description, host: host.host_name }), { danger: true }))) return;
     setBusy(true); setError(null); setNotice(null);
     try {
-      await api.removeOpenVpnInstancePreviousTarget(instance.id, host.host_id, plan.token);
+      const done = await withManagementAck((ack) => api.removeOpenVpnInstancePreviousTarget(instance.id, host.host_id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      if (done.declined) return;
       setNotice(t("review.instance.removed", { host: host.host_name }));
     } catch (e) { setError(errorMessage(e, "review.actionFailed")); }
     finally { setBusy(false); setPlan(null); setReload(n => n + 1); onChanged(); }

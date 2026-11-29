@@ -58,8 +58,6 @@ async def read_system(user: AdminUser = Depends(current_user)):
 @router.put('/system')
 async def update_system(payload: SystemSettingsUpdate, user: AdminUser = Depends(current_user),
                         db: AsyncSession = Depends(get_db)):
-    if user.role != 'admin':
-        raise api_error(403, ErrorCode.ADMIN_REQUIRED)
     before = {item['key']: item for item in runtime_settings.describe()}
     changes = {}
     for key, new in payload.values.items():

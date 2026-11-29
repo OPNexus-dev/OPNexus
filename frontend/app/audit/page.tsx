@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useState } from "react";
-import { ScrollText } from "lucide-react";
+import Link from "next/link";
+import { FileText, ScrollText } from "lucide-react";
 import { api, AuditEvent, AuditOperation, AuditOperationPage } from "@/lib/api";
-import { auditTone, sinceFor } from "@/lib/audit";
+import { AUDIT_KINDS, auditTone, sinceFor } from "@/lib/audit";
 import { AuditOperationDetail } from "@/components/AuditOperationDetail";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -12,7 +13,7 @@ import { FilterBar } from "@/components/ui/FilterBar";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useLanguage } from "@/components/LanguageProvider";
 
-const kindKeys = ["rule","rule_cleanup","alias","port_forward","one_to_one","outbound_nat","host","user","auth","backup","ipsec_tunnel","openvpn_instance","wireguard_tunnel","certificate","acme","notification","gui_access","system"];
+const kindKeys = AUDIT_KINDS;
 // "requested" and "accepted" are the HTTP steps every operation has; as a filter they would match everything.
 const statusKeys = ["success","pending","error","reverted","revert_failed","removed","rejected","denied","interrupted","submitted","acknowledged","starting","unknown"];
 const PAGE = 50;
@@ -80,6 +81,7 @@ export default function AuditHistory() {
         title={t("audit.title")}
         info={t("audit.intro")}
         actions={<>
+          <Link href="/audit/report" className="inline-flex min-h-[2.5rem] items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 [@media(pointer:coarse)]:min-h-11"><FileText size={16} aria-hidden="true" />{t("audit.report.open")}</Link>
           <Button variant="outline" onClick={() => { setBefore(new Date().toISOString()); setOffset(0); setReload((n) => n + 1); }}>{t("audit.refresh")}</Button>
           <Button disabled={exporting} onClick={download}>{exporting ? t("audit.exporting") : t("audit.exportJson")}</Button>
         </>}

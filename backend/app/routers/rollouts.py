@@ -1,6 +1,6 @@
 """Firmware rollouts in waves (1.25): plans and runs.
 
-Roles (enforced in AuthMiddleware, see api_token_service.is_rollout): everybody signed in reads;
+Roles (enforced in AuthMiddleware, see route_permissions.py): everybody signed in reads;
 operators prepare plans; starting/activating a plan and resuming/approving/skipping/aborting a run
 need the deploy right (admin, or operator while operators may deploy). Pausing is deliberately NOT
 a rollout action: anybody who may write at all may always brake.
@@ -20,7 +20,7 @@ from app.models.maintenance_window import MaintenanceWindow
 from app.models.policy import DeviceGroup
 from app.models.rollout import RolloutPlan, RolloutPlanWave, RolloutRun
 from app.models.scheduled_maintenance import ScheduledMaintenance
-from app.services import audit_service, diagnostics_service, rollout_engine, rollout_health, rollout_service
+from app.services import audit_service, diagnostics_service, edit_version, rollout_engine, rollout_health, rollout_service
 from app.services.policy_service import policy_lock
 
 router = APIRouter(prefix="/rollouts", tags=["rollouts"])
@@ -50,6 +50,7 @@ class ProbeIn(BaseModel):
 
 
 class PlanIn(BaseModel):
+    expected_updated_at: datetime | None = None   # R23: only read by an update
     name: str = Field(min_length=1, max_length=120)
     description: str = Field(default="", max_length=2000)
     action: Literal["update", "major_update"] = "update"
@@ -133,6 +134,8 @@ async def _apply(db: AsyncSession, plan: RolloutPlan, payload: PlanIn) -> None:
     # Any edit disarms the automatic start: an operator cannot quietly change what an admin activated.
     plan.activated_at = plan.activated_by = plan.activated_by_id = plan.activated_fingerprint = None
     plan.auto_start_error = None
+    # A change of the waves alone leaves the row as it is: stamp it, so another editor's save is recognised as stale (R23).
+    plan.updated_at = datetime.now(timezone.utc)
 
 
 @router.get("/plans")
@@ -160,6 +163,7 @@ async def get_plan(plan_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 async def update_plan(plan_id: uuid.UUID, payload: PlanIn, db: AsyncSession = Depends(get_db)):
     await policy_lock(db)
     plan = await _plan_or_404(db, plan_id)
+    edit_version.ensure_current_time(payload.expected_updated_at, plan.updated_at)
     was_active = plan.activated_at is not None
     await _apply(db, plan, payload)
     await db.commit()

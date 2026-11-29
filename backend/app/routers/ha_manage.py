@@ -26,12 +26,6 @@ IPV4 = re.compile(r"^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5
 ACTIONS = ("sync", "switch", "rebuild", "dissolve", "dissolve_local")
 
 
-def _admin(user: AdminUser) -> AdminUser:
-    if user.role != "admin":
-        raise api_error(403, ErrorCode.ADMIN_REQUIRED)
-    return user
-
-
 async def _reauth(user: AdminUser, password: str, action: str) -> None:
     """The account's own password once more (same budget and lock-out as the other security endpoints)."""
     if user.auth_source != "local":
@@ -64,7 +58,6 @@ class SuggestRequest(BaseModel):
 @router.post("/suggest")
 async def suggest(payload: SuggestRequest, user: AdminUser = Depends(current_user)) -> dict:
     """This node's own address and interface towards a target (default route): the wizard's starting values."""
-    _admin(user)
     if payload.target and not IPV4.fullmatch(payload.target):
         raise api_error(400, ErrorCode.HA_INPUT_INVALID)
     return await _call(updater_client.ha_local_suggest(payload.target))
@@ -79,7 +72,6 @@ class PrepareRequest(BaseModel):
 async def prepare(payload: PrepareRequest, user: AdminUser = Depends(current_user)) -> dict:
     """Make this node the future standby: switch the gate on and show a pairing code (30 minutes, single use).
     The code is returned once and written nowhere."""
-    _admin(user)
     if not IPV4.fullmatch(payload.ip):
         raise api_error(400, ErrorCode.HA_INPUT_INVALID)
     await _reauth(user, payload.password, "ha-prepare")
@@ -101,7 +93,6 @@ class InitRequest(BaseModel):
 @router.post("/init", status_code=202)
 async def init(payload: InitRequest, user: AdminUser = Depends(current_user)) -> dict:
     """Set the pair up with this node as the primary (`check`: only the preflight, nothing is sent or changed, no password needed)."""
-    _admin(user)
     if not payload.check:
         await _reauth(user, payload.password, "ha-init")
     body = {"code": payload.code, "vip": payload.vip, "check": payload.check}
@@ -120,7 +111,6 @@ class ActionRequest(BaseModel):
 @router.post("/action", status_code=202)
 async def action(payload: ActionRequest, user: AdminUser = Depends(current_user)) -> dict:
     """Sync now, switch to the partner, rebuild the standby, dissolve the pair (all on the primary)."""
-    _admin(user)
     if payload.action not in ACTIONS:
         raise api_error(400, ErrorCode.HA_INPUT_INVALID)
     await _reauth(user, payload.password, f"ha-{payload.action}")
@@ -131,6 +121,5 @@ async def action(payload: ActionRequest, user: AdminUser = Depends(current_user)
 @router.get("/job")
 async def job(user: AdminUser = Depends(current_user)) -> dict:
     """The last pair job of this node with its log (never contains the pairing code)."""
-    _admin(user)
     status = await _call(updater_client.ha_local_status())
     return {"job": status.get("job"), "log": status.get("log") or []}

@@ -1,10 +1,13 @@
 from datetime import datetime
 from typing import Literal
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import Response
 from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
+from app import permissions
 from app.database import get_db
 from app.models.audit import AuditEvent
+from app.services import audit_report_service
 from app.services.audit_group_service import Step, summarize
 from app.services.audit_service import ADMIN_ONLY_DETAILS
 
@@ -40,6 +43,20 @@ async def history(request: Request, kind: str | None = None, host_id: str | None
     return {"total": total, "offset": offset, "limit": limit, "items": items}
 
 
+@router.get("/changes")
+async def changes(since: datetime, until: datetime | None = None, host_id: str | None = Query(default=None, max_length=36),
+                  actor: str | None = Query(default=None, max_length=150), kind: str | None = Query(default=None, max_length=32),
+                  include_refused: bool = False, format: Literal["json", "csv"] = "json", db: AsyncSession = Depends(get_db)):
+    """Change report (R13): every change since a date, one row per operation. Read only; open to every signed-in role, like the
+    audit list. Sign-ins and refused attempts are left out unless ``include_refused`` (see audit_report_service)."""
+    report = await audit_report_service.change_report(db, since=since, until=until, host_id=host_id, actor=actor, kind=kind,
+                                                      include_refused=include_refused)
+    if format == "csv":
+        return Response(audit_report_service.to_csv(report), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="opnexus-changes.csv"'})
+    return report
+
+
 async def grouped(db: AsyncSession, clauses: list, offset: int, limit: int) -> dict:
     """One row per operation (``correlation_id``). The filters decide WHICH operations appear (an operation matches when any of its steps does);
     each shown operation is then summarised from ALL its steps, so the result does not depend on the filter. Read only; no details are returned."""
@@ -63,7 +80,6 @@ async def grouped(db: AsyncSession, clauses: list, offset: int, limit: int) -> d
 
 
 def full_view(request: Request | None) -> bool:
-    """An admin account, and with a token only one of scope admin."""
-    user = getattr(getattr(request, "state", None), "user", None)
-    token = getattr(getattr(request, "state", None), "api_token", None)
-    return getattr(user, "role", None) == "admin" and (token is None or token.scope == "admin")
+    """Whoever may change the settings (an admin; with a token only one of scope admin) sees the firewall addresses and management
+    sources the audit and the rule cleanup keep out of everybody else's view."""
+    return permissions.has(request, "settings.write")

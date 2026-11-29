@@ -3,6 +3,7 @@
 import { useDirty } from "@/lib/useDirty";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
+import { withManagementAck } from "@/lib/managementAck";
 import { Tooltip, InfoTip } from "@/components/ui/Tooltip";
 import { WorkflowBadge } from "@/components/WorkflowBadge";
 import { Badge } from "@/components/ui/Badge";
@@ -130,7 +131,11 @@ function IpsecContent() {
   async function handleDelete(id: string) {
     if (!(await confirmAction(t("ipsec.deleteConfirm"), { danger: true }))) return;
     const name = tunnels?.find((tn) => tn.id === id)?.description ?? t("ipsec.tunnelFallback");
-    try { await api.deleteIpsecTunnel(id); toast.show(t("ipsec.deleted", { name }), "success"); await load(); }
+    try {
+      const done = await withManagementAck((ack) => api.deleteIpsecTunnel(id, ack), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      if (done.declined) return;
+      toast.show(t("ipsec.deleted", { name }), "success"); await load();
+    }
     catch (e) { setError(errorMessage(e, "common.deleteFailed")); }
   }
 

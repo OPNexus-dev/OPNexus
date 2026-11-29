@@ -79,6 +79,24 @@ TOOLS = [
         "query": ("limit", "kind", "status", "q"),
     },
     {
+        "name": "change_report",
+        "description": "Every change since a date (R13): one entry per operation with who, what, which firewalls, result and comment. "
+                       "Sign-ins and refused attempts are left out unless include_refused is true. The answer says when it was cut.",
+        "inputSchema": {
+            "type": "object", "required": ["since"],
+            "properties": {
+                "since": {"type": "string", "description": "start of the period, ISO 8601, e.g. 2026-11-01T00:00:00Z"},
+                "until": {"type": "string", "description": "end of the period, ISO 8601 (default: now)"},
+                "host_id": {"type": "string", "description": "only operations that touched this firewall (id from list_hosts)"},
+                "actor": {"type": "string", "description": "only this user name"},
+                "kind": {"type": "string", "description": "e.g. rule, alias, host, user"},
+                "include_refused": {"type": "boolean", "default": False},
+            },
+        },
+        "path": "/api/audit/changes",
+        "query": ("since", "until", "host_id", "actor", "kind", "include_refused"),
+    },
+    {
         "name": "search",
         "description": "Search rules, aliases, NAT, VPN, certificates, groups and hosts by text.",
         "inputSchema": {

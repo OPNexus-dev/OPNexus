@@ -10,7 +10,8 @@ vi.mock("@/lib/api", () => ({
     setHostVariables: (_id: string, variables: Record<string, string>) => Promise.resolve({ variables: Object.entries(variables).map(([name, value]) => ({ name, value, used_by: [], missing: false, role: false })) }),
   },
 }));
-vi.mock("@/lib/useReadOnly", () => ({ useReadOnly: () => false, useNotAdmin: () => false }));
+vi.mock("@/lib/useReadOnly", () => ({ useReadOnly: () => false }));
+vi.mock("@/lib/usePermissions", () => ({ useCan: () => true, useHolds: () => true, usePermissions: () => ({ loaded: true, permissions: new Set<string>(), readOnly: false }), forgetPermissions: () => {} }));
 
 import { HostVariables } from "@/components/HostVariables";
 import { MaintenanceWindowEditor } from "@/components/MaintenanceWindowEditor";

@@ -119,6 +119,8 @@ export interface Host {
   status: HostStatus;
   carp_status: string | null;
   status_detail: string | null;
+  /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
+  version?: string;
 }
 
 export interface HostCreate {
@@ -158,6 +160,7 @@ export interface HostUpdate {
   clear_cluster_name?: boolean;
   policy_hierarchy_group_id?: string | null;
   clear_policy_hierarchy_group_id?: boolean;
+  expected_version?: string;
 }
 
 export interface NetAddress {
@@ -762,6 +765,8 @@ export interface LogSearchEntry {
   destination_net: string | null;
   destination_port: string | null;
   label: string | null;
+  /** The OPNexus rule behind this line (R17), when its id matches a rule OPNexus deployed on that firewall. */
+  rule?: { kind: "rule" | "hierarchy"; id: string; name: string } | null;
 }
 
 export interface LogSearchResult {
@@ -805,12 +810,23 @@ export interface LogFilterOptions {
   protocols: string[];
 }
 
-export type UserRole = "admin" | "operator" | "read_only";
+/** The key of a role: admin, operator, read_only or a custom role's key (R29). */
+export type UserRole = string;
 
 export interface AuthState {
   authenticated: boolean;
   username?: string;
   role?: UserRole;
+  /** What the account (narrowed by its token) may do; the server decides again on every request. */
+  permissions?: string[];
+  read_only?: boolean;
+}
+
+export interface PermissionInfo { name: string; area: string; tier: "read" | "prepare" | "deploy" | "admin"; secret: boolean; admin_only: boolean }
+
+export interface RoleInfo {
+  key: string; name: string; description: string; builtin: boolean; permissions: string[];
+  accounts: number; sso_groups: number; updated_at: string | null; updated_by: string;
 }
 
 export type TokenScope = "read" | "deploy" | "admin";
@@ -923,7 +939,11 @@ export interface OidcSettings {
   admin_group: string | null;
   operator_group: string | null;
   read_only_group: string | null;
+  /** Group -> role, first match wins (R29). Replaces the three fields above, which follow it. */
+  role_mappings?: OidcRoleMapping[];
 }
+
+export interface OidcRoleMapping { group: string; role: string }
 
 export type OidcSettingsUpdate = Partial<Omit<OidcSettings, "client_secret_set">> & { client_secret?: string; clear_client_secret?: boolean };
 
@@ -1564,6 +1584,9 @@ export const api = {
   skipRolloutHost: (id: string, host_id: string, reason: string) => request<RolloutRunDetail>(`/rollouts/runs/${id}/skip-host`, { method: "POST", body: JSON.stringify({ host_id, reason }) }),
   abortRolloutRun: (id: string, reason: string, confirm_name: string) => request<RolloutRunDetail>(`/rollouts/runs/${id}/abort`, { method: "POST", body: JSON.stringify({ reason, confirm_name }) }),
   audit: (filters: Record<string,string | number> = {}) => request<AuditPage>(`/audit?${new URLSearchParams(Object.entries(filters).filter(([,v])=>v!=="").map(([k,v])=>[k,String(v)]))}`),
+  /** Change report (R13): every change since a date, one row per operation. */
+  auditChanges: (filters: Record<string,string | number | boolean> = {}) => request<AuditChangeReport>(`/audit/changes?${changeQuery(filters)}`),
+  auditChangesCsv: (filters: Record<string,string | number | boolean> = {}) => requestBlob(`/audit/changes?${changeQuery({ ...filters, format: "csv" })}`),
   auditOperations: (filters: Record<string,string | number> = {}) => request<AuditOperationPage>(`/audit?${new URLSearchParams(Object.entries({ group: "operation", ...filters }).filter(([,v])=>v!=="").map(([k,v])=>[k,String(v)]))}`),
   dashboard: () => request<DashboardSummary>("/dashboard"),
   versionCheck: () => request<VersionCheck>("/system/version-check"),
@@ -1590,7 +1613,7 @@ export const api = {
   updatePortForward: (id: string, data: PortForwardCreate, expectedUpdatedAt: string) => request<PortForward>(`/port-forward/${id}`, { method: "PUT", body: JSON.stringify({...data, expected_updated_at: expectedUpdatedAt}) }),
   previewPortForward: (id: string) => request<NatPreview>(`/port-forward/${id}/preview`),
   portForwardRevisions: (id: string) => request<PortForwardRevision[]>(`/port-forward/${id}/revisions`),
-  deployPortForward: (id: string, previewToken: string) => request<PortForward>(`/port-forward/${id}/deploy`, { method: "POST", body: JSON.stringify({preview_token: previewToken}) }),
+  deployPortForward: (id: string, previewToken: string, acknowledgeManagementRisk = false) => request<PortForward>(`/port-forward/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
   confirmPortForward: (id: string) => request<PortForward>(`/port-forward/${id}/confirm`, { method: "POST" }),
   deletePortForward: (id: string) => request<void>(`/port-forward/${id}`, { method: "DELETE" }),
   removePortForwardPreviousTarget: (id: string, hostId: string, token: string) => request<void>(`/port-forward/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({preview_token: token}) }),
@@ -1612,7 +1635,7 @@ export const api = {
   updateOneToOne: (id: string, data: OneToOneCreate, expectedUpdatedAt: string) => request<OneToOne>(`/one-to-one/${id}`, { method: "PUT", body: JSON.stringify({...data, expected_updated_at: expectedUpdatedAt}) }),
   previewOneToOne: (id: string) => request<NatPreview>(`/one-to-one/${id}/preview`),
   oneToOneRevisions: (id: string) => request<OneToOneRevision[]>(`/one-to-one/${id}/revisions`),
-  deployOneToOne: (id: string, previewToken: string) => request<OneToOne>(`/one-to-one/${id}/deploy`, { method: "POST", body: JSON.stringify({preview_token: previewToken}) }),
+  deployOneToOne: (id: string, previewToken: string, acknowledgeManagementRisk = false) => request<OneToOne>(`/one-to-one/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
   confirmOneToOne: (id: string) => request<OneToOne>(`/one-to-one/${id}/confirm`, { method: "POST" }),
   deleteOneToOne: (id: string) => request<void>(`/one-to-one/${id}`, { method: "DELETE" }),
   removeOneToOnePreviousTarget: (id: string, hostId: string, token: string) => request<void>(`/one-to-one/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({preview_token: token}) }),
@@ -1628,8 +1651,8 @@ export const api = {
   deleteHost: (id: string, confirmName: string) => request<void>(`/hosts/${id}?confirm_name=${encodeURIComponent(confirmName)}`, { method: "DELETE" }),
   getLiveRules: (id: string) => request<LiveRule[]>(`/hosts/${id}/live-rules`),
   getRuleOrder: (id: string) => request<HostOrder>(`/rule-order/hosts/${id}`),
-  moveRule: (hostId: string, ruleUuid: string, beforeUuid: string | null) =>
-    request<OrderChange | null>(`/rule-order/hosts/${hostId}/move`, { method: "POST", body: JSON.stringify({ rule_uuid: ruleUuid, before_uuid: beforeUuid }) }),
+  moveRule: (hostId: string, ruleUuid: string, beforeUuid: string | null, acknowledgeManagementRisk = false) =>
+    request<OrderChange | null>(`/rule-order/hosts/${hostId}/move`, { method: "POST", body: JSON.stringify({ rule_uuid: ruleUuid, before_uuid: beforeUuid, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
   confirmOrder: (hostId: string) => request<OrderChange[]>(`/rule-order/hosts/${hostId}/confirm`, { method: "POST" }),
   revertOrder: (hostId: string) => request<OrderChange[]>(`/rule-order/hosts/${hostId}/revert`, { method: "POST" }),
   getHostNetwork: (id: string) => request<HostNetwork>(`/hosts/${id}/network`),
@@ -1711,13 +1734,15 @@ export const api = {
     request<{ repaired: number }>(`/rule-order/hosts/${hostId}/links/repair`, { method: "POST", body: JSON.stringify({ token }) }),
   ruleOverlap: (id: string) => request<RuleOverlap>(`/rules/${id}/overlap`),
   ruleManagementCheck: (id: string) => request<RuleManagementCheck>(`/rules/${id}/management-check`),
+  /** All selected rules together, deployed one after the other (R12): the bulk dialog asks this on top of the single checks. */
+  bulkManagementCheck: (ids: string[]) => request<RuleManagementCheck>(`/rules/bulk/management-check?${ids.map((id) => `rule_id=${encodeURIComponent(id)}`).join("&")}`),
   deployRule: (id: string, previewToken: string, acknowledgeManagementRisk = false, comment = "") => request<Rule>(`/rules/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}), ...(comment.trim() ? { comment: comment.trim() } : {}) }) }),
   listAliases: () => request<PolicyAlias[]>("/aliases"),
   createAlias: (data: PolicyAliasCreate) => request<PolicyAlias>("/aliases", { method: "POST", body: JSON.stringify(data) }),
   updateAlias: (id: string, data: PolicyAliasCreate, expectedUpdatedAt: string) => request<PolicyAlias>(`/aliases/${id}`, { method: "PUT", body: JSON.stringify({ ...data, expected_updated_at: expectedUpdatedAt }) }),
   previewAlias: (id: string) => request<RulePreview>(`/aliases/${id}/preview`),
   aliasRevisions: (id: string) => request<PolicyAliasRevision[]>(`/aliases/${id}/revisions`),
-  deployAlias: (id: string, previewToken?: string) => request<PolicyAlias>(`/aliases/${id}/deploy`, { method: "POST", body: previewToken ? JSON.stringify({ preview_token: previewToken }) : undefined }),
+  deployAlias: (id: string, previewToken?: string, acknowledgeManagementRisk = false) => request<PolicyAlias>(`/aliases/${id}/deploy`, { method: "POST", body: previewToken || acknowledgeManagementRisk ? JSON.stringify({ ...(previewToken ? { preview_token: previewToken } : {}), ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) : undefined }),
   confirmAlias: (id: string) => request<PolicyAlias>(`/aliases/${id}/confirm`, { method: "POST" }),
   deleteAlias: (id: string) => request<void>(`/aliases/${id}`, { method: "DELETE" }),
   aliasUsage: (id: string) => request<AliasUsage>(`/aliases/${id}/usage`),
@@ -1728,7 +1753,7 @@ export const api = {
   createGroup: (data: GroupWrite) => request<DeviceGroup>("/groups", { method: "POST", body: JSON.stringify(data) }),
   previewGroup: (id: string, data: GroupWrite) => request<GroupImpact>(`/groups/${id}/preview`, { method: "POST", body: JSON.stringify(data) }),
   updateGroup: (id: string, data: GroupWrite, token: string) => request<DeviceGroup>(`/groups/${id}`, { method: "PUT", body: JSON.stringify({ ...data, preview_token: token }) }),
-  removePreviousTarget: (id: string, hostId: string, token: string) => request<void>(`/rules/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
+  removePreviousTarget: (id: string, hostId: string, token: string, acknowledgeManagementRisk = false) => request<void>(`/rules/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({ preview_token: token, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
   retryRollback: (id: string, hostId: string, token: string) => request<void>(`/rules/${id}/deployments/${hostId}/retry-rollback`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
   deleteGroup: (id: string) => request<void>(`/groups/${id}`, { method: "DELETE" }),
   confirmRule: (id: string) => request<Rule>(`/rules/${id}/confirm`, { method: "POST" }),
@@ -1736,7 +1761,7 @@ export const api = {
     request<BulkDeployResult>("/rules/bulk/deploy", { method: "POST", body: JSON.stringify({ items, ...(comment.trim() ? { comment: comment.trim() } : {}) }) }),
   bulkConfirmRules: (ruleIds: string[]) =>
     request<BulkConfirmResult>("/rules/bulk/confirm", { method: "POST", body: JSON.stringify({ rule_ids: ruleIds }) }),
-  deleteRule: (id: string) => request<void>(`/rules/${id}`, { method: "DELETE" }),
+  deleteRule: (id: string, acknowledgeManagementRisk = false) => request<void>(`/rules/${id}${acknowledgeManagementRisk ? "?acknowledge_management_risk=true" : ""}`, { method: "DELETE" }),
 
   searchLogs: (params: LogSearchParams = {}) =>
     request<LogSearchResult>(
@@ -1765,6 +1790,14 @@ export const api = {
   resetUserTwoFactor: (id: string) => request<User>(`/users/${id}/reset-2fa`, { method: "POST" }),
   tlsProbe: (base_url: string) => request<TlsProbe>("/hosts/tls-probe", { method: "POST", body: JSON.stringify({ base_url }) }),
   logout: () => request<AuthState>("/auth/logout", { method: "POST" }),
+
+  listPermissions: () => request<PermissionInfo[]>("/permissions"),
+  listRoles: () => request<RoleInfo[]>("/roles"),
+  createRole: (data: { name: string; description: string; permissions: string[]; key?: string }) =>
+    request<RoleInfo>("/roles", { method: "POST", body: JSON.stringify(data) }),
+  updateRole: (key: string, data: { name: string; description: string; permissions: string[] }) =>
+    request<RoleInfo>(`/roles/${encodeURIComponent(key)}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteRole: (key: string) => request<void>(`/roles/${encodeURIComponent(key)}`, { method: "DELETE" }),
 
   listUsers: () => request<User[]>("/users"),
   createUser: (data: { username: string; password: string; role: UserRole }) =>
@@ -1821,9 +1854,9 @@ export const api = {
   deleteOverlayPeer: (id: string) => request<void>(`/overlay/peers/${id}`, { method: "DELETE" }),
 
   getInterfaceRoles: () => request<{ roles: InterfaceRole[] }>(`/interface-roles`),
-  getHostVariables: (id: string) => request<{ variables: HostVariable[] }>(`/hosts/${id}/variables`),
-  setHostVariables: (id: string, variables: Record<string, string>) =>
-    request<{ variables: HostVariable[] }>(`/hosts/${id}/variables`, { method: "PUT", body: JSON.stringify({ variables }) }),
+  getHostVariables: (id: string) => request<{ variables: HostVariable[]; version?: string }>(`/hosts/${id}/variables`),
+  setHostVariables: (id: string, variables: Record<string, string>, expectedVersion?: string) =>
+    request<{ variables: HostVariable[]; version?: string }>(`/hosts/${id}/variables`, { method: "PUT", body: JSON.stringify({ variables, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
 
   listApiTokens: () => request<ApiToken[]>("/tokens"),
   createApiToken: (data: { name: string; scope: TokenScope; expires_in_days: number | null; current_password: string }) =>
@@ -1834,7 +1867,7 @@ export const api = {
   createPolicyHierarchyGroup: (data: PolicyHierarchyGroupWrite) => request<PolicyHierarchyGroup>("/policy-hierarchy/groups", { method: "POST", body: JSON.stringify(data) }),
   updatePolicyHierarchyGroup: (id: string, data: PolicyHierarchyGroupWrite) => request<PolicyHierarchyGroup>(`/policy-hierarchy/groups/${id}`, { method: "PUT", body: JSON.stringify(data) }),
   deletePolicyHierarchyGroup: (id: string) => request<void>(`/policy-hierarchy/groups/${id}`, { method: "DELETE" }),
-  reassertHierarchyOrdering: (groupId: string) => request<{ status: string }>(`/policy-hierarchy/groups/${groupId}/reassert-ordering`, { method: "POST" }),
+  reassertHierarchyOrdering: (groupId: string, acknowledgeManagementRisk = false) => request<{ status: string }>(`/policy-hierarchy/groups/${groupId}/reassert-ordering${acknowledgeManagementRisk ? "?acknowledge_management_risk=true" : ""}`, { method: "POST" }),
 
   listPolicyHierarchyRules: () => request<PolicyHierarchyRule[]>("/policy-hierarchy/rules"),
   createPolicyHierarchyRule: (data: PolicyHierarchyRuleCreate) => request<PolicyHierarchyRule>("/policy-hierarchy/rules", { method: "POST", body: JSON.stringify(data) }),
@@ -1847,10 +1880,10 @@ export const api = {
     }),
   previewPolicyHierarchyRule: (id: string) => request<RulePreview>(`/policy-hierarchy/rules/${id}/preview`),
   policyHierarchyRuleRevisions: (id: string) => request<PolicyHierarchyRuleRevision[]>(`/policy-hierarchy/rules/${id}/revisions`),
-  deployPolicyHierarchyRule: (id: string, previewToken: string) => request<PolicyHierarchyRule>(`/policy-hierarchy/rules/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken }) }),
+  deployPolicyHierarchyRule: (id: string, previewToken: string, acknowledgeManagementRisk = false) => request<PolicyHierarchyRule>(`/policy-hierarchy/rules/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
   confirmPolicyHierarchyRule: (id: string) => request<PolicyHierarchyRule>(`/policy-hierarchy/rules/${id}/confirm`, { method: "POST" }),
-  deletePolicyHierarchyRule: (id: string) => request<void>(`/policy-hierarchy/rules/${id}`, { method: "DELETE" }),
-  removePolicyHierarchyPreviousTarget: (id: string, hostId: string, token: string) => request<void>(`/policy-hierarchy/rules/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
+  deletePolicyHierarchyRule: (id: string, acknowledgeManagementRisk = false) => request<void>(`/policy-hierarchy/rules/${id}${acknowledgeManagementRisk ? "?acknowledge_management_risk=true" : ""}`, { method: "DELETE" }),
+  removePolicyHierarchyPreviousTarget: (id: string, hostId: string, token: string, acknowledgeManagementRisk = false) => request<void>(`/policy-hierarchy/rules/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({ preview_token: token, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
   retryPolicyHierarchyRollback: (id: string, hostId: string, token: string) => request<void>(`/policy-hierarchy/rules/${id}/deployments/${hostId}/retry-rollback`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
 
   listIpsecTunnels: () => request<IpsecTunnel[]>("/ipsec/tunnels"),
@@ -1859,9 +1892,9 @@ export const api = {
     request<IpsecTunnel>(`/ipsec/tunnels/${id}`, { method: "PUT", body: JSON.stringify({ ...data, expected_updated_at: expectedUpdatedAt }) }),
   previewIpsecTunnel: (id: string) => request<IpsecPreview>(`/ipsec/tunnels/${id}/preview`),
   ipsecTunnelRevisions: (id: string) => request<IpsecTunnelRevision[]>(`/ipsec/tunnels/${id}/revisions`),
-  deployIpsecTunnel: (id: string, previewToken: string) => request<IpsecTunnel>(`/ipsec/tunnels/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken }) }),
-  deleteIpsecTunnel: (id: string) => request<void>(`/ipsec/tunnels/${id}`, { method: "DELETE" }),
-  removeIpsecTunnelPreviousTarget: (id: string, hostId: string, token: string) => request<void>(`/ipsec/tunnels/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
+  deployIpsecTunnel: (id: string, previewToken: string, acknowledgeManagementRisk = false) => request<IpsecTunnel>(`/ipsec/tunnels/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
+  deleteIpsecTunnel: (id: string, acknowledgeManagementRisk = false) => request<void>(`/ipsec/tunnels/${id}${acknowledgeManagementRisk ? "?acknowledge_management_risk=true" : ""}`, { method: "DELETE" }),
+  removeIpsecTunnelPreviousTarget: (id: string, hostId: string, token: string, acknowledgeManagementRisk = false) => request<void>(`/ipsec/tunnels/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({ preview_token: token, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
 
   listOpenVpnInstances: () => request<OpenVpnInstance[]>("/openvpn/instances"),
   createOpenVpnInstance: (data: OpenVpnInstanceCreate) => request<OpenVpnInstance>("/openvpn/instances", { method: "POST", body: JSON.stringify(data) }),
@@ -1869,9 +1902,9 @@ export const api = {
     request<OpenVpnInstance>(`/openvpn/instances/${id}`, { method: "PUT", body: JSON.stringify({ ...data, expected_updated_at: expectedUpdatedAt }) }),
   previewOpenVpnInstance: (id: string) => request<OpenVpnPreview>(`/openvpn/instances/${id}/preview`),
   openVpnInstanceRevisions: (id: string) => request<OpenVpnInstanceRevision[]>(`/openvpn/instances/${id}/revisions`),
-  deployOpenVpnInstance: (id: string, previewToken: string) => request<OpenVpnInstance>(`/openvpn/instances/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken }) }),
-  deleteOpenVpnInstance: (id: string) => request<void>(`/openvpn/instances/${id}`, { method: "DELETE" }),
-  removeOpenVpnInstancePreviousTarget: (id: string, hostId: string, token: string) => request<void>(`/openvpn/instances/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
+  deployOpenVpnInstance: (id: string, previewToken: string, acknowledgeManagementRisk = false) => request<OpenVpnInstance>(`/openvpn/instances/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
+  deleteOpenVpnInstance: (id: string, acknowledgeManagementRisk = false) => request<void>(`/openvpn/instances/${id}${acknowledgeManagementRisk ? "?acknowledge_management_risk=true" : ""}`, { method: "DELETE" }),
+  removeOpenVpnInstancePreviousTarget: (id: string, hostId: string, token: string, acknowledgeManagementRisk = false) => request<void>(`/openvpn/instances/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({ preview_token: token, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
 
   listWireguardTunnels: () => request<WireguardTunnel[]>("/wireguard/tunnels"),
   createWireguardTunnel: (data: WireguardTunnelCreate) => request<WireguardTunnel>("/wireguard/tunnels", { method: "POST", body: JSON.stringify(data) }),
@@ -1879,9 +1912,9 @@ export const api = {
     request<WireguardTunnel>(`/wireguard/tunnels/${id}`, { method: "PUT", body: JSON.stringify({ ...data, expected_updated_at: expectedUpdatedAt }) }),
   previewWireguardTunnel: (id: string) => request<WireguardPreview>(`/wireguard/tunnels/${id}/preview`),
   wireguardTunnelRevisions: (id: string) => request<WireguardTunnelRevision[]>(`/wireguard/tunnels/${id}/revisions`),
-  deployWireguardTunnel: (id: string, previewToken: string) => request<WireguardTunnel>(`/wireguard/tunnels/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken }) }),
-  deleteWireguardTunnel: (id: string) => request<void>(`/wireguard/tunnels/${id}`, { method: "DELETE" }),
-  removeWireguardTunnelPreviousTarget: (id: string, hostId: string, token: string) => request<void>(`/wireguard/tunnels/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
+  deployWireguardTunnel: (id: string, previewToken: string, acknowledgeManagementRisk = false) => request<WireguardTunnel>(`/wireguard/tunnels/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
+  deleteWireguardTunnel: (id: string, acknowledgeManagementRisk = false) => request<void>(`/wireguard/tunnels/${id}${acknowledgeManagementRisk ? "?acknowledge_management_risk=true" : ""}`, { method: "DELETE" }),
+  removeWireguardTunnelPreviousTarget: (id: string, hostId: string, token: string, acknowledgeManagementRisk = false) => request<void>(`/wireguard/tunnels/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({ preview_token: token, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
 
   // Trust-Store certificates — no preview/deploy-warning flow (see the
   // type block above): "push" is the single local add/set call.
@@ -2057,6 +2090,11 @@ export interface AuditEvent { id: string; created_at: string; correlation_id: st
 export interface AuditPage { total: number; offset: number; limit: number; items: AuditEvent[]; }
 /** One operation = all audit steps with the same correlation id (GET /api/audit?group=operation). */
 export interface AuditOperation { correlation_id: string; started_at: string; ended_at: string; actor: string; kind: string; action: string; entity_id: string | null; entity_name: string | null; entities: number; hosts: { id: string | null; name: string | null }[]; result: string; message: string | null; steps: number; comment: string | null; }
+/** GET /api/audit/changes: operations since a date; `skipped` counts what was left out on purpose, `truncated` says the list was cut. */
+export interface AuditChangeReport { since: string; until: string | null; total: number; truncated: boolean; max_operations: number; skipped: { not_a_change: number; refused: number }; items: AuditOperation[]; }
+function changeQuery(filters: Record<string, string | number | boolean>): string {
+  return new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== "" && v !== false).map(([k, v]) => [k, String(v)])).toString();
+}
 export interface AuditOperationPage { total: number; offset: number; limit: number; items: AuditOperation[]; }
 
 export type GatewayState = "online" | "degraded" | "offline" | "forced_down" | "unknown";
@@ -2113,8 +2151,11 @@ export interface MaintenanceWindowWrite {
   name: string; timezone: string; recurrence: "weekly" | "monthly"; weekdays: number[];
   month_mode: "nth_weekday" | "day" | null; month_nth: number | null; month_weekday: number | null; month_day: number | null;
   start_time: string; duration_minutes: number; start_cutoff_minutes: number; enabled: boolean;
+  /** Only sent with an update (R23): the `version` of the window this editor was filled from. */
+  expected_version?: string;
 }
 export interface MaintenanceWindow extends MaintenanceWindowWrite {
+  version?: string;
   id: string; created_by: string; created_at: string; open_now: boolean; next: Occurrence[];
   exceptions: { id: string; occurrence_date: string; kind: "skip" | "move"; moved_start: string | null; reason: string; actor: string; created_at: string }[];
   used_by: { id: string; name: string; auto_start: boolean; active: boolean }[];
@@ -2126,6 +2167,8 @@ export interface RolloutWaveWrite { label: string; group_ids: string[]; soak_min
 export interface RolloutPlanWrite {
   name: string; description: string; action: "update" | "major_update"; window_id: string | null; auto_start: boolean;
   gate_checks: Partial<Record<RolloutCheck, boolean>>; gate_probes?: RolloutProbe[]; compliance_mode: "warn" | "fail"; waves: RolloutWaveWrite[];
+  /** Only sent with an update (R23): the `updated_at` of the plan this editor was filled from. */
+  expected_updated_at?: string;
 }
 export interface RolloutPlan extends Omit<RolloutPlanWrite, "waves"> {
   id: string;
@@ -2243,7 +2286,7 @@ export interface NotificationChannel {
   updated_at: string;
 }
 export interface NotificationChannelCreate { name: string; channel_type: ChannelType; enabled: boolean; config: Record<string, string | number>; secret?: string; }
-export interface NotificationChannelUpdate { name?: string; enabled?: boolean; config?: Record<string, string | number>; secret?: string; clear_secret?: boolean; }
+export interface NotificationChannelUpdate { name?: string; enabled?: boolean; config?: Record<string, string | number>; secret?: string; clear_secret?: boolean; expected_updated_at?: string; }
 
 export interface NotificationSettingsUpdate {
   webhook_enabled?: boolean;
@@ -2353,8 +2396,10 @@ export interface PolicyHierarchyGroupWrite {
   name: string;
   description: string;
   parent_id: string | null;
+  expected_version?: string;
 }
 export interface PolicyHierarchyGroup extends PolicyHierarchyGroupWrite {
+  version?: string;
   id: string;
   created_at: string;
   host_ids: string[];

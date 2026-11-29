@@ -12,7 +12,7 @@ import { useToast } from "@/components/ui/Toast";
 import { InfoTip, Tooltip } from "@/components/ui/Tooltip";
 import { api, CleanupActionKind, CleanupOperation, CleanupPlanItem, CleanupPlanNode, CleanupPreview } from "@/lib/api";
 import { ACK_TEXT_VERSION, formatClock, secondsUntil } from "@/lib/cleanup";
-import { useNotAdmin } from "@/lib/useReadOnly";
+import { useCan } from "@/lib/usePermissions";
 import { History, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
@@ -109,7 +109,7 @@ export function CleanupPreviewModal({ host, request, unusedDays, coverName, onCl
 }) {
   const { t, errorMessage } = useLanguage();
   const toast = useToast();
-  const notAdmin = useNotAdmin();
+  const notAdmin = !useCan("policy.cleanup");
   const [forced, setForced] = useState<string[]>([]);
   const [acked, setAcked] = useState<string[]>([]);
   const [phase, setPhase] = useState<"ack" | "loading" | "plan" | "deploying">(request.rules.some((r) => r.needsAck) ? "ack" : "loading");

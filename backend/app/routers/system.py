@@ -21,14 +21,6 @@ async def version_check(db: AsyncSession = Depends(get_db)) -> dict:
     return await update_check_service.check(db)
 
 
-def _admin(user: AdminUser) -> AdminUser:
-    # Der Updater ist Administration der Installation selbst — auch das reine
-    # Lesen (Logs, Rollback-Optionen) bleibt Admins vorbehalten.
-    if user.role != "admin":
-        raise api_error(403, ErrorCode.ADMIN_REQUIRED)
-    return user
-
-
 def _major(version: str | None) -> int | None:
     try:
         return int((version or "").split(".")[0])
@@ -60,14 +52,12 @@ async def _update_check_settings(db: AsyncSession) -> UpdateCheckRead:
 @router.get("/update-check", response_model=UpdateCheckRead)
 async def read_update_check(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
     """Versionsprüfung für „Einstellungen › OPNexus aktualisieren“ (nur Admins)."""
-    _admin(user)
     return await _update_check_settings(db)
 
 
 @router.put("/update-check", response_model=UpdateCheckRead)
 async def update_update_check(payload: UpdateCheckUpdate, db: AsyncSession = Depends(get_db),
                               user: AdminUser = Depends(current_user)):
-    _admin(user)
     if update_check_service.managed_by_server():
         raise api_error(409, ErrorCode.UPDATE_CHECK_MANAGED_BY_SERVER)
     row = await update_check_service.get_settings(db)
@@ -91,7 +81,6 @@ class UpdateRequest(BaseModel):
 async def updater_status(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)) -> dict:
     """Zustand für den Abschnitt "OPNexus aktualisieren" in den Einstellungen:
     Versionshinweis des Release-Feeds plus (falls aktiviert) der Updater."""
-    _admin(user)
     check = await update_check_service.check(db)
     result: dict = {
         "available": False, "reason": None, "mode": None,
@@ -142,7 +131,6 @@ async def updater_update(payload: UpdateRequest, db: AsyncSession = Depends(get_
                          user: AdminUser = Depends(current_user)) -> dict:
     """Aktualisiert OPNexus auf die vom Release-Feed gemeldete neueste stabile
     Version. Beliebige Versionen werden bewusst nicht angenommen."""
-    _admin(user)
     check = await update_check_service.check(db)
     if not check["update_available"] or payload.version.lstrip("v") != check["latest"]:
         raise api_error(409, ErrorCode.UPDATE_NOT_OFFERED)
@@ -153,7 +141,6 @@ async def updater_update(payload: UpdateRequest, db: AsyncSession = Depends(get_
 
 @router.post("/updater/rollback", status_code=202)
 async def updater_rollback(user: AdminUser = Depends(current_user)) -> dict:
-    _admin(user)
     return await _forward(updater_client.start_rollback())
 
 
@@ -186,7 +173,6 @@ async def _agent_block() -> dict:
 async def ha_status(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)) -> dict:
     """Read-only state of the HA pair for the card in Settings › System (no promote button on purpose: fencing the old
     primary needs control over that host, so a switch is done with `opnexus ha promote`)."""
-    _admin(user)
     agent = await _agent_block()
     if not ha_service.configured():
         return {"configured": False, "agent": agent}
@@ -253,7 +239,6 @@ async def _cert_forward(call) -> dict:
 async def web_certificate(user: AdminUser = Depends(current_user)) -> dict:
     """The certificate the proxy serves right now (source, addresses, expiry) and the last change job. Without the updater this is
     "not available": the backend cannot reach the proxy's volume itself."""
-    _admin(user)
     try:
         result = await updater_client.cert_status()
     except updater_client.UpdaterUnavailable as exc:
@@ -266,7 +251,6 @@ async def web_certificate(user: AdminUser = Depends(current_user)) -> dict:
 @router.post("/web-certificate/check")
 async def web_certificate_check(payload: WebCertPayload, user: AdminUser = Depends(current_user)) -> dict:
     """Checks certificate and key without changing anything (what would be installed, which addresses it does not cover)."""
-    _admin(user)
     return await _cert_forward(updater_client.cert_check(payload.cert, payload.key))
 
 
@@ -278,7 +262,6 @@ async def _cert_audit(db: AsyncSession, action: str, message: str, details: dict
 @router.post("/web-certificate", status_code=202)
 async def web_certificate_install(payload: WebCertPayload, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)) -> dict:
     """Installs an own certificate for the web interface (background job: the proxy is recreated). Never audited with the key."""
-    _admin(user)
     info = await _cert_forward(updater_client.cert_check(payload.cert, payload.key))   # also yields what the audit entry records
     result = await _cert_forward(updater_client.cert_install(payload.cert, payload.key))
     cert = info.get("certificate") or {}
@@ -289,7 +272,6 @@ async def web_certificate_install(payload: WebCertPayload, db: AsyncSession = De
 
 @router.delete("/web-certificate", status_code=202)
 async def web_certificate_remove(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)) -> dict:
-    _admin(user)
     result = await _cert_forward(updater_client.cert_remove())
     await _cert_audit(db, "web_certificate_remove", "Webzertifikat von OPNexus entfernt", {})
     return result

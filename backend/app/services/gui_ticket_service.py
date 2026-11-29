@@ -246,7 +246,8 @@ async def _live_check(db: AsyncSession, row: GuiAccessSettings, session_hash: st
     if session is None or session.expires_at <= _now() or session.user_id != user_id:
         return "session", None, None
     user = await db.get(AdminUser, user_id)
-    if user is None or user.role != "admin":
+    from app.services import permission_service
+    if user is None or "hosts.gui" not in await permission_service.role_permissions(db, user.role):
         return "role", user, None
     if not row.enabled:
         return "disabled", user, None

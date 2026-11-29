@@ -73,7 +73,8 @@ async def test_variables_api_roundtrip_validation_and_usage_discovery(client, re
     await _mock_hosts(respx_mock)
     h1 = await _create_host(client, "fw1", "https://fw1.test")
     h2 = await _create_host(client, "fw2", "https://fw2.test")
-    assert (await client.get(f"/api/hosts/{h1['id']}/variables")).json() == {"variables": []}
+    empty = (await client.get(f"/api/hosts/{h1['id']}/variables")).json()
+    assert empty["variables"] == [] and empty["version"]                       # the version is the fingerprint an editor sends back (R23)
     await client.post("/api/rules", json=_rule_payload([h1["id"]], description="ssh {{SITE}}", source_net="{{LAN_NET}}"))
     await client.post("/api/aliases", json=_alias_payload([h2["id"]], content="{{DNS_IP}}"))
     # fw1 uses LAN_NET and SITE, nothing yet defined -> both missing; fw2's alias is not fw1's business.

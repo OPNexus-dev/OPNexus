@@ -19,6 +19,7 @@ import {
 import { groupHostsByCluster } from "@/lib/clusters";
 import { shortenMiddle } from "@/lib/format";
 import { useLanguage } from "@/components/LanguageProvider";
+import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -306,6 +307,13 @@ export default function LogsPage() {
                     {entry.source_port ? <>:<FilterLink value={entry.source_port} onPick={setPort} label={t("logs.filterBy", { value: entry.source_port })} /></> : ""}
                   </>
                 ),
+              },
+              {
+                key: "rule", header: t("logs.colRule"), priority: "medium", className: "max-w-[14rem]",
+                cell: (entry) => entry.rule ? (
+                  <Link href={entry.rule.kind === "hierarchy" ? "/policy-hierarchy" : `/rules?rule=${entry.rule.id}`} title={t("logs.openRule")}
+                    className="block truncate text-sky-700 underline decoration-dotted underline-offset-2 hover:text-sky-900">{entry.rule.name}</Link>
+                ) : entry.label ? <span className="block truncate text-slate-500" title={entry.label}>{entry.label}</span> : "—",
               },
               {
                 key: "destination", header: t("logs.colDestination"), priority: "high", mono: true,

@@ -23,13 +23,13 @@ import { useParams } from "next/navigation";
 import { Collapsible } from "@/components/ui/Collapsible";
 import { useEffect, useState } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
-import { useNotAdmin } from "@/lib/useReadOnly";
+import { useCan } from "@/lib/usePermissions";
 
 export default function HostDetailPage() {
   const { t, ts, errorMessage, locale } = useLanguage();
   const { id } = useParams<{ id: string }>();
   // The raw config.xml contains secrets: its download is admin-only on the server too.
-  const readOnly = useNotAdmin();
+  const readOnly = !useCan("hosts.manage");
   const [diffTarget, setDiffTarget] = useState<{ older: string; newer: string } | null>(null);
   const [host, setHost] = useState<Host | null>(null);
   const [rules, setRules] = useState<Rule[] | null>(null);

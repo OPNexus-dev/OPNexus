@@ -12,22 +12,31 @@ import { FieldGroup, Input, Select } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
-import { api, User, UserRole } from "@/lib/api";
+import { api, RoleInfo, User, UserRole } from "@/lib/api";
+import { roleLabel } from "@/lib/roles";
 import { useLanguage } from "@/components/LanguageProvider";
-import { useNotAdmin } from "@/lib/useReadOnly";
+import { useCan } from "@/lib/usePermissions";
 import { Pencil, Plus, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
-function RoleBadge({ role }: { role: UserRole }) {
+function RoleBadge({ role, roles }: { role: UserRole; roles: RoleInfo[] }) {
   const { t } = useLanguage();
-  const label = role === "admin" ? t("users.roleAdmin") : role === "operator" ? t("users.roleOperator") : t("users.roleReadOnly");
-  return <Badge tone={role === "admin" ? "info" : role === "operator" ? "accent" : "neutral"}>{label}</Badge>;
+  const info = roles.find((r) => r.key === role) ?? { key: role, name: role };
+  return <Badge tone={role === "admin" ? "info" : role === "operator" ? "accent" : "neutral"}>{roleLabel(info, t)}</Badge>;
+}
+
+/** Every role there is, the built-in ones first (the server sorts them so). Before the list is known: the three built-in roles. */
+function RoleOptions({ roles }: { roles: RoleInfo[] }) {
+  const { t } = useLanguage();
+  const list = roles.length > 0 ? roles : (["read_only", "operator", "admin"] as const).map((key) => ({ key, name: key }));
+  return <>{list.map((r) => <option key={r.key} value={r.key}>{roleLabel(r, t)}</option>)}</>;
 }
 
 export default function UsersPage() {
   const { t, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
-  const readOnly = useNotAdmin();
+  const readOnly = !useCan("users.manage");
+  const [roles, setRoles] = useState<RoleInfo[]>([]);
   const toast = useToast();
   const [users, setUsers] = useState<User[] | null>(null);
   const [ownUsername, setOwnUsername] = useState<string | null>(null);
@@ -37,8 +46,9 @@ export default function UsersPage() {
 
   async function load() {
     try {
-      const [userList, me] = await Promise.all([api.listUsers(), api.me()]);
+      const [userList, me, roleList] = await Promise.all([api.listUsers(), api.me(), api.listRoles().catch(() => [] as RoleInfo[])]);
       setUsers(userList);
+      setRoles(roleList);
       setOwnUsername(me.username ?? null);
       setError(null);
     } catch (e) {
@@ -103,7 +113,7 @@ export default function UsersPage() {
               key: "role", header: t("users.colRole"), priority: "primary",
               cell: (user) => (
                 <span className="inline-flex flex-wrap items-center gap-1.5">
-                  <RoleBadge role={user.role} />
+                  <RoleBadge role={user.role} roles={roles} />
                   {user.auth_source === "oidc" && <Tooltip content={t("users.ssoTip")} focusable><Badge tone="neutral">SSO</Badge></Tooltip>}
                   {user.totp_enabled && <Tooltip content={t("twofa.userOnTip")} focusable><Badge tone="success"><ShieldCheck size={12} />2FA</Badge></Tooltip>}
                 </span>
@@ -125,6 +135,7 @@ export default function UsersPage() {
 
       {showCreate && (
         <CreateUserModal
+          roles={roles}
           onClose={() => setShowCreate(false)}
           onCreated={async () => {
             setShowCreate(false);
@@ -137,6 +148,7 @@ export default function UsersPage() {
       {editing && (
         <EditUserModal
           user={editing}
+          roles={roles}
           onClose={() => setEditing(null)}
           onSaved={async () => {
             setEditing(null);
@@ -150,7 +162,7 @@ export default function UsersPage() {
   );
 }
 
-function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+function CreateUserModal({ roles, onClose, onCreated }: { roles: RoleInfo[]; onClose: () => void; onCreated: () => void }) {
   const { t, errorMessage } = useLanguage();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -182,10 +194,8 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
           <Input required type="password" minLength={10} maxLength={1024} value={password} onChange={(e) => setPassword(e.target.value)} />
         </FieldGroup>
         <FieldGroup label={t("users.colRole")}>
-          <Select value={role} onChange={(e) => setRole(e.target.value as UserRole)}>
-            <option value="read_only">{t("users.roleReadOnly")}</option>
-            <option value="operator">{t("users.roleOperator")}</option>
-            <option value="admin">{t("users.roleAdmin")}</option>
+          <Select value={role} onChange={(e) => setRole(e.target.value)}>
+            <RoleOptions roles={roles} />
           </Select>
         </FieldGroup>
         {error && <p className="text-sm text-red-600">{error}</p>}
@@ -202,7 +212,7 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
   );
 }
 
-function EditUserModal({ user, onClose, onSaved }: { user: User; onClose: () => void; onSaved: () => void }) {
+function EditUserModal({ user, roles, onClose, onSaved }: { user: User; roles: RoleInfo[]; onClose: () => void; onSaved: () => void }) {
   const { t, errorMessage } = useLanguage();
   const [role, setRole] = useState<UserRole>(user.role);
   const [newPassword, setNewPassword] = useState("");
@@ -233,10 +243,8 @@ function EditUserModal({ user, onClose, onSaved }: { user: User; onClose: () => 
     <Modal title={t("users.editTitle", { name: user.username })} onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4">
         <FieldGroup label={t("users.colRole")}>
-          <Select value={role} onChange={(e) => setRole(e.target.value as UserRole)}>
-            <option value="read_only">{t("users.roleReadOnly")}</option>
-            <option value="operator">{t("users.roleOperator")}</option>
-            <option value="admin">{t("users.roleAdmin")}</option>
+          <Select value={role} onChange={(e) => setRole(e.target.value)}>
+            <RoleOptions roles={roles} />
           </Select>
         </FieldGroup>
         <FieldGroup label={t("users.newPassword")}>

@@ -49,6 +49,8 @@ export interface DataTableProps<T> {
   /** "client": the table sorts by `sortValue`. "server": the parent delivers sorted rows, the table only shows the state. */
   sortMode?: "client" | "server";
   rowClassName?: (row: T) => string | undefined;
+  /** The row a keyboard cursor stands on: it gets `aria-current` (the page decides how it looks through `rowClassName`). */
+  currentKey?: string | null;
   /** Expandable detail below a row (all screen sizes): a toggle per row, `render` is only called while the row is open. */
   detail?: { render: (row: T) => ReactNode };
   /** No outer border, rounding or shadow: for a table inside a card that already has them. */
@@ -79,7 +81,7 @@ export function sortRows<T>(rows: T[], columns: Column<T>[], sort: Sort | null |
 }
 
 export function DataTable<T>({
-  rows, rowKey, columns, label, actions, visibleActions = 2, selection, mobile = "cards", empty, sort, onSortChange, sortMode = "client", rowClassName, rowHeader = true, detail, bare = false,
+  rows, rowKey, columns, label, actions, visibleActions = 2, selection, mobile = "cards", empty, sort, onSortChange, sortMode = "client", rowClassName, currentKey, rowHeader = true, detail, bare = false,
 }: DataTableProps<T>) {
   const { t, locale } = useLanguage();
   const breakpoint = useBreakpoint();
@@ -171,7 +173,7 @@ export function DataTable<T>({
             const hasMore = detailColumns.length > 0 || !!detail;
             const rowActionList = actions?.(row) ?? [];
             return (
-              <li key={id} className={clsx(showList ? "px-4 py-3" : "rounded-2xl border border-slate-200 bg-white p-4 shadow-sm", rowClassName?.(row))}>
+              <li key={id} data-row-id={id} aria-current={currentKey === id ? "true" : undefined} className={clsx(showList ? "px-4 py-3" : "rounded-2xl border border-slate-200 bg-white p-4 shadow-sm", rowClassName?.(row))}>
                 <div className="flex items-start gap-3">
                   {selection && (
                     <input
@@ -276,7 +278,7 @@ export function DataTable<T>({
               const isOpen = open.has(id);
               return (
                 <Fragment key={id}>
-                  <tr className={clsx("border-b border-slate-100 last:border-0", selection?.selected.has(id) && "bg-brand-50/40", rowClassName?.(row))}>
+                  <tr data-row-id={id} aria-current={currentKey === id ? "true" : undefined} className={clsx("border-b border-slate-100 last:border-0", selection?.selected.has(id) && "bg-brand-50/40", rowClassName?.(row))}>
                     {expandable && (
                       <td className="px-2 py-3">
                         <button type="button" aria-expanded={isOpen} aria-label={isOpen ? t("common.hideDetails") : t("common.showDetails")} onClick={() => toggleOpen(id)} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11">

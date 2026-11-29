@@ -22,7 +22,7 @@ class AdminUser(Base):
     username: Mapped[str] = mapped_column(String(150), nullable=False, unique=True, index=True)
     # Argon2id PHC string — never the raw password.
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    role: Mapped[str] = mapped_column(String(20), nullable=False, default="admin", server_default="admin")
+    role: Mapped[str] = mapped_column(String(40), nullable=False, default="admin", server_default="admin")   # a built-in role or the key of a custom one (R29)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_login_ip: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)

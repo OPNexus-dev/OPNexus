@@ -1,4 +1,5 @@
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
@@ -6,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.errors import ErrorCode, api_error
+from app.services import vpn_management_guard
 from app.database import get_db
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, OpenVpnInstanceRevision
@@ -138,6 +140,19 @@ async def edit_instance(instance_id: uuid.UUID, payload: OpenVpnInstanceEdit, db
     return _to_read(instance, instance.deployments)
 
 
+@router.get("/{instance_id}/management-check")
+async def management_check(instance_id: uuid.UUID, action: Literal["deploy", "remove", "delete"] = "deploy", host_id: uuid.UUID | None = None,
+                           db: AsyncSession = Depends(get_db)):
+    """Read-only hint next to the preview (R12): does a management source reach this firewall THROUGH this VPN? There is no way
+    back for a VPN change, so a doubtful answer counts like a sure one. Reads the firewalls, writes nothing."""
+    instance = await _load_instance(db, instance_id)
+    if action == "deploy":
+        hosts = [h for h in effective_hosts(instance) if h.enabled]
+    else:
+        hosts = [d.host for d in instance.deployments if d.host is not None and (action == "delete" or d.host_id == host_id)]
+    return await vpn_management_guard.check_vpn(db, "openvpn", instance, hosts)
+
+
 @router.get("/{instance_id}/preview")
 async def preview_instance(instance_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     return preview(await _load_instance(db, instance_id))
@@ -164,6 +179,7 @@ async def deploy(instance_id: uuid.UUID, approval: OpenVpnDeployApproval, db: As
     hosts = [h for h in effective_hosts(instance) if h.enabled]
     if not hosts:
         raise api_error(400, ErrorCode.INSTANZ_HAT_KEINE_ZIEL_HOSTS)
+    await vpn_management_guard.refuse_unless_acknowledged(db, "openvpn", instance, hosts, approval.acknowledge_management_risk)
     await deploy_instance(db, instance, hosts)
     await db.refresh(instance, attribute_names=["deployments"])
     for d in instance.deployments:
@@ -172,8 +188,9 @@ async def deploy(instance_id: uuid.UUID, approval: OpenVpnDeployApproval, db: As
 
 
 @router.delete("/{instance_id}", status_code=204)
-async def delete_instance(instance_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+async def delete_instance(instance_id: uuid.UUID, acknowledge_management_risk: bool = False, db: AsyncSession = Depends(get_db)):
     instance = await _load_instance(db, instance_id)
+    await vpn_management_guard.refuse_unless_acknowledged(db, "openvpn", instance, [d.host for d in instance.deployments if d.host is not None], acknowledge_management_risk)
     try:
         await undeploy_instance(db, instance)
     except OpnsenseAPIError as exc:
@@ -199,6 +216,7 @@ async def remove_previous_target(instance_id: uuid.UUID, host_id: uuid.UUID, app
         deployment = next(d for d in instance.deployments if d.host_id == host_id)
         from app.services.host_maintenance_service import ensure_no_open_cleanup
         await ensure_no_open_cleanup(db, [deployment.host])  # a rule cleanup (1.31) owns the firewall: no other writes
+        await vpn_management_guard.refuse_unless_acknowledged(db, "openvpn", instance, [deployment.host], approval.acknowledge_management_risk)
         from app.services import opnsense_client
         try:
             if deployment.opnsense_instance_uuid:

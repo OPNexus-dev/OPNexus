@@ -181,17 +181,23 @@ async def test_reassert_brackets_existing_mvc_rules_with_pre_and_post(client, re
     respx_mock.post("https://fw1.test/api/firewall/filter/apply").mock(
         return_value=httpx.Response(200, json={"status": "ok"})
     )
+    first_picture = httpx.Response(200, json={"rows": [
+        {"uuid": "manual-uuid", "prio_group": "4lan", "sort_order": 10},
+        {"uuid": "pre-uuid", "prio_group": "4lan", "sort_order": 20},
+    ]})
+    second_picture = httpx.Response(200, json={"rows": [
+        {"uuid": "post-uuid", "prio_group": "4lan", "sort_order": 5},
+        {"uuid": "manual-uuid", "prio_group": "4lan", "sort_order": 10},
+        {"uuid": "pre-uuid", "prio_group": "4lan", "sort_order": 20},
+    ]})
+    # Every deploy reads the firewall twice: first the management check before the push (R12; it cannot finish here, the
+    # other pages of the picture are not mocked, but the read is made), then the ordering after it.
     respx_mock.get("https://fw1.test/api/firewall/filter/searchRule", params={"rowCount": -1}).mock(
         side_effect=[
-            httpx.Response(200, json={"rows": [
-                {"uuid": "manual-uuid", "prio_group": "4lan", "sort_order": 10},
-                {"uuid": "pre-uuid", "prio_group": "4lan", "sort_order": 20},
-            ]}),
-            httpx.Response(200, json={"rows": [
-                {"uuid": "post-uuid", "prio_group": "4lan", "sort_order": 5},
-                {"uuid": "manual-uuid", "prio_group": "4lan", "sort_order": 10},
-                {"uuid": "pre-uuid", "prio_group": "4lan", "sort_order": 20},
-            ]}),
+            httpx.Response(200, json={"rows": []}),     # management check of the first deploy
+            first_picture,                              # ordering after the first deploy
+            httpx.Response(200, json={"rows": []}),     # management check of the second deploy
+            second_picture,                             # ordering after the second deploy
         ]
     )
     pre_before_manual = respx_mock.post(

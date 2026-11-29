@@ -13,7 +13,7 @@ and here. MCP stays read-only.
 """
 import uuid
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,21 +43,8 @@ async def _host(db: AsyncSession, host_id: uuid.UUID) -> OpnsenseHost:
     return host
 
 
-def _writer(user: AdminUser, request: Request) -> None:
-    if user.role == "read_only":
-        raise api_error(403, ErrorCode.READ_ONLY_ACCESS)
-    token = getattr(request.state, "api_token", None)
-    if token is not None and token.scope == "read":
-        raise api_error(403, ErrorCode.API_TOKEN_SCOPE_FORBIDDEN, scope=token.scope)
 
 
-async def _deployer(user: AdminUser, request: Request, db: AsyncSession) -> None:
-    _writer(user, request)
-    if user.role == "admin":
-        return
-    if user.role == "operator" and (await governance.get_settings(db)).operators_may_deploy:
-        return
-    raise api_error(403, ErrorCode.DEPLOY_NEEDS_ADMIN)
 
 
 def _read(change: RuleOrderChange, host_name: str | None) -> dict:
@@ -137,7 +124,6 @@ class LinkRepair(BaseModel):
 async def repair_links(host_id: uuid.UUID, payload: LinkRepair, request: Request, db: AsyncSession = Depends(get_db)):
     """Apply what ``GET .../links`` showed (the token says which state was shown). Changes only OPNexus's own records."""
     user = await resolve_user(request, db)
-    _writer(user, request)
     host = await _host(db, host_id)
     found = await _link_proposals(db, host)
     if found["token"] != payload.token:
@@ -145,19 +131,29 @@ async def repair_links(host_id: uuid.UUID, payload: LinkRepair, request: Request
     return {"repaired": await rule_link_service.apply(db, host, found["items"], actor=user.username)}
 
 
+@router.get("/hosts/{host_id}/management-check")
+async def move_management_check(host_id: uuid.UUID, rule_uuid: str = Query(min_length=1, max_length=64), before_uuid: str | None = Query(default=None, max_length=64),
+                                db: AsyncSession = Depends(get_db)):
+    """Read-only hint next to a move (R12): would the new order block the way OPNexus or a management source reaches the
+    firewall? Reads the firewall, writes nothing."""
+    from app.services import rule_management_guard_service
+    host = await _host(db, host_id)
+    result = await rule_management_guard_service.check_move(db, host, rule_uuid, before_uuid)
+    return {"hosts": [result], "risk": result["risk"]}
+
+
 @router.post("/hosts/{host_id}/move", response_model=OrderChangeRead | None)
 async def move(host_id: uuid.UUID, payload: MoveRequest, request: Request, db: AsyncSession = Depends(get_db)):
     user = await resolve_user(request, db)
-    await _deployer(user, request, db)
     host = await _host(db, host_id)
-    change = await service.move_rule(db, host, actor=user.username, rule_uuid=payload.rule_uuid, before_uuid=payload.before_uuid)
+    change = await service.move_rule(db, host, actor=user.username, rule_uuid=payload.rule_uuid, before_uuid=payload.before_uuid,
+                                     acknowledge_management_risk=payload.acknowledge_management_risk)
     return None if change is None else (await _reads(db, [change]))[0]
 
 
 @router.post("/hosts/{host_id}/confirm", response_model=list[OrderChangeRead])
 async def confirm(host_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db)):
     user = await resolve_user(request, db)
-    _writer(user, request)
     if getattr(request.state, "api_token", None) is not None:
         raise api_error(403, ErrorCode.API_TOKEN_SCOPE_FORBIDDEN, scope=request.state.api_token.scope)
     host = await _host(db, host_id)
@@ -167,6 +163,5 @@ async def confirm(host_id: uuid.UUID, request: Request, db: AsyncSession = Depen
 @router.post("/hosts/{host_id}/revert", response_model=list[OrderChangeRead])
 async def revert(host_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db)):
     user = await resolve_user(request, db)
-    await _deployer(user, request, db)
     host = await _host(db, host_id)
     return await _reads(db, await service.revert_host(db, host))

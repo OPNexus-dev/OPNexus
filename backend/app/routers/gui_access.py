@@ -26,19 +26,10 @@ from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
 from app.models.user import AdminUser
 from app.routers.auth import SECURE_COOKIE_NAME, current_user
-from app.services import api_token_service, gui_ticket_service as svc
+from app.services import gui_ticket_service as svc
 
 router = APIRouter(tags=["gui-access"])
 internal_router = APIRouter(prefix="/internal/gui", include_in_schema=False)
-
-
-def _require_admin_session(request: Request, user: AdminUser) -> None:
-    if getattr(request.state, "api_token", None) is not None or api_token_service.bearer_from_header(
-        request.headers.get("authorization", "")
-    ) is not None:
-        raise api_error(status.HTTP_403_FORBIDDEN, ErrorCode.GUI_SESSION_REQUIRED)
-    if user.role != "admin":
-        raise api_error(status.HTTP_403_FORBIDDEN, ErrorCode.ADMIN_REQUIRED)
 
 
 class GuiTicketRead(BaseModel):
@@ -50,7 +41,6 @@ class GuiTicketRead(BaseModel):
 @router.post("/hosts/{host_id}/gui-ticket", response_model=GuiTicketRead)
 async def create_ticket(host_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db),
                         user: AdminUser = Depends(current_user)):
-    _require_admin_session(request, user)
     if not svc.gateway_configured():
         raise api_error(status.HTTP_409_CONFLICT, ErrorCode.GUI_GATEWAY_NOT_CONFIGURED)
     session_cookie = request.cookies.get(SECURE_COOKIE_NAME, "")
@@ -107,7 +97,6 @@ def _settings_read(row) -> dict:
 
 @router.get("/settings/gui-access", response_model=GuiAccessSettingsRead)
 async def read_settings(request: Request, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    _require_admin_session(request, user)
     row = await svc.get_settings(db)
     await db.commit()
     return _settings_read(row)
@@ -116,7 +105,6 @@ async def read_settings(request: Request, db: AsyncSession = Depends(get_db), us
 @router.put("/settings/gui-access", response_model=GuiAccessSettingsRead)
 async def update_settings(payload: GuiAccessSettingsUpdate, request: Request, db: AsyncSession = Depends(get_db),
                           user: AdminUser = Depends(current_user)):
-    _require_admin_session(request, user)
     if payload.enabled and svc.unavailable_reasons():
         # Never switchable on without HTTPS cookies and a configured gateway.
         raise api_error(status.HTTP_409_CONFLICT, ErrorCode.GUI_GATEWAY_NOT_CONFIGURED,

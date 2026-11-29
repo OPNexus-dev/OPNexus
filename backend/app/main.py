@@ -20,6 +20,7 @@ from app.config import settings
 from app.database import SessionLocal
 from app.db_url import explain_database_error
 from app import migrate
+from app.routers import roles as roles_router
 from app.routers import auth, hosts, logs, rules, groups, aliases, port_forward, search as search_router, users as users_router, tokens as tokens_router, metrics as metrics_router, mcp as mcp_router, compliance as compliance_router, audit_export as audit_export_router, backups as backups_router, oidc as oidc_router, governance as governance_router, overlay as overlay_router, variables as variables_router
 from app.routers import one_to_one
 from app.services.one_to_one_deploy_service import sweep_expired_one_to_one_deployments
@@ -540,6 +541,7 @@ app.include_router(rules.router, prefix="/api")
 app.include_router(rule_order_router.router, prefix="/api")
 app.include_router(search_router.router, prefix="/api")
 app.include_router(users_router.router, prefix="/api")
+app.include_router(roles_router.router, prefix="/api")
 app.include_router(tokens_router.router, prefix="/api")
 app.include_router(metrics_router.router, prefix="/api")
 app.include_router(mcp_router.router, prefix="/api")

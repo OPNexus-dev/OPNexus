@@ -8,7 +8,7 @@ import { useToast } from "@/components/ui/Toast";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { api, UpdateCheckSettings, UpdaterStatus } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
-import { useNotAdmin } from "@/lib/useReadOnly";
+import { useCan } from "@/lib/usePermissions";
 import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import clsx from "clsx";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -92,7 +92,7 @@ function FeedSettings({ onSaved }: { onSaved: () => void }) {
  */
 export function OpnexusUpdateSection() {
   const { t, errorMessage, locale } = useLanguage();
-  const readOnly = useNotAdmin();
+  const readOnly = !useCan("system.update");
   const [status, setStatus] = useState<UpdaterStatus | null>(null);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<"update" | "rollback" | null>(null);

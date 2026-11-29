@@ -366,6 +366,73 @@ Oberfläche gesperrt und werden vom Backend mit 403 abgelehnt. Ein Operator beko
 den Admin-Aktionen ebenfalls 403 („erfordert die Rolle Admin“); der Versuch steht im
 Audit. Nur das eigene Passwort sowie Farbschema und Sprache bleiben für jede Rolle änderbar.
 
+**Eigene Rollen (1.42).** Unter Einstellungen › Zugriff › Rollen stehen die drei eingebauten Rollen, und du kannst weitere anlegen. Eine Rolle ist eine
+Auswahl von Rechten; ein Konto hat genau eine Rolle. Typische Beispiele: ein *Prüfer*, der nur das Audit-Protokoll und den Änderungsbericht
+liest, ein *Entwurfsersteller*, der Regeln vorbereitet, aber nicht ausrollen darf, ein *Netzwerkteam*, das VPN und Zertifikate verwaltet, aber nie Regeln anfasst.
+
+- **Anlegen:** *Neue Rolle* (oder *Als neue Rolle kopieren* von einer eingebauten oder eigenen Rolle), Namen vergeben, Rechte ankreuzen, speichern. Die
+  Rechte sind nach Bereichen gruppiert und als *ansehen*, *vorbereiten*, *ausrollen* oder *verwalten* gekennzeichnet; *vorbereiten* ändert nur Entwürfe in OPNexus,
+  *ausrollen* bringt Änderungen auf Firewalls, *verwalten* bestimmt, wer was darf und wohin OPNexus Daten sendet.
+- **Eine Änderung gilt ab der nächsten Anfrage.** Alle Konten mit dieser Rolle sind sofort betroffen, eine neue Anmeldung ist nicht nötig. Eine eigene Rolle gibst du einem Konto unter System › Benutzer oder ordnest sie einer SSO-Gruppe zu.
+- **Niemand vergibt mehr, als er selbst hat.** Du kannst nur Rechte ankreuzen, die du selbst hast; einem Konto kannst du keine Rolle geben, die mehr enthält als deine. Was eine Rolle schon hat, bleibt und lässt sich wegnehmen, aber nur durch jemanden, der alles hat, was die Rolle enthält. Dasselbe gilt für Konten: Wer Benutzer verwalten darf, kann Passwort oder zweiten Faktor zurücksetzen, die Rolle ändern oder löschen nur bei Konten, deren Rolle nicht mehr enthält als die eigene (eine „Helpdesk“-Rolle kann also keinen Administrator übernehmen); die eigene Rolle ändert niemand. Die Einstellungen der Einmalanmeldung (SSO) zu ändern gilt als Vergabe aller Rollen der Gruppenliste und verlangt dasselbe.
+- **Eingebaute Rollen lassen sich nicht ändern oder löschen** (kopiere sie stattdessen). Eine Rolle, die ein Konto oder eine SSO-Gruppe verwendet, lässt sich nicht löschen; die Meldung nennt die Anzahl.
+- **API-Token können nie mehr als ihr Konto.** Ein Token hat die Rechte seines Bereichs (*read*, *deploy*, *admin*), die auch das Konto hat. Eine Rolle ohne Ausroll-Rechte gibt auch ihren Token keine, egal welcher Bereich gewählt wurde. Rechte, die Geheimnisse offenlegen (Roh-Backups, Benachrichtigungseinstellungen), gehören nie zu einem Token unterhalb des Bereichs *admin*, und einige Aktionen (Token verwalten, eigenes Passwort ändern, eine Bereinigung bestätigen) gehen nur in einer Browser-Sitzung.
+- **Im Zweifel verboten.** Eine Anfrage an einen Endpunkt, dem kein Recht zugeordnet ist, wird abgelehnt; ein Test lässt den Bau scheitern, wenn bei einem neuen Endpunkt eines fehlt.
+- **Im Audit.** Anlegen, Ändern und Löschen einer Rolle steht mit den Rechten davor und danach im Audit.
+
+Die Rechte und wer sie standardmäßig hat (¹ = der Operator hat es nur, solange *Operatoren dürfen Änderungen selbst ausrollen* eingeschaltet ist):
+
+| Recht | Art | Was es erlaubt | `admin` | `operator` | `read_only` |
+|---|---|---|---|---|---|
+| `hosts.read` | ansehen | Firewalls, ihren Status und ihre Daten sehen | ✔ | ✔ | ✔ |
+| `hosts.prepare` | vorbereiten | Host-Variablen und ähnliche Entwürfe bearbeiten | ✔ | ✔ | – |
+| `hosts.operate` | ausrollen | Firewalls bedienen: Dienste, Boot-Umgebungen, Schnittstellen-, DNS- und DHCP-Änderungen | ✔ | ✔ ¹ | – |
+| `hosts.manage` | verwalten | Firewalls anlegen, ändern und entfernen | ✔ | – | – |
+| `hosts.gui` | verwalten | Die Weboberfläche einer Firewall über OPNexus öffnen | ✔ | – | – |
+| `policy.read` | ansehen | Regeln, Aliase, NAT und die Regel-Analyse sehen | ✔ | ✔ | ✔ |
+| `policy.write` | vorbereiten | Regeln, Aliase, NAT und Gruppen vorbereiten (nichts erreicht eine Firewall) | ✔ | ✔ | – |
+| `policy.deploy` | ausrollen | Regeln, Aliase und NAT auf Firewalls ausrollen, zurücknehmen, löschen | ✔ | ✔ ¹ | – |
+| `policy.cleanup` | verwalten | Eine Regel-Bereinigung ausführen und wiederherstellen | ✔ | – | – |
+| `vpn.read` | ansehen | VPN-Tunnel und -Instanzen sehen | ✔ | ✔ | ✔ |
+| `vpn.write` | vorbereiten | VPN-Tunnel und -Instanzen vorbereiten | ✔ | ✔ | – |
+| `vpn.deploy` | ausrollen | VPN-Konfiguration auf Firewalls ausrollen und entfernen | ✔ | ✔ ¹ | – |
+| `certificates.read` | ansehen | Zertifikate und ACME-Konten sehen | ✔ | ✔ | ✔ |
+| `certificates.write` | vorbereiten | Zertifikate und ACME-Konten vorbereiten | ✔ | ✔ | – |
+| `certificates.deploy` | ausrollen | Zertifikate auf Firewalls verteilen, signieren und erneuern | ✔ | ✔ ¹ | – |
+| `maintenance.read` | ansehen | Wartungsfenster, Rollouts und Firmware-Stand sehen | ✔ | ✔ | ✔ |
+| `maintenance.plan` | vorbereiten | Wartungsfenster und Firmware-Rollouts planen | ✔ | ✔ | – |
+| `maintenance.execute` | ausrollen | Updates, Neustarts, CARP-Umschaltungen und Rollouts ausführen | ✔ | ✔ ¹ | – |
+| `logs.read` | ansehen | Die Firewall-Logs lesen | ✔ | ✔ | ✔ |
+| `logs.settings` | verwalten | Ändern, wie Logs gesammelt und aufbewahrt werden | ✔ | – | – |
+| `audit.read` | ansehen | Das Audit-Protokoll und den Änderungsbericht lesen | ✔ | ✔ | ✔ |
+| `audit.export` | verwalten | Den Audit-Export an Syslog oder Webhook einrichten | ✔ | – | – |
+| `security.read` | ansehen | Sicherheitsbefunde und Compliance sehen | ✔ | ✔ | ✔ |
+| `security.check` | vorbereiten | Sicherheitsprüfungen und Scans starten | ✔ | ✔ | – |
+| `backups.read` | ansehen | Die Liste der Konfigurationssicherungen sehen | ✔ | ✔ | ✔ |
+| `backups.run` | vorbereiten | Sicherungen erstellen, vergleichen und zurückspielen | ✔ | ✔ | – |
+| `backups.settings` | verwalten | Zeitplan und Aufbewahrung der Sicherungen ändern | ✔ | – | – |
+| `backups.download` | ansehen | Eine rohe Konfigurationssicherung herunterladen (enthält Passwort-Hashes und Schlüssel) | ✔ | – | – |
+| `config.export` | ansehen | Die OPNexus-Konfiguration als Code exportieren und einen Import planen | ✔ | ✔ | ✔ |
+| `config.apply` | verwalten | Einen Konfigurations-als-Code-Import anwenden | ✔ | – | – |
+| `mcp.use` | ansehen | Die MCP-Schnittstelle nutzen (nur lesend) | ✔ | ✔ | ✔ |
+| `metrics.read` | ansehen | Die Prometheus-Metriken lesen | ✔ | ✔ | ✔ |
+| `notifications.read` | ansehen | Benachrichtigungskanäle und -einstellungen sehen (sie enthalten Webhook- und Mail-Daten) | ✔ | ✔ | ✔ |
+| `governance.read` | ansehen | Die Einstellungen zur Aufgabentrennung sehen | ✔ | ✔ | ✔ |
+| `system_settings.read` | ansehen | Die Systemeinstellungen von OPNexus sehen | ✔ | ✔ | ✔ |
+| `system.read` | ansehen | Version und Update-Informationen von OPNexus sehen | ✔ | ✔ | ✔ |
+| `system.status` | ansehen | Den internen Status von OPNexus sehen | ✔ | – | – |
+| `system.update` | verwalten | OPNexus selbst aktualisieren | ✔ | – | – |
+| `ha.status` | ansehen | Den Hochverfügbarkeits-Status von OPNexus sehen | ✔ | – | – |
+| `ha.manage` | verwalten | Die Hochverfügbarkeit von OPNexus einrichten und umschalten | ✔ | – | – |
+| `settings.read` | ansehen | Die eigenen Einstellungen von OPNexus sehen | ✔ | ✔ | ✔ |
+| `settings.view` | ansehen | Die Einstellungen mit Geheimnissen sehen (SSO, E-Mail, Export-Ziele) | ✔ | – | – |
+| `settings.write` | verwalten | Einstellungen von OPNexus ändern: SSO, Benachrichtigungen, Aufgabentrennung, Zertifikate | ✔ | – | – |
+| `users.read` | ansehen | Die Liste der Konten sehen | ✔ | ✔ | ✔ |
+| `users.manage` | verwalten | Konten anlegen, ändern, entfernen und ihnen Rollen geben | ✔ | – | – |
+| `tokens.manage` | verwalten | API-Token erstellen (jeder verwaltet seine eigenen; dieses Recht sieht alle) | ✔ | – | – |
+| `roles.manage` | verwalten | Rollen anlegen, ändern und entfernen | ✔ | – | – |
+
+
 **Single Sign-on (OIDC).** Unter Einstellungen › Single Sign-on (OIDC) verbindest du einen
 Identitätsanbieter (Authentik, Keycloak, Entra ID, Google, …). Auf der Anmeldeseite erscheint dann ein
 zusätzlicher Knopf („Mit … anmelden“). Du brauchst beim Anbieter einen Client mit dem Ablauf
@@ -374,7 +441,7 @@ Weiterleitungs-URI ein (`https://<dein-opnexus>/api/auth/oidc/callback`). In OPN
 Aussteller-URL, Client-ID, Client-Geheimnis und die **Gruppennamen** an, die die Rollen Admin, Operator
 und Nur-Lesen bekommen. „Anbieter testen“ prüft Discovery und Signaturschlüssel.
 
-- **Rolle aus Gruppen, bei jeder Anmeldung:** gilt die höchste passende Rolle; wer in keiner der Gruppen ist,
+- **Rolle aus Gruppen, bei jeder Anmeldung:** die Gruppenliste unter Einstellungen › Single Sign-on (Gruppe → Rolle, eingebaute oder eigene Rolle) wird von oben nach unten gelesen, die erste passende Zeile gilt; wer in keiner der Gruppen ist,
   kommt nicht hinein (es wird auch kein Konto angelegt). Wird jemand aus der Gruppe entfernt, endet der Zugang
   bei der nächsten Anmeldung (laufende SSO-Sitzungen enden spätestens nach 12 Stunden; beim Anbieter gesperrte Personen
   daher zusätzlich in der Benutzerliste löschen).
@@ -401,7 +468,7 @@ Netzwerkänderungen anwenden. Die Ablehnung („nur ein Administrator“) steht 
 **Benutzerverwaltung** (System › Benutzer, nur Admins): Benutzer anlegen, Rolle
 ändern, Passwort zurücksetzen, Zwei-Faktor eines anderen Benutzers zurücksetzen,
 löschen. Du kannst dich nicht selbst löschen und dich nicht zum letzten Admin
-herabstufen. **Nur Admins sehen die Benutzerliste** (`GET /api/users`); jede andere Rolle,
+herabstufen. **Nur Konten mit dem Recht `users.manage` (standardmäßig Admins) sehen die Benutzerliste** (`GET /api/users`); jede andere Rolle,
 auch ein Token, sieht nur das eigene Konto.
 
 **Anmeldung.**
@@ -663,7 +730,10 @@ Weitere Regeln dazu:
   Deployment, lehnt OPNexus den Push ab und verlangt eine neue Vorschau. Gleichzeitiges
   Bearbeiten derselben Regel wird erkannt (409).
 - Jede Regel hat einen **Verlauf**: jede Änderung ist ein unveränderlicher Stand,
-  der sich ins Formular übernehmen und als neuen Entwurf speichern lässt.
+  der sich ins Formular übernehmen und als neuen Entwurf speichern lässt. Der Verlauf-Dialog beginnt mit zwei Blöcken: dem Entwurf
+  **gegen das Ausgerollte** (welche Felder sich auf welcher Firewall ändern würden, dieselbe Tabelle wie in der Vorschau; oder der Hinweis,
+  dass nichts auszurollen ist) und **was mit dieser Regel geschehen ist** (die letzten Vorgänge aus dem Audit: wer, was, Ergebnis,
+  Kommentar, mit Link zum ganzen Audit).
 
 ### Tabellenansicht, Nutzung und Überschneidungen
 
@@ -693,6 +763,19 @@ Danach bestätigt **Alle ausgerollten bestätigen** (oder **Alle offenen bestät
 Das Sammel-Ausrollen zählt bei der Aufgabentrennung als Ausrollen: Operatoren dürfen es nur, wenn sie überhaupt ausrollen dürfen. Jede Regel wird
 einzeln angewendet, die Firewall lädt ihren Filter also einmal je Regel neu.
 
+### Tastatur und Sammeländerungen auf der Regelseite
+
+Bei angezeigter Tabelle oder Kartenansicht lässt sich die Liste ohne Maus bedienen. **j** / **k** (oder die Pfeiltasten, sobald eine Zeile markiert ist)
+bewegen einen Cursor durch die angezeigten Regeln; **x** wählt die markierte Regel aus oder ab; **/** springt ins Suchfeld; **e** bearbeitet, **c** klont und
+**d** deaktiviert (bzw. aktiviert wieder) die markierte Regel; **?** zeigt die Liste (auch der Knopf *Tastaturkürzel* über der Liste). Die Kürzel sind aus,
+solange du in ein Feld tippst, ein Menü offen ist oder ein Dialog offen ist, und sie nehmen nie Strg-, Cmd- oder Alt-Kombinationen. Eine gehaltene Taste
+wiederholt keine Änderung. Ein Konto mit nur lesendem Zugriff kann sich bewegen und suchen, ändert aber nichts.
+
+**d** und die Sammelknöpfe neben *Prüfen und ausrollen* (**Deaktivieren**, **Aktivieren**, **Klonen**) ändern nur die **Entwürfe**: es wird nichts ausgerollt und
+keine Firewall ändert sich, bis du prüfst und ausrollst. Jede ausgewählte Regel geht nacheinander durch die normale Einzeländerung, mit der Version, die die Seite
+geladen hatte (eine Regel, die jemand anderes inzwischen geändert hat, wird abgelehnt und aufgelistet). Eine Regel mit einer Änderung, die auf Bestätigung wartet,
+wird übersprungen und genannt. Deaktivieren und Aktivieren fragen einmal für alle ausgewählten Regeln; Klonen legt von jeder eine Kopie mit denselben Zielen als neuen Entwurf an.
+
 ### Prüfung des Verwaltungswegs
 
 Der automatische Rollback läuft in OPNexus und braucht den Weg von OPNexus zur API der Firewall. Eine Regel, die genau
@@ -704,7 +787,26 @@ verwandelt, wird mit einer roten Warnung angezeigt und muss ausdrücklich bestä
 Ausrollen abgelehnt (auch über die API und für jede Regel eines Sammel-Ausrollens). Geprüft wird die ganze Liste: Eine
 Sperr-Regel am Ende warnt nicht, solange eine frühere Regel den Verwaltungsverkehr noch durchlässt. Lässt sich die eigene
 Adresse von OPNexus nicht bestimmen und ist keine Verwaltungsquelle eingetragen, sagt die Vorschau, dass sie nicht prüfen
-konnte (ein Hinweis, kein Stopp). Geprüft werden Regel-Deployments; NAT, VPN und Aliase haben eigene Abläufe.
+konnte (ein Hinweis, kein Stopp). Geprüft werden Regel-Deployments, Hierarchie-Regeln, **Alias-Deployments**, das Entfernen einer Regel von einer Firewall und das Verschieben einer Regel;
+Port-Forwards, 1:1-NAT und VPN folgen (siehe Changelog).
+
+**Entfernen, Löschen und Verschieben** stellen dieselbe Frage. Eine Regel von einer Firewall nehmen (*Von dieser Firewall entfernen* bei einem
+früheren Ziel, oder die zentrale Regel löschen, was sie von jeder Firewall entfernt, auf der sie ausgerollt ist) und das Verschieben in der
+Reihenfolge-Ansicht werden mit „würde den Weg von OPNexus zur Firewall sperren“ abgelehnt, wenn genau diese Regel den Verkehr durchlässt
+(oder der neue Platz eine Sperr-Regel davor setzt).
+Ein **Alias**-Deployment wird gegen jede Regel der Firewall geprüft, die den Alias nennt (auch über andere Aliase, die ihn enthalten, und auch gegen Regeln,
+die OPNexus nicht verwaltet): Ein Alias, der die Adresse von OPNexus aus einer Regel entfernt, die sie durchlässt, wird abgelehnt, bis es bestätigt wird. Inhalt, den nur
+die Firewall auflösen kann (URL-Tabellen, GeoIP, Hostnamen), erscheint als Hinweis, nie als Stopp. Der Dialog nennt dann die Firewalls und fragt noch einmal; „Ja“ wiederholt die Aktion
+mit der Bestätigung (API: `acknowledge_management_risk`, beim Löschen als Abfrageparameter). Das Zurücknehmen einer Änderung (Rollback,
+*Rollback wiederholen*, Bestätigen, ein Verschieben zurücknehmen) wird nie geprüft: Es stellt nur einen Zustand her, über den OPNexus die
+Firewall schon erreicht hat.
+**Reihenfolge erneut durchsetzen** bei einer Hierarchie-Gruppe schiebt die Regeln der Gruppe wieder vor und hinter die lokalen Regeln und wird genauso geprüft (das Bild danach ist die Live-Liste in dieser Reihenfolge); die Reihenfolge, die ein Hierarchie-Ausrollen selbst herstellt, deckt die Prüfung dieses Ausrollens ab. Lässt sich die NAT-Liste der Firewall nicht lesen oder bei einer VPN-Änderung die eigene Adresse von OPNexus nicht bestimmen, lautet die Antwort „nicht sicher zu sagen“ (bei NAT ein Hinweis, bei VPN, das keinen Rückweg hat, eine Bestätigung).
+
+Zwei Einzelheiten: Die Prüfung vor einem echten Ausrollen **liest die Firewall neu** (sie nutzt nicht die Minutenkopie, die die
+Vorschau verwenden darf), und die Kopie wird verworfen, sobald OPNexus auf diese Firewall schreibt; die zweite Regel eines
+Sammel-Laufs wird also gegen den Stand geprüft, den die erste hinterlassen hat. Im Dialog für mehrere Regeln werden die ausgewählten
+Regeln außerdem **zusammen** geprüft, nacheinander so, wie sie geschrieben werden: Jede Regel kann allein harmlos sein und in der
+Kombination trotzdem sperren. Der Server prüft beim Schreiben weiter jede Regel einzeln; die Bestätigung der gemeinsamen Warnung gilt für alle.
 
 ### Kommentar beim Ausrollen
 
@@ -1444,6 +1546,12 @@ häufigste Zielports).
 **Adress- und Portfilter.** Neben dem Freitext gibt es Felder für **Quell-IP**, **Ziel-IP** (je genau eine Adresse) und **Port** (trifft
 Quell- oder Zielport). Jede Adresse und jeder Port in der Tabelle ist außerdem ein Link: Ein Klick filtert die Liste danach.
 
+**Von der Logzeile zur Regel.** Die Spalte *Regel* verlinkt eine Zeile mit der OPNexus-Regel, die sie geschrieben hat, wenn die Regel-ID in
+der Logzeile (`rid`) eine Regel ist, die OPNexus auf genau dieser Firewall ausgerollt hat (eine Hierarchie-Regel verlinkt auf die Hierarchie-Seite).
+Zeilen von Regeln, die OPNsense selbst erzeugt, von Hand angelegt oder aus der Zeit vor OPNexus, zeigen den Text, den die Firewall protokolliert hat,
+ohne Link. Es wird nichts geraten: Die ID wird so verglichen, wie sie ist (ohne Beachtung von Bindestrichen und Groß-/Kleinschreibung), und nur auf der
+Firewall, die die Zeile protokolliert hat.
+
 Einstellungen › **Log-Erfassung**:
 
 | Einstellung | Standard | Bedeutung |
@@ -1476,6 +1584,22 @@ Kommentar; der Rohdatensatz bleibt unter *Technische Details* erreichbar.
 Die Liste zeigt **eine Zeile je Vorgang**: eine Anfrage mit allen ihren Schritten (angefordert, ausstehend, angenommen, zurückgenommen, ...), mit der
 Anzahl der Schritte und dem Ergebnis. Eine Zeile öffnen zeigt die Schritte einzeln und was jeder geändert hat. Die Filter entscheiden, welche Vorgänge erscheinen (ein Vorgang erscheint, wenn irgendeiner seiner Schritte passt); JSON-Export und
 die API (`GET /api/audit?group=operation`, und `?correlation_id=` für die Schritte eines Vorgangs) lesen dieselben Datensätze, es geht also nichts verloren.
+
+### Änderungsbericht
+
+**Monitoring › Audit › Änderungsbericht** beantwortet „Was wurde seit einem Stichtag geändert?“ für jemanden, der das bestätigen muss (Prüfer, Chef,
+Kunde). Startdatum wählen (optional ein Enddatum), dazu auf Wunsch eine Firewall, einen Benutzer oder eine Art; die Seite listet **eine Zeile je Vorgang**
+mit Zeit, Benutzer, Tätigkeit, Firewalls und Ergebnis. Eine Zeile öffnet die Schritte und was jeder geändert hat, wie in der Audit-Liste.
+
+* **Bewusst ausgeblendet:** An- und Abmeldung (keine Änderungen) und **abgelehnte Versuche** (die Anfrage war ungültig oder dem Konto fehlte das Recht:
+  nichts wurde geändert). Die Seite nennt, wie viele abgelehnte Versuche fehlen; *Abgelehnte Versuche einbeziehen* zeigt sie.
+* **Bewusst enthalten:** Ein Vorgang mit unklarem Ergebnis (Fehler, unterbrochen, Rücknahme fehlgeschlagen) bleibt im Bericht.
+* **Abgeschnittene Listen sagen es:** Ein Bericht enthält höchstens die neuesten 5000 Vorgänge; passen mehr, weist ein Hinweis darauf hin. Dann einen kürzeren
+  Zeitraum oder einen Filter wählen.
+* **CSV** (*CSV herunterladen*, UTF-8 mit Byte-Order-Mark, damit Excel Umlaute liest, Komma-getrennt) und **Drucken** (die Druckseite wiederholt Titel, Zeitraum und
+  Filter und ist immer schwarz auf weiß).
+* **API und MCP:** `GET /api/audit/changes?since=<ISO-Datum>` (optional `until`, `host_id`, `actor`, `kind`, `include_refused`, `format=csv`) und das MCP-Werkzeug
+  `change_report`. Jedes angemeldete Konto darf es lesen, wie die Audit-Liste; es liefert Zusammenfassungen, nie Rohdaten.
 
 ### Audit-Export
 
@@ -1915,7 +2039,7 @@ claude mcp add --transport http opnexus https://opnexus.example/api/mcp \
 ```
 
 Die Werkzeuge: `fleet_overview`, `list_hosts`, `host_resources`, `carp_events`,
-`recent_audit`, `search` und `api_get` (liest jeden anderen GET-Endpunkt). Alles läuft
+`recent_audit`, `change_report` (Änderungen seit einem Stichtag), `search` und `api_get` (liest jeden anderen GET-Endpunkt). Alles läuft
 mit den Rechten des Tokens: ein „Lesen“-Token sieht auch hier keine Geheimnisse.
 
 ---

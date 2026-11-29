@@ -8,6 +8,8 @@ class MoveRequest(BaseModel):
     rule_uuid: str = Field(min_length=1, max_length=64)
     # Directly in front of this rule; null = to the end of the rule's group.
     before_uuid: str | None = Field(default=None, max_length=64)
+    # "I know this move blocks the way OPNexus (or a management source) reaches the firewall" (R12): the way back needs it too.
+    acknowledge_management_risk: bool = False
 
 
 class OrderChangeRead(BaseModel):

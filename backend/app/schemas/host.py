@@ -60,6 +60,7 @@ class HostUpdate(BaseModel):
     clear_cluster_name: bool = False  # explicit flag, since cluster_name=None is ambiguous with "don't touch it"
     policy_hierarchy_group_id: uuid.UUID | None = None
     clear_policy_hierarchy_group_id: bool = False  # same ambiguity as clear_cluster_name above
+    expected_version: str | None = Field(default=None, max_length=32)
 
     @field_validator("base_url")
     @classmethod
@@ -83,6 +84,8 @@ class HostRead(BaseModel):
     status: Literal["online", "offline", "disabled"]
     carp_status: str | None = None
     status_detail: str | None = None
+    # Fingerprint of what can be edited (R23): send it back as ``expected_version`` so a save over someone else's change is refused.
+    version: str = ""
 
 
 class LiveRule(BaseModel):

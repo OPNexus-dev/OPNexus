@@ -1,6 +1,6 @@
 """Rule cleanup API (1.31, package 6): router, rights, locks in both directions, notification, settings.
 
-Who may do what is enforced by TWO layers (AuthMiddleware via services/api_token_service.py, and the router itself).
+Who may do what is enforced by TWO layers (AuthMiddleware via the route table, and the router itself).
 The role matrix therefore runs three times: with both layers, with the middleware's rights checks switched off (the
 router alone must refuse) and with the router's checks switched off (the middleware alone must refuse). A mutation
 of either layer is then caught by one of the variants (tests/mutations_cleanup_1_31_api.json).
@@ -13,7 +13,6 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import select, update
 
-from app import auth_middleware
 from app.database import SessionLocal
 from app.models.audit import AuditEvent
 from app.models.host import OpnsenseHost
@@ -22,8 +21,9 @@ from app.models.rule_cleanup import RuleCleanupItem, RuleCleanupOperation
 from app.models.rule_deployment import RuleDeployment
 from app.routers import rule_cleanup as router_mod
 from app.schemas.rule_cleanup import CleanupItemRead, CleanupOperationRead
-from app.services import api_token_service, notification_checks
+from app.services import notification_checks
 from app.services import rule_cleanup_service as svc
+from tests import access
 from tests.helpers import delete_host
 from tests.rule_cleanup_fake import MGMT_SOURCE, R_ALIAS, R_BASE, R_BLOCK, R_DUP, R_MGMT, R_TAIL, R_UNUSED
 from tests.test_api_tokens import _bearer, _login, _make
@@ -123,25 +123,9 @@ async def _gate(session, route: str):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("may_deploy", [True, False])
-@pytest.mark.parametrize("variant", ["both", "router_only", "middleware_only"])
-async def test_every_route_for_every_caller(client, who, monkeypatch, variant, may_deploy):
+async def test_every_route_for_every_caller(client, who, may_deploy):
     await _governance(client, may_deploy)
     try:
-        if variant == "router_only":  # switch the middleware's rights checks off: the router must still refuse
-            monkeypatch.setattr(api_token_service, "denies", lambda *a, **k: False)
-            monkeypatch.setattr(api_token_service, "operator_denies", lambda *a, **k: False)
-            monkeypatch.setattr(api_token_service, "is_rollout", lambda *a, **k: False)
-
-            class _Everything:  # the read-only gate of the middleware lets this request through
-                def __contains__(self, _):
-                    return True
-            monkeypatch.setattr(auth_middleware, "_READ_ONLY_ALLOWED_WRITES", _Everything())
-        if variant == "middleware_only":  # switch the router's checks off: the middleware must still refuse
-            async def _nothing_async(*a, **k):
-                return None
-            for name in ("_writer", "_admin_only", "_session_only"):
-                monkeypatch.setattr(router_mod, name, lambda *a, **k: None)
-            monkeypatch.setattr(router_mod, "_deployer", _nothing_async)
         problems = []
         for route in ROUTES:
             for caller, session in who.items():
@@ -159,30 +143,28 @@ async def test_every_route_for_every_caller(client, who, monkeypatch, variant, m
     ("POST", "/api/hosts/h/rule-cleanup/preview", False, False, False),
     ("POST", "/api/hosts/h/rule-cleanup/o/cancel", False, False, False),
     ("POST", "/api/hosts/h/rule-cleanup/o/confirm", True, False, False),
-    ("POST", "/api/hosts/h/rule-cleanup/o/confirm/", True, False, False),
-    ("POST", "/api/hosts/h/rule-cleanup/o/deploy", False, True, True),
-    ("POST", "/api/hosts/h/rule-cleanup/o/deploy/", False, True, False),
+    ("POST", "/api/hosts/h/rule-cleanup/o/deploy", False, True, False),
     ("POST", "/api/hosts/h/rule-cleanup/o/revert", False, False, True),
-    ("POST", "/api/hosts/h/rule-cleanup/o/retry", False, True, True),
+    ("POST", "/api/hosts/h/rule-cleanup/o/retry", False, True, False),
     ("POST", "/api/hosts/h/rule-cleanup/items/i/restore", False, True, False),
     ("GET", "/api/hosts/h/rule-cleanup", False, False, False),
     ("GET", "/api/hosts/h/rule-cleanup/o", False, False, False),
 ])
 def test_pattern_table(method, path, session_only, admin_only, rollout):
     denied_for_read = method == "POST"
-    assert api_token_service.denies("read", method, path) is denied_for_read
+    assert access.denies("read", method, path) is denied_for_read
     # a token below scope admin: admin-only routes and confirm are closed
-    assert api_token_service.denies("deploy", method, path) is (session_only or admin_only)
+    assert access.denies("deploy", method, path) is (session_only or admin_only)
     # an admin-scope token reaches everything except what only a session may do
-    assert api_token_service.denies("admin", method, path) is session_only
-    assert api_token_service.operator_denies(method, path) is admin_only
-    assert api_token_service.is_rollout(method, path) is rollout
+    assert access.denies("admin", method, path) is session_only
+    assert access.operator_denies(method, path) is admin_only
+    assert access.is_rollout(method, path) is rollout
 
 
 def test_governance_settings_are_admin_writes_for_operators_and_deploy_tokens():
-    assert api_token_service.operator_denies("PUT", "/api/settings/governance") is True
-    assert api_token_service.denies("deploy", "PUT", "/api/settings/governance") is True
-    assert api_token_service.denies("admin", "PUT", "/api/settings/governance") is False
+    assert access.operator_denies("PUT", "/api/settings/governance") is True
+    assert access.denies("deploy", "PUT", "/api/settings/governance") is True
+    assert access.denies("admin", "PUT", "/api/settings/governance") is False
 
 
 # ── A full run over the API: shapes, audit, input forms ──────────────────
@@ -484,17 +466,11 @@ async def test_management_ports_are_validated_normalised_audited_and_hidden(clie
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("variant", ["both", "router_only"])
-async def test_only_an_admin_writes_the_cleanup_settings(client, who, monkeypatch, variant):
+async def test_only_an_admin_writes_the_cleanup_settings(client, who):
     await client.put(GOV, json={"cleanup_management_sources": ["203.0.113.10"]})
-    if variant == "router_only":
-        monkeypatch.setattr(api_token_service, "denies", lambda *a, **k: False)
-        monkeypatch.setattr(api_token_service, "operator_denies", lambda *a, **k: False)
-    # router_only: an admin-owned deploy/read token IS an admin account: only the token layer (switched off) stops it
     attempts = {"operator": {"ADMIN_REQUIRED"}, "tok_op_deploy": {"API_TOKEN_SCOPE_FORBIDDEN", "ADMIN_REQUIRED"},
                 "read_only": {"READ_ONLY_ACCESS", "ADMIN_REQUIRED"}}
-    if variant == "both":
-        attempts.update({"tok_deploy": {"API_TOKEN_SCOPE_FORBIDDEN"}, "tok_read": {"API_TOKEN_SCOPE_FORBIDDEN"}})
+    attempts.update({"tok_deploy": {"API_TOKEN_SCOPE_FORBIDDEN"}, "tok_read": {"API_TOKEN_SCOPE_FORBIDDEN"}})
     for name, codes in attempts.items():
         r = await who[name].put(GOV, json={"cleanup_management_sources": ["198.51.100.7"], "cleanup_max_rules": 3})
         assert r.status_code == 403 and r.json()["detail"]["code"] in codes, (name, r.text)

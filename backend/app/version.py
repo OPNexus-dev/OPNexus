@@ -6,5 +6,5 @@ convention — but both are bumped together whenever a release ships).
 Versioning scheme: see CHANGELOG.md ("Versionierung").
 """
 
-APP_VERSION = "1.41.2"
-APP_CODENAME = "Copenhagen"
+APP_VERSION = "1.42.0"
+APP_CODENAME = "Dublin"

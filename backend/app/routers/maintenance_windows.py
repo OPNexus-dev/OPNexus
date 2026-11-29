@@ -1,6 +1,6 @@
 """Recurring maintenance windows and their exceptions (1.25).
 
-Every write here counts as a rollout action (api_token_service.is_rollout): a window decides WHEN
+Every write here counts as a rollout action (route table: deploy-tier permission): a window decides WHEN
 unattended firmware actions may run, so an operator needs the same right as for deploying.
 """
 import re
@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.errors import ErrorCode, api_error
 from app.models.maintenance_window import MaintenanceWindow, MaintenanceWindowException
-from app.services import audit_service, window_service
+from app.services import audit_service, edit_version, window_service
 from app.services.policy_service import policy_lock
 
 router = APIRouter(prefix="/maintenance-windows", tags=["maintenance-windows"])
@@ -26,6 +26,7 @@ _TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
 class WindowIn(BaseModel):
+    expected_version: str | None = Field(default=None, max_length=32)   # R23: only read by an update
     name: str = Field(min_length=1, max_length=120)
     timezone: str = Field(min_length=1, max_length=64)
     recurrence: Literal["weekly", "monthly"]
@@ -94,9 +95,17 @@ async def _plans_using(db: AsyncSession, window_id) -> list[dict]:
     return [{"id": str(p.id), "name": p.name, "auto_start": p.auto_start, "active": p.activated_at is not None} for p in rows]
 
 
+def window_version(window: MaintenanceWindow) -> str:
+    return edit_version.version_of(
+        name=window.name, timezone=window.timezone, recurrence=window.recurrence, weekdays=sorted(window.weekdays or []), month_mode=window.month_mode,
+        month_nth=window.month_nth, month_weekday=window.month_weekday, month_day=window.month_day, start=window.start_time.strftime("%H:%M"),
+        duration=window.duration_minutes, cutoff=window.start_cutoff_minutes, enabled=window.enabled)
+
+
 def read_window(window: MaintenanceWindow, *, now: datetime | None = None, count: int = 5) -> dict:
     now = now or datetime.now(timezone.utc)
     return {
+        "version": window_version(window),
         "id": str(window.id), "name": window.name, "timezone": window.timezone, "recurrence": window.recurrence,
         "weekdays": window.weekdays or [], "month_mode": window.month_mode, "month_nth": window.month_nth,
         "month_weekday": window.month_weekday, "month_day": window.month_day,
@@ -164,6 +173,7 @@ async def update_window(window_id: uuid.UUID, payload: WindowIn, db: AsyncSessio
     automatic start stops until the plan is activated again (see rollout_service.fingerprint)."""
     await policy_lock(db)
     window = await _window_or_404(db, window_id)
+    edit_version.ensure_current(payload.expected_version, window_version(window))
     values = _validated(payload)
     if await _name_taken(db, values["name"], window.id):
         raise api_error(409, ErrorCode.WINDOW_NAME_TAKEN)

@@ -4,7 +4,7 @@ so it cannot slip through the regex-based rights (audit 2026-10-23, AUD-05)."""
 import re
 
 from app.main import app
-from app.services.api_token_service import is_rollout, operator_denies
+from tests.access import is_rollout, operator_denies
 
 OPERATOR_ALLOWED_WRITES = {
     # Drafts: creating and editing objects, which only becomes a change on a firewall by /deploy or /push
@@ -58,7 +58,7 @@ OPERATOR_ALLOWED_WRITES = {
     ("POST", "/api/hosts/x/restore/x/handoff"),
     ("POST", "/api/hosts/x/rule-cleanup/x/cancel"),
     ("POST", "/api/hosts/x/rule-cleanup/x/confirm"),
-    ("POST", "/api/rule-order/hosts/x/confirm"),  # "I still have access": session only, never a token (api_token_service._SESSION_ONLY)
+    ("POST", "/api/rule-order/hosts/x/confirm"),  # "I still have access": session only, never a token (session-only flag in the route table)
     ("POST", "/api/one-to-one/x/confirm"),
     ("POST", "/api/outbound-nat/x/confirm"),
     ("POST", "/api/policy-hierarchy/rules/x/confirm"),

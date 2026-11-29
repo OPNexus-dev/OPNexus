@@ -1,5 +1,7 @@
 "use client";
 
+import { useConfirm } from "@/components/ui/Confirm";
+import { withManagementAck } from "@/lib/managementAck";
 import { ScrollCard } from "@/components/ui/ScrollCard";
 import { RuleLinkRepairModal } from "@/components/RuleLinkRepairModal";
 import { HistoryTarget, RuleHistoryModal } from "@/components/RuleHistoryModal";
@@ -129,6 +131,7 @@ interface Props {
 
 export function LiveRulesDrift({ onEditRule, onRulesChanged }: Props = {}) {
   const { t, errorMessage } = useLanguage();
+  const confirmAction = useConfirm();
   const toast = useToast();
   const readOnly = useReadOnly();
   const [units, setUnits] = useState<Unit[] | null>(null);
@@ -199,7 +202,9 @@ export function LiveRulesDrift({ onEditRule, onRulesChanged }: Props = {}) {
         }
       }
       try {
-        if (await api.moveRule(host.id, uuid, before)) moved = true;
+        // A move that would cut the way OPNexus reaches this firewall is refused by the server; the person may say "anyway" (R12).
+        const done = await withManagementAck((ack) => api.moveRule(host.id, uuid, before, ack), (hosts) => confirmAction(t("rules.management.askAnywayMove", { hosts }), { danger: true }));
+        if (!done.declined && done.value) moved = true;
       } catch (e) {
         errors.push(errorMessage(e, "rules.order.moveFailed"));
       }

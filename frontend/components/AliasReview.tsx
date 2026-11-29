@@ -1,6 +1,7 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
+import { withManagementAck } from "@/lib/managementAck";
 import { api, PolicyAlias, PolicyAliasCreate, PolicyAliasRevision, RulePreview } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
@@ -43,7 +44,12 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
   async function push() {
     if (!plan) return;
     setBusy(true); setError(null);
-    try { await api.deployAlias(alias.id, plan.token); toast.show(t("review.alias.deployed", { name: alias.name }), "success"); onDeployed(); }
+    try {
+      // A rule that names this alias may let the management traffic through only because of what it holds: the server says so (R12).
+      const done = await withManagementAck((ack) => api.deployAlias(alias.id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnywayAlias", { hosts }), { danger: true }));
+      if (done.declined) return;
+      toast.show(t("review.alias.deployed", { name: alias.name }), "success"); onDeployed();
+    }
     catch (e) { setError(errorMessage(e, "review.pushFailed")); setPlan(null); }
     finally { setBusy(false); }
   }

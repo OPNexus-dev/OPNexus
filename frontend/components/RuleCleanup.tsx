@@ -19,7 +19,8 @@ import { useToast } from "@/components/ui/Toast";
 import { InfoTip, Tooltip } from "@/components/ui/Tooltip";
 import { api, CleanupActionKind, CleanupCandidate, CleanupCategory, CleanupItem, CleanupKind, CleanupOperation, GovernanceSettings, Host, RuleCleanupResult } from "@/lib/api";
 import { activeOperation, historyOperations, isOpen, selectability } from "@/lib/cleanup";
-import { useNotAdmin, useReadOnly } from "@/lib/useReadOnly";
+import { useReadOnly } from "@/lib/useReadOnly";
+import { useCan, usePermissions } from "@/lib/usePermissions";
 import { History, Info, ListChecks, RefreshCw, Settings } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -82,7 +83,7 @@ export function RuleCleanup() {
   const { t, errorMessage, locale } = useLanguage();
   const toast = useToast();
   const readOnly = useReadOnly();
-  const notAdmin = useNotAdmin();
+  const notAdmin = !useCan("policy.cleanup");
   const router = useRouter();
   const params = useSearchParams();
   const [hosts, setHosts] = useState<Host[] | null>(null);

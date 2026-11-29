@@ -10,7 +10,7 @@ from app.database import get_db
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, AliasRevision
 from app.services.policy_service import effective_hosts, policy_lock, ensure_editable
-from app.services import alias_usage_service
+from app.services import alias_usage_service, rule_management_guard_service
 from app.services.alias_policy_service import ALIAS_FIELDS, snapshot, revision, preview, workflow
 from app.models.alias import FirewallAlias
 from app.models.alias_deployment import AliasDeployment
@@ -129,11 +129,25 @@ async def deploy(alias_id: uuid.UUID, approval: DeployApproval | None = Body(def
     hosts = [h for h in effective_hosts(alias) if h.enabled]
     if not hosts:
         raise api_error(400, ErrorCode.ALIAS_HAT_KEINE_ZIEL_HOSTS)
+    if not (approval and approval.acknowledge_management_risk):
+        # A rule that names this alias may let the management traffic through only because of what the alias holds (R12). Read again.
+        guard = await rule_management_guard_service.check_alias(db, alias, hosts, fresh=True)
+        if guard["risk"] == "blocks":
+            raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] == "blocks"))
     await deploy_alias(db, alias, hosts)
     await db.refresh(alias, attribute_names=["deployments"])
     for d in alias.deployments:
         await db.refresh(d, attribute_names=["host"])
     return _to_read(alias, hosts, alias.deployments)
+
+
+@router.get("/{alias_id}/management-check")
+async def alias_management_check(alias_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Read-only hint next to the preview (R12): would deploying this alias block the way OPNexus or a management source reaches
+    the firewall through a rule that names it? Reads the firewalls, writes nothing."""
+    alias = await _load_alias(db, alias_id)
+    hosts = [h for h in effective_hosts(alias) if h.enabled]
+    return await rule_management_guard_service.check_alias(db, alias, hosts)
 
 
 @router.post("/{alias_id}/confirm", response_model=AliasRead)

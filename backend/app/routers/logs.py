@@ -10,8 +10,8 @@ from app.errors import ErrorCode, api_error
 from app.database import get_db
 from app.models.host import OpnsenseHost
 from app.models.log_entry import FirewallLogEntry
-from app.schemas.logs import LogFilterOptions, LogSearchResult, LogSettingsRead, LogSettingsUpdate, LogStatCount, LogStats
-from app.services import log_ingest_service, log_settings_service
+from app.schemas.logs import LogEntryRead, LogFilterOptions, LogSearchResult, LogSettingsRead, LogSettingsUpdate, LogStatCount, LogStats
+from app.services import log_ingest_service, log_rule_service, log_settings_service
 
 router = APIRouter(prefix="/logs", tags=["logs"])
 
@@ -126,7 +126,9 @@ async def search_logs(
         .offset(offset)
         .limit(limit)
     )).all()
-    return LogSearchResult(total=total or 0, offset=offset, limit=limit, items=list(rows))
+    refs = await log_rule_service.resolve(db, list(rows))
+    items = [LogEntryRead.model_validate(r).model_copy(update={"rule": refs.get(r.id)}) for r in rows]
+    return LogSearchResult(total=total or 0, offset=offset, limit=limit, items=items)
 
 
 @router.get("/stats", response_model=LogStats)

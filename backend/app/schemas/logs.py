@@ -1,7 +1,15 @@
 import uuid
+from typing import Literal
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class LogRuleRef(BaseModel):
+    """The OPNexus rule behind a log line (R17): where its ``rid`` matches a rule OPNexus deployed on that firewall."""
+    kind: Literal["rule", "hierarchy"]
+    id: uuid.UUID
+    name: str
 
 
 class LogEntryRead(BaseModel):
@@ -19,6 +27,7 @@ class LogEntryRead(BaseModel):
     destination_net: str | None
     destination_port: str | None
     label: str | None
+    rule: LogRuleRef | None = None
 
 
 class LogSearchResult(BaseModel):

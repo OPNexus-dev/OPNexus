@@ -37,6 +37,8 @@ export function BulkDeployModal({ rules: initialRules, onClose, onDone }: { rule
   const [comment, setComment] = useState("");
   const commentRequired = useDeployCommentRequired();
   const [guards, setGuards] = useState<Record<string, ManagementGuardState>>({});
+  // The selected rules together (R12): a combination can block what no single rule blocks.
+  const [together, setTogether] = useState<ManagementGuardState>({ risk: "none", acknowledged: false });
   const setGuard = (id: string) => (state: ManagementGuardState) => setGuards((g) => (g[id]?.risk === state.risk && g[id]?.acknowledged === state.acknowledged ? g : { ...g, [id]: state }));
   const fieldLabel = (field: string) => (`fields.${field}` !== t(`fields.${field}`) ? t(`fields.${field}`) : field);
 
@@ -52,13 +54,18 @@ export function BulkDeployModal({ rules: initialRules, onClose, onDone }: { rule
   }, []);
 
   const deployable = (loaded ?? []).filter((l) => l.plan?.can_deploy);
-  const unacknowledged = deployable.filter((l) => guards[l.rule.id]?.risk === "blocks" && !guards[l.rule.id]?.acknowledged).length;
+  // The combined check only adds something when no single rule has been flagged already (that one asks for its own acknowledgement).
+  const anySingleBlocks = deployable.some((l) => guards[l.rule.id]?.risk === "blocks");
+  const showTogether = deployable.length > 1 && !anySingleBlocks;
+  const togetherBlocks = showTogether && together.risk === "blocks";
+  const unacknowledged = deployable.filter((l) => guards[l.rule.id]?.risk === "blocks" && !guards[l.rule.id]?.acknowledged).length
+    + (togetherBlocks && !together.acknowledged ? 1 : 0);
   const byId = new Map(rules.map((r) => [r.id, r]));
 
   async function deploy() {
     setBusy(true); setError(null);
     try {
-      const outcome = await api.bulkDeployRules(deployable.map((l) => ({ rule_id: l.rule.id, preview_token: l.plan!.token, acknowledge_management_risk: guards[l.rule.id]?.risk === "blocks" && guards[l.rule.id]?.acknowledged })), comment);
+      const outcome = await api.bulkDeployRules(deployable.map((l) => ({ rule_id: l.rule.id, preview_token: l.plan!.token, acknowledge_management_risk: (guards[l.rule.id]?.risk === "blocks" && guards[l.rule.id]?.acknowledged) || (togetherBlocks && together.acknowledged) })), comment);
       setResult(outcome);
       onDone();
     } catch (e) { setError(errorMessage(e, "review.pushFailed")); }
@@ -121,6 +128,7 @@ export function BulkDeployModal({ rules: initialRules, onClose, onDone }: { rule
           })}
         </div>}
         {loaded !== null && <div className="mt-4 space-y-2">
+          {showTogether && <ManagementGuardHint ruleIds={deployable.map((l) => l.rule.id)} compact onChange={setTogether} />}
           {deployable.length > 0 && <DeployCommentField value={comment} onChange={setComment} required={commentRequired} disabled={busy} />}
           <p className="text-sm text-slate-600">{deployable.length === 0 ? t("rules.bulk.nothingToDeploy") : t("rules.bulk.willDeploy", { count: deployable.length, total: loaded.length })}</p>
           <div className="flex flex-wrap gap-2">

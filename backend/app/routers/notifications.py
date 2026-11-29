@@ -1,11 +1,12 @@
 import uuid
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import permissions
 from app.errors import ErrorCode, api_error
 from app.database import get_db
 from app.models.user import AdminUser
@@ -20,7 +21,7 @@ from app.schemas.notification import (
     NotificationSettingsUpdate,
     TestNotificationRequest,
 )
-from app.services import notification_channels, notification_delivery, notification_i18n, notification_secret_store, notification_settings_service, url_guard
+from app.services import edit_version, notification_channels, notification_delivery, notification_i18n, notification_secret_store, notification_settings_service, url_guard
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
@@ -38,10 +39,10 @@ def _redact_url(url: str | None) -> str | None:
 
 
 @router.get("/settings", response_model=NotificationSettingsRead)
-async def read_settings(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
+async def read_settings(request: Request, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
     row = await notification_settings_service.get_settings(db)
     result = NotificationSettingsRead.model_validate(row)
-    if user.role != "admin":
+    if not permissions.has(request, "settings.write"):
         result = result.model_copy(update={"webhook_url": _redact_url(result.webhook_url)})
     return result
 
@@ -94,10 +95,10 @@ async def test_notification(payload: TestNotificationRequest, db: AsyncSession =
 
 # ── Additional channels (ntfy, Gotify, Telegram, Teams, Matrix) ────────────────
 
-def _channel_read(row: NotificationChannel, user: AdminUser) -> NotificationChannelRead:
+def _channel_read(row: NotificationChannel, administrator: bool) -> NotificationChannelRead:
     read = NotificationChannelRead.model_validate(row)
     # An ntfy topic or a chat id is as good as a password for whoever knows it: only admins see the settings.
-    return read if user.role == "admin" else read.model_copy(update={"config": {}})
+    return read if administrator else read.model_copy(update={"config": {}})
 
 
 async def _get_channel(db: AsyncSession, channel_id: uuid.UUID) -> NotificationChannel:
@@ -112,9 +113,10 @@ def _invalid(exc: ValueError):
 
 
 @router.get("/channels", response_model=list[NotificationChannelRead])
-async def list_channels(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
+async def list_channels(request: Request, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
     rows = await db.scalars(select(NotificationChannel).order_by(NotificationChannel.name))
-    return [_channel_read(r, user) for r in rows.all()]
+    administrator = permissions.has(request, "settings.write")
+    return [_channel_read(r, administrator) for r in rows.all()]
 
 
 @router.post("/channels", response_model=NotificationChannelRead, status_code=201)
@@ -140,7 +142,7 @@ async def create_channel(payload: NotificationChannelCreate, db: AsyncSession = 
     if secret is not None:
         notification_secret_store.save_secret(notification_channels.secret_name(row.id), secret)
     await db.commit()
-    return _channel_read(row, user)
+    return _channel_read(row, True)      # only someone who may write the settings gets here
 
 
 @router.put("/channels/{channel_id}", response_model=NotificationChannelRead)
@@ -149,6 +151,7 @@ async def update_channel(
     db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user),
 ):
     row = await _get_channel(db, channel_id)
+    edit_version.ensure_current_time(payload.expected_updated_at, row.updated_at)
     try:
         if payload.config is not None:
             row.config = notification_channels.clean_config(row.channel_type, payload.config)
@@ -170,7 +173,7 @@ async def update_channel(
     except IntegrityError:
         await db.rollback()
         raise api_error(409, ErrorCode.NOTIFICATION_CHANNEL_NAME_TAKEN) from None
-    return _channel_read(row, user)
+    return _channel_read(row, True)      # only someone who may write the settings gets here
 
 
 @router.delete("/channels/{channel_id}", status_code=204)

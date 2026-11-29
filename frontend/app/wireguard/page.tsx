@@ -3,6 +3,7 @@
 import { useDirty } from "@/lib/useDirty";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
+import { withManagementAck } from "@/lib/managementAck";
 import { Tooltip, InfoTip } from "@/components/ui/Tooltip";
 import { WorkflowBadge } from "@/components/WorkflowBadge";
 import { Badge } from "@/components/ui/Badge";
@@ -133,7 +134,11 @@ function WireguardContent() {
     if (!(await confirmAction(t("wg.deleteConfirm"), { danger: true }))) return;
     const target = tunnels?.find((tn) => tn.id === id);
     const name = target ? `${target.server_name} → ${target.peer_name}` : t("ipsec.tunnelFallback");
-    try { await api.deleteWireguardTunnel(id); toast.show(t("ipsec.deleted", { name }), "success"); await load(); }
+    try {
+      const done = await withManagementAck((ack) => api.deleteWireguardTunnel(id, ack), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      if (done.declined) return;
+      toast.show(t("ipsec.deleted", { name }), "success"); await load();
+    }
     catch (e) { setError(errorMessage(e, "common.deleteFailed")); }
   }
 

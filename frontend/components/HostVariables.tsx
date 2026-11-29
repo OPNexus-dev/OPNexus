@@ -29,6 +29,7 @@ export function HostVariables({ host }: { host: Host }) {
   const [interfaces, setInterfaces] = useState<InterfaceOption[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [version, setVersion] = useState<string | undefined>(undefined);   // R23: the fingerprint of the values this editor was filled from
   const dirty = useDirty({ values, added }, rows);   // Save stays grey until a value or a new name differs from what was loaded or saved
 
   function apply(list: HostVariable[]) {
@@ -38,7 +39,7 @@ export function HostVariables({ host }: { host: Host }) {
   }
 
   useEffect(() => {
-    api.getHostVariables(host.id).then((r) => apply(r.variables)).catch((e) => setError(errorMessage(e, "variables.loadFailed")));
+    api.getHostVariables(host.id).then((r) => { apply(r.variables); setVersion(r.version); }).catch((e) => setError(errorMessage(e, "variables.loadFailed")));
   }, [host.id]);
 
   useEffect(() => {
@@ -55,7 +56,9 @@ export function HostVariables({ host }: { host: Host }) {
     setError(null);
     try {
       const payload = Object.fromEntries(allNames.filter((n) => (values[n] ?? "").trim() !== "").map((n) => [n, values[n].trim()]));
-      apply((await api.setHostVariables(host.id, payload)).variables);
+      const saved = await api.setHostVariables(host.id, payload, version);
+      apply(saved.variables);
+      setVersion(saved.version);
       toast.show(t("variables.saved"), "success");
     } catch (e) {
       setError(errorMessage(e, "variables.saveFailed"));

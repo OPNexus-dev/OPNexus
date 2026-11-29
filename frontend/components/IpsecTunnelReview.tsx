@@ -1,6 +1,7 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
+import { withManagementAck } from "@/lib/managementAck";
 import { api, IpsecPreview, IpsecTunnel, IpsecTunnelBase, IpsecTunnelRevision } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
@@ -57,7 +58,11 @@ export function IpsecTunnelReview({ tunnel, mode, onClose, onDeployed, onRestore
   async function push() {
     if (!plan || !armed) return;
     setBusy(true); setError(null);
-    try { await api.deployIpsecTunnel(tunnel.id, plan.token); toast.show(t("review.tunnel.deployed", { name: tunnel.description }), "success"); onDeployed(); }
+    try {
+      const done = await withManagementAck((ack) => api.deployIpsecTunnel(tunnel.id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      if (done.declined) return;
+      toast.show(t("review.tunnel.deployed", { name: tunnel.description }), "success"); onDeployed();
+    }
     catch (e) { setError(errorMessage(e, "review.pushFailed")); setPlan(null); setArmed(false); }
     finally { setBusy(false); }
   }
@@ -67,7 +72,8 @@ export function IpsecTunnelReview({ tunnel, mode, onClose, onDeployed, onRestore
     if (!(await confirmAction(t("review.tunnel.removeConfirm", { name: tunnel.description, host: host.host_name }), { danger: true }))) return;
     setBusy(true); setError(null); setNotice(null);
     try {
-      await api.removeIpsecTunnelPreviousTarget(tunnel.id, host.host_id, plan.token);
+      const done = await withManagementAck((ack) => api.removeIpsecTunnelPreviousTarget(tunnel.id, host.host_id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      if (done.declined) return;
       setNotice(t("review.tunnel.removed", { host: host.host_name }));
     } catch (e) { setError(errorMessage(e, "review.actionFailed")); }
     finally { setBusy(false); setPlan(null); setReload(n => n + 1); onChanged(); }

@@ -9,7 +9,7 @@ import { useToast } from "@/components/ui/Toast";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
 import { api, ApiError, GatewayHealth, GatewayState, Host } from "@/lib/api";
-import { useNotAdmin } from "@/lib/useReadOnly";
+import { useCan } from "@/lib/usePermissions";
 import { Bell, BellOff, Globe, KeyRound, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -53,7 +53,7 @@ export function HostGateways({ host }: { host: Host }) {
   const { t, errorMessage } = useLanguage();
   const toast = useToast();
   // The alert switch is a notification setting: admins only (the server enforces it too).
-  const notAdmin = useNotAdmin();
+  const notAdmin = !useCan("hosts.manage");
   const [gateways, setGateways] = useState<GatewayHealth[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Two independent sources (stored sample / live read), merged, so neither answer can wipe the other.

@@ -136,7 +136,8 @@ async def test_login_creates_the_account_with_the_role_of_the_group_and_a_workin
     assert digest == query["code_challenge"] and seen["form"]["redirect_uri"] == query["redirect_uri"]
     assert seen["auth"] == "Basic " + base64.b64encode(f"{CLIENT}:s3cret".encode()).decode()
     me = (await anon_client.get("/api/auth/me")).json()
-    assert me == {"authenticated": True, "username": "alice", "role": "admin"}
+    assert {k: me[k] for k in ("authenticated", "username", "role")} == {"authenticated": True, "username": "alice", "role": "admin"}
+    assert "users.manage" in me["permissions"]
     user = (await _users("alice"))["alice"]
     assert user.auth_source == "oidc" and user.oidc_subject == f"{ISSUER}|user-1" and user.last_login_at is not None
 

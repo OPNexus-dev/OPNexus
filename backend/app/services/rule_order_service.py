@@ -123,7 +123,8 @@ async def hierarchy_uuids(db: AsyncSession, host: OpnsenseHost) -> set[str]:
         PolicyHierarchyRuleDeployment.opnsense_policy_hierarchy_uuid.is_not(None)))).all())
 
 
-async def move_rule(db: AsyncSession, host: OpnsenseHost, *, actor: str, rule_uuid: str, before_uuid: str | None) -> RuleOrderChange | None:
+async def move_rule(db: AsyncSession, host: OpnsenseHost, *, actor: str, rule_uuid: str, before_uuid: str | None,
+                    acknowledge_management_risk: bool = False) -> RuleOrderChange | None:
     """Move ``rule_uuid`` directly before ``before_uuid`` (None = to the end of its group). Returns None if it already
     is there. The change is live afterwards, pending confirmation."""
     from app.services.host_maintenance_service import ensure_no_maintenance, ensure_no_open_cleanup
@@ -150,6 +151,12 @@ async def move_rule(db: AsyncSession, host: OpnsenseHost, *, actor: str, rule_uu
         raise api_error(409, ErrorCode.ORDER_RULE_NOT_MOVABLE)
     if is_directly_before(ids, rule_uuid, before_uuid):
         return None
+    if not acknowledge_management_risk:
+        # The way back of a move needs the way OPNexus -> firewall; only a SURE finding stops it (R12).
+        from app.services import rule_management_guard_service
+        guard = await rule_management_guard_service.check_move(db, host, rule_uuid, before_uuid, fresh=True)
+        if guard["risk"] == "blocks":
+            raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=host.name)
     i = ids.index(rule_uuid)
     change = RuleOrderChange(
         host_id=host.id, rule_uuid=rule_uuid, description=str(own.get("description") or "")[:255], prio_group=group,

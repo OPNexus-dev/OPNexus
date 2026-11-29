@@ -736,6 +736,12 @@
     "management": {
       "checking": "Checking whether the rule blocks management access…",
       "blocks": "Warning: on {host} this rule would block access {who} to the firewall. The automatic revert runs in OPNexus and could then no longer step in; the firewall would have to be reset by hand.",
+      "blocksTogether": "Warning: deployed one after the other, the selected rules would block access {who} to {host}, although none of them does on its own. The automatic revert runs in OPNexus and could then no longer step in; the firewall would have to be reset by hand.",
+      "askAnyway": "On {hosts} this would block access from OPNexus or a management source to the firewall. The automatic revert could then no longer step in, and what is taken off a firewall cannot be put back from OPNexus automatically. Do it anyway?",
+      "askAnywayMove": "On {hosts} this move would block access from OPNexus or a management source to the firewall. Taking the move back needs that access as well. Move it anyway?",
+      "askAnywayAlias": "On {hosts} a rule that uses this alias lets OPNexus or a management source reach the firewall, and the new content would no longer contain that address. The automatic revert could then no longer step in. Deploy anyway?",
+      "askAnywayNat": "On {hosts} this NAT would take the traffic to the firewall itself (also from OPNexus or a management source) to another machine. The automatic revert could then no longer step in. Deploy anyway?",
+      "askAnywayVpn": "On {hosts} OPNexus (or a management source) reaches the firewall through this VPN, or the answer could not be determined. A VPN has no automatic revert: if the connection breaks, the firewall has to be repaired by hand. Do it anyway?",
       "whoOpnexus": "from OPNexus",
       "whoAdmin": "from a management source",
       "whoBoth": "from OPNexus and a management source",
@@ -754,7 +760,38 @@
       "more": "and {count} more",
       "unavailable": "The overlap check could not read {host}. The deployment is not affected."
     },
+    "keys": {
+      "open": "Keyboard shortcuts",
+      "title": "Keyboard shortcuts",
+      "intro": "Work through the list without the mouse. The shortcuts are off while you type in a field or while a dialog is open.",
+      "writeNote": "These change the draft of the rule under the cursor. Nothing is deployed to a firewall.",
+      "readOnly": "Your account is read only: the shortcuts that change something do nothing.",
+      "locked": "{name} cannot be changed now: a change is waiting for confirmation.",
+      "disabled": "{name} disabled as a draft. Deploy it to apply.",
+      "enabled": "{name} enabled as a draft. Deploy it to apply.",
+      "next": "Next rule",
+      "prev": "Previous rule",
+      "search": "Go to the search field",
+      "select": "Select or unselect the rule",
+      "edit": "Edit the rule",
+      "clone": "Clone the rule",
+      "toggle": "Disable or enable the rule (draft)",
+      "help": "Show this list"
+    },
     "bulk": {
+      "disable": "Disable",
+      "enable": "Enable",
+      "clone": "Clone ({count})",
+      "disableConfirm": "Disable {count} rules? This only changes the drafts. Nothing changes on a firewall until you deploy.",
+      "enableConfirm": "Enable {count} rules? This only changes the drafts. Nothing changes on a firewall until you deploy.",
+      "cloneConfirm": "Create a copy of each of the {count} selected rules? The copies are new drafts with the same targets; nothing is deployed.",
+      "nothingToDisable": "All selected rules are already disabled.",
+      "nothingToEnable": "All selected rules are already enabled.",
+      "disabledAll": "{count} rules disabled as drafts. Deploy them to apply.",
+      "enabledAll": "{count} rules enabled as drafts. Deploy them to apply.",
+      "clonedAll": "{count} copies created as drafts.",
+      "skippedLocked": "{count} rules were skipped because a change is waiting for confirmation: {names}",
+      "failedSome": "{count} rules could not be changed ({names}): {reason}",
       "selectRule": "Select rule {name}",
       "selectAll": "Select all shown rules",
       "selected": "{count} selected",
@@ -1300,6 +1337,15 @@
     "UPDATE_CHECK_MANAGED_BY_SERVER": "The version check is fixed by UPDATE_CHECK_URL in the server's .env and cannot be changed here.",
     "UPDATE_CHECK_URL_INVALID": "The feed address must start with http:// or https:// and must not contain spaces.",
     "ADMIN_REQUIRED": "This function requires the “Admin” role.",
+    "PERMISSION_MISSING": "Your role does not include the permission “{permission}”.",
+    "ROLE_NOT_FOUND": "This role does not exist.",
+    "ROLE_EXISTS": "A role with this name already exists.",
+    "ROLE_BUILTIN": "Built-in roles cannot be changed or deleted. Copy one to make your own.",
+    "OWN_ROLE_UNCHANGEABLE": "You cannot change your own role. Ask another administrator.",
+    "ROLE_IN_USE": "The role is still in use: {accounts} account(s) and {sso_groups} SSO group(s). Give them another role first.",
+    "ROLE_INVALID": "The role is not valid (field: {field}). A name has 1 to 80 characters; a key only lowercase letters, digits and single dashes.",
+    "ROLE_PERMISSION_UNKNOWN": "Unknown permission: {permissions}",
+    "ROLE_PERMISSION_NOT_YOURS": "You cannot hand out what you do not hold yourself: {permissions}",
     "API_TOKEN_LIMIT_REACHED": "At most {limit} API tokens are allowed per user. Revoke tokens you no longer need first.",
     "BACKUP_UNLESBAR": "The backup cannot be read: {reason}",
     "DEPLOY_NEEDS_ADMIN": "Only an administrator may roll out here (separation of duties). Prepare the change and have it approved.",
@@ -1532,6 +1578,7 @@
     "viewHost": "View host",
     "colField": "Field",
     "colBefore": "Before",
+    "colDeployed": "Deployed",
     "colDraft": "Draft",
     "pushInfo": "Push applies the changes. You must then confirm them within the displayed window, otherwise OPNexus tries to restore the previous state.",
     "allInSync": "All active targets match the saved draft. No push necessary.",
@@ -1549,7 +1596,12 @@
       "removed": "Rule removed from {host}.",
       "historyTitle": "Rule history",
       "noTargets": "No target hosts. Assign hosts or a device group to the rule.",
-      "noHistory": "For this existing rule, history is recorded from the first edit onwards."
+      "noHistory": "For this existing rule, history is recorded from the first edit onwards.",
+      "draftVsDeployed": "Draft against what is deployed",
+      "draftEqualsDeployed": "The draft equals what is deployed: nothing to roll out.",
+      "auditTitle": "What happened to this rule",
+      "auditAll": "Open the audit",
+      "auditNone": "Nothing recorded for this rule yet."
     },
     "alias": {
       "deployed": "Alias “{name}” deployed",
@@ -2409,6 +2461,162 @@
     "newName": "New variable name",
     "add": "Add"
   },
+  "accessRoles": {
+    "title": "Roles",
+    "intro": "A role is a set of permissions. An account has one role. The built-in roles stay as they are; make your own, for example an auditor who only reads the audit trail, or someone who prepares changes but may not roll them out.",
+    "new": "New role",
+    "copy": "Copy as new role",
+    "edit": "Edit",
+    "view": "Show",
+    "delete": "Delete",
+    "deleteTitle": "Delete role “{name}”?",
+    "deleteBody": "No account and no SSO group uses it.",
+    "builtin": "Built in",
+    "builtinHint": "Built-in roles cannot be changed. Copy one to start your own.",
+    "colName": "Role",
+    "colPermissions": "Permissions",
+    "colAccounts": "Accounts",
+    "colSso": "SSO groups",
+    "fieldName": "Name",
+    "fieldDescription": "Description",
+    "fieldPermissions": "Permissions",
+    "permissionCount": "{count} of {total}",
+    "onlyYours": "You can only give permissions you hold yourself.",
+    "notYours": "You do not hold this permission yourself.",
+    "secretHint": "Never given to a token below the scope “admin”.",
+    "saved": "Role saved",
+    "created": "Role created",
+    "deleted": "Role deleted",
+    "changeNow": "A change applies to every account with this role from its next request.",
+    "selectAll": "Select all",
+    "selectNone": "Select none",
+    "tier": {
+      "read": "Look",
+      "prepare": "Prepare",
+      "deploy": "Roll out",
+      "admin": "Administer"
+    },
+    "tierHint": {
+      "read": "Only looks at things.",
+      "prepare": "Changes drafts in OPNexus. Nothing reaches a firewall.",
+      "deploy": "Puts changes onto firewalls.",
+      "admin": "Decides who may do what and where OPNexus sends data."
+    },
+    "area": {
+      "hosts": "Firewalls",
+      "policy": "Rules, aliases and NAT",
+      "vpn": "VPN",
+      "certificates": "Certificates",
+      "maintenance": "Maintenance and firmware",
+      "logs": "Logs",
+      "audit": "Audit",
+      "security": "Security",
+      "backups": "Backups",
+      "config": "Configuration as code",
+      "mcp": "MCP",
+      "metrics": "Metrics",
+      "notifications": "Notifications",
+      "governance": "Separation of duties",
+      "system_settings": "System settings",
+      "system": "OPNexus itself",
+      "ha": "High availability",
+      "settings": "Settings",
+      "users": "Accounts",
+      "tokens": "API tokens",
+      "roles": "Roles"
+    },
+    "perm": {
+      "hosts": {
+        "read": "See the firewalls, their status and their data",
+        "prepare": "Edit host variables and similar drafts",
+        "operate": "Operate firewalls: services, boot environments, interface and DNS/DHCP changes",
+        "manage": "Register, edit and remove firewalls",
+        "gui": "Open a firewall's web interface through OPNexus"
+      },
+      "policy": {
+        "read": "See rules, aliases, NAT and the rule analysis",
+        "write": "Prepare rules, aliases, NAT and groups (nothing reaches a firewall)",
+        "deploy": "Roll rules, aliases and NAT out to firewalls, take them back, delete them",
+        "cleanup": "Run and restore a rule cleanup"
+      },
+      "vpn": {
+        "read": "See VPN tunnels and instances",
+        "write": "Prepare VPN tunnels and instances",
+        "deploy": "Roll VPN configuration out to firewalls and remove it"
+      },
+      "certificates": {
+        "read": "See certificates and ACME accounts",
+        "write": "Prepare certificates and ACME accounts",
+        "deploy": "Push certificates to firewalls, sign and renew them"
+      },
+      "maintenance": {
+        "read": "See maintenance windows, rollouts and firmware status",
+        "plan": "Plan maintenance windows and firmware rollouts",
+        "execute": "Run updates, reboots, CARP switches and rollouts"
+      },
+      "logs": {
+        "read": "Read the firewall logs",
+        "settings": "Change how logs are collected and kept"
+      },
+      "audit": {
+        "read": "Read the audit trail and the change report",
+        "export": "Set up the audit export to syslog or a webhook"
+      },
+      "security": {
+        "read": "See security findings and compliance",
+        "check": "Start security checks and scans"
+      },
+      "backups": {
+        "read": "See the list of configuration backups",
+        "run": "Create, compare and restore backups",
+        "settings": "Change backup schedule and retention",
+        "download": "Download a raw configuration backup (holds password hashes and keys)"
+      },
+      "config": {
+        "export": "Export OPNexus' configuration as code and plan an import",
+        "apply": "Apply a configuration-as-code import"
+      },
+      "mcp": {
+        "use": "Use the MCP interface (read only)"
+      },
+      "metrics": {
+        "read": "Read the Prometheus metrics"
+      },
+      "notifications": {
+        "read": "See notification channels and settings (they hold webhook and mail data)"
+      },
+      "governance": {
+        "read": "See the separation-of-duties settings"
+      },
+      "system_settings": {
+        "read": "See OPNexus' system settings"
+      },
+      "system": {
+        "read": "See OPNexus' version and update information",
+        "status": "See OPNexus' internal status",
+        "update": "Update OPNexus itself"
+      },
+      "ha": {
+        "status": "See the OPNexus high-availability status",
+        "manage": "Set up and switch OPNexus high availability"
+      },
+      "settings": {
+        "read": "See OPNexus' own settings",
+        "view": "See the settings that hold secrets (SSO, e-mail, export targets)",
+        "write": "Change OPNexus' settings: SSO, notifications, separation of duties, certificates"
+      },
+      "users": {
+        "read": "See the list of accounts",
+        "manage": "Create, change and remove accounts and give them roles"
+      },
+      "tokens": {
+        "manage": "Create API tokens (everybody manages their own; this one sees all)"
+      },
+      "roles": {
+        "manage": "Create, change and remove roles"
+      }
+    }
+  },
   "sso": {
     "title": "Single sign-on (OIDC)",
     "intro": "Lets people sign in with your identity provider (Authentik, Keycloak, Entra ID, Google, …) instead of a password stored here. Roles come from the provider's groups at every login; without a mapped group nobody gets in. Local accounts keep working, so you can always sign in with the admin password if the provider is down.",
@@ -2425,6 +2633,12 @@
     "claim": "Groups claim",
     "mapping": "Which group gets which role",
     "mappingHint": "Enter the group names as the provider sends them. The most privileged matching role wins; a person in none of them cannot sign in. Roles of SSO accounts are managed at the provider and refreshed at every login. Providers that only send groups when asked (e.g. Okta) need the scope \"groups\" added to the scopes.",
+    "mappingGroup": "Group at the provider",
+    "mappingRole": "Role",
+    "mappingUp": "Move up",
+    "mappingDown": "Move down",
+    "mappingRemove": "Remove this row",
+    "mappingAdd": "Add a group",
     "test": "Test the provider",
     "dutiesTitle": "Separation of duties",
     "dutiesIntro": "When switched off, operators can prepare changes (edit, preview) but only an administrator may roll them out: deploy, remove or roll back a deployment, run or schedule maintenance and apply network changes. The refusal is recorded in the audit.",
@@ -2688,6 +2902,8 @@
     "colTime": "Time",
     "colHost": "Host",
     "colSource": "Source",
+    "colRule": "Rule",
+    "openRule": "Open this rule in OPNexus",
     "colDestination": "Destination",
     "noEntries": "No log entries for this selection.",
     "range": "{from}–{to} of {total} matches",
@@ -2720,6 +2936,32 @@
     "unavailable": "unavailable"
   },
   "audit": {
+    "report": {
+      "open": "Change report",
+      "title": "Change report",
+      "intro": "Every change since a date, one line per operation: who did what, on which firewalls, with what result. Sign-ins and refused attempts are left out unless you ask for them.",
+      "from": "From",
+      "until": "Until (optional)",
+      "firewall": "Firewall",
+      "allFirewalls": "All firewalls",
+      "user": "User",
+      "userPlaceholder": "All users",
+      "includeRefused": "Include refused attempts",
+      "csv": "Download CSV",
+      "csvBusy": "Preparing…",
+      "csvFailed": "The CSV could not be created.",
+      "print": "Print",
+      "back": "Back to audit",
+      "generated": "Created {when} · OPNexus {version}",
+      "period": "Period: {from} to {until}",
+      "periodOpen": "Period: from {from}",
+      "filters": "Filters: {filters}",
+      "count": "{total} changes",
+      "refusedHidden": "{count} refused attempts are not shown (nothing was changed by them).",
+      "truncated": "The list was cut at the newest {max} operations. Choose a shorter period or a filter to see the rest.",
+      "empty": "No changes in this period.",
+      "needDate": "Choose the date the report starts at."
+    },
     "col": {
       "operation": "Operation",
       "result": "Result",
@@ -2750,6 +2992,7 @@
       "technical": "Technical details"
     },
     "kind": {
+      "role": "Roles",
       "rule": "Rules",
       "rule_cleanup": "Rule cleanup",
       "alias": "Aliases",

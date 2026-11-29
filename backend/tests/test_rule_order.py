@@ -13,7 +13,8 @@ from sqlalchemy import select
 
 from app.database import SessionLocal
 from app.models.rule_order import RuleOrderChange
-from app.services import api_token_service, rule_order_service
+from app.services import rule_order_service
+from tests import access
 
 
 class Fw:
@@ -239,12 +240,12 @@ async def test_central_rules_are_marked_and_hierarchy_rules_are_not_movable(clie
 def test_token_rules_for_the_new_routes():
     confirm = "/api/rule-order/hosts/abc/confirm"
     move = "/api/rule-order/hosts/abc/move"
-    assert api_token_service.denies("admin", "POST", confirm)          # a human decision, never a token
-    assert api_token_service.denies("read", "POST", move)
-    assert not api_token_service.denies("deploy", "POST", move)
-    assert api_token_service.is_rollout("POST", move) and api_token_service.is_rollout("POST", "/api/rule-order/hosts/abc/revert")
-    assert not api_token_service.is_rollout("POST", confirm)
-    assert not api_token_service.denies("read", "GET", "/api/rule-order/hosts/abc")
+    assert access.denies("admin", "POST", confirm)          # a human decision, never a token
+    assert access.denies("read", "POST", move)
+    assert not access.denies("deploy", "POST", move)
+    assert access.is_rollout("POST", move) and access.is_rollout("POST", "/api/rule-order/hosts/abc/revert")
+    assert not access.is_rollout("POST", confirm)
+    assert not access.denies("read", "GET", "/api/rule-order/hosts/abc")
 
 
 @pytest.mark.asyncio

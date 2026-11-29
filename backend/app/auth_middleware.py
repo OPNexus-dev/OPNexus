@@ -8,9 +8,9 @@ from starlette.responses import JSONResponse
 from app.database import SessionLocal
 from app.errors import ErrorCode
 from app.routers.auth import session_token
-from app.routers import governance
 from app.routers.auth import client_ip
-from app.services import api_token_service, auth_service
+from app import permissions, route_index
+from app.services import api_token_service, auth_service, permission_service
 
 _PUBLIC_PATHS = {
     "/api/auth/login",
@@ -29,28 +29,6 @@ _PUBLIC_PATHS = {
 # of _PUBLIC_PATHS so a logged-in browser session (cookie sent
 # automatically, same-origin) still sees them fine, anonymous requests
 # now get the normal 401 like any other endpoint.
-
-# A read_only user can call any GET, plus these specific writes — both are
-# purely self-scoped (only ever touch the caller's own row, never app
-# config or another account) so blocking them would serve no security
-# purpose while breaking normal self-service: change-password so a
-# read_only account can always get out of a leaked/weak password, and
-# PUT /settings because that endpoint only ever writes the caller's own
-# UserPreferences.theme (see routers/settings.py) — a read_only user must
-# still be able to pick light/dark/system for themselves.
-_READ_ONLY_ALLOWED_WRITES = {
-    "/api/auth/change-password",
-    "/api/settings",
-    # Read-only JSON-RPC tools (see routers/mcp.py).
-    "/api/mcp",
-    # Configuration as code: the plan only compares a file with the database (routers/config_code.py).
-    "/api/config/import/plan",
-    # Self-scoped: a user managing their own second factor.
-    "/api/auth/2fa/setup",
-    "/api/auth/2fa/enable",
-    "/api/auth/2fa/disable",
-}
-
 
 # Resource families whose URLs are /api/<family>/<collection>/<id>/<action>
 # (or /api/<family>/<action> for the account/notification endpoints). The
@@ -92,6 +70,31 @@ def _security_event(parts: list[str], method: str) -> dict:
             "host_id": ids[1] if len(ids) > 1 else None}
 
 
+def _token_is_the_reason(entry, scope: str, method: str) -> bool:
+    """Would the token refuse this request even for an account that may do everything? Then the answer is "token scope", as it always
+    was: the token is looked at before the role."""
+    return not permissions.decide(permissions.scope_permissions(scope), scope, method, entry.permission, entry.flags).allowed
+
+
+def _role_denial(role: str, method: str, entry, role_perms: frozenset[str], verdict) -> tuple[ErrorCode, str, int]:
+    """The answer for an account whose role lacks the permission: the codes the old checks gave, so nothing outside notices."""
+    perm = permissions.BY_NAME.get(entry.permission or "")
+    if entry.permission == "backups.download":
+        return ErrorCode.READ_ONLY_ACCESS, "Rohdownload nur für Administratoren", 403
+    if verdict.reason == "unmapped" or perm is None:
+        return ErrorCode.PERMISSION_MISSING, "Für diese Anfrage ist kein Recht hinterlegt", 403
+    if role == "read_only":
+        if method not in permissions.SAFE_METHODS:
+            return ErrorCode.READ_ONLY_ACCESS, "Schreibzugriff für Nur-Lese-Konto verweigert", 403
+        return ErrorCode.ADMIN_REQUIRED, "Nur für Administratoren", 403
+    if role == "operator":
+        if perm.admin_only:
+            return ErrorCode.ADMIN_REQUIRED, "Nur für Administratoren", 403
+        if perm.tier == "deploy":
+            return ErrorCode.DEPLOY_NEEDS_ADMIN, "Ausrollen nur durch Administratoren (Aufgabentrennung)", 403
+    return ErrorCode.PERMISSION_MISSING, f"Recht fehlt: {entry.permission}", 403
+
+
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         if request.url.path in _PUBLIC_PATHS or request.url.path.startswith("/api/ha/standby/"):
@@ -115,16 +118,30 @@ class AuthMiddleware(BaseHTTPMiddleware):
             async with SessionLocal() as db:
                 user = await auth_service.resolve_session(db, token)
         if token:
-            if user is not None and api_token is not None and api_token_service.denies(
-                api_token.scope, request.method, request.url.path
-            ):
-                return JSONResponse(
-                    status_code=403,
-                    content={"detail": {"code": ErrorCode.API_TOKEN_SCOPE_FORBIDDEN.value, "params": {"scope": api_token.scope}}},
-                )
+            held: frozenset[str] = frozenset()
+            role_perms: frozenset[str] = frozenset()
+            entry = None
+            if user is not None:
+                entry = route_index.resolve(request.app, request.method, route_index.route_path(request.scope))
+                if entry is None and route_index.routed(request.app, request.scope):
+                    # The router would serve this request but the route index found no row: deny by default, never "unchecked".
+                    return JSONResponse(status_code=403, content={"detail": {"code": ErrorCode.PERMISSION_MISSING.value,
+                                                                              "params": {"permission": "unmapped"}}})
+                async with SessionLocal() as pdb:
+                    role_perms = await permission_service.role_permissions(pdb, user.role)
+                scope = api_token.scope if api_token is not None else None
+                held = permissions.effective(role_perms, scope)
+                if entry is not None:
+                    verdict = permissions.decide(held, scope, request.method, entry.permission, entry.flags)
+                    if not verdict.allowed and api_token is not None and _token_is_the_reason(entry, api_token.scope, request.method):
+                        # What the token itself cannot do (its scope, or "browser session only"): no audit entry, as before.
+                        return JSONResponse(
+                            status_code=403,
+                            content={"detail": {"code": ErrorCode.API_TOKEN_SCOPE_FORBIDDEN.value, "params": {"scope": api_token.scope}}},
+                        )
             if user is not None:
                 parts = request.url.path.strip("/").split("/")
-                kinds = {"rules": "rule", "aliases": "alias", "port-forward": "port_forward", "one-to-one": "one_to_one", "outbound-nat": "outbound_nat", "hosts": "host", "users": "user", "system": "system", "backups": "backup", "maintenance-windows": "maintenance_window", "groups": "group", "config": "config"}
+                kinds = {"rules": "rule", "aliases": "alias", "port-forward": "port_forward", "one-to-one": "one_to_one", "outbound-nat": "outbound_nat", "hosts": "host", "users": "user", "system": "system", "backups": "backup", "maintenance-windows": "maintenance_window", "groups": "group", "config": "config", "roles": "role"}
                 writing = request.method in ("POST", "PUT", "PATCH", "DELETE")
                 if len(parts) > 1 and parts[1] in _SECURITY_KINDS:
                     event = {**_security_event(parts, request.method), "details": {"method": request.method, "path": request.url.path}}
@@ -140,43 +157,21 @@ class AuthMiddleware(BaseHTTPMiddleware):
                              "details": {"method": request.method, "path": request.url.path}}
                 tracked = kind and writing and not request.url.path.endswith(("/preview", "/carp-preview", "/revisions", "/import/plan"))
 
-                if (
-                    user.role == "read_only"
-                    and request.method not in ("GET", "HEAD", "OPTIONS")
-                    and request.url.path not in _READ_ONLY_ALLOWED_WRITES
-                    # Own API tokens (the router limits a read_only user to read scope).
-                    and not request.url.path.startswith("/api/tokens")
-                ):
-                    if tracked:
-                        # Refused attempts at security-relevant writes stay attributable.
-                        ctx = audit_service.context.set({"actor": user.username if api_token is None else f"{user.username} (API: {api_token.name})"[:150], "id": str(uuid.uuid4()), "action": event["action"]})
+                if entry is not None and not verdict.allowed:
+                    code, message, status_code = _role_denial(user.role, request.method, entry, role_perms, verdict)
+                    if tracked or entry.permission == "backups.download":
+                        # Refused attempts at security-relevant writes (and at the raw backup download) stay attributable.
+                        denied = event if tracked else {"kind": "backup", "action": "download", "entity_id": parts[-1][:36],
+                                                        "host_id": parts[2] if len(parts) > 2 else None, "details": {"method": request.method}}
+                        ctx = audit_service.context.set({"actor": user.username if api_token is None else f"{user.username} (API: {api_token.name})"[:150], "id": str(uuid.uuid4()), "action": denied["action"]})
                         try:
-                            await audit_service.persist(**event, status="denied", message="Schreibzugriff für Nur-Lese-Konto verweigert")
+                            await audit_service.persist(**denied, status="denied", message=message)
                         finally:
                             audit_service.context.reset(ctx)
-                    return JSONResponse(
-                        status_code=403,
-                        content={"detail": {"code": ErrorCode.READ_ONLY_ACCESS.value, "params": {}}},
-                    )
-                if user.role == "operator" and api_token_service.operator_denies(request.method, request.url.path):
-                    if tracked:
-                        ctx = audit_service.context.set({"actor": user.username if api_token is None else f"{user.username} (API: {api_token.name})"[:150], "id": str(uuid.uuid4()), "action": event["action"]})
-                        try:
-                            await audit_service.persist(**event, status="denied", message="Nur für Administratoren")
-                        finally:
-                            audit_service.context.reset(ctx)
-                    return JSONResponse(status_code=403, content={"detail": {"code": ErrorCode.ADMIN_REQUIRED.value, "params": {}}})
-                if user.role == "operator" and api_token_service.is_rollout(request.method, request.url.path):
-                    async with SessionLocal() as gdb:
-                        allowed = (await governance.get_settings(gdb)).operators_may_deploy
-                    if not allowed:
-                        ctx = audit_service.context.set({"actor": user.username if api_token is None else f"{user.username} (API: {api_token.name})"[:150], "id": str(uuid.uuid4()), "action": event["action"]})
-                        try:
-                            await audit_service.persist(**event, status="denied", message="Ausrollen nur durch Administratoren (Aufgabentrennung)")
-                        finally:
-                            audit_service.context.reset(ctx)
-                        return JSONResponse(status_code=403, content={"detail": {"code": ErrorCode.DEPLOY_NEEDS_ADMIN.value, "params": {}}})
+                    return JSONResponse(status_code=status_code, content={"detail": {"code": code.value, "params": ({"permission": entry.permission} if code is ErrorCode.PERMISSION_MISSING else {})}})
                 request.state.user = user
+                request.state.permissions = held
+                request.state.role_permissions = role_perms
                 request.state.api_token = api_token
                 actor = user.username if api_token is None else f"{user.username} (API: {api_token.name})"[:150]
                 token = audit_service.context.set({"actor": actor, "id": str(uuid.uuid4()), "action": event["action"]})

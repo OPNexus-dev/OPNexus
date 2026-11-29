@@ -7,7 +7,7 @@ import { InfoTip } from "@/components/ui/Tooltip";
 import { useToast } from "@/components/ui/Toast";
 import { api, GovernanceSettings } from "@/lib/api";
 import { parsePorts, parseSources } from "@/lib/cleanup";
-import { useNotAdmin } from "@/lib/useReadOnly";
+import { useCan } from "@/lib/usePermissions";
 import clsx from "clsx";
 import { useEffect, useId, useState } from "react";
 
@@ -20,7 +20,7 @@ import { useEffect, useId, useState } from "react";
 export function CleanupSettings({ compact = false, onSaved }: { compact?: boolean; onSaved?: (settings: GovernanceSettings) => void }) {
   const { t, errorMessage } = useLanguage();
   const toast = useToast();
-  const notAdmin = useNotAdmin();
+  const notAdmin = !useCan("settings.write");
   const [settings, setSettings] = useState<GovernanceSettings | null>(null);
   const [sources, setSources] = useState("");
   const [maxRules, setMaxRules] = useState("10");

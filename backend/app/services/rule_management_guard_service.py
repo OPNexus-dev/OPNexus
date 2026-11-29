@@ -1,167 +1,289 @@
 """Would this rule cut OPNexus (or an admin) off the firewall? (checked before the push, R11)
 
-The automatic revert of a deploy runs in OPNexus and needs the way OPNexus -> firewall API. A rule that blocks that
-way makes the revert fail too (``revert_failed``). So the preview asks, per target host and read-only, the same
-question the rule analysis answers for a packet: for the packets OPNexus (its own address as the firewall sees it)
-and every configured management source send to the firewall's management ports, what is the verdict BEFORE and
-AFTER this rule is in place? ``pass`` before and a block after = the rule would lock that path.
-
-This is a before/after comparison of the whole rule list (the draft sits where it would land, like the overlap
-check), not "does the rule match": a default-deny block at the end of the list does not warn when an earlier rule
-still lets the management packet through. A host that cannot be read is ``unavailable`` and never blocks anything
-here; whether the answer is only "unknown" (no source known, order of the list in doubt, interface unresolved) is
-reported as ``unknown`` so the interface can ask for an explicit acknowledgement.
-
-Nothing is written to a firewall.
+The rule's part of the management check: it describes the firewall's picture before and after the rule is deployed
+(the draft sits where it would land, like the overlap check). The question itself and everything it shares with the
+other write paths is in ``management_guard``. Nothing is written to a firewall.
 """
 from __future__ import annotations
 
 import copy
-import ipaddress
-import logging
+import re
 from dataclasses import replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.host import OpnsenseHost
 from app.models.rule import FirewallRule
-from app.services import opnsense_client, variables_service
-from app.services.opnsense_client import OpnsenseAPIError
-from app.services.rule_analysis import context as ctx_mod, coverage, protection
-from app.services.rule_analysis.engine import UNKNOWN, Query, eval_leg, guess_iface
-from app.services.rule_analysis.normalize import normalize
+from app.services import management_guard, nat_management_guard, variables_service
+from app.services.alias_deploy_service import _build_payload as _alias_payload
+from app.services.one_to_one_deploy_service import _build_payload as _one_to_one_payload
+from app.services.port_forward_deploy_service import _build_payload as _port_forward_payload
+from app.services.rule_analysis import context as ctx_mod
+from app.services.policy_hierarchy_deploy_service import _build_payload as _hierarchy_payload
 from app.services.rule_deploy_service import _build_payload
 from app.services.rule_overlap_service import DRAFT_UUID, _new_sort_order, _row_from_payload, _tail
 
-logger = logging.getLogger(__name__)
 
-MAX_QUERIES = 240          # per host: sources x destination addresses x ports x interfaces
-MAX_DESTINATIONS = 4       # the address in base_url first, then interface addresses
-BLOCKING = ("block", "reject")
-
-
-def _representative(net: ipaddress.IPv4Network | ipaddress.IPv6Network):
-    """One address of a management network (the first usable one); a single address is itself."""
-    if net.num_addresses <= 2:
-        return net.network_address
-    return net.network_address + 1
-
-
-def _interfaces(src, ctx: ctx_mod.Context) -> list[str]:
-    guessed = guess_iface(src, ctx)
-    return [guessed] if guessed else protection._interfaces(ctx)  # noqa: SLF001 - same list the cleanup tries
+def _apply(rows: list[dict], payload: dict, deployed_uuid: str | None, ctx: ctx_mod.Context, draft_uuid: str) -> tuple[list[dict], bool]:
+    """The rule list after this rule is deployed: the draft takes the place of the deployed copy, or the end/front of
+    its group when it is new. Returns the new list and whether it replaced a deployed copy."""
+    existing = next((r for r in rows if deployed_uuid and str(r.get("uuid", "")).lower() == deployed_uuid.lower()), None)
+    in_place = existing is not None and _tail(existing) is not None
+    if in_place:
+        sort_order = str(existing["sort_order"])
+        rows = [r for r in rows if r is not existing]
+    else:
+        sort_order = _new_sort_order(rows, payload, ctx)
+    return [*rows, _row_from_payload(payload, sort_order, draft_uuid)], in_place
 
 
-def _verdict(rules, ctx, q: Query, iface: str) -> tuple[str | None, str]:
-    leg = eval_leg(rules, q, ctx, "in", iface)
-    return leg.action, leg.confidence
+def _mark_drafts(after) -> None:
+    for rule in after:
+        if rule.uuid.startswith(DRAFT_UUID):
+            rule.loaded, rule.pf_numbers = None, []   # not deployed (yet): nothing is "sure" about its position
 
 
-async def _sources(db: AsyncSession, host: OpnsenseHost) -> tuple[list[tuple[str, object]], bool]:
-    """[(who, address)] to test: OPNexus's own address on this firewall plus the configured management sources.
-    The bool says whether OPNexus's own address is known."""
-    from app.services.rule_cleanup_service import _limits
-    found: list[tuple[str, object]] = []
-    own_known = False
+def _scenario(steps: list[tuple[dict, str | None]], ctx: ctx_mod.Context) -> management_guard.Scenario:
+    """The picture before and after deploying ``steps`` (payload, uuid of the deployed copy) one after the other."""
+    before_rows = copy.deepcopy(ctx.rows)
+    rows, can_only_add = copy.deepcopy(ctx.rows), True
+    for number, (payload, deployed_uuid) in enumerate(steps):
+        rows, in_place = _apply(rows, payload, deployed_uuid, ctx, DRAFT_UUID if len(steps) == 1 else f"{DRAFT_UUID}-{number}")
+        # A new pass rule cannot take away a pass; only a blocking rule or the change of an existing one can.
+        can_only_add = can_only_add and payload.get("action") == "pass" and not in_place
+    return management_guard.Scenario(before=replace(ctx, rows=before_rows), after=replace(ctx, rows=rows),
+                                     adjust=_mark_drafts, cannot_block=can_only_add)
+
+
+def _payload_or_none(rule, host: OpnsenseHost, build=_build_payload) -> dict | None:
     try:
-        own = await opnsense_client.own_source_address(host)
-    except OpnsenseAPIError:
-        own = None
-    if own:
-        try:
-            found.append(("opnexus", ipaddress.ip_address(own)))
-            own_known = True
-        except ValueError:
-            pass
-    limits = await _limits(db)
-    for net in protection.parse_sources(limits.sources):
-        addr = _representative(net)
-        if not any(a == addr for _, a in found):
-            found.append(("admin", addr))
-    return found, own_known
-
-
-def _ports(host: OpnsenseHost, ctx: ctx_mod.Context, extra) -> tuple[list, list[int]]:
-    targets, ports = protection.management_targets(host.base_url, ctx, extra)
-    return targets[:MAX_DESTINATIONS], ports
-
-
-async def _host_result(db: AsyncSession, rule: FirewallRule, host: OpnsenseHost, deployed_uuid: str | None) -> dict:
-    result = {"host_id": str(host.id), "host_name": host.name, "status": "ok", "risk": "none",
-              "opnexus_address_known": None, "findings": []}
-    try:
-        payload = _build_payload(rule, host)
+        return build(rule, host)
     except variables_service.MissingVariables:
-        return {**result, "status": "skipped"}
-    try:
-        ctx = await ctx_mod.load_context(host)
-        sources, own_known = await _sources(db, host)
-        from app.services.rule_cleanup_service import _limits
-        extra_ports = (await _limits(db)).ports
-        rows = copy.deepcopy(ctx.rows)
-        existing = next((r for r in rows if deployed_uuid and str(r.get("uuid", "")).lower() == deployed_uuid.lower()), None)
-        in_place = existing is not None and _tail(existing) is not None
-        before_rows = copy.deepcopy(rows)
-        if in_place:
-            rows = [r for r in rows if r is not existing]
-            sort_order = str(existing["sort_order"])
-        else:
-            sort_order = _new_sort_order(rows, payload, ctx)
-        rows.append(_row_from_payload(payload, sort_order, DRAFT_UUID))
-        before, before_notes = normalize(replace(ctx, rows=before_rows))
-        after, after_notes = normalize(replace(ctx, rows=rows))
-        draft = next(r for r in after if r.uuid == DRAFT_UUID)
-        draft.loaded, draft.pf_numbers = None, []   # not deployed (yet): nothing is "sure" about its position
-        doubtful = coverage.order_doubtful(after_notes) or coverage.order_doubtful(before_notes)
-    except Exception as exc:  # noqa: BLE001 - a hint must never fail the preview
-        logger.info("Management check of rule %s on %s not possible: %s", rule.id, host.name, exc)
-        return {**result, "status": "unavailable"}
-
-    result["opnexus_address_known"] = own_known
-    # A new pass rule cannot take away a pass; only a blocking rule or the change of an existing one can.
-    if payload.get("action") == "pass" and not in_place:
-        return result
-    if not sources:
-        result["risk"] = "unknown"
-        result["findings"].append({"who": "none", "reason": "no_source"})
-        return result
-
-    targets, ports = _ports(host, ctx, extra_ports)
-    queries, unknown = 0, False
-    for who, src in sources:
-        for dst in (d for d in targets if d.version == src.version):
-            for port in ports:
-                q = Query(src=src, dst=dst, proto="6", proto_label="tcp", dport=port, direction="in", egress="none")
-                for iface in _interfaces(src, ctx):
-                    queries += 1
-                    if queries > MAX_QUERIES:
-                        unknown = True
-                        break
-                    was, _ = _verdict(before, ctx, q, iface)
-                    now, conf = _verdict(after, ctx, q, iface)
-                    if was != "pass":
-                        continue        # nothing to lose on this path
-                    if now in BLOCKING:
-                        sure = conf != UNKNOWN and not doubtful
-                        result["findings"].append({"who": who, "port": port, "interface": iface, "verdict": now,
-                                                   "sure": sure})
-                    elif now != "pass":
-                        unknown = True
-    if any(f.get("sure") for f in result["findings"]):
-        result["risk"] = "blocks"
-    elif result["findings"] or unknown or doubtful:
-        result["risk"] = "unknown"
-    if not own_known and result["risk"] == "none":
-        # The path the revert needs is the one thing we could not test.
-        result["risk"] = "unknown"
-        result["findings"].append({"who": "opnexus", "reason": "own_address_unknown"})
-    result["findings"] = result["findings"][:8]
-    return result
+        return None
 
 
-async def check_rule(db: AsyncSession, rule: FirewallRule, hosts: list[OpnsenseHost]) -> dict:
-    deployed = {d.host_id: d.opnsense_rule_uuid for d in rule.deployments if d.opnsense_rule_uuid}
-    results = [await _host_result(db, rule, host, deployed.get(host.id)) for host in hosts]
-    risk = "blocks" if any(r["risk"] == "blocks" for r in results) else (
-        "unknown" if any(r["risk"] == "unknown" for r in results) else "none")
-    return {"hosts": results, "risk": risk}
+def _live_uuid(deployment) -> str | None:
+    """The rule's uuid on the firewall: rules and hierarchy rules keep it in differently named columns."""
+    for column in ("opnsense_rule_uuid", "opnsense_policy_hierarchy_uuid", "opnsense_port_forward_uuid", "opnsense_one_to_one_uuid"):
+        if getattr(deployment, column, None):
+            return getattr(deployment, column)
+    return None
+
+
+def _deployed_uuid(rule, host: OpnsenseHost) -> str | None:
+    return next((u for d in rule.deployments if d.host_id == host.id and (u := _live_uuid(d))), None)
+
+
+async def check_rule(db: AsyncSession, rule: FirewallRule, hosts: list[OpnsenseHost], *, fresh: bool = False) -> dict:
+    results = []
+    for host in hosts:
+        payload = _payload_or_none(rule, host)
+        if payload is None:
+            results.append(management_guard.skipped(host))
+            continue
+        steps = [(payload, _deployed_uuid(rule, host))]
+        results.append(await management_guard.assess(db, host, lambda ctx, steps=steps: _scenario(steps, ctx), fresh=fresh))
+    return management_guard.combine(results)
+
+
+async def check_rules(db: AsyncSession, rules: list[tuple[FirewallRule, list[OpnsenseHost]]], *, fresh: bool = False) -> dict:
+    """All of them together (bulk deploy, R12 L-b): per host, the rules that target it are applied to the firewall's
+    picture one after the other, in the order given, like the bulk deploy writes them. Every rule on its own can look
+    harmless and still be a problem in combination (an allow rule switched off, a block rule behind it)."""
+    per_host: dict[str, tuple[OpnsenseHost, list[tuple[dict, str | None]]]] = {}
+    for rule, hosts in rules:
+        for host in hosts:
+            payload = _payload_or_none(rule, host)
+            if payload is not None:
+                per_host.setdefault(str(host.id), (host, []))[1].append((payload, _deployed_uuid(rule, host)))
+    results = [await management_guard.assess(db, host, lambda ctx, steps=steps: _scenario(steps, ctx), fresh=fresh)
+               for host, steps in per_host.values()]
+    return management_guard.combine(results)
+
+
+# ── Taking a rule off a firewall (R12, G2) ───────────────────────────────────────────────────────────────────
+# Removing a rule from a firewall (one target, or every target when the central rule is deleted) cannot be taken back
+# by the automatic revert: gone is gone. So the same question is asked before it happens: does a management packet
+# that passes today get blocked once the rule is no longer there (a default-deny behind it, a later block rule)?
+
+def _removal_scenario(uuids: set[str], ctx: ctx_mod.Context) -> management_guard.Scenario:
+    gone = {u.lower() for u in uuids}
+    rows = copy.deepcopy(ctx.rows)
+    return management_guard.Scenario(
+        before=replace(ctx, rows=rows),
+        after=replace(ctx, rows=[r for r in copy.deepcopy(rows) if str(r.get("uuid", "")).lower() not in gone]))
+
+
+async def check_removal(db: AsyncSession, rule, hosts: list[OpnsenseHost], *, fresh: bool = False) -> dict:
+    """What happens on each of ``hosts`` when this rule's deployed copy is removed (hosts it was never deployed to are left out)."""
+    results = []
+    for host in hosts:
+        uuid_ = _deployed_uuid(rule, host)
+        if uuid_ is None:
+            continue
+        results.append(await management_guard.assess(db, host, lambda ctx, u=uuid_: _removal_scenario({u}, ctx), fresh=fresh))
+    return management_guard.combine(results)
+
+
+# ── Moving a rule (R12, G3) ──────────────────────────────────────────────────────────────────────────────────
+# A move is live at once (on probation, see rule_order_service) and its way back needs the management path too.
+# The order inside a priority group is the order of the numbers behind the dot of ``sort_order``; moving a rule hands the
+# same set of numbers to the rules in their new order, so nothing outside the group changes.
+
+def _moved_rows(rows: list[dict], rule_uuid: str, before_uuid: str | None) -> list[dict]:
+    rows = copy.deepcopy(rows)
+    own = next((r for r in rows if str(r.get("uuid", "")).lower() == rule_uuid.lower()), None)
+    head = str((own or {}).get("sort_order") or "").partition(".")[0]
+    group = sorted((r for r in rows if _tail(r) is not None and str(r.get("sort_order")).partition(".")[0] == head), key=_tail)
+    if own is None or own not in group:
+        raise ValueError("rule not in an ordered group")
+    width = len(str(own["sort_order"]).partition(".")[2])
+    tails = [_tail(r) for r in group]
+    order = [r for r in group if r is not own]
+    target = next((i for i, r in enumerate(order) if before_uuid and str(r.get("uuid", "")).lower() == before_uuid.lower()), None)
+    if before_uuid and target is None:
+        raise ValueError("target not in the group")
+    order.insert(len(order) if target is None else target, own)
+    for tail, row in zip(tails, order):
+        row["sort_order"] = f"{head}.{tail:0{width}d}"
+    return rows
+
+
+def _move_scenario(rule_uuid: str, before_uuid: str | None, ctx: ctx_mod.Context) -> management_guard.Scenario:
+    """Both sides are read from the rule list alone, without what pf has loaded: the loaded order is the OLD order, and
+    comparing a new order with it would report an order mismatch that only the simulation causes. Rules pf adds on its
+    own (anti-spoofing lines) do not move with a rule and are left out of both sides alike."""
+    after_rows = _moved_rows(ctx.rows, rule_uuid, before_uuid)
+    return management_guard.Scenario(before=replace(ctx, rows=copy.deepcopy(ctx.rows), pf=None), after=replace(ctx, rows=after_rows, pf=None))
+
+
+async def check_move(db: AsyncSession, host: OpnsenseHost, rule_uuid: str, before_uuid: str | None, *, fresh: bool = False) -> dict:
+    return await management_guard.assess(db, host, lambda ctx: _move_scenario(rule_uuid, before_uuid, ctx), fresh=fresh)
+
+
+# ── Hierarchy rules (R12, G4) ────────────────────────────────────────────────────────────────────────────────
+# A hierarchy rule is a filter rule like any other; the group's "pre" rulebase is kept in front of the local rules and
+# "post" behind them (reassert_ordering), so that is where the draft lands in the picture.
+
+async def check_hierarchy_rule(db: AsyncSession, rule, hosts: list[OpnsenseHost], *, fresh: bool = False) -> dict:
+    results = []
+    for host in hosts:
+        payload = _payload_or_none(rule, host, _hierarchy_payload)
+        if payload is None:
+            results.append(management_guard.skipped(host))
+            continue
+        steps = [({**payload, "placement": "top" if rule.rulebase == "pre" else "end"}, _deployed_uuid(rule, host))]
+        results.append(await management_guard.assess(db, host, lambda ctx, steps=steps: _scenario(steps, ctx), fresh=fresh))
+    return management_guard.combine(results)
+
+
+# ── Reasserting the order of a group (R12, G4) ───────────────────────────────────────────────────────────────
+# "Reassert ordering" moves the group's deployed rules back in front of (pre) and behind (post) the local rules of their
+# priority group, one move at a time and with no way back of its own. The picture after is the live list with exactly that order.
+
+def _reordered(rows: list[dict], orders: list[dict[str, list[str]]]) -> list[dict]:
+    rows = copy.deepcopy(rows)
+    for desired in orders:
+        pre, post = [u.lower() for u in desired["pre"]], [u.lower() for u in desired["post"]]
+        managed = set(pre) | set(post)
+        heads = {str(r.get("sort_order") or "").partition(".")[0] for r in rows
+                 if str(r.get("uuid", "")).lower() in managed and _tail(r) is not None}
+        for head in heads:
+            group = sorted((r for r in rows if _tail(r) is not None and str(r.get("sort_order")).partition(".")[0] == head
+                            and not r.get("legacy")), key=_tail)
+            by_uuid = {str(r.get("uuid", "")).lower(): r for r in group}
+            others = [r for r in group if str(r.get("uuid", "")).lower() not in managed]
+            target = [by_uuid[u] for u in pre if u in by_uuid] + others + [by_uuid[u] for u in post if u in by_uuid]
+            width = len(str(group[0]["sort_order"]).partition(".")[2])
+            for tail, row in zip([_tail(r) for r in group], target):
+                row["sort_order"] = f"{head}.{tail:0{width}d}"
+    return rows
+
+
+def _reassert_scenario(orders: list[dict[str, list[str]]], ctx: ctx_mod.Context) -> management_guard.Scenario:
+    return management_guard.Scenario(before=replace(ctx, rows=copy.deepcopy(ctx.rows), pf=None),
+                                     after=replace(ctx, rows=_reordered(ctx.rows, orders), pf=None))
+
+
+async def check_reassert(db: AsyncSession, targets: list[tuple[OpnsenseHost, list[str]]], *, fresh: bool = False) -> dict:
+    """``targets``: [(firewall, interfaces)] as ``reassert_targets`` gives them."""
+    from app.services.policy_hierarchy_deploy_service import desired_order
+    results = []
+    for host, interfaces in targets:
+        orders = [await desired_order(db, host, interface) for interface in interfaces]
+        if not any(o["pre"] or o["post"] for o in orders):
+            continue
+        results.append(await management_guard.assess(db, host, lambda ctx, o=orders: _reassert_scenario(o, ctx), fresh=fresh))
+    return management_guard.combine(results)
+
+
+# ── Aliases (R12, G6) ────────────────────────────────────────────────────────────────────────────────────────
+# Changing an alias changes every rule that names it, also rules OPNexus does not manage: a management source that
+# leaves the alias a pass rule uses is locked out. The question is the same, only that the "after" picture is the alias
+# with its new content. What pf says about table membership is left out on both sides (it describes the OLD content);
+# both sides resolve the alias from its content, so the comparison is fair. Content that cannot be resolved without pf
+# (URL tables, GeoIP, dynamic names) shows up as "unknown", never as a sure finding.
+
+_ALIAS_FIELDS = ("source_net", "destination_net", "source_port", "destination_port")
+
+
+def _names_in(value) -> set[str]:
+    return {part.strip().lstrip("!") for part in re.split(r"[\s,]+", str(value or "")) if part.strip()}
+
+
+def _affected_aliases(name: str, aliases: dict[str, dict]) -> set[str]:
+    """The alias and every alias that (directly or through others) contains it."""
+    affected = {name}
+    changed = True
+    while changed:
+        changed = False
+        for other, row in aliases.items():
+            if other not in affected and _names_in((row.get("content") or "").replace("\n", ",")) & affected:
+                affected.add(other)
+                changed = True
+    return affected
+
+
+def _alias_scenario(payload: dict, ctx: ctx_mod.Context) -> management_guard.Scenario:
+    name = str(payload.get("name") or "")
+    before = replace(ctx, refs={})
+    affected = _affected_aliases(name, ctx.aliases)
+    used = any(_names_in(row.get(field)) & affected for row in ctx.rows for field in _ALIAS_FIELDS)
+    row = {**ctx.aliases.get(name, {}), "name": name, "type": payload.get("type") or ctx.aliases.get(name, {}).get("type", ""),
+           "content": payload.get("content") if str(payload.get("enabled", "1")) == "1" else ""}
+    after = replace(ctx, aliases={**ctx.aliases, name: row}, refs={})
+    # No rule on this firewall names the alias (nor an alias that holds it): nothing it does can matter here.
+    return management_guard.Scenario(before=before, after=after, cannot_block=not used)
+
+
+async def check_alias(db: AsyncSession, alias, hosts: list[OpnsenseHost], *, fresh: bool = False) -> dict:
+    results = []
+    for host in hosts:
+        payload = _payload_or_none(alias, host, _alias_payload)
+        if payload is None:
+            results.append(management_guard.skipped(host))
+            continue
+        results.append(await management_guard.assess(db, host, lambda ctx, p=payload: _alias_scenario(p, ctx), fresh=fresh))
+    return management_guard.combine(results)
+
+
+# ── Destination NAT (R12, G7 and G8) ─────────────────────────────────────────────────────────────────────────
+
+async def _check_nat(db: AsyncSession, entity, hosts: list[OpnsenseHost], build, scenario, *, fresh: bool) -> dict:
+    results = []
+    for host in hosts:
+        payload = _payload_or_none(entity, host, build)
+        if payload is None:
+            results.append(management_guard.skipped(host))
+            continue
+        existing = _deployed_uuid(entity, host)
+        results.append(await management_guard.assess(db, host, lambda ctx, p=payload, u=existing: scenario(p, u, ctx), fresh=fresh))
+    return management_guard.combine(results)
+
+
+async def check_port_forward(db: AsyncSession, rule, hosts: list[OpnsenseHost], *, fresh: bool = False) -> dict:
+    return await _check_nat(db, rule, hosts, _port_forward_payload, nat_management_guard.port_forward_scenario, fresh=fresh)
+
+
+async def check_one_to_one(db: AsyncSession, rule, hosts: list[OpnsenseHost], *, fresh: bool = False) -> dict:
+    return await _check_nat(db, rule, hosts, _one_to_one_payload, nat_management_guard.one_to_one_scenario, fresh=fresh)

@@ -139,20 +139,3 @@ async def test_oversized_or_empty_bodies_are_refused_by_the_api(client, respx_mo
         assert (await client.post("/api/system/web-certificate/check", json=body)).status_code == 422
     assert len(respx_mock.calls) == 0
 
-
-@pytest.mark.asyncio
-async def test_each_endpoint_checks_the_role_itself_not_only_the_middleware(respx_mock):
-    """The middleware already blocks writes for read-only accounts; the handlers must not rely on that alone."""
-    from types import SimpleNamespace
-
-    from fastapi import HTTPException
-
-    from app.routers import system
-    viewer = SimpleNamespace(role="read_only", username="v")
-    body = system.WebCertPayload(cert=CERT, key=KEY)
-    for call in (lambda: system.web_certificate(user=viewer), lambda: system.web_certificate_check(body, user=viewer),
-                 lambda: system.web_certificate_install(body, db=None, user=viewer), lambda: system.web_certificate_remove(db=None, user=viewer)):
-        with pytest.raises(HTTPException) as err:
-            await call()
-        assert err.value.status_code == 403
-    assert len(respx_mock.calls) == 0

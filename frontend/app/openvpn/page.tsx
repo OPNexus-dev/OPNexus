@@ -3,6 +3,7 @@
 import { useDirty } from "@/lib/useDirty";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
+import { withManagementAck } from "@/lib/managementAck";
 import { Tooltip, InfoTip } from "@/components/ui/Tooltip";
 import { WorkflowBadge } from "@/components/WorkflowBadge";
 import { Badge } from "@/components/ui/Badge";
@@ -170,7 +171,11 @@ function OpenVpnContent() {
   async function handleDelete(id: string) {
     if (!(await confirmAction(t("ovpn.deleteConfirm"), { danger: true }))) return;
     const name = instances?.find((i) => i.id === id)?.description ?? t("ovpn.instanceFallback");
-    try { await api.deleteOpenVpnInstance(id); toast.show(t("ovpn.deleted", { name }), "success"); await load(); }
+    try {
+      const done = await withManagementAck((ack) => api.deleteOpenVpnInstance(id, ack), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      if (done.declined) return;
+      toast.show(t("ovpn.deleted", { name }), "success"); await load();
+    }
     catch (e) { setError(errorMessage(e, "common.deleteFailed")); }
   }
 

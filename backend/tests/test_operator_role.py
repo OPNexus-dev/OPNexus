@@ -142,8 +142,8 @@ async def test_demoting_an_admin_to_operator_takes_effect_at_once(client):
     ("GET", "/api/hosts/abc/snapshots", False),
 ])
 def test_what_counts_as_a_rollout(method, path, rollout):
-    from app.services import api_token_service
-    assert api_token_service.is_rollout(method, path) is rollout
+    from tests import access
+    assert access.is_rollout(method, path) is rollout
 
 
 @pytest.mark.asyncio

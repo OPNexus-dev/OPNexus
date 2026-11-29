@@ -24,7 +24,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.singleton import get_or_create
+from app import permissions
 from app.models.oidc import OidcLoginState, OidcSettings
+from app.models.role import OidcRoleMapping, Role
 from app.models.user import AdminUser
 from app.services import notification_secret_store, url_guard
 
@@ -51,11 +53,21 @@ async def get_settings(db: AsyncSession) -> OidcSettings:
         db, OidcSettings, enabled=False, display_name="SSO", client_secret_set=False,
         scopes="openid profile email", groups_claim="groups",
     )
+    rows = (await db.scalars(select(OidcRoleMapping).order_by(OidcRoleMapping.position, OidcRoleMapping.id))).all()
+    row.role_mappings = [(m.group, m.role_key) for m in rows]       # not a column: the group -> role rows, first match wins
     return row
 
 
+def mappings(cfg: OidcSettings) -> list[tuple[str, str]]:
+    """The group -> role rows in the order they are tried. Before any row was saved the three old fields count (most privileged first)."""
+    rows = [(g, r) for g, r in (getattr(cfg, "role_mappings", None) or []) if g and g.strip()]
+    if rows:
+        return rows
+    return [(g, r) for g, r in ((cfg.admin_group, "admin"), (cfg.operator_group, "operator"), (cfg.read_only_group, "read_only")) if g and g.strip()]
+
+
 def configured(cfg: OidcSettings) -> bool:
-    return bool(cfg.enabled and cfg.issuer and cfg.client_id and (cfg.admin_group or cfg.operator_group or cfg.read_only_group))
+    return bool(cfg.enabled and cfg.issuer and cfg.client_id and mappings(cfg))
 
 
 # ── provider metadata (cached) ───────────────────────────────────────────
@@ -212,12 +224,11 @@ def _as_groups(value) -> list[str]:
 
 
 def role_for(cfg: OidcSettings, groups: list[str]) -> str | None:
-    """The most privileged role whose group the user is in; None = not allowed in."""
-    wanted = {"admin": cfg.admin_group, "operator": cfg.operator_group, "read_only": cfg.read_only_group}
+    """The role of the first row whose group the user is in; None = not allowed in. The rows are tried in their saved order (the
+    migrated ones are most privileged first, so a person in two groups still gets the more privileged role)."""
     have = {g.lower() for g in groups}
-    for role in _ROLE_ORDER:
-        group = wanted[role]
-        if group and group.strip().lower() in have:
+    for group, role in mappings(cfg):
+        if group.strip().lower() in have:
             return role
     return None
 
@@ -282,4 +293,6 @@ async def complete(db: AsyncSession, cfg: OidcSettings, code: str, state_value: 
     role = role_for(cfg, await _groups(cfg, doc, claims, tokens.get("access_token")))
     if role is None:
         raise OidcError("no_role", "Kein zugeordnete Gruppe")
+    if role not in permissions.BUILTIN_ROLES and await db.get(Role, role) is None:
+        raise OidcError("no_role", "Die zugeordnete Rolle gibt es nicht mehr")
     return await provision(db, cfg, await _with_display_name(doc, claims, tokens.get("access_token")), role)

@@ -82,6 +82,27 @@ async def _load_all_rules(db: AsyncSession) -> list[PolicyHierarchyRule]:
     return list((await db.scalars(select(PolicyHierarchyRule))).all())
 
 
+async def desired_order(db: AsyncSession, host: OpnsenseHost, interface: str) -> dict[str, list[str]]:
+    """The firewall UUIDs of the deployed hierarchy rules this host inherits on ``interface``, in the order they belong in:
+    {"pre": [...], "post": [...]}. The one place that says what reassert_ordering aims at (the management check reads it too)."""
+    all_groups = await _load_all_groups(db)
+    all_rules = await _load_all_rules(db)
+    deployments_by_rule = {
+        d.policy_hierarchy_id: d
+        for d in (await db.scalars(
+            select(PolicyHierarchyRuleDeployment).where(PolicyHierarchyRuleDeployment.host_id == host.id)
+        )).all()
+    }
+    desired_by_rulebase: dict[str, list[str]] = {}
+    for rulebase in ("pre", "post"):
+        desired_by_rulebase[rulebase] = []
+        for rule in ordered_hierarchy_rules(host, interface, rulebase, all_groups, all_rules):
+            dep = deployments_by_rule.get(rule.id)
+            if dep and dep.opnsense_policy_hierarchy_uuid and dep.status in ("pending", "success", "reverted"):
+                desired_by_rulebase[rulebase].append(dep.opnsense_policy_hierarchy_uuid)
+    return desired_by_rulebase
+
+
 async def reassert_ordering(db: AsyncSession, host: OpnsenseHost, interface: str) -> None:
     """Re-establishes the correct pre- AND post-rulebase order for every
     currently-deployed hierarchy rule this host inherits on `interface`.
@@ -98,21 +119,7 @@ async def reassert_ordering(db: AsyncSession, host: OpnsenseHost, interface: str
     each move only ever repositions a rule relative to one that is already
     in its final place and never touched again.
     """
-    all_groups = await _load_all_groups(db)
-    all_rules = await _load_all_rules(db)
-    deployments_by_rule = {
-        d.policy_hierarchy_id: d
-        for d in (await db.scalars(
-            select(PolicyHierarchyRuleDeployment).where(PolicyHierarchyRuleDeployment.host_id == host.id)
-        )).all()
-    }
-    desired_by_rulebase: dict[str, list[str]] = {}
-    for rulebase in ("pre", "post"):
-        desired_by_rulebase[rulebase] = []
-        for rule in ordered_hierarchy_rules(host, interface, rulebase, all_groups, all_rules):
-            dep = deployments_by_rule.get(rule.id)
-            if dep and dep.opnsense_policy_hierarchy_uuid and dep.status in ("pending", "success", "reverted"):
-                desired_by_rulebase[rulebase].append(dep.opnsense_policy_hierarchy_uuid)
+    desired_by_rulebase = await desired_order(db, host, interface)
 
     hierarchy_uuids = set(desired_by_rulebase["pre"] + desired_by_rulebase["post"])
     if not hierarchy_uuids:
@@ -154,6 +161,69 @@ async def reassert_ordering(db: AsyncSession, host: OpnsenseHost, interface: str
         target = pre + other + post
         for i in range(len(target), 1, -1):
             await opnsense_client.move_rule_before(host, target[i - 2], target[i - 1])
+
+
+async def reassert_after_managed_change(
+    db: AsyncSession,
+    host: OpnsenseHost,
+    interfaces: set[str] | None = None,
+) -> None:
+    """Repair hierarchy ordering after another managed feature reloads a host.
+
+    Aliases can cause a broad filter reconfigure, so ``interfaces=None``
+    discovers every inherited hierarchy interface. Rule and NAT deployers
+    pass the affected interface to avoid unnecessary API calls.
+    """
+    if host.policy_hierarchy_group_id is None:
+        return
+    if interfaces is None:
+        all_groups = await _load_all_groups(db)
+        all_rules = await _load_all_rules(db)
+        chain_ids = {group.id for group in ancestor_chain(host, all_groups)}
+        interfaces = {
+            variables_service.interface_for(rule.interface, host) for rule in all_rules
+            if rule.hierarchy_group_id in chain_ids and rule.enabled
+        } - {None}
+    for interface in sorted(interfaces):
+        await reassert_ordering(db, host, interface)
+
+
+async def reassert_targets(db: AsyncSession, group: PolicyHierarchyGroup) -> list[tuple[OpnsenseHost, list[str]]]:
+    """The enabled firewalls in the group's subtree with the interfaces any rule of their ancestor chain uses (what "reassert
+    ordering" for this group touches)."""
+    all_groups = await _load_all_groups(db)
+    all_rules = await _load_all_rules(db)
+    hosts = {}
+    for g in descendants(group.id, all_groups):
+        for h in g.hosts:
+            hosts[h.id] = h
+    out = []
+    for host in sorted(hosts.values(), key=lambda h: (h.name, str(h.id))):
+        if not host.enabled:
+            continue
+        chain_ids = {g.id for g in ancestor_chain(host, all_groups)}
+        out.append((host, sorted({variables_service.interface_for(r.interface, host) for r in all_rules if r.hierarchy_group_id in chain_ids} - {None})))
+    return out
+
+
+async def reassert_group_ordering(db: AsyncSession, group: PolicyHierarchyGroup) -> list[str]:
+    """Explicit "Reassert ordering" action for a group. Reasserts every host in the group's own subtree,
+    for every interface any rule in that host's ancestor chain uses.
+    Returns a list of human-readable per-host/interface error strings
+    (empty means every reassert succeeded)."""
+    targets = await reassert_targets(db, group)
+    errors: list[str] = []
+    # moveRuleBefore changes rule positions: not while a rule cleanup (1.31) owns one of the firewalls.
+    from app.services.host_maintenance_service import ensure_no_open_cleanup
+    await ensure_no_open_cleanup(db, [host for host, _ in targets])
+    for host, interfaces in targets:
+        for interface in interfaces:
+            try:
+                await reassert_ordering(db, host, interface)
+            except OpnsenseAPIError as exc:
+                errors.append(f"{host.name} ({interface}): {exc}")
+    await db.commit()
+    return errors
 
 
 async def reassert_after_managed_change(

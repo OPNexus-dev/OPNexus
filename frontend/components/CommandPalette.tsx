@@ -1,6 +1,6 @@
 "use client";
 
-import { navGroups, navLabelKey } from "@/components/Nav";
+import { navLabelKey, useVisibleNavGroups } from "@/components/Nav";
 import { useLanguage } from "@/components/LanguageProvider";
 import { api, Host, SearchHit } from "@/lib/api";
 import { OPEN_COMMAND_PALETTE_EVENT } from "@/lib/events";
@@ -84,9 +84,10 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
 export function CommandPalette() {
   const router = useRouter();
   const { t } = useLanguage();
+  const groups = useVisibleNavGroups();
   const navItems: PaletteItem[] = useMemo(
     () =>
-      navGroups.flatMap((group) =>
+      groups.flatMap((group) =>
         group.items.map((item) => {
           const label = t(navLabelKey(item.href));
           const groupLabel = t(`nav.groups.${group.key}`);
@@ -101,7 +102,7 @@ export function CommandPalette() {
           };
         })
       ),
-    [t]
+    [t, groups]
   );
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");

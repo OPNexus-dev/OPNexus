@@ -140,7 +140,7 @@ def pause(run: RolloutRun, reason: str, **detail) -> None:
 
 
 async def may_roll_out(db: AsyncSession, username: str, user_id=None) -> bool:
-    """Does this account (still) have the right to roll out? Same rule as AuthMiddleware's is_rollout.
+    """Does this account (still) have the right to roll out (permission maintenance.execute)?
     With the stable account id (1.29) the id decides: a deleted account that was re-created under the same name is
     someone else. Rows from before the id existed (and still without one) are matched by name as before."""
     if user_id is not None:
@@ -149,12 +149,8 @@ async def may_roll_out(db: AsyncSession, username: str, user_id=None) -> bool:
         user = await db.scalar(select(AdminUser).where(AdminUser.username == username))
     if user is None:
         return False
-    if user.role == "admin":
-        return True
-    if user.role == "operator":
-        from app.routers import governance
-        return (await governance.get_settings(db)).operators_may_deploy
-    return False
+    from app.services import permission_service
+    return "maintenance.execute" in await permission_service.role_permissions(db, user.role)
 
 
 async def _window(db: AsyncSession, run: RolloutRun) -> tuple[bool, MaintenanceWindow | None]:

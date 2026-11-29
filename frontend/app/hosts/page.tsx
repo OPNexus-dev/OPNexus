@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusDot } from "@/components/ui/StatusDot";
 import { useToast } from "@/components/ui/Toast";
 import { api, ApiError, Host, HostCreate, HostUpdate, PolicyHierarchyGroup } from "@/lib/api";
-import { useNotAdmin } from "@/lib/useReadOnly";
+import { useCan } from "@/lib/usePermissions";
 import { ExternalLink, Network, Pencil, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -34,7 +34,7 @@ const emptyForm: HostCreate = {
 };
 
 export default function HostsPage() {
-  const readOnly = useNotAdmin();
+  const readOnly = !useCan("hosts.manage");
   const toast = useToast();
   const { t, errorMessage } = useLanguage();
   const [hosts, setHosts] = useState<Host[] | null>(null);
@@ -299,7 +299,7 @@ function EditHostModal({ host, hierarchyGroups, onClose, onSaved }: { host: Host
     setSaving(true);
     setError(null);
     try {
-      const payload: HostUpdate = { name, verify_tls: !pin.insecure, enabled };
+      const payload: HostUpdate = { name, verify_tls: !pin.insecure, enabled, ...(host.version ? { expected_version: host.version } : {}) };
       if (baseUrl.trim() !== host.base_url) payload.base_url = baseUrl.trim();
       if (pin.pem) payload.tls_ca_pem = pin.pem;
       if (pin.clear) payload.clear_tls_pin = true;

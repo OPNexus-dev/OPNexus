@@ -1,6 +1,7 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
+import { withManagementAck } from "@/lib/managementAck";
 import { api, WireguardPreview, WireguardTunnel, WireguardTunnelBase, WireguardTunnelRevision } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
@@ -60,7 +61,11 @@ export function WireguardTunnelReview({ tunnel, mode, onClose, onDeployed, onRes
   async function push() {
     if (!plan || !armed) return;
     setBusy(true); setError(null);
-    try { await api.deployWireguardTunnel(tunnel.id, plan.token); toast.show(t("review.tunnel.deployed", { name: `${tunnel.server_name} → ${tunnel.peer_name}` }), "success"); onDeployed(); }
+    try {
+      const done = await withManagementAck((ack) => api.deployWireguardTunnel(tunnel.id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      if (done.declined) return;
+      toast.show(t("review.tunnel.deployed", { name: `${tunnel.server_name} → ${tunnel.peer_name}` }), "success"); onDeployed();
+    }
     catch (e) { setError(errorMessage(e, "review.pushFailed")); setPlan(null); setArmed(false); }
     finally { setBusy(false); }
   }
@@ -70,7 +75,8 @@ export function WireguardTunnelReview({ tunnel, mode, onClose, onDeployed, onRes
     if (!(await confirmAction(t("review.tunnel.removeConfirm", { name: tunnel.server_name, host: host.host_name }), { danger: true }))) return;
     setBusy(true); setError(null); setNotice(null);
     try {
-      await api.removeWireguardTunnelPreviousTarget(tunnel.id, host.host_id, plan.token);
+      const done = await withManagementAck((ack) => api.removeWireguardTunnelPreviousTarget(tunnel.id, host.host_id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      if (done.declined) return;
       setNotice(t("review.tunnel.removed", { host: host.host_name }));
     } catch (e) { setError(errorMessage(e, "review.actionFailed")); }
     finally { setBusy(false); setPlan(null); setReload(n => n + 1); onChanged(); }

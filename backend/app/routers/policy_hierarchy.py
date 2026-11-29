@@ -1,4 +1,5 @@
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Body, Depends
 from sqlalchemy import select
@@ -23,11 +24,13 @@ from app.schemas.policy_hierarchy import (
 from app.services.alias_service import check_alias_consistency, describe_alias_contents, ensure_aliases_settled
 from app.services.interface_service import check_interface_consistency, role_targets
 from app.services.policy_hierarchy_deploy_service import _build_payload as _payload_for
+from app.services import rule_management_guard_service, variables_service
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services.policy_hierarchy_deploy_service import (
     confirm_hierarchy_rule,
     deploy_hierarchy_rule,
     reassert_group_ordering,
+    reassert_targets,
     revert_hierarchy_deployment,
     undeploy_hierarchy_rule,
 )
@@ -275,6 +278,11 @@ async def deploy(rule_id: uuid.UUID, approval: PolicyHierarchyDeployApproval | N
                 detail = describe_alias_contents(contents)
                 raise api_error(409, ErrorCode.ALIAS_CONTENT_DIFFERS, field_label=field_label, alias=value, detail=detail)
     await ensure_aliases_settled(db, hosts, [rule.source_net, rule.destination_net, rule.source_port, rule.destination_port])
+    if not (approval and approval.acknowledge_management_risk):
+        # The automatic revert needs the way OPNexus -> firewall; only a SURE finding stops the deploy (R12). Read again, not the copy.
+        guard = await rule_management_guard_service.check_hierarchy_rule(db, rule, hosts, fresh=True)
+        if guard["risk"] == "blocks":
+            raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] == "blocks"))
     await deploy_hierarchy_rule(db, rule, hosts)
     await db.refresh(rule, attribute_names=["deployments"])
     for d in rule.deployments:
@@ -289,11 +297,38 @@ async def confirm(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     return _to_read(rule, await _load_all_groups(db))
 
 
+def _removal_hosts(rule, action: str, host_id: uuid.UUID | None) -> list:
+    return [d.host for d in rule.deployments if d.host is not None and d.opnsense_policy_hierarchy_uuid and (action == "delete" or d.host_id == host_id)]
+
+
+async def _refuse_unacknowledged_removal(db: AsyncSession, rule, hosts: list, acknowledged: bool) -> None:
+    """Taking a rule off a firewall cannot be undone by the automatic revert; a sure finding needs the acknowledgement (R12)."""
+    if acknowledged or not hosts:
+        return
+    guard = await rule_management_guard_service.check_removal(db, rule, hosts, fresh=True)
+    if guard["risk"] == "blocks":
+        raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] == "blocks"))
+
+
+@router.get("/rules/{rule_id}/management-check")
+async def rule_management_check(rule_id: uuid.UUID, action: Literal["deploy", "remove", "delete"] = "deploy", host_id: uuid.UUID | None = None,
+                                db: AsyncSession = Depends(get_db)):
+    """Read-only hint next to the preview (R12): would deploying, removing or deleting this rule block the way OPNexus or a
+    management source reaches the firewall? Reads the firewalls, writes nothing."""
+    rule = await _load_rule(db, rule_id)
+    if action != "deploy":
+        return await rule_management_guard_service.check_removal(db, rule, _removal_hosts(rule, action, host_id))
+    all_groups = await _load_all_groups(db)
+    hosts = variables_service.applicable_hosts(_payload_for, rule, [h for h in effective_hosts(rule, all_groups) if h.enabled])
+    return await rule_management_guard_service.check_hierarchy_rule(db, rule, hosts)
+
+
 @router.delete("/rules/{rule_id}", status_code=204)
-async def delete_rule(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+async def delete_rule(rule_id: uuid.UUID, acknowledge_management_risk: bool = False, db: AsyncSession = Depends(get_db)):
     rule = await _load_rule(db, rule_id)
     if any(d.status in ("pending", "revert_failed") for d in rule.deployments):
         raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_KLAEREN)
+    await _refuse_unacknowledged_removal(db, rule, _removal_hosts(rule, "delete", None), acknowledge_management_risk)
     try:
         await undeploy_hierarchy_rule(db, rule)
     except OpnsenseAPIError as exc:
@@ -335,6 +370,7 @@ async def remove_previous_target(rule_id: uuid.UUID, host_id: uuid.UUID, approva
     from app.services import opnsense_client
     from app.services.host_maintenance_service import ensure_no_open_cleanup
     await ensure_no_open_cleanup(db, [deployment.host])  # a rule cleanup (1.31) owns the firewall: no other writes
+    await _refuse_unacknowledged_removal(db, rule, [deployment.host], approval.acknowledge_management_risk)
     try:
         await opnsense_client.del_rule(deployment.host, deployment.opnsense_policy_hierarchy_uuid)
         await opnsense_client.apply(deployment.host)
@@ -367,7 +403,7 @@ async def retry_rollback(rule_id: uuid.UUID, host_id: uuid.UUID, approval: Polic
 
 
 @router.post("/groups/{group_id}/reassert-ordering")
-async def reassert_ordering(group_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+async def reassert_ordering(group_id: uuid.UUID, acknowledge_management_risk: bool = False, db: AsyncSession = Depends(get_db)):
     """Explicit ordering repair for a group subtree.
 
     Normal OPNexus rule/alias/NAT deploys also reassert automatically; this
@@ -378,6 +414,11 @@ async def reassert_ordering(group_id: uuid.UUID, db: AsyncSession = Depends(get_
     group = await db.get(PolicyHierarchyGroup, group_id)
     if not group:
         raise api_error(404, ErrorCode.GRUPPE_NICHT_GEFUNDEN)
+    if not acknowledge_management_risk:
+        # Moving rules is live at once and has no way back of its own: a sure finding needs the acknowledgement (R12, G4).
+        guard = await rule_management_guard_service.check_reassert(db, await reassert_targets(db, group), fresh=True)
+        if guard["risk"] == "blocks":
+            raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] == "blocks"))
     errors = await reassert_group_ordering(db, group)
     if errors:
         raise api_error(502, ErrorCode.ORDERING_FAILED, reason='; '.join(errors))

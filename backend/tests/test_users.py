@@ -217,7 +217,8 @@ async def test_two_admins_acting_on_each_other_at_once_never_remove_the_last_adm
     a = await _login_as("race-a", "race-password-123")
     b = await _login_as("race-b", "race-password-123")
     bootstrap = next(u["id"] for u in (await client.get("/api/users")).json() if u["username"] == "admin")
-    assert (await client.patch(f"/api/users/{bootstrap}/role", json={"role": "operator"})).status_code == 200
+    # The signed-in fixture account cannot change its own role (1.42), so another admin steps it down.
+    assert (await a.patch(f"/api/users/{bootstrap}/role", json={"role": "operator"})).status_code == 200
 
     # Without the lock both requests reach the count together; with it the second one waits, so the first gives up waiting.
     original = users._admin_count

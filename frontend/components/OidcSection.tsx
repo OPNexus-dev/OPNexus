@@ -1,13 +1,21 @@
 "use client";
 
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Field";
+import { Input, Select } from "@/components/ui/Field";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { useToast } from "@/components/ui/Toast";
-import { api, OidcSettings } from "@/lib/api";
+import { api, OidcRoleMapping, OidcSettings, RoleInfo } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useDirty } from "@/lib/useDirty";
+import { roleLabel } from "@/lib/roles";
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+
+function move<T>(list: T[], index: number, by: number): T[] {
+  const next = list.slice();
+  [next[index], next[index + by]] = [next[index + by], next[index]];
+  return next;
+}
 
 /** Single sign-on (OpenID Connect) and separation of duties. Admin only: renders nothing for other roles. */
 export function OidcSection() {
@@ -24,13 +32,12 @@ export function OidcSection() {
   const [secret, setSecret] = useState("");
   const [scopes, setScopes] = useState("openid profile email");
   const [claim, setClaim] = useState("groups");
-  const [admin, setAdmin] = useState("");
-  const [operator, setOperator] = useState("");
-  const [viewer, setViewer] = useState("");
+  const [mappings, setMappings] = useState<OidcRoleMapping[]>([]);
+  const [roles, setRoles] = useState<RoleInfo[]>([]);
   const [operatorsDeploy, setOperatorsDeploy] = useState(true);
   const [requireComment, setRequireComment] = useState(false);
 
-  const dirty = useDirty({ enabled, name, issuer, clientId, secret, scopes, claim, admin, operator, viewer }, cfg);
+  const dirty = useDirty({ enabled, name, issuer, clientId, secret, scopes, claim, mappings }, cfg);
 
   function apply(d: OidcSettings) {
     setCfg(d);
@@ -41,13 +48,16 @@ export function OidcSection() {
     setSecret("");
     setScopes(d.scopes);
     setClaim(d.groups_claim);
-    setAdmin(d.admin_group ?? "");
-    setOperator(d.operator_group ?? "");
-    setViewer(d.read_only_group ?? "");
+    setMappings(d.role_mappings ?? [
+      ...(d.admin_group ? [{ group: d.admin_group, role: "admin" }] : []),
+      ...(d.operator_group ? [{ group: d.operator_group, role: "operator" }] : []),
+      ...(d.read_only_group ? [{ group: d.read_only_group, role: "read_only" }] : []),
+    ]);
   }
 
   useEffect(() => {
     api.getOidcSettings().then(apply).catch(() => setHidden(true));
+    api.listRoles().then(setRoles).catch(() => {});
     api.getGovernance().then((g) => { setOperatorsDeploy(g.operators_may_deploy); setRequireComment(!!g.require_deploy_comment); }).catch(() => {});
   }, []);
 
@@ -60,7 +70,7 @@ export function OidcSection() {
     try {
       apply(await api.updateOidcSettings({
         enabled, display_name: name, issuer, client_id: clientId, scopes, groups_claim: claim,
-        admin_group: admin, operator_group: operator, read_only_group: viewer, ...(secret ? { client_secret: secret } : {}),
+        role_mappings: mappings.filter((m) => m.group.trim()).map((m) => ({ group: m.group.trim(), role: m.role })), ...(secret ? { client_secret: secret } : {}),
       }));
       toast.show(t("sso.saved"), "success");
       return true;
@@ -145,11 +155,32 @@ export function OidcSection() {
               {field(t("sso.claim"), claim, setClaim)}
             </div>
             <h3 className="pt-1 text-sm font-medium text-slate-700">{t("sso.mapping")}</h3>
-            <div className="grid grid-cols-3 gap-3">
-              {field(t("users.roleAdmin"), admin, setAdmin)}
-              {field(t("users.roleOperator"), operator, setOperator)}
-              {field(t("users.roleReadOnly"), viewer, setViewer)}
-            </div>
+            <ul className="space-y-2">
+              {mappings.map((m, i) => (
+                <li key={i} className="grid grid-cols-[1fr_12rem_auto] items-end gap-2">
+                  <label className="block text-sm">
+                    <span className="mb-1 block font-medium text-slate-700">{t("sso.mappingGroup")}</span>
+                    <Input value={m.group} onChange={(e) => setMappings(mappings.map((x, j) => (j === i ? { ...x, group: e.target.value } : x)))} autoComplete="off" />
+                  </label>
+                  <label className="block text-sm">
+                    <span className="mb-1 block font-medium text-slate-700">{t("sso.mappingRole")}</span>
+                    <Select value={m.role} onChange={(e) => setMappings(mappings.map((x, j) => (j === i ? { ...x, role: e.target.value } : x)))}>
+                      {(roles.some((r) => r.key === m.role) ? roles : [...roles, { key: m.role, name: m.role } as RoleInfo]).map((r) => (
+                        <option key={r.key} value={r.key}>{roleLabel(r, t)}</option>
+                      ))}
+                    </Select>
+                  </label>
+                  <span className="flex gap-1 pb-0.5">
+                    <Button type="button" variant="ghost" aria-label={t("sso.mappingUp")} disabled={i === 0} onClick={() => setMappings(move(mappings, i, -1))}><ArrowUp size={14} /></Button>
+                    <Button type="button" variant="ghost" aria-label={t("sso.mappingDown")} disabled={i === mappings.length - 1} onClick={() => setMappings(move(mappings, i, 1))}><ArrowDown size={14} /></Button>
+                    <Button type="button" variant="ghost" aria-label={t("sso.mappingRemove")} onClick={() => setMappings(mappings.filter((_, j) => j !== i))}><Trash2 size={14} /></Button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <Button type="button" variant="ghost" onClick={() => setMappings([...mappings, { group: "", role: roles.find((r) => r.key === "read_only") ? "read_only" : (roles[0]?.key ?? "read_only") }])}>
+              <Plus size={14} /> {t("sso.mappingAdd")}
+            </Button>
             <p className="text-xs text-slate-500">{t("sso.mappingHint")}</p>
           </fieldset>
           {error && <p role="alert" className="text-sm text-red-600">{error}</p>}

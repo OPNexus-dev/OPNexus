@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import json
 import re
+import time
 from typing import Any
 
 import httpx
@@ -105,8 +106,35 @@ def _refuse_unresolved_placeholders(method: str, path: str, kwargs: dict) -> Non
         raise OpnsenseAPIError(f"{path}: Die Anfrage enthält eine nicht aufgelöste Variable ({{{{NAME}}}}) und wird nicht gesendet")
 
 
+# ── When did OPNexus last write to a firewall? (R12) ─────────────────────────────────────────────────────────
+# What the rule analysis and the management check read (rules, aliases, NAT, interfaces) is cached for a minute
+# (rule_analysis/context.py). A write makes that picture wrong, so the cache asks here: a copy loaded before the last
+# write of its firewall is not used. Recorded after the request, also when it failed or timed out (a lost reply may
+# still have been executed). Reads that happen to be POST (alias lookup, diagnostics) are no writes.
+_last_write: dict[str, float] = {}
+_READ_ONLY_POSTS = ("/firewall/alias_util/findReferences",)
+
+
+def last_write(host: OpnsenseHost) -> float:
+    """``time.monotonic()`` of the end of the last request that may have changed this firewall; 0.0 = none since start."""
+    return _last_write.get(str(host.id), 0.0)
+
+
+def _note_write(host: OpnsenseHost, method: str, path: str) -> None:
+    if method.upper() in ("GET", "HEAD", "OPTIONS") or path in _READ_ONLY_POSTS or path.startswith("/diagnostics/"):
+        return
+    _last_write[str(host.id)] = time.monotonic()
+
+
 async def _do_request(host: OpnsenseHost, method: str, path: str, **kwargs) -> httpx.Response:
     _refuse_unresolved_placeholders(method, path, kwargs)
+    try:
+        return await _send(host, method, path, **kwargs)
+    finally:
+        _note_write(host, method, path)
+
+
+async def _send(host: OpnsenseHost, method: str, path: str, **kwargs) -> httpx.Response:
     async with _client(host) as client:
         try:
             resp = await client.request(method, path, **kwargs)

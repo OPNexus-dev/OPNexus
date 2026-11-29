@@ -50,6 +50,10 @@ class Context:
     refs: dict[str, list[str] | None] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     loaded_at: float = 0.0
+    # When reading started (monotonic). A copy is only reused when no write to the firewall ended after this moment.
+    started_at: float = 0.0
+    # The 1:1 NAT mappings (R12: a mapping of the firewall's own address takes the management traffic away); None = not readable.
+    one_to_one: list[dict] | None = None
 
     @property
     def self_addrs(self) -> list[IPAddr]:
@@ -113,20 +117,31 @@ async def _optional(coro, note: str, notes: list[str]):
 _CACHE: dict[str, Context] = {}
 
 
+async def _quiet(coro):
+    """An optional source whose absence is not worth a note in every analysis (the answer simply stays unknown)."""
+    try:
+        return await coro
+    except Exception as exc:  # noqa: BLE001
+        logger.info("rule analysis: optional source failed: %s", exc)
+        return None
+
+
 async def load_context(host: OpnsenseHost, *, use_cache: bool = True) -> Context:
     key = str(host.id)
     cached = _CACHE.get(key)
-    if use_cache and cached and time.monotonic() - cached.loaded_at < CACHE_SECONDS:
+    if use_cache and cached and time.monotonic() - cached.loaded_at < CACHE_SECONDS and cached.started_at > opnsense_client.last_write(host):
         return cached
+    started = time.monotonic()
     notes: list[str] = []
     rules, info = await asyncio.gather(
         opnsense_client.search_rules(host, all_rows=True), opnsense_client.get_interfaces_info(host))
-    stats, groups, aliases, forwards = await asyncio.gather(
+    stats, groups, aliases, forwards, binat = await asyncio.gather(
         _optional(opnsense_client.get_pf_rule_statistics(host), "PF_RULESET_UNAVAILABLE", notes),
         _optional(opnsense_client.search_interface_groups(host), "GROUPS_UNAVAILABLE", notes),
         _optional(opnsense_client._request(host, "GET", "/firewall/alias/searchItem", params={"rowCount": -1}),
                   "ALIASES_UNAVAILABLE", notes),
         _optional(opnsense_client.search_port_forward_rules(host), "NAT_UNAVAILABLE", notes),
+        _quiet(opnsense_client.search_one_to_one_rules(host)),
     )
     interfaces = _interfaces(info)
     pf = pf_ruleset.parse(stats)
@@ -137,7 +152,8 @@ async def load_context(host: OpnsenseHost, *, use_cache: bool = True) -> Context
         groups=_groups(groups, interfaces),
         aliases={str(a.get("name")): a for a in ((aliases or {}).get("rows") or []) if a.get("name")},
         port_forwards=None if forwards is None else list(forwards.get("rows") or []),
-        notes=notes, loaded_at=time.monotonic(),
+        one_to_one=None if binat is None else list(binat.get("rows") or []),
+        notes=notes, loaded_at=time.monotonic(), started_at=started,
     )
     _CACHE[key] = ctx
     return ctx

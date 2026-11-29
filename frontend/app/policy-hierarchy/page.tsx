@@ -3,6 +3,7 @@
 import { useDirty } from "@/lib/useDirty";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
+import { withManagementAck } from "@/lib/managementAck";
 import { protocolSelect } from "@/lib/protocols";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -173,7 +174,7 @@ function PolicyHierarchyContent() {
     setGroupError(null);
     try {
       const saved = groupModal?.editing
-        ? await api.updatePolicyHierarchyGroup(groupModal.editing.id, groupForm)
+        ? await api.updatePolicyHierarchyGroup(groupModal.editing.id, { ...groupForm, ...(groupModal.editing.version ? { expected_version: groupModal.editing.version } : {}) })
         : await api.createPolicyHierarchyGroup(groupForm);
       setGroupModal(null);
       await load();
@@ -223,7 +224,8 @@ function PolicyHierarchyContent() {
   async function deleteRule(rule: PolicyHierarchyRule) {
     if (!(await confirmAction(t("ph.deleteRuleConfirm", { name: rule.description }), { danger: true }))) return;
     try {
-      await api.deletePolicyHierarchyRule(rule.id);
+      const done = await withManagementAck((ack) => api.deletePolicyHierarchyRule(rule.id, ack), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+      if (done.declined) return;
       await load();
     } catch (e) {
       setError(errorMessage(e, "common.deleteFailed"));
@@ -268,9 +270,11 @@ function PolicyHierarchyContent() {
     setNotice(null);
     setError(null);
     try {
-      await api.reassertHierarchyOrdering(group.id);
-      setNotice(t("ph.reassertDone", { name: group.name }));
-      await load();
+      const done = await withManagementAck((ack) => api.reassertHierarchyOrdering(group.id, ack), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+      if (!done.declined) {
+        setNotice(t("ph.reassertDone", { name: group.name }));
+        await load();
+      }
     } catch (e) {
       setError(errorMessage(e, "ph.reassertFailed"));
     } finally {

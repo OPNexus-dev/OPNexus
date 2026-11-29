@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/Button";
 import { Column, DataTable, Sort } from "@/components/ui/DataTable";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
+import clsx from "clsx";
+import { CURSOR_CLASS } from "@/lib/ruleShortcuts";
 import { Copy, History, Pencil, Rocket, ShieldCheck, Trash2 } from "lucide-react";
 
 export type SortKey = "description" | "action" | "source" | "destination" | "state" | "lastHit";
@@ -19,11 +21,13 @@ const endpoint = (net: string, port: string | null) => (port ? `${net}:${port}` 
  * The compact list of the rules page: one row per rule on a desktop and tablet, one card per rule on a phone (DataTable), with when it last matched
  * something. Sorting is done by the page (`sort` is controlled), so the order also applies to the cards view and the bulk selection.
  */
-export function RulesTable({ rules, hostsById, usage, selected, onSelectionChange, sort, onSortChange, secondsLeft, confirmingId, readOnly,
+export function RulesTable({ rules, hostsById, usage, selected, onSelectionChange, sort, onSortChange, secondsLeft, confirmingId, readOnly, cursorId,
   onEdit, onPreview, onHistory, onDuplicate, onDelete, onConfirm }: {
   rules: Rule[]; hostsById: Map<string, Host>; usage: Map<string, RuleUsage>; selected: Set<string>;
   onSelectionChange: (next: Set<string>) => void; sort: SortState; onSortChange: (sort: SortState | null) => void;
   secondsLeft: (deadline: string) => number; confirmingId: string | null; readOnly: boolean;
+  /** The row the keyboard cursor stands on (j/k), if any. */
+  cursorId?: string | null;
   onEdit: (rule: Rule) => void; onPreview: (rule: Rule) => void; onHistory: (rule: Rule) => void; onDuplicate: (rule: Rule) => void;
   onDelete: (id: string) => void; onConfirm: (id: string) => void;
 }) {
@@ -117,7 +121,8 @@ export function RulesTable({ rules, hostsById, usage, selected, onSelectionChang
         rowLabel: (rule) => t("rules.bulk.selectRule", { name: rule.description }),
         selectAllLabel: t("rules.bulk.selectAll"),
       }}
-      rowClassName={(rule) => (selected.has(rule.id) ? "bg-brand-50/40" : undefined)}
+      currentKey={cursorId}
+      rowClassName={(rule) => clsx(selected.has(rule.id) && "bg-brand-50/40", cursorId === rule.id && CURSOR_CLASS)}
       actions={(rule) => {
         const locked = rule.deployments.some((d) => ["pending", "revert_failed"].includes(d.status));
         return [

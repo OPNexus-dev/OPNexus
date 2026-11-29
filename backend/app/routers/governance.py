@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.singleton import get_or_create
 from app.database import get_db
+from app import permissions
 from app.errors import ErrorCode, api_error
 from app.models.governance import GovernanceSettings
 from app.models.user import AdminUser
@@ -90,15 +91,15 @@ def clean_management_ports(values) -> list[int]:
     return sorted(ports)
 
 
-def _read(row: GovernanceSettings, user: AdminUser) -> GovernanceRead:
+def _read(row: GovernanceSettings, administrator: bool) -> GovernanceRead:
     sources = list(row.cleanup_management_sources or [])
     ports = list(row.cleanup_management_ports or [])
     return GovernanceRead(
         operators_may_deploy=row.operators_may_deploy, require_deploy_comment=bool(row.require_deploy_comment), cleanup_max_rules=row.cleanup_max_rules or 10,
         cleanup_delete_min_days=row.cleanup_delete_min_days or 7,
-        cleanup_management_sources=sources if user.role == "admin" else [],
+        cleanup_management_sources=sources if administrator else [],
         cleanup_management_sources_configured=bool(sources),
-        cleanup_management_ports=ports if user.role == "admin" else [],
+        cleanup_management_ports=ports if administrator else [],
         cleanup_management_ports_configured=bool(ports))
 
 
@@ -106,8 +107,8 @@ async def get_settings(db: AsyncSession) -> GovernanceSettings:
     return await get_or_create(db, GovernanceSettings, operators_may_deploy=True)
 
 
-def _suggestion(request: Request, user: AdminUser) -> str | None:
-    if user.role != "admin":
+def _suggestion(request: Request) -> str | None:
+    if not permissions.has(request, "settings.write"):
         return None
     try:
         return str(ipaddress.ip_address(client_ip(request)))
@@ -118,13 +119,11 @@ def _suggestion(request: Request, user: AdminUser) -> str | None:
 @router.get("", response_model=GovernanceRead)
 async def read(request: Request, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
     """Readable by everybody signed in (the UI explains why a deploy was refused)."""
-    return _read(await get_settings(db), user).model_copy(update={"your_address": _suggestion(request, user)})
+    return _read(await get_settings(db), permissions.has(request, "settings.write")).model_copy(update={"your_address": _suggestion(request)})
 
 
 @router.put("", response_model=GovernanceRead)
 async def update(payload: GovernanceUpdate, request: Request, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    if user.role != "admin":
-        raise api_error(403, ErrorCode.ADMIN_REQUIRED)
     row = await get_settings(db)
     changes: dict[str, dict] = {}
     if payload.cleanup_max_rules is not None:
@@ -153,4 +152,4 @@ async def update(payload: GovernanceUpdate, request: Request, db: AsyncSession =
             kind="settings", action="cleanup_settings", status="accepted", entity_id="governance",
             message="Einstellungen der Regel-Bereinigung geändert", details={"changes": changes}))
     await db.commit()
-    return _read(row, user).model_copy(update={"your_address": _suggestion(request, user)})
+    return _read(row, permissions.has(request, "settings.write")).model_copy(update={"your_address": _suggestion(request)})

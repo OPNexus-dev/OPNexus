@@ -105,3 +105,5 @@ class OpenVpnInstanceRead(OpenVpnInstanceBase):
 
 class OpenVpnDeployApproval(BaseModel):
     preview_token: str = Field(min_length=64, max_length=64)
+    # "I know this may cut the way OPNexus reaches the firewall" (R12, services/vpn_management_guard.py): a VPN has no way back
+    acknowledge_management_risk: bool = False

@@ -13,7 +13,9 @@ import { useTheme } from "@/components/ThemeProvider";
 import { useLanguage } from "@/components/LanguageProvider";
 import { Button } from "@/components/ui/Button";
 import { FieldGroup, Input, Select } from "@/components/ui/Field";
-import { useNotAdmin, useReadOnly } from "@/lib/useReadOnly";
+import { useReadOnly } from "@/lib/useReadOnly";
+import { useCan, usePermissions } from "@/lib/usePermissions";
+import { RolesSection } from "@/components/RolesSection";
 import { OidcSection } from "@/components/OidcSection";
 import { CleanupSettings } from "@/components/CleanupSettings";
 import { BackupSettingsSection } from "@/components/BackupSettingsSection";
@@ -42,7 +44,7 @@ function SetupAssistantSection() {
 
 function NotificationsSection() {
   const { t, errorMessage } = useLanguage();
-  const readOnly = useNotAdmin();
+  const readOnly = !useCan("settings.write");
   const [ns, setNs] = useState<NotificationSettings | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -431,7 +433,7 @@ function LogUsage({ used, entries, limitGb, oldest }: { used: number; entries: n
 
 function LogIngestSection() {
   const { t, errorMessage } = useLanguage();
-  const readOnly = useNotAdmin();
+  const readOnly = !useCan("logs.settings");
   const [ls, setLs] = useState<LogSettings | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -506,6 +508,9 @@ function LogIngestSection() {
   );
 }
 
+// The data area (backups, audit export) is shown to whoever holds one of these.
+const DATA_PERMISSIONS = ["settings.view", "backups.settings", "audit.export"];
+
 type CategoryKey = "account" | "notifications" | "access" | "operation" | "data" | "system";
 
 /** Areas of the settings page. `anchors`: section ids (and the area key itself) that open this area, so old deep links
@@ -513,7 +518,7 @@ type CategoryKey = "account" | "notifications" | "access" | "operation" | "data"
 const CATEGORIES: { key: CategoryKey; icon: typeof User; anchors: string[]; adminOnly?: boolean }[] = [
   { key: "account", icon: User, anchors: ["account", "appearance", "language", "password", "two-factor"] },
   { key: "notifications", icon: Bell, anchors: ["notifications", "channels", "system-integrations"] },
-  { key: "access", icon: KeyRound, anchors: ["access", "system-security", "sso", "duties", "web-certificate", "gui-access"] },
+  { key: "access", icon: KeyRound, anchors: ["access", "system-security", "sso", "duties", "roles", "web-certificate", "gui-access"] },
   { key: "operation", icon: SlidersHorizontal, anchors: ["operation", "system-operation", "system-monitoring", "logs", "cleanup"] },
   { key: "data", icon: HardDrive, anchors: ["data", "backups", "audit-export"], adminOnly: true },
   { key: "system", icon: Info, anchors: ["system", "opnexus-update", "ha", "setup", "about"] },
@@ -529,11 +534,11 @@ function categoryFromHash(hash: string): { category: CategoryKey; anchor: string
 export default function SettingsPage(){
   const {theme,setTheme}=useTheme();const [settings,setSettings]=useState<AppSettings|null>(null);
   const {language,setLanguage,t,errorMessage}=useLanguage();
-  const notAdmin=useNotAdmin();
+  const held=usePermissions();
   const [error,setError]=useState('');const [notice,setNotice]=useState('');const [saving,setSaving]=useState(false);
   const [current,setCurrent]=useState('');const [password,setPassword]=useState('');const [repeat,setRepeat]=useState('');
   const [active,setActive]=useState<CategoryKey>("account");
-  const categories=CATEGORIES.filter((c)=>!(c.adminOnly && notAdmin));
+  const categories=CATEGORIES.filter((c)=>!(c.adminOnly && held.loaded && !DATA_PERMISSIONS.some((name)=>held.permissions.has(name))));
   useEffect(()=>{api.settings().then(setSettings).catch(e=>setError(errorMessage(e)));},[errorMessage]);
 
   // Follow the URL hash: an area key or the id of a section inside one (deep links from banner, wizard, cleanup tab).
@@ -612,7 +617,7 @@ export default function SettingsPage(){
   const content: Record<CategoryKey, React.ReactNode> = {
     account,
     notifications: <><NotificationsSection/><SystemSettingsSection groups={["integrations"]}/></>,
-    access: <><SystemSettingsSection groups={["security"]}/><OidcSection/><WebCertificateSection/><GuiAccessSection/></>,
+    access: <><SystemSettingsSection groups={["security"]}/><OidcSection/><RolesSection/><WebCertificateSection/><GuiAccessSection/></>,
     operation: <><SystemSettingsSection groups={["operation","monitoring"]}/><div id="logs" className="scroll-mt-4"><LogIngestSection/></div><CleanupSettings/></>,
     data: <><BackupSettingsSection/><AuditExportSection/></>,
     system: <><OpnexusUpdateSection/><HaSection/><div id="setup" className="scroll-mt-4"><SetupAssistantSection/></div>{about}</>,

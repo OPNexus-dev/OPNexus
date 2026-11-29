@@ -362,6 +362,73 @@ interface and rejected by the backend with 403. An operator also gets 403 on the
 admin actions ("requires the Admin role"); the attempt is recorded in the
 audit log. Only your own password as well as colour scheme and language remain changeable for every role.
 
+**Your own roles (1.42).** Settings › Access › Roles lists the three built-in roles and lets you make more. A role is a set of
+permissions; an account has exactly one role. Typical examples: an *auditor* who only reads the audit trail and the change report, a *drafter*
+who prepares rules but may not roll them out, a *network team* that manages VPN and certificates but never touches rules.
+
+- **Make one:** *New role* (or *Copy as new role* from a built-in or another custom role), name it, tick the permissions, save. The
+  permissions are grouped by area and marked *look*, *prepare*, *roll out* or *administer*; *prepare* changes only drafts inside OPNexus,
+  *roll out* puts changes onto firewalls, *administer* decides who may do what and where OPNexus sends data.
+- **A change applies from the next request.** Everybody with that role is affected at once, no new sign-in needed. Give an account a custom role under System › Users, or map an SSO group to it.
+- **Nobody hands out more than they hold.** You can only tick permissions you hold yourself; you cannot give an account a role that holds more than you do. What a role already has stays and can be taken away, but only by someone who holds everything that role holds. The same goes for accounts: whoever may manage users can only reset the password or second factor of, change the role of, or delete an account whose role holds no more than their own (so a "helpdesk" role cannot take over an administrator), and nobody changes their own role. Changing the single sign-on settings counts as handing out every role in the group list, so it needs the same.
+- **Built-in roles cannot be changed or deleted** (copy one instead). A role in use by an account or an SSO group cannot be deleted; the message says how many.
+- **API tokens never do more than their account.** A token holds the permissions of its scope (*read*, *deploy*, *admin*) that the account also holds. A role without the roll-out permissions gives tokens without them too, whatever the scope says. Permissions that expose secrets (raw backups, notification settings) are never part of a token below the scope *admin*, and a few actions (managing tokens, changing your own password, confirming a cleanup) work only in a browser session.
+- **Deny by default.** A request to an endpoint that has no permission assigned is refused; a test fails the build when a new endpoint is missing one.
+- **Audited.** Creating, changing and deleting a role is recorded with the permissions before and after.
+
+The permissions and who holds them by default (¹ = the operator holds it only while *Operators may deploy changes themselves* is on):
+
+| Permission | Kind | What it allows | `admin` | `operator` | `read_only` |
+|---|---|---|---|---|---|
+| `hosts.read` | look | See the firewalls, their status and their data | ✔ | ✔ | ✔ |
+| `hosts.prepare` | prepare | Edit host variables and similar drafts | ✔ | ✔ | – |
+| `hosts.operate` | roll out | Operate firewalls: services, boot environments, interface and DNS/DHCP changes | ✔ | ✔ ¹ | – |
+| `hosts.manage` | administer | Register, edit and remove firewalls | ✔ | – | – |
+| `hosts.gui` | administer | Open a firewall's web interface through OPNexus | ✔ | – | – |
+| `policy.read` | look | See rules, aliases, NAT and the rule analysis | ✔ | ✔ | ✔ |
+| `policy.write` | prepare | Prepare rules, aliases, NAT and groups (nothing reaches a firewall) | ✔ | ✔ | – |
+| `policy.deploy` | roll out | Roll rules, aliases and NAT out to firewalls, take them back, delete them | ✔ | ✔ ¹ | – |
+| `policy.cleanup` | administer | Run and restore a rule cleanup | ✔ | – | – |
+| `vpn.read` | look | See VPN tunnels and instances | ✔ | ✔ | ✔ |
+| `vpn.write` | prepare | Prepare VPN tunnels and instances | ✔ | ✔ | – |
+| `vpn.deploy` | roll out | Roll VPN configuration out to firewalls and remove it | ✔ | ✔ ¹ | – |
+| `certificates.read` | look | See certificates and ACME accounts | ✔ | ✔ | ✔ |
+| `certificates.write` | prepare | Prepare certificates and ACME accounts | ✔ | ✔ | – |
+| `certificates.deploy` | roll out | Push certificates to firewalls, sign and renew them | ✔ | ✔ ¹ | – |
+| `maintenance.read` | look | See maintenance windows, rollouts and firmware status | ✔ | ✔ | ✔ |
+| `maintenance.plan` | prepare | Plan maintenance windows and firmware rollouts | ✔ | ✔ | – |
+| `maintenance.execute` | roll out | Run updates, reboots, CARP switches and rollouts | ✔ | ✔ ¹ | – |
+| `logs.read` | look | Read the firewall logs | ✔ | ✔ | ✔ |
+| `logs.settings` | administer | Change how logs are collected and kept | ✔ | – | – |
+| `audit.read` | look | Read the audit trail and the change report | ✔ | ✔ | ✔ |
+| `audit.export` | administer | Set up the audit export to syslog or a webhook | ✔ | – | – |
+| `security.read` | look | See security findings and compliance | ✔ | ✔ | ✔ |
+| `security.check` | prepare | Start security checks and scans | ✔ | ✔ | – |
+| `backups.read` | look | See the list of configuration backups | ✔ | ✔ | ✔ |
+| `backups.run` | prepare | Create, compare and restore backups | ✔ | ✔ | – |
+| `backups.settings` | administer | Change backup schedule and retention | ✔ | – | – |
+| `backups.download` | look | Download a raw configuration backup (holds password hashes and keys) | ✔ | – | – |
+| `config.export` | look | Export OPNexus' configuration as code and plan an import | ✔ | ✔ | ✔ |
+| `config.apply` | administer | Apply a configuration-as-code import | ✔ | – | – |
+| `mcp.use` | look | Use the MCP interface (read only) | ✔ | ✔ | ✔ |
+| `metrics.read` | look | Read the Prometheus metrics | ✔ | ✔ | ✔ |
+| `notifications.read` | look | See notification channels and settings (they hold webhook and mail data) | ✔ | ✔ | ✔ |
+| `governance.read` | look | See the separation-of-duties settings | ✔ | ✔ | ✔ |
+| `system_settings.read` | look | See OPNexus' system settings | ✔ | ✔ | ✔ |
+| `system.read` | look | See OPNexus' version and update information | ✔ | ✔ | ✔ |
+| `system.status` | look | See OPNexus' internal status | ✔ | – | – |
+| `system.update` | administer | Update OPNexus itself | ✔ | – | – |
+| `ha.status` | look | See the OPNexus high-availability status | ✔ | – | – |
+| `ha.manage` | administer | Set up and switch OPNexus high availability | ✔ | – | – |
+| `settings.read` | look | See OPNexus' own settings | ✔ | ✔ | ✔ |
+| `settings.view` | look | See the settings that hold secrets (SSO, e-mail, export targets) | ✔ | – | – |
+| `settings.write` | administer | Change OPNexus' settings: SSO, notifications, separation of duties, certificates | ✔ | – | – |
+| `users.read` | look | See the list of accounts | ✔ | ✔ | ✔ |
+| `users.manage` | administer | Create, change and remove accounts and give them roles | ✔ | – | – |
+| `tokens.manage` | administer | Create API tokens (everybody manages their own; this one sees all) | ✔ | – | – |
+| `roles.manage` | administer | Create, change and remove roles | ✔ | – | – |
+
+
 **Single sign-on (OIDC).** Under Settings › Single sign-on (OIDC) you connect an
 identity provider (Authentik, Keycloak, Entra ID, Google, …). The login page then shows an
 additional button ("Sign in with …"). At the provider you need a client with the
@@ -370,7 +437,7 @@ redirect URI there (`https://<your-opnexus>/api/auth/oidc/callback`). In OPNexus
 issuer URL, client ID, client secret and the **group names** that map to the roles Admin, Operator
 and Read-only. "Test provider" checks discovery and signing keys.
 
-- **Role from groups, at every login:** the highest matching role applies; whoever is in none of the groups
+- **Role from groups, at every login:** the list of groups under Settings › Single sign-on (group → role, any built-in or own role) is read from top to bottom and the first row that matches applies; whoever is in none of the groups
   does not get in (and no account is created). If someone is removed from the group, access ends
   at the next login (running SSO sessions end after 12 hours at the latest; people blocked at the provider
   should therefore also be deleted in the user list).
@@ -396,7 +463,7 @@ applying network changes. The rejection ("administrator only") appears in the au
 
 **User management** (System › Users, admins only): create users, change the role,
 reset the password, reset another user's two-factor login,
-delete. You cannot delete yourself and cannot demote yourself from being the last admin. **Only admins see the user list** (`GET /api/users`); every other role,
+delete. You cannot delete yourself and cannot demote yourself from being the last admin. **Only accounts that hold `users.manage` (admins by default) see the user list** (`GET /api/users`); every other role,
 including a token, sees only its own account.
 
 **Login.**
@@ -657,7 +724,10 @@ Further rules:
   deployment between preview and push, OPNexus rejects the push and demands a new preview. Simultaneous
   editing of the same rule is detected (409).
 - Every rule has a **history**: every change is an immutable state
-  that can be loaded into the form and saved as a new draft.
+  that can be loaded into the form and saved as a new draft. The history dialog starts with two blocks: the draft
+  **against what is deployed** (which fields would change on which firewall, the same table as in the preview; or the note
+  that nothing is to roll out) and **what happened to this rule** (the last operations from the audit: who, what, result,
+  comment, with a link to the whole audit).
 
 ### Table view, usage and overlaps
 
@@ -688,6 +758,19 @@ Afterwards **Confirm all deployed** (or **Confirm all pending** in the bar above
 Deploying in bulk is a deployment in the sense of the separation of duties: operators may only do it if they may deploy at all. Every rule is
 applied on its own, so a firewall reloads its filter once per rule.
 
+### Keyboard and bulk changes on the rules page
+
+With the table or the cards shown, the list can be used without the mouse. **j** / **k** (or the arrow keys once a row is marked) move a cursor
+through the rules that are shown; **x** selects or unselects the marked rule; **/** jumps to the search field; **e** edits, **c** clones and **d**
+disables (or enables again) the marked rule; **?** shows the list (also the *Keyboard shortcuts* button above the list). The shortcuts are off while
+you type in a field, while a menu is open and while any dialog is open, and they never take Ctrl, Cmd or Alt combinations. A held key does not repeat a
+change. A read only account can move and search but changes nothing.
+
+**d** and the bulk buttons next to *Review and deploy* (**Disable**, **Enable**, **Clone**) only change the **drafts**: nothing is deployed and no
+firewall changes until you review and deploy. Each selected rule goes through the normal single-rule change, one after the other, with the version
+the page loaded (a rule someone else changed meanwhile is refused and listed). A rule with a change waiting for confirmation is skipped and named.
+Disable and Enable ask once for all selected rules; Clone creates a copy of each with the same targets, as a new draft.
+
 ### Management path check
 
 The automatic rollback runs inside OPNexus and needs the way from OPNexus to the firewall's API. A rule that blocks
@@ -699,7 +782,26 @@ warning and has to be acknowledged explicitly; without the acknowledgement the d
 API and for every rule of a bulk deploy). The check compares the whole list, so a default-deny at the end does not
 warn while an earlier rule still lets the management traffic through. If OPNexus's own address cannot be determined
 and no management source is set, the preview says it could not check (a hint, no stop). The check covers rule
-deployments; NAT, VPN and alias deployments have their own flows.
+deployments, hierarchy rules, **alias deployments**, taking a rule off a firewall and moving a rule; port forwards, 1:1 NAT
+and VPN follow (see the changelog).
+
+**Removing, deleting and moving** ask the same question. Taking a rule off a firewall (*Remove from this firewall* on a former
+target, or deleting the central rule, which removes it from every firewall it is deployed to) and moving a rule in the
+order view are refused with "would block the way OPNexus reaches the firewall" when the rule is what lets that traffic
+through (or the new place puts a block rule in front of it).
+An **alias** deployment is checked against every rule on the firewall that names the alias (also through other aliases that hold it, and
+also rules OPNexus does not manage): an alias that drops the address OPNexus uses from a rule that lets it in is refused until acknowledged. Content only
+the firewall can resolve (URL tables, GeoIP, host names) is shown as a hint, never as a stop. The dialog then names the firewalls and asks once more; "yes"
+repeats the action with the acknowledgement (API: `acknowledge_management_risk`, for delete as a query parameter). Taking
+a change back (rollback, *Roll back again*, confirming, taking a move back) is never checked: it only restores a state
+through which OPNexus already reached the firewall.
+**Reassert ordering** of a hierarchy group moves the group's rules back in front of and behind the local rules and is checked the same way (the picture after is the live list in that order); the same goes for the order enforcement a hierarchy deploy does itself, which is covered by the deploy's own check. Where the firewall's NAT list cannot be read, or OPNexus's own address cannot be told for a VPN change, the answer is "cannot tell" (a hint for NAT, an acknowledgement for VPN, which has no way back).
+
+Two details: the check before a real push **reads the firewall again** (it does not use the one-minute copy the preview may
+use), and the copy is thrown away whenever OPNexus writes to that firewall, so the second rule of a bulk run is checked
+against the state the first one left. In the dialog for several rules the selected rules are also checked **together**,
+one after the other as they will be written: every rule can be harmless alone and still block in combination. The server
+still checks every rule on its own when it is written; acknowledging the combined warning acknowledges it for all of them.
 
 ### Comment on deploy
 
@@ -1434,6 +1536,11 @@ most frequent destination ports).
 **Address and port filters.** Next to the free text there are fields for **source IP**, **destination IP** (one exact address each) and
 **port** (matches source or destination port). Every address and port in the table is also a link: a click filters the list by it.
 
+**From a log line to the rule.** The *Rule* column links a line to the OPNexus rule that wrote it, when the rule id in the log
+line (`rid`) is a rule OPNexus deployed on that very firewall (a rule of the hierarchy links to the hierarchy page). Lines of rules
+OPNsense generates itself, rules made by hand or from before OPNexus show the text the firewall logged, without a link. Nothing is
+guessed: the id is compared as it is (ignoring dashes and case) and only on the firewall that logged the line.
+
 Settings › **Log collection**:
 
 | Setting | Default | Meaning |
@@ -1466,6 +1573,21 @@ available under *Technical details*.
 The list shows **one row per operation**: a request together with all its steps (requested, pending, accepted, rolled back, ...), with the
 number of steps and the result. Open a row to see the steps one by one and what each of them changed. The filters decide which operations appear (an operation appears when any of its steps matches); JSON export and
 the API (`GET /api/audit?group=operation`, and `?correlation_id=` for the steps of one operation) read the same records, so nothing is left out.
+
+### Change report
+
+**Monitoring › Audit › Change report** answers "what was changed since a date?" for someone who has to confirm it (a reviewer, a boss, a
+customer). Pick the start date (and optionally an end date) and, if you like, a firewall, a user or a type; the page lists **one row per
+operation** with time, user, what was done, the firewalls and the result. A row opens to the steps and what each of them changed, like the audit list.
+
+* **Left out on purpose:** sign-in and sign-out (not changes) and **refused attempts** (the request failed validation or the account lacked the right:
+  nothing was changed). The page says how many refused attempts are hidden; *Include refused attempts* shows them.
+* **Kept on purpose:** an operation whose result is unclear (error, interrupted, rollback failed) stays in the report.
+* **Cut lists say so:** a report holds at most the newest 5000 operations; if more match, a notice says so. Choose a shorter period or a filter.
+* **CSV** (*Download CSV*, UTF-8 with a byte order mark so Excel reads umlauts, comma separated) and **Print** (the printed page repeats title, period and filters and
+  is always black on white).
+* **API and MCP:** `GET /api/audit/changes?since=<ISO date>` (optional `until`, `host_id`, `actor`, `kind`, `include_refused`, `format=csv`), and the MCP tool
+  `change_report`. Every signed-in account can read it, like the audit list; it returns summaries, never raw payloads.
 
 ### Audit export
 
@@ -1903,7 +2025,7 @@ claude mcp add --transport http opnexus https://opnexus.example/api/mcp \
 ```
 
 The tools: `fleet_overview`, `list_hosts`, `host_resources`, `carp_events`,
-`recent_audit`, `search` and `api_get` (reads any other GET endpoint). Everything runs
+`recent_audit`, `change_report` (changes since a date), `search` and `api_get` (reads any other GET endpoint). Everything runs
 with the privileges of the token: a "Read" token sees no secrets here either.
 
 ---

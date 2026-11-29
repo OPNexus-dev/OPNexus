@@ -1,6 +1,7 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
+import { withManagementAck } from "@/lib/managementAck";
 import { api, PolicyHierarchyRule, PolicyHierarchyRuleCreate, PolicyHierarchyRuleRevision, RulePreview } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
@@ -47,7 +48,11 @@ export function PolicyHierarchyRuleReview({ rule, mode, onClose, onDeployed, onR
   async function push() {
     if (!plan) return;
     setBusy(true); setError(null);
-    try { await api.deployPolicyHierarchyRule(rule.id, plan.token); toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed(); }
+    try {
+      const done = await withManagementAck((ack) => api.deployPolicyHierarchyRule(rule.id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+      if (done.declined) return;
+      toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed();
+    }
     catch (e) { setError(errorMessage(e, "review.pushFailed")); setPlan(null); }
     finally { setBusy(false); }
   }
@@ -59,7 +64,10 @@ export function PolicyHierarchyRuleReview({ rule, mode, onClose, onDeployed, onR
     if (!(await confirmAction(question))) return;
     setBusy(true); setError(null); setNotice(null);
     try {
-      if (action === "remove") await api.removePolicyHierarchyPreviousTarget(rule.id, host.host_id, plan.token);
+      if (action === "remove") {
+        const done = await withManagementAck((ack) => api.removePolicyHierarchyPreviousTarget(rule.id, host.host_id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+        if (done.declined) return;
+      }
       else await api.retryPolicyHierarchyRollback(rule.id, host.host_id, plan.token);
       setNotice(action === "remove" ? t("review.rule.removed", { host: host.host_name }) : t("review.rollbackDone", { host: host.host_name }));
     } catch (e) { setError(errorMessage(e, "review.actionFailed")); }

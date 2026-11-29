@@ -1,8 +1,9 @@
 import json
 import logging
 import uuid
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Body, HTTPException
+from fastapi import APIRouter, Depends, Body, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -24,7 +25,7 @@ from app.services.rule_deploy_service import confirm_rule, deploy_rule, undeploy
 from app.routers.governance import get_settings as get_governance_settings
 from app.services import audit_service, rule_adopt_service, rule_management_guard_service, rule_overlap_service, rule_usage_service, variables_service
 from app.services.adopt_common import LINK_ERRORS, link_api_error
-from app.schemas.rule import AdoptRequest, UnmanagedRule
+from app.schemas.rule import AdoptRequest, BULK_LIMIT, UnmanagedRule
 
 router = APIRouter(prefix="/rules", tags=["rules"])
 logger = logging.getLogger(__name__)
@@ -223,6 +224,18 @@ async def bulk_deploy(body: BulkDeployRequest, db: AsyncSession = Depends(get_db
                             failed=count("failed"), skipped=count("skipped"))
 
 
+@router.get("/bulk/management-check")
+async def bulk_management_check(rule_id: list[uuid.UUID] = Query(min_length=1, max_length=BULK_LIMIT), db: AsyncSession = Depends(get_db)):
+    """Read-only hint for the bulk dialog (R12): would these rules, deployed one after the other, block the way OPNexus or
+    a management source reaches a firewall? Every rule can be harmless alone and still not be in combination. Reads the
+    firewalls, writes nothing. Declared before ``/{rule_id}/...`` so "bulk" is never read as an id."""
+    rules = []
+    for rid in dict.fromkeys(rule_id):
+        rule = await _load_rule(db, rid)
+        rules.append((rule, variables_service.applicable_hosts(_payload_for, rule, [h for h in effective_hosts(rule) if h.enabled])))
+    return await rule_management_guard_service.check_rules(db, rules)
+
+
 @router.post("/bulk/confirm", response_model=BulkConfirmResult)
 async def bulk_confirm(body: BulkConfirmRequest, db: AsyncSession = Depends(get_db)):
     """"I still have access" for several rules at once - the same confirm as the single endpoint, per rule."""
@@ -281,7 +294,8 @@ async def _deploy_checked(db: AsyncSession, rule_id: uuid.UUID, preview_token: s
     await ensure_aliases_settled(db, hosts, [rule.source_net, rule.destination_net, rule.source_port, rule.destination_port])
     if not acknowledge_management_risk:
         # The automatic revert needs the way OPNexus -> firewall. Only a SURE finding stops the deploy (R11); unknown is a hint.
-        guard = await rule_management_guard_service.check_rule(db, rule, hosts)
+        # Read the firewall again: this check guards a real push (a hand-made change a minute ago, the rule deployed just before in a bulk run).
+        guard = await rule_management_guard_service.check_rule(db, rule, hosts, fresh=True)
         if guard["risk"] == "blocks":
             names = ", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] == "blocks")
             raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=names)
@@ -315,11 +329,26 @@ async def confirm(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     return _to_read(rule, rule.targets, rule.deployments)
 
 
+def _removal_hosts(rule: FirewallRule, action: str, host_id: uuid.UUID | None) -> list[OpnsenseHost]:
+    """The firewalls the rule is taken off: the one target ("remove") or every firewall it is deployed to ("delete")."""
+    return [d.host for d in rule.deployments if d.host is not None and d.opnsense_rule_uuid and (action == "delete" or d.host_id == host_id)]
+
+
+async def _refuse_unacknowledged_removal(db: AsyncSession, rule: FirewallRule, hosts: list[OpnsenseHost], acknowledged: bool) -> None:
+    """Taking a rule off a firewall cannot be undone by the automatic revert; a sure finding needs the acknowledgement (R12)."""
+    if acknowledged or not hosts:
+        return
+    guard = await rule_management_guard_service.check_removal(db, rule, hosts, fresh=True)
+    if guard["risk"] == "blocks":
+        raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] == "blocks"))
+
+
 @router.delete("/{rule_id}", status_code=204)
-async def delete_rule(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+async def delete_rule(rule_id: uuid.UUID, acknowledge_management_risk: bool = False, db: AsyncSession = Depends(get_db)):
     rule = await _load_rule(db, rule_id)
     if any(d.status in ("pending", "revert_failed") for d in rule.deployments):
         raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_KLAEREN)
+    await _refuse_unacknowledged_removal(db, rule, _removal_hosts(rule, "delete", None), acknowledge_management_risk)
     try:
         await undeploy_rule(db, rule)
     except OpnsenseAPIError as exc:
@@ -372,11 +401,15 @@ async def rule_overlap(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/{rule_id}/management-check")
-async def rule_management_check(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+async def rule_management_check(rule_id: uuid.UUID, action: Literal["deploy", "remove", "delete"] = "deploy", host_id: uuid.UUID | None = None,
+                                db: AsyncSession = Depends(get_db)):
     """Read-only hint next to the preview (R11): would this rule block the way OPNexus or a management source reaches the
     firewall? The automatic revert needs that way. Reads the firewalls, writes nothing; a sure finding is what makes the
     deploy ask for an explicit acknowledgement."""
     rule = await _load_rule(db, rule_id)
+    if action != "deploy":
+        # Taking the rule off a firewall (one target) or deleting it (every firewall it is deployed to), R12.
+        return await rule_management_guard_service.check_removal(db, rule, _removal_hosts(rule, action, host_id))
     hosts = variables_service.applicable_hosts(_payload_for, rule, [h for h in effective_hosts(rule) if h.enabled])
     return await rule_management_guard_service.check_rule(db, rule, hosts)
 
@@ -403,6 +436,7 @@ async def remove_previous_target(rule_id: uuid.UUID, host_id: uuid.UUID, approva
     from app.services import opnsense_client
     from app.services.host_maintenance_service import ensure_no_open_cleanup
     await ensure_no_open_cleanup(db, [deployment.host])  # a rule cleanup (1.31) owns the firewall: no other writes
+    await _refuse_unacknowledged_removal(db, rule, [deployment.host], approval.acknowledge_management_risk)
     try:
         await opnsense_client.del_rule(deployment.host, deployment.opnsense_rule_uuid)
         await opnsense_client.apply(deployment.host)

@@ -45,41 +45,10 @@ def _token(request: Request):
     return getattr(request.state, "api_token", None)
 
 
-def _writer(user: AdminUser, request: Request) -> None:
-    """Any write: not for a read-only account, not with a read-scope token."""
-    if user.role == "read_only":
-        raise api_error(403, ErrorCode.READ_ONLY_ACCESS)
-    token = _token(request)
-    if token is not None and token.scope == "read":
-        raise api_error(403, ErrorCode.API_TOKEN_SCOPE_FORBIDDEN, scope=token.scope)
 
 
-def _admin_only(user: AdminUser, request: Request) -> None:
-    """Deploy, retry, restore: an admin account, and with a token only one of scope admin."""
-    _writer(user, request)
-    if user.role != "admin":
-        raise api_error(403, ErrorCode.ADMIN_REQUIRED)
-    token = _token(request)
-    if token is not None and token.scope != "admin":
-        raise api_error(403, ErrorCode.API_TOKEN_SCOPE_FORBIDDEN, scope=token.scope)
 
 
-async def _deployer(user: AdminUser, request: Request, db: AsyncSession) -> None:
-    """Revert: an admin, or an operator while the governance switch operators_may_deploy is on."""
-    _writer(user, request)
-    if user.role == "admin":
-        return
-    if user.role == "operator" and (await governance.get_settings(db)).operators_may_deploy:
-        return
-    raise api_error(403, ErrorCode.DEPLOY_NEEDS_ADMIN)
-
-
-def _session_only(user: AdminUser, request: Request) -> None:
-    """Confirm: "I still have access" is a human decision in a browser session, never a token's."""
-    _writer(user, request)
-    token = _token(request)
-    if token is not None:
-        raise api_error(403, ErrorCode.API_TOKEN_SCOPE_FORBIDDEN, scope=token.scope)
 
 
 def _full_view(request: Request) -> bool:
@@ -117,7 +86,6 @@ async def list_operations(host_id: uuid.UUID, request: Request, limit: int = Que
 async def preview(host_id: uuid.UUID, payload: PreviewRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Recompute the plan from the live firewall(s) and store a 5-minute preview bound to the caller."""
     user = await resolve_user(request, db)
-    _writer(user, request)
     host = await _host(db, host_id)
     kind, uuids, acknowledge = payload.resolved()
     if kind is None:
@@ -140,7 +108,6 @@ async def get_operation(host_id: uuid.UUID, op_id: uuid.UUID, request: Request, 
 async def cancel(host_id: uuid.UUID, op_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db)):
     """Drop an unused preview (only its own actor can)."""
     user = await resolve_user(request, db)
-    _writer(user, request)
     host = await _host(db, host_id)
     return await _one(db, await service.cancel(db, host, op_id, actor=user.username), request)
 
@@ -150,7 +117,6 @@ async def deploy(host_id: uuid.UUID, op_id: uuid.UUID, payload: ConfirmName, req
                  db: AsyncSession = Depends(get_db)):
     """Execute a preview. Admin only; the live state must still give the fingerprint of the preview."""
     user = await resolve_user(request, db)
-    _admin_only(user, request)
     host = await _host(db, host_id)
     return await _one(db, await service.deploy(db, host, op_id, actor=user.username, confirm_name=payload.confirm_name), request)
 
@@ -159,7 +125,6 @@ async def deploy(host_id: uuid.UUID, op_id: uuid.UUID, payload: ConfirmName, req
 async def confirm(host_id: uuid.UUID, op_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db)):
     """"I still have access": re-reads every node first. Browser session only, never with an API token."""
     user = await resolve_user(request, db)
-    _session_only(user, request)
     host = await _host(db, host_id)
     return await _one(db, await service.confirm(db, host, op_id), request)
 
@@ -168,7 +133,6 @@ async def confirm(host_id: uuid.UUID, op_id: uuid.UUID, request: Request, db: As
 async def revert(host_id: uuid.UUID, op_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db)):
     """Take the change back now (the same code the sweeper runs when the window passes)."""
     user = await resolve_user(request, db)
-    await _deployer(user, request, db)
     host = await _host(db, host_id)
     return await _one(db, await service.revert_now(db, host, op_id), request)
 
@@ -177,7 +141,6 @@ async def revert(host_id: uuid.UUID, op_id: uuid.UUID, request: Request, db: Asy
 async def retry(host_id: uuid.UUID, op_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db)):
     """Revert again after revert_failed, or read the firewall again for a delete/restore with an unclear item."""
     user = await resolve_user(request, db)
-    _admin_only(user, request)
     host = await _host(db, host_id)
     return await _one(db, await service.retry(db, host, op_id), request)
 
@@ -188,7 +151,6 @@ async def restore(host_id: uuid.UUID, item_id: uuid.UUID, payload: ConfirmName, 
     """Bring a deleted rule back, switched OFF, at its old position (a new UUID). The result is the restore run;
     ``warnings`` can hold BEREINIGUNG_POSITION_NICHT_WIEDERHERSTELLBAR."""
     user = await resolve_user(request, db)
-    _admin_only(user, request)
     host = await _host(db, host_id)
     return await _one(db, await service.restore_item(
         db, host, item_id, actor=user.username, actor_id=user.id, confirm_name=payload.confirm_name), request)

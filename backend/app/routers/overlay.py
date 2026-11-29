@@ -18,11 +18,6 @@ from app.services import overlay_service as svc
 router = APIRouter(prefix="/overlay", tags=["overlay"])
 
 
-def _require_admin(user: AdminUser) -> None:
-    if user.role != "admin":
-        raise api_error(403, ErrorCode.ADMIN_REQUIRED)
-
-
 async def _settings_read(db: AsyncSession) -> dict:
     cfg = await svc.get_settings(db)
     net = svc.parse_subnet(cfg.subnet)
@@ -50,7 +45,6 @@ async def overview(db: AsyncSession = Depends(get_db)):
 
 @router.put("/settings", response_model=OverlaySettingsRead)
 async def update_settings(payload: OverlaySettingsUpdate, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    _require_admin(user)
     cfg = await svc.get_settings(db)
     if payload.subnet is not None and payload.subnet.strip() != cfg.subnet:
         try:
@@ -75,7 +69,6 @@ async def update_settings(payload: OverlaySettingsUpdate, db: AsyncSession = Dep
 
 @router.post("/peers", status_code=201)
 async def create_peer(payload: PeerCreate, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    _require_admin(user)
     cfg = await svc.get_settings(db)
     taken = set((await db.scalars(select(OverlayPeer.ip))).all())
     try:
@@ -95,7 +88,6 @@ async def create_peer(payload: PeerCreate, db: AsyncSession = Depends(get_db), u
 
 @router.get("/peers/{peer_id}/instructions")
 async def peer_instructions(peer_id: uuid.UUID, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    _require_admin(user)
     peer = await db.get(OverlayPeer, peer_id)
     if peer is None:
         raise api_error(404, ErrorCode.OVERLAY_PEER_NOT_FOUND)
@@ -104,7 +96,6 @@ async def peer_instructions(peer_id: uuid.UUID, db: AsyncSession = Depends(get_d
 
 @router.patch("/peers/{peer_id}")
 async def update_peer(peer_id: uuid.UUID, payload: PeerUpdate, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    _require_admin(user)
     peer = await db.get(OverlayPeer, peer_id)
     if peer is None:
         raise api_error(404, ErrorCode.OVERLAY_PEER_NOT_FOUND)
@@ -132,7 +123,6 @@ async def update_peer(peer_id: uuid.UUID, payload: PeerUpdate, db: AsyncSession 
 
 @router.delete("/peers/{peer_id}", status_code=204)
 async def delete_peer(peer_id: uuid.UUID, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    _require_admin(user)
     peer = await db.get(OverlayPeer, peer_id)
     if peer is None:
         raise api_error(404, ErrorCode.OVERLAY_PEER_NOT_FOUND)

@@ -17,7 +17,7 @@ from app.models.outbound_nat import OutboundNatRule
 from app.models.policy import DeviceGroup
 from app.models.port_forward import PortForwardRule
 from app.models.rule import FirewallRule
-from app.services import alias_deploy_service, one_to_one_deploy_service, outbound_nat_deploy_service
+from app.services import alias_deploy_service, edit_version, one_to_one_deploy_service, outbound_nat_deploy_service
 from app.services import port_forward_deploy_service, rule_deploy_service, variables_service
 from app.services.interface_service import get_interfaces
 from app.services.opnsense_client import OpnsenseAPIError
@@ -38,6 +38,7 @@ _KINDS = (
 
 class VariablesUpdate(BaseModel):
     variables: dict[str, str] = Field(default_factory=dict, max_length=200)
+    expected_version: str | None = Field(default=None, max_length=32)   # R23: the fingerprint of the values this editor was filled from
 
 
 async def _host(db: AsyncSession, host_id: uuid.UUID) -> OpnsenseHost:
@@ -78,7 +79,7 @@ async def _read(db: AsyncSession, host: OpnsenseHost) -> dict:
     values = variables_service.host_values(host)
     used = await _usage(db, host)
     names = sorted(set(values) | set(used))
-    return {"variables": [
+    return {"version": edit_version.version_of(values=values), "variables": [
         {"name": n, "value": values.get(n), "used_by": used.get(n, []),
          "role": variables_service.is_role(n),
          # a missing role is not an error: the objects using it are simply not deployed to this host
@@ -96,6 +97,7 @@ async def read(host_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 async def replace(host_id: uuid.UUID, payload: VariablesUpdate, db: AsyncSession = Depends(get_db)):
     """Replace this host's variables with exactly the given set."""
     host = await _host(db, host_id)
+    edit_version.ensure_current(payload.expected_version, edit_version.version_of(values=variables_service.host_values(host)))
     for name, value in payload.variables.items():
         if not variables_service.NAME_RE.fullmatch(name):
             raise api_error(422, ErrorCode.VARIABLE_INVALID, reason=f"Name „{name}“: Großbuchstaben, Ziffern und _, beginnend mit einem Buchstaben")

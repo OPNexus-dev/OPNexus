@@ -1,7 +1,8 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
-import { api, Rule, RuleCreate, RulePreview, RuleRevision } from "@/lib/api";
+import { withManagementAck } from "@/lib/managementAck";
+import { api, AuditOperation, Rule, RuleCreate, RulePreview, RuleRevision } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { OverlapHint } from "@/components/OverlapHint";
 import { ManagementGuardHint, ManagementGuardState } from "@/components/ManagementGuardHint";
@@ -21,6 +22,9 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
 }) {
   const [plan, setPlan] = useState<RulePreview | null>(null);
   const [revisions, setRevisions] = useState<RuleRevision[]>([]);
+  // History view (R14): what the draft would change against what is deployed, and what happened to this rule.
+  const [draftPlan, setDraftPlan] = useState<RulePreview | null>(null);
+  const [events, setEvents] = useState<AuditOperation[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
@@ -40,7 +44,16 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
     async function load() {
       try {
         if (mode === "preview") { const data = await api.previewRule(rule.id); if (active) setPlan(data); }
-        else { const data = await api.ruleRevisions(rule.id); if (active) setRevisions(data); }
+        else {
+          const data = await api.ruleRevisions(rule.id);
+          if (active) setRevisions(data);
+          // The two extras must never stop the list of versions from showing.
+          const [draft, ops] = await Promise.all([
+            api.previewRule(rule.id).catch(() => null),
+            api.auditOperations({ kind: "rule", entity_id: rule.id, limit: 10 }).then((p) => p.items).catch(() => null),
+          ]);
+          if (active) { setDraftPlan(draft); setEvents(ops); }
+        }
       } catch (e) { if (active) setError(errorMessage(e, "review.loadFailed")); }
       finally { if (active) setLoading(false); }
     }
@@ -62,7 +75,10 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
     if (!(await confirmAction(question))) return;
     setBusy(true); setError(null); setNotice(null);
     try {
-      if (action === "remove") await api.removePreviousTarget(rule.id, host.host_id, plan.token);
+      if (action === "remove") {
+        const done = await withManagementAck((ack) => api.removePreviousTarget(rule.id, host.host_id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+        if (done.declined) { setBusy(false); return; }
+      }
       else await api.retryRollback(rule.id, host.host_id, plan.token);
       setNotice(action === "remove" ? t("review.rule.removed", { host: host.host_name }) : t("review.rollbackDone", { host: host.host_name }));
     } catch (e) { setError(errorMessage(e, "review.actionFailed")); }
@@ -93,6 +109,26 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
       {plan.can_deploy && <div className="space-y-2"><DeployCommentField value={comment} onChange={setComment} required={commentRequired} disabled={busy} /><Button disabled={busy || loading || (guard.risk === "blocks" && !guard.acknowledged) || (commentRequired && !comment.trim())} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
     </div>}
+    {mode === "history" && !loading && draftPlan && <section className="mb-4 space-y-2" aria-label={t("review.rule.draftVsDeployed")}>
+      <p className="text-sm font-medium text-slate-700">{t("review.rule.draftVsDeployed")}</p>
+      {draftPlan.hosts.every((h) => h.changes.length === 0 || h.action === "disabled")
+        ? <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t(draftPlan.hosts.length === 0 ? "review.rule.noTargets" : "review.rule.draftEqualsDeployed")}</p>
+        : draftPlan.hosts.filter((h) => h.changes.length > 0 && h.action !== "disabled").map((h) => <div key={h.host_id} className="rounded-xl border border-slate-200 p-3">
+            <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{h.host_name}</strong><span className="text-sky-700">{t(`review.actions.${h.action}`)}</span></div>
+            <table className="mt-2 w-full table-fixed text-left text-xs"><thead><tr className="text-slate-400"><th className="w-1/3">{t("review.colField")}</th><th>{t("review.colDeployed")}</th><th>{t("review.colDraft")}</th></tr></thead><tbody>
+              {h.changes.map((c) => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-2 pr-2">{fieldLabel(c.field)}</td><td className="break-words pr-2 text-slate-500">{c.before ?? "—"}</td><td className="break-words text-blue-800">{c.after || "—"}</td></tr>)}
+            </tbody></table>
+          </div>)}
+    </section>}
+    {mode === "history" && !loading && events && <section className="mb-4 space-y-2" aria-label={t("review.rule.auditTitle")}>
+      <p className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-slate-700">{t("review.rule.auditTitle")}<Link className="text-xs font-normal text-sky-700 underline" href="/audit">{t("review.rule.auditAll")}</Link></p>
+      {events.length === 0 ? <p className="text-sm text-slate-500">{t("review.rule.auditNone")}</p> : <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm">
+        {events.map((op) => <li key={op.correlation_id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3 py-2">
+          <span><strong className="font-medium">{t(`audit.action.${op.action}`) === `audit.action.${op.action}` ? op.action : t(`audit.action.${op.action}`)}</strong>{op.comment ? <span className="text-slate-500"> · “{op.comment}”</span> : null}</span>
+          <span className="text-xs text-slate-500">{op.actor} · {new Date(op.started_at).toLocaleString(locale)} · {t(`audit.status.${op.result}`) === `audit.status.${op.result}` ? op.result : t(`audit.status.${op.result}`)}</span>
+        </li>)}
+      </ul>}
+    </section>}
     {mode === "history" && !loading && <div className="space-y-3">
       <p className="flex items-center gap-1.5 text-sm font-medium text-slate-700">{t("review.historyTitle")}<InfoTip text={t("review.historyHintGroups")} /></p>
       {revisions.length === 0 && <p className="py-3 text-sm text-slate-500">{t("review.rule.noHistory")}</p>}

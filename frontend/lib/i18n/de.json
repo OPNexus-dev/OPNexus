@@ -736,6 +736,12 @@
     "management": {
       "checking": "Prüfe, ob die Regel den Verwaltungszugriff blockiert …",
       "blocks": "Achtung: Auf {host} würde diese Regel den Zugriff {who} auf die Firewall blockieren. Der automatische Rollback läuft in OPNexus und könnte dann nicht mehr eingreifen; die Firewall müsste von Hand zurückgesetzt werden.",
+      "blocksTogether": "Warnung: nacheinander ausgerollt würden die ausgewählten Regeln den Zugriff {who} auf {host} sperren, obwohl keine einzelne es tut. Das automatische Zurücksetzen läuft in OPNexus und könnte dann nicht mehr eingreifen; die Firewall müsste von Hand zurückgesetzt werden.",
+      "askAnyway": "Auf {hosts} würde das den Zugriff von OPNexus oder einer Verwaltungsquelle auf die Firewall sperren. Das automatische Zurücksetzen könnte dann nicht mehr eingreifen, und was von einer Firewall entfernt wird, nimmt OPNexus nicht von selbst zurück. Trotzdem ausführen?",
+      "askAnywayMove": "Auf {hosts} würde dieses Verschieben den Zugriff von OPNexus oder einer Verwaltungsquelle auf die Firewall sperren. Auch das Zurücknehmen des Verschiebens braucht diesen Zugriff. Trotzdem verschieben?",
+      "askAnywayAlias": "Auf {hosts} lässt eine Regel mit diesem Alias OPNexus oder eine Verwaltungsquelle auf die Firewall, und der neue Inhalt würde diese Adresse nicht mehr enthalten. Das automatische Zurücksetzen könnte dann nicht mehr eingreifen. Trotzdem ausrollen?",
+      "askAnywayNat": "Auf {hosts} würde dieses NAT den Verkehr zur Firewall selbst (auch von OPNexus oder einer Verwaltungsquelle) auf eine andere Maschine umleiten. Das automatische Zurücksetzen könnte dann nicht mehr eingreifen. Trotzdem ausrollen?",
+      "askAnywayVpn": "Auf {hosts} erreicht OPNexus (oder eine Verwaltungsquelle) die Firewall über dieses VPN, oder die Antwort ließ sich nicht ermitteln. Ein VPN hat keinen automatischen Rollback: Reißt die Verbindung ab, muss die Firewall von Hand repariert werden. Trotzdem ausführen?",
       "whoOpnexus": "von OPNexus",
       "whoAdmin": "einer Verwaltungsquelle",
       "whoBoth": "von OPNexus und einer Verwaltungsquelle",
@@ -754,7 +760,38 @@
       "more": "und {count} weitere",
       "unavailable": "Die Überschneidungsprüfung konnte {host} nicht lesen. Das Ausrollen ist davon nicht betroffen."
     },
+    "keys": {
+      "open": "Tastaturkürzel",
+      "title": "Tastaturkürzel",
+      "intro": "Die Liste ohne Maus bedienen. Die Kürzel sind aus, solange du in ein Feld tippst oder ein Dialog offen ist.",
+      "writeNote": "Diese ändern den Entwurf der Regel unter dem Cursor. Auf eine Firewall wird nichts ausgerollt.",
+      "readOnly": "Dein Konto ist nur lesend: die Kürzel, die etwas ändern, tun nichts.",
+      "locked": "{name} lässt sich gerade nicht ändern: eine Änderung wartet auf Bestätigung.",
+      "disabled": "{name} als Entwurf deaktiviert. Zum Anwenden ausrollen.",
+      "enabled": "{name} als Entwurf aktiviert. Zum Anwenden ausrollen.",
+      "next": "Nächste Regel",
+      "prev": "Vorherige Regel",
+      "search": "Zum Suchfeld springen",
+      "select": "Regel auswählen oder abwählen",
+      "edit": "Regel bearbeiten",
+      "clone": "Regel klonen",
+      "toggle": "Regel deaktivieren oder aktivieren (Entwurf)",
+      "help": "Diese Liste anzeigen"
+    },
     "bulk": {
+      "disable": "Deaktivieren",
+      "enable": "Aktivieren",
+      "clone": "Klonen ({count})",
+      "disableConfirm": "{count} Regeln deaktivieren? Das ändert nur die Entwürfe. Auf einer Firewall ändert sich erst etwas, wenn du ausrollst.",
+      "enableConfirm": "{count} Regeln aktivieren? Das ändert nur die Entwürfe. Auf einer Firewall ändert sich erst etwas, wenn du ausrollst.",
+      "cloneConfirm": "Von jeder der {count} ausgewählten Regeln eine Kopie anlegen? Die Kopien sind neue Entwürfe mit denselben Zielen; es wird nichts ausgerollt.",
+      "nothingToDisable": "Alle ausgewählten Regeln sind schon deaktiviert.",
+      "nothingToEnable": "Alle ausgewählten Regeln sind schon aktiviert.",
+      "disabledAll": "{count} Regeln als Entwurf deaktiviert. Zum Anwenden ausrollen.",
+      "enabledAll": "{count} Regeln als Entwurf aktiviert. Zum Anwenden ausrollen.",
+      "clonedAll": "{count} Kopien als Entwurf angelegt.",
+      "skippedLocked": "{count} Regeln wurden übersprungen, weil eine Änderung auf Bestätigung wartet: {names}",
+      "failedSome": "{count} Regeln konnten nicht geändert werden ({names}): {reason}",
       "selectRule": "Regel {name} auswählen",
       "selectAll": "Alle angezeigten Regeln auswählen",
       "selected": "{count} ausgewählt",
@@ -1300,6 +1337,15 @@
     "UPDATE_CHECK_MANAGED_BY_SERVER": "Die Versionsprüfung ist durch UPDATE_CHECK_URL in der .env des Servers festgelegt und lässt sich hier nicht ändern.",
     "UPDATE_CHECK_URL_INVALID": "Die Feed-Adresse muss mit http:// oder https:// beginnen und darf keine Leerzeichen enthalten.",
     "ADMIN_REQUIRED": "Diese Funktion erfordert die Rolle „Admin“.",
+    "PERMISSION_MISSING": "Ihre Rolle enthält das Recht „{permission}“ nicht.",
+    "ROLE_NOT_FOUND": "Diese Rolle gibt es nicht.",
+    "ROLE_EXISTS": "Eine Rolle mit diesem Namen gibt es schon.",
+    "ROLE_BUILTIN": "Eingebaute Rollen lassen sich weder ändern noch löschen. Kopieren Sie eine, um eine eigene anzulegen.",
+    "OWN_ROLE_UNCHANGEABLE": "Die eigene Rolle lässt sich nicht ändern. Bitten Sie eine andere Administratorin oder einen anderen Administrator.",
+    "ROLE_IN_USE": "Die Rolle wird noch verwendet: {accounts} Konto/Konten und {sso_groups} SSO-Gruppe(n). Geben Sie diesen zuerst eine andere Rolle.",
+    "ROLE_INVALID": "Die Rolle ist nicht gültig (Feld: {field}). Ein Name hat 1 bis 80 Zeichen; ein Schlüssel nur Kleinbuchstaben, Ziffern und einzelne Bindestriche.",
+    "ROLE_PERMISSION_UNKNOWN": "Unbekanntes Recht: {permissions}",
+    "ROLE_PERMISSION_NOT_YOURS": "Sie können nichts vergeben, was Sie selbst nicht haben: {permissions}",
     "API_TOKEN_LIMIT_REACHED": "Es sind höchstens {limit} API-Tokens pro Benutzer möglich. Widerrufe zuerst nicht mehr benötigte Tokens.",
     "BACKUP_UNLESBAR": "Das Backup lässt sich nicht lesen: {reason}",
     "DEPLOY_NEEDS_ADMIN": "Ausrollen darf hier nur ein Administrator (Aufgabentrennung). Bereite die Änderung vor und lass sie freigeben.",
@@ -1532,6 +1578,7 @@
     "viewHost": "Host ansehen",
     "colField": "Feld",
     "colBefore": "Vorher",
+    "colDeployed": "Ausgerollt",
     "colDraft": "Entwurf",
     "pushInfo": "Push wendet die Änderungen an. Anschließend musst du sie innerhalb der angezeigten Frist bestätigen, sonst versucht OPNexus den vorherigen Stand wiederherzustellen.",
     "allInSync": "Alle aktiven Ziele entsprechen dem gespeicherten Entwurf. Kein Push notwendig.",
@@ -1549,7 +1596,12 @@
       "removed": "Regel von {host} entfernt.",
       "historyTitle": "Regelhistorie",
       "noTargets": "Keine Ziel-Hosts. Weise der Regel Hosts oder eine Gerätegruppe zu.",
-      "noHistory": "Für diese bestehende Regel wird die Historie ab der ersten Bearbeitung erfasst."
+      "noHistory": "Für diese bestehende Regel wird die Historie ab der ersten Bearbeitung erfasst.",
+      "draftVsDeployed": "Entwurf gegen das Ausgerollte",
+      "draftEqualsDeployed": "Der Entwurf entspricht dem Ausgerollten: nichts auszurollen.",
+      "auditTitle": "Was mit dieser Regel geschehen ist",
+      "auditAll": "Audit öffnen",
+      "auditNone": "Zu dieser Regel ist noch nichts aufgezeichnet."
     },
     "alias": {
       "deployed": "Alias „{name}“ ausgerollt",
@@ -2409,6 +2461,162 @@
     "newName": "Name der neuen Variable",
     "add": "Hinzufügen"
   },
+  "accessRoles": {
+    "title": "Rollen",
+    "intro": "Eine Rolle ist eine Auswahl von Rechten. Ein Konto hat genau eine Rolle. Die eingebauten Rollen bleiben, wie sie sind; legen Sie eigene an, etwa für Prüfer, die nur das Audit-Protokoll lesen, oder für Personen, die Änderungen vorbereiten, aber nicht ausrollen dürfen.",
+    "new": "Neue Rolle",
+    "copy": "Als neue Rolle kopieren",
+    "edit": "Bearbeiten",
+    "view": "Anzeigen",
+    "delete": "Löschen",
+    "deleteTitle": "Rolle „{name}“ löschen?",
+    "deleteBody": "Kein Konto und keine SSO-Gruppe verwendet sie.",
+    "builtin": "Eingebaut",
+    "builtinHint": "Eingebaute Rollen lassen sich nicht ändern. Kopieren Sie eine, um eine eigene zu beginnen.",
+    "colName": "Rolle",
+    "colPermissions": "Rechte",
+    "colAccounts": "Konten",
+    "colSso": "SSO-Gruppen",
+    "fieldName": "Name",
+    "fieldDescription": "Beschreibung",
+    "fieldPermissions": "Rechte",
+    "permissionCount": "{count} von {total}",
+    "onlyYours": "Sie können nur Rechte vergeben, die Sie selbst haben.",
+    "notYours": "Dieses Recht haben Sie selbst nicht.",
+    "secretHint": "Wird einem Token unterhalb des Bereichs „admin“ nie gegeben.",
+    "saved": "Rolle gespeichert",
+    "created": "Rolle angelegt",
+    "deleted": "Rolle gelöscht",
+    "changeNow": "Eine Änderung gilt für alle Konten mit dieser Rolle ab deren nächster Anfrage.",
+    "selectAll": "Alle wählen",
+    "selectNone": "Keine wählen",
+    "tier": {
+      "read": "Ansehen",
+      "prepare": "Vorbereiten",
+      "deploy": "Ausrollen",
+      "admin": "Verwalten"
+    },
+    "tierHint": {
+      "read": "Schaut nur an.",
+      "prepare": "Ändert Entwürfe in OPNexus. Nichts erreicht eine Firewall.",
+      "deploy": "Bringt Änderungen auf Firewalls.",
+      "admin": "Bestimmt, wer was darf und wohin OPNexus Daten sendet."
+    },
+    "area": {
+      "hosts": "Firewalls",
+      "policy": "Regeln, Aliase und NAT",
+      "vpn": "VPN",
+      "certificates": "Zertifikate",
+      "maintenance": "Wartung und Firmware",
+      "logs": "Logs",
+      "audit": "Audit",
+      "security": "Sicherheit",
+      "backups": "Sicherungen",
+      "config": "Konfiguration als Code",
+      "mcp": "MCP",
+      "metrics": "Metriken",
+      "notifications": "Benachrichtigungen",
+      "governance": "Aufgabentrennung",
+      "system_settings": "Systemeinstellungen",
+      "system": "OPNexus selbst",
+      "ha": "Hochverfügbarkeit",
+      "settings": "Einstellungen",
+      "users": "Konten",
+      "tokens": "API-Token",
+      "roles": "Rollen"
+    },
+    "perm": {
+      "hosts": {
+        "read": "Firewalls, ihren Status und ihre Daten sehen",
+        "prepare": "Host-Variablen und ähnliche Entwürfe bearbeiten",
+        "operate": "Firewalls bedienen: Dienste, Boot-Umgebungen, Schnittstellen-, DNS- und DHCP-Änderungen",
+        "manage": "Firewalls anlegen, ändern und entfernen",
+        "gui": "Die Weboberfläche einer Firewall über OPNexus öffnen"
+      },
+      "policy": {
+        "read": "Regeln, Aliase, NAT und die Regel-Analyse sehen",
+        "write": "Regeln, Aliase, NAT und Gruppen vorbereiten (nichts erreicht eine Firewall)",
+        "deploy": "Regeln, Aliase und NAT auf Firewalls ausrollen, zurücknehmen, löschen",
+        "cleanup": "Eine Regel-Bereinigung ausführen und wiederherstellen"
+      },
+      "vpn": {
+        "read": "VPN-Tunnel und -Instanzen sehen",
+        "write": "VPN-Tunnel und -Instanzen vorbereiten",
+        "deploy": "VPN-Konfiguration auf Firewalls ausrollen und entfernen"
+      },
+      "certificates": {
+        "read": "Zertifikate und ACME-Konten sehen",
+        "write": "Zertifikate und ACME-Konten vorbereiten",
+        "deploy": "Zertifikate auf Firewalls verteilen, signieren und erneuern"
+      },
+      "maintenance": {
+        "read": "Wartungsfenster, Rollouts und Firmware-Stand sehen",
+        "plan": "Wartungsfenster und Firmware-Rollouts planen",
+        "execute": "Updates, Neustarts, CARP-Umschaltungen und Rollouts ausführen"
+      },
+      "logs": {
+        "read": "Die Firewall-Logs lesen",
+        "settings": "Ändern, wie Logs gesammelt und aufbewahrt werden"
+      },
+      "audit": {
+        "read": "Das Audit-Protokoll und den Änderungsbericht lesen",
+        "export": "Den Audit-Export an Syslog oder Webhook einrichten"
+      },
+      "security": {
+        "read": "Sicherheitsbefunde und Compliance sehen",
+        "check": "Sicherheitsprüfungen und Scans starten"
+      },
+      "backups": {
+        "read": "Die Liste der Konfigurationssicherungen sehen",
+        "run": "Sicherungen erstellen, vergleichen und zurückspielen",
+        "settings": "Zeitplan und Aufbewahrung der Sicherungen ändern",
+        "download": "Eine rohe Konfigurationssicherung herunterladen (enthält Passwort-Hashes und Schlüssel)"
+      },
+      "config": {
+        "export": "Die OPNexus-Konfiguration als Code exportieren und einen Import planen",
+        "apply": "Einen Konfigurations-als-Code-Import anwenden"
+      },
+      "mcp": {
+        "use": "Die MCP-Schnittstelle nutzen (nur lesend)"
+      },
+      "metrics": {
+        "read": "Die Prometheus-Metriken lesen"
+      },
+      "notifications": {
+        "read": "Benachrichtigungskanäle und -einstellungen sehen (sie enthalten Webhook- und Mail-Daten)"
+      },
+      "governance": {
+        "read": "Die Einstellungen zur Aufgabentrennung sehen"
+      },
+      "system_settings": {
+        "read": "Die Systemeinstellungen von OPNexus sehen"
+      },
+      "system": {
+        "read": "Version und Update-Informationen von OPNexus sehen",
+        "status": "Den internen Status von OPNexus sehen",
+        "update": "OPNexus selbst aktualisieren"
+      },
+      "ha": {
+        "status": "Den Hochverfügbarkeits-Status von OPNexus sehen",
+        "manage": "Die Hochverfügbarkeit von OPNexus einrichten und umschalten"
+      },
+      "settings": {
+        "read": "Die eigenen Einstellungen von OPNexus sehen",
+        "view": "Die Einstellungen mit Geheimnissen sehen (SSO, E-Mail, Export-Ziele)",
+        "write": "Einstellungen von OPNexus ändern: SSO, Benachrichtigungen, Aufgabentrennung, Zertifikate"
+      },
+      "users": {
+        "read": "Die Liste der Konten sehen",
+        "manage": "Konten anlegen, ändern, entfernen und ihnen Rollen geben"
+      },
+      "tokens": {
+        "manage": "API-Token erstellen (jeder verwaltet seine eigenen; dieses Recht sieht alle)"
+      },
+      "roles": {
+        "manage": "Rollen anlegen, ändern und entfernen"
+      }
+    }
+  },
   "sso": {
     "title": "Single Sign-on (OIDC)",
     "intro": "Lässt Personen sich mit deinem Identitätsanbieter anmelden (Authentik, Keycloak, Entra ID, Google, …), statt mit einem hier gespeicherten Passwort. Die Rolle kommt bei jeder Anmeldung aus den Gruppen des Anbieters; ohne zugeordnete Gruppe kommt niemand hinein. Lokale Konten funktionieren weiter, du kommst also bei einem Ausfall des Anbieters immer mit dem Admin-Passwort hinein.",
@@ -2425,6 +2633,12 @@
     "claim": "Gruppen-Claim",
     "mapping": "Welche Gruppe welche Rolle bekommt",
     "mappingHint": "Gruppennamen so eintragen, wie der Anbieter sie sendet. Die höchste passende Rolle gilt; wer in keiner Gruppe ist, kann sich nicht anmelden. Die Rolle von SSO-Konten wird beim Anbieter gepflegt und bei jeder Anmeldung aktualisiert. Anbieter, die Gruppen nur auf Anfrage senden (z. B. Okta), brauchen zusätzlich den Scope „groups“ in den Scopes.",
+    "mappingGroup": "Gruppe beim Anbieter",
+    "mappingRole": "Rolle",
+    "mappingUp": "Nach oben",
+    "mappingDown": "Nach unten",
+    "mappingRemove": "Diese Zeile entfernen",
+    "mappingAdd": "Gruppe hinzufügen",
     "test": "Anbieter testen",
     "dutiesTitle": "Aufgabentrennung",
     "dutiesIntro": "Ist es ausgeschaltet, können Operatoren Änderungen vorbereiten (bearbeiten, Vorschau), aber nur ein Administrator rollt sie aus: ausrollen, ein Deployment entfernen oder zurückrollen, Wartung ausführen oder planen und Netzwerkänderungen anwenden. Die Ablehnung steht im Audit.",
@@ -2688,6 +2902,8 @@
     "colTime": "Zeit",
     "colHost": "Host",
     "colSource": "Quelle",
+    "colRule": "Regel",
+    "openRule": "Diese Regel in OPNexus öffnen",
     "colDestination": "Ziel",
     "noEntries": "Keine Log-Einträge für diese Auswahl.",
     "range": "{from}–{to} von {total} Treffern",
@@ -2720,6 +2936,32 @@
     "unavailable": "nicht abrufbar"
   },
   "audit": {
+    "report": {
+      "open": "Änderungsbericht",
+      "title": "Änderungsbericht",
+      "intro": "Alle Änderungen seit einem Stichtag, eine Zeile je Vorgang: wer was auf welchen Firewalls getan hat und mit welchem Ergebnis. Anmeldungen und abgelehnte Versuche sind ausgeblendet, solange du sie nicht dazunimmst.",
+      "from": "Von",
+      "until": "Bis (optional)",
+      "firewall": "Firewall",
+      "allFirewalls": "Alle Firewalls",
+      "user": "Benutzer",
+      "userPlaceholder": "Alle Benutzer",
+      "includeRefused": "Abgelehnte Versuche einbeziehen",
+      "csv": "CSV herunterladen",
+      "csvBusy": "Wird erstellt…",
+      "csvFailed": "Die CSV-Datei konnte nicht erstellt werden.",
+      "print": "Drucken",
+      "back": "Zurück zum Audit",
+      "generated": "Erstellt {when} · OPNexus {version}",
+      "period": "Zeitraum: {from} bis {until}",
+      "periodOpen": "Zeitraum: ab {from}",
+      "filters": "Filter: {filters}",
+      "count": "{total} Änderungen",
+      "refusedHidden": "{count} abgelehnte Versuche sind ausgeblendet (sie haben nichts verändert).",
+      "truncated": "Die Liste wurde bei den neuesten {max} Vorgängen abgeschnitten. Wähle einen kürzeren Zeitraum oder einen Filter, um den Rest zu sehen.",
+      "empty": "In diesem Zeitraum gab es keine Änderungen.",
+      "needDate": "Wähle das Datum, ab dem der Bericht beginnt."
+    },
     "col": {
       "operation": "Vorgang",
       "result": "Ergebnis",
@@ -2750,6 +2992,7 @@
       "technical": "Technische Details"
     },
     "kind": {
+      "role": "Rollen",
       "rule": "Regeln",
       "rule_cleanup": "Regel-Bereinigung",
       "alias": "Aliase",

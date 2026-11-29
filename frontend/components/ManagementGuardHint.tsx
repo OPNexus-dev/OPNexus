@@ -11,20 +11,24 @@ export type ManagementGuardState = { risk: ManagementRisk; acknowledged: boolean
  * Read-only check next to a rule's preview: would the rule block the way OPNexus (or a management source) reaches the
  * firewall? The automatic revert runs in OPNexus and needs that way. A sure finding asks for an explicit acknowledgement
  * (the server refuses the deploy without it); "unknown" is only a note. A firewall that cannot be read shows nothing.
+ * With ``ruleIds`` it asks about several rules together (deployed one after the other), as the bulk dialog does.
  */
-export function ManagementGuardHint({ ruleId, compact = false, onChange }: {
-  ruleId: string; compact?: boolean; onChange?: (state: ManagementGuardState) => void;
+export function ManagementGuardHint({ ruleId, ruleIds, compact = false, onChange }: {
+  ruleId?: string; ruleIds?: string[]; compact?: boolean; onChange?: (state: ManagementGuardState) => void;
 }) {
   const { t } = useLanguage();
   const [data, setData] = useState<RuleManagementCheck | null | undefined>(undefined);
   const [acknowledged, setAcknowledged] = useState(false);
 
+  const together = ruleIds !== undefined;
+  const key = together ? ruleIds.join(",") : ruleId ?? "";
   useEffect(() => {
     let active = true;
     setData(undefined); setAcknowledged(false);
-    api.ruleManagementCheck(ruleId).then((d) => { if (active) setData(d); }).catch(() => { if (active) setData(null); });
+    const ask = together ? api.bulkManagementCheck(key ? key.split(",") : []) : api.ruleManagementCheck(key);
+    ask.then((d) => { if (active) setData(d); }).catch(() => { if (active) setData(null); });
     return () => { active = false; };
-  }, [ruleId]);
+  }, [key, together]);
 
   const risk: ManagementRisk = data?.risk ?? "none";
   useEffect(() => { onChange?.({ risk, acknowledged }); }, [risk, acknowledged, onChange]);
@@ -42,7 +46,7 @@ export function ManagementGuardHint({ ruleId, compact = false, onChange }: {
   };
   return (
     <div className="space-y-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">
-      {blocking.map((h) => <p key={h.host_id}>{t("rules.management.blocks", { host: h.host_name, who: who(h) })}</p>)}
+      {blocking.map((h) => <p key={h.host_id}>{t(together ? "rules.management.blocksTogether" : "rules.management.blocks", { host: h.host_name, who: who(h) })}</p>)}
       <label className="flex items-start gap-2 font-medium">
         <input type="checkbox" className="mt-1" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
         <span>{t("rules.management.acknowledge")}</span>

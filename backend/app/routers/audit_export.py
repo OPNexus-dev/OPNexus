@@ -15,20 +15,13 @@ from app.services import notification_secret_store, url_guard
 router = APIRouter(prefix="/settings/audit-export", tags=["audit-export"])
 
 
-def _require_admin(user: AdminUser) -> None:
-    if user.role != "admin":
-        raise api_error(403, ErrorCode.ADMIN_REQUIRED)
-
-
 @router.get("", response_model=AuditExportRead)
 async def read(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    _require_admin(user)
     return await svc.get_settings(db)
 
 
 @router.put("", response_model=AuditExportRead)
 async def update(payload: AuditExportUpdate, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    _require_admin(user)
     if payload.webhook_url:
         try:
             payload.webhook_url = url_guard.validate_url(payload.webhook_url)
@@ -56,7 +49,6 @@ async def update(payload: AuditExportUpdate, db: AsyncSession = Depends(get_db),
 
 @router.post("/test")
 async def test(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    _require_admin(user)
     try:
         await svc.send_test(await svc.get_settings(db))
     except svc.ExportError as exc:

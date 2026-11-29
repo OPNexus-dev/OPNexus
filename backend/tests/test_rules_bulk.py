@@ -5,6 +5,7 @@ The bulk endpoint must be exactly N single deploys: same preview approval, same 
 import httpx
 import pytest
 
+from tests import access
 from app.services import api_token_service
 
 VIP = r".*/get_vip_status"
@@ -177,9 +178,9 @@ async def test_bulk_confirm_confirms_all_pending(client, respx_mock):
 
 def test_bulk_deploy_counts_as_a_rollout_write_bulk_confirm_does_not():
     # separation of duties ("operators may not deploy") must cover the bulk path too
-    assert api_token_service.is_rollout("POST", "/api/rules/bulk/deploy")
-    assert not api_token_service.is_rollout("POST", "/api/rules/bulk/confirm")
-    assert api_token_service.denies("read", "POST", "/api/rules/bulk/deploy")
+    assert access.is_rollout("POST", "/api/rules/bulk/deploy")
+    assert not access.is_rollout("POST", "/api/rules/bulk/confirm")
+    assert access.denies("read", "POST", "/api/rules/bulk/deploy")
 
 
 @pytest.mark.asyncio

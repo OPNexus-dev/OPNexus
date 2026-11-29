@@ -29,6 +29,9 @@ import { LiveRulesDrift } from "@/components/LiveRulesDrift";
 import { AdoptRulesModal } from "@/components/AdoptRulesModal";
 import { HostLocalRules } from "@/components/HostLocalRules";
 import { useReadOnly } from "@/lib/useReadOnly";
+import { withManagementAck } from "@/lib/managementAck";
+import { CURSOR_CLASS, moveCursor, SHORTCUTS, useRuleShortcuts, type ShortcutAction } from "@/lib/ruleShortcuts";
+import { copyDescription, isRuleLocked, ruleToCreate, runPerRule, type BulkOutcome } from "@/lib/ruleBulk";
 import {
   api,
   BULK_RULE_LIMIT,
@@ -47,6 +50,8 @@ import {
 import { useInterfaceRoleOptions } from "@/lib/useInterfaceRoleOptions";
 import {
   Download,
+  Keyboard,
+  Power,
   Plus,
   Pencil,
   History,
@@ -169,6 +174,9 @@ function RulesContent() {
   const [usageFilter, setUsageFilter] = useState("");
   const [sort, setSort] = useState<SortState>({ key: "description", dir: "asc" });
   const [bulkConfirming, setBulkConfirming] = useState(false);
+  const [cursorId, setCursorId] = useState<string | null>(null);
+  const [showKeys, setShowKeys] = useState(false);
+  const [bulkWorking, setBulkWorking] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [activeTab, setActiveTab] = useState<"managed" | "live">("managed");
   const [interfaceOptions, setInterfaceOptions] = useState<InterfaceOption[]>([]);
@@ -427,7 +435,11 @@ function RulesContent() {
   async function handleDelete(id: string) {
     if (!(await confirmAction(t("rules.deleteConfirm"), { danger: true }))) return;
     const description = rules?.find((r) => r.id === id)?.description;
-    try { await api.deleteRule(id); await load(); toast.show(description ? t("rules.deletedNamed", { name: description }) : t("rules.deleted"), "success"); }
+    try {
+      const done = await withManagementAck((ack) => api.deleteRule(id, ack), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+      if (done.declined) return;
+      await load(); toast.show(description ? t("rules.deletedNamed", { name: description }) : t("rules.deleted"), "success");
+    }
     catch (e) { setError(errorMessage(e, "common.deleteFailed")); }
   }
 
@@ -498,6 +510,72 @@ function RulesContent() {
   const allShownSelected = shownRules.length > 0 && selectedRules.length === shownRules.length;
   const pendingRuleIds = shownRules.filter((rule) => rule.deployments.some((d) => d.status === "pending")).map((rule) => rule.id);
 
+  // Keyboard (R15): the cursor stands on one shown rule; j/k move it, x selects, e/c/d act on it. Nothing here deploys anything:
+  // "d" and the bulk buttons only change the draft, deploying stays the explicit review and confirm step.
+  const cursorRule = shownRules.find((r) => r.id === cursorId) ?? null;
+  useEffect(() => {
+    if (cursorId && !cursorRule) setCursorId(null);   // filtered away or deleted
+  }, [cursorId, cursorRule]);
+  useEffect(() => {
+    if (cursorId) document.querySelector(`[data-row-id="${cursorId}"]`)?.scrollIntoView?.({ block: "nearest" });
+  }, [cursorId]);
+
+  async function setEnabledOf(rule: Rule, enabled: boolean) {
+    if (isRuleLocked(rule)) { toast.show(t("rules.keys.locked", { name: rule.description }), "info"); return; }
+    try {
+      await api.updateRule(rule.id, ruleToCreate(rule, { enabled }), rule.updated_at);
+      await load();
+      toast.show(t(enabled ? "rules.keys.enabled" : "rules.keys.disabled", { name: rule.description }), "success");
+    } catch (err) {
+      setError(errorMessage(err, "rules.createFailed"));
+    }
+  }
+
+  function handleShortcut(action: ShortcutAction) {
+    const write = !readOnly && cursorRule;
+    switch (action) {
+      case "next":
+      case "prev": setCursorId(moveCursor(shownRules.map((r) => r.id), cursorRule?.id ?? null, action)); break;
+      case "search": Array.from(document.querySelectorAll("input")).find((el) => el.getAttribute("aria-label") === t("rules.searchLabel"))?.focus(); break;
+      case "help": setShowKeys(true); break;
+      case "select": if (write) toggleSelected(cursorRule.id); break;
+      case "edit": if (write && !isRuleLocked(cursorRule)) openEditor(cursorRule); else if (write) toast.show(t("rules.keys.locked", { name: cursorRule.description }), "info"); break;
+      case "clone": if (write) openEditor(cursorRule, true); break;
+      case "toggle": if (write) void setEnabledOf(cursorRule, !cursorRule.enabled); break;
+    }
+  }
+  useRuleShortcuts(handleShortcut, cursorRule !== null, activeTab === "managed");
+
+  function reportBulk(outcome: BulkOutcome, doneKey: string) {
+    const names = (list: Rule[]) => list.slice(0, 5).map((r) => r.description).join(", ") + (list.length > 5 ? " …" : "");
+    if (outcome.done.length > 0) toast.show(t(doneKey, { count: outcome.done.length }), "success");
+    if (outcome.skipped.length > 0) toast.show(t("rules.bulk.skippedLocked", { count: outcome.skipped.length, names: names(outcome.skipped) }), "info", 12000);
+    if (outcome.failed.length > 0) setError(t("rules.bulk.failedSome", { count: outcome.failed.length, names: names(outcome.failed.map((f) => f.rule)), reason: errorMessage(outcome.failed[0].error, "rules.createFailed") }));
+  }
+
+  // One call per rule, one after the other: every rule goes through the same single-rule call (own checks, own draft revision).
+  async function bulkSetEnabled(enabled: boolean) {
+    const targets = selectedRules.filter((r) => r.enabled !== enabled);
+    if (targets.length === 0) { toast.show(t(enabled ? "rules.bulk.nothingToEnable" : "rules.bulk.nothingToDisable"), "info"); return; }
+    if (!(await confirmAction(t(enabled ? "rules.bulk.enableConfirm" : "rules.bulk.disableConfirm", { count: targets.length }), { danger: !enabled }))) return;
+    setBulkWorking(true); setError(null);
+    try {
+      const outcome = await runPerRule(targets, (r) => api.updateRule(r.id, ruleToCreate(r, { enabled }), r.updated_at));
+      await load();
+      reportBulk(outcome, enabled ? "rules.bulk.enabledAll" : "rules.bulk.disabledAll");
+    } finally { setBulkWorking(false); }
+  }
+
+  async function bulkClone() {
+    if (!(await confirmAction(t("rules.bulk.cloneConfirm", { count: selectedRules.length }), { confirmLabel: t("rules.bulk.clone", { count: selectedRules.length }) }))) return;
+    setBulkWorking(true); setError(null);
+    try {
+      const outcome = await runPerRule(selectedRules, (r) => api.createRule(ruleToCreate(r, { description: copyDescription(r.description, t("rules.copySuffix")) })), () => false);
+      await load();
+      reportBulk(outcome, "rules.bulk.clonedAll");
+    } finally { setBulkWorking(false); }
+  }
+
   return (
     <div>
       <PageHeader
@@ -555,6 +633,7 @@ function RulesContent() {
             <StatChip tone="warning" count={groupRules.filter((r) => r.workflow_state === "draft").length} label={t("rules.chip.draft")} />
             <StatChip tone="info" count={groupRules.filter((r) => ["attention", "cleanup", "pending"].includes(r.workflow_state)).length} label={t("rules.chip.review")} />
             <StatChip tone="success" count={groupRules.filter((r) => r.workflow_state === "synced").length} label={t("rules.chip.synced")} />
+            {!phoneScreen && <Button variant="ghost" aria-keyshortcuts="?" onClick={() => setShowKeys(true)}><Keyboard size={14} />{t("rules.keys.open")}</Button>}
           </>
         ) : undefined}
       />
@@ -571,6 +650,9 @@ function RulesContent() {
           {selectedRules.length > 0 && <>
             <span className="text-slate-600">{t("rules.bulk.selected", { count: selectedRules.length })}</span>
             <Button disabled={selectedRules.length > BULK_RULE_LIMIT} onClick={() => setShowBulk(true)}><Rocket size={14} />{t("rules.bulk.review", { count: selectedRules.length })}</Button>
+            <Button variant="outline" disabled={bulkWorking} onClick={() => bulkSetEnabled(false)}><Power size={14} />{t("rules.bulk.disable")}</Button>
+            <Button variant="outline" disabled={bulkWorking} onClick={() => bulkSetEnabled(true)}>{t("rules.bulk.enable")}</Button>
+            <Button variant="outline" disabled={bulkWorking} onClick={bulkClone}><Copy size={14} />{t("rules.bulk.clone", { count: selectedRules.length })}</Button>
             <Button variant="ghost" onClick={() => setSelected(new Set())}>{t("rules.bulk.clear")}</Button>
             {selectedRules.length > BULK_RULE_LIMIT && <span className="text-xs text-red-600">{t("rules.bulk.limit", { max: BULK_RULE_LIMIT })}</span>}
           </>}
@@ -598,7 +680,7 @@ function RulesContent() {
             rules={shownRules} hostsById={hostsById} usage={usageById} selected={selected}
             onSelectionChange={(next) => setSelected(next)}
             sort={sort} onSortChange={(next) => setSort(next ? (next as SortState) : { key: "description", dir: "asc" })}
-            secondsLeft={secondsLeft} confirmingId={confirmingId} readOnly={readOnly}
+            secondsLeft={secondsLeft} confirmingId={confirmingId} readOnly={readOnly} cursorId={cursorId}
             onEdit={(rule) => openEditor(rule)} onPreview={(rule) => setReview({ rule, mode: "preview" })} onHistory={(rule) => setReview({ rule, mode: "history" })}
             onDuplicate={(rule) => openEditor(rule, true)} onDelete={handleDelete} onConfirm={handleConfirm}
           />
@@ -608,7 +690,7 @@ function RulesContent() {
         {effectiveView === "cards" && shownRules.map((rule) => {
           const hasPending = rule.deployments.some((d) => d.status === "pending");
           return (
-            <Card key={rule.id} className="p-5">
+            <Card key={rule.id} data-row-id={rule.id} aria-current={cursorId === rule.id ? "true" : undefined} className={cursorId === rule.id ? `p-5 ${CURSOR_CLASS}` : "p-5"}>
               <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
                 <div className="flex min-w-0 gap-3">
                   {!readOnly && <input type="checkbox" className="mt-1 shrink-0" aria-label={t("rules.bulk.selectRule", { name: rule.description })} checked={selected.has(rule.id)} onChange={() => toggleSelected(rule.id)} />}
@@ -676,6 +758,20 @@ function RulesContent() {
 
       <fieldset disabled={readOnly} className="contents">
       {showAdopt && <AdoptRulesModal hosts={hosts} initialHostId={adoptHostId} onClose={() => { setShowAdopt(false); setAdoptHostId(undefined); }} onAdopted={() => { load(); setAdoptReload((n) => n + 1); }} />}
+      {showKeys && (
+        <Modal title={t("rules.keys.title")} onClose={() => setShowKeys(false)}>
+          <p className="mb-3 text-sm text-slate-600">{t("rules.keys.intro")}</p>
+          <dl className="divide-y divide-slate-100 text-sm">
+            {SHORTCUTS.map((s) => (
+              <div key={s.action} className="flex items-center justify-between gap-4 py-2">
+                <dt className="text-slate-800">{t(`rules.keys.${s.action}`)}</dt>
+                <dd className="flex shrink-0 gap-1">{s.keys.map((k) => <kbd key={k} className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-xs text-slate-700">{k}</kbd>)}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-3 text-xs text-slate-500">{t("rules.keys.writeNote")}{readOnly && ` ${t("rules.keys.readOnly")}`}</p>
+        </Modal>
+      )}
       {showBulk && <BulkDeployModal rules={selectedRules} onClose={() => setShowBulk(false)} onDone={() => { setSelected(new Set()); load(); }} />}
       {review && <RuleReview rule={review.rule} mode={review.mode} onClose={() => setReview(null)} onDeployed={() => { setReview(null); load(); }} onChanged={load} onRestore={snapshot => openEditor(review.rule, false, snapshot)} />}
       {showModal && (

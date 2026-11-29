@@ -11,6 +11,7 @@ class PolicyHierarchyGroupWrite(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = Field(default="", max_length=2000)
     parent_id: uuid.UUID | None = None
+    expected_version: str | None = Field(default=None, max_length=32)
 
     @field_validator("name")
     @classmethod
@@ -29,6 +30,7 @@ class PolicyHierarchyGroupRead(BaseModel):
     parent_id: uuid.UUID | None
     created_at: datetime
     host_ids: list[uuid.UUID] = Field(default_factory=list)
+    version: str = ""
 
 
 class PolicyHierarchyRuleCreate(BaseModel):
@@ -93,6 +95,8 @@ class PolicyHierarchyRuleRead(BaseModel):
 
 class PolicyHierarchyDeployApproval(BaseModel):
     preview_token: str = Field(min_length=64, max_length=64)
+    # "I know this rule blocks the way OPNexus (or a management source) reaches the firewall" (R11/R12, services/management_guard.py)
+    acknowledge_management_risk: bool = False
 
 
 class PolicyHierarchyMoveDirection(BaseModel):

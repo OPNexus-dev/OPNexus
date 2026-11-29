@@ -223,6 +223,8 @@ class NotificationChannelUpdate(BaseModel):
     config: dict | None = None
     secret: str | None = Field(default=None, max_length=2100)
     clear_secret: bool = False
+    # R23: the ``updated_at`` this editor was filled from; a save over a newer state is refused.
+    expected_updated_at: datetime | None = None
 
     @field_validator("name")
     @classmethod

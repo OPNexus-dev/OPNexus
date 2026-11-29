@@ -14,7 +14,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
 import { api, Host, OverlayInstructions, OverlayPeer, OverlaySettings } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
-import { useNotAdmin } from "@/lib/useReadOnly";
+import { useCan } from "@/lib/usePermissions";
 import { Copy, FileText, Link2, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -24,7 +24,7 @@ const formatBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 
 export default function OverlayPage() {
   const { t, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
-  const notAdmin = useNotAdmin();
+  const notAdmin = !useCan("settings.write");
   const toast = useToast();
   const [settings, setSettings] = useState<OverlaySettings | null>(null);
   const [peers, setPeers] = useState<OverlayPeer[]>([]);

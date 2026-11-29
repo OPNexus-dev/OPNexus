@@ -5,12 +5,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import runtime_settings
+from app import permissions, runtime_settings
 from app.errors import ErrorCode, api_error
 from app.config import settings
 from app.database import get_db
 from app.models.user import AdminUser
-from app.services import api_token_service, auth_service, totp_service
+from app.services import api_token_service, auth_service, permission_service, totp_service
 
 logger = logging.getLogger(__name__)
 
@@ -313,13 +313,17 @@ async def me(request: Request, response: Response, db: AsyncSession = Depends(ge
         if resolved is None:
             return {"authenticated": False}
         user, api_token = resolved
-        return {"authenticated": True, "username": user.username, "role": user.role,
-                "via": "token", "scope": api_token.scope, "token_name": api_token.name}
+        held = permissions.effective(await permission_service.role_permissions(db, user.role), api_token.scope)
+        return {"authenticated": True, "username": user.username, "role": user.role, "permissions": sorted(held),
+                "read_only": permissions.read_only(held), "via": "token", "scope": api_token.scope, "token_name": api_token.name}
     token = session_token(request)
     user = await auth_service.resolve_session(db, token)
     if user is None:
         return {"authenticated": False}
-    return {"authenticated": True, "username": user.username, "role": user.role}
+    # What this account may do (frontends show or grey out controls by it; the server decides again on every request).
+    held = await permission_service.role_permissions(db, user.role)
+    return {"authenticated": True, "username": user.username, "role": user.role, "permissions": sorted(held),
+            "read_only": permissions.read_only(held)}
 
 
 @router.post("/change-password")

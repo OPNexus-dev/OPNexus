@@ -49,7 +49,9 @@ export function MaintenanceWindowEditor({ window, onClose, onSaved }: {
         ? { ...form, weekdays: [], month_nth: null, month_weekday: null }
         : { ...form, weekdays: [], month_mode: "nth_weekday", month_nth: form.month_nth ?? 1, month_weekday: form.month_weekday ?? 6, month_day: null };
     try {
-      const saved = window ? await api.updateMaintenanceWindow(window.id, body) : await api.createMaintenanceWindow(body);
+      const saved = window
+        ? await api.updateMaintenanceWindow(window.id, { ...body, ...(window.version ? { expected_version: window.version } : {}) })
+        : await api.createMaintenanceWindow(body);
       onSaved(saved);
     } catch (e) {
       setError(errorMessage(e, "common.saveFailed"));

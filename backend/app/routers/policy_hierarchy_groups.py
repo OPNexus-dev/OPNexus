@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.errors import ErrorCode, api_error
+from app.services import edit_version
 from app.database import get_db
 from app.models.policy_hierarchy_group import PolicyHierarchyGroup
 from app.models.policy_hierarchy_rule import PolicyHierarchyRule
@@ -20,8 +21,13 @@ from app.services.policy_hierarchy_service import policy_lock
 router = APIRouter(prefix="/policy-hierarchy/groups", tags=["policy-hierarchy"])
 
 
+def _version(group: PolicyHierarchyGroup) -> str:
+    return edit_version.version_of(name=group.name, description=group.description, parent=group.parent_id)
+
+
 def _to_read(group: PolicyHierarchyGroup) -> PolicyHierarchyGroupRead:
     return PolicyHierarchyGroupRead(
+        version=_version(group),
         id=group.id, name=group.name, description=group.description, parent_id=group.parent_id,
         created_at=group.created_at, host_ids=[h.id for h in group.hosts],
     )
@@ -67,6 +73,7 @@ async def create_group(payload: PolicyHierarchyGroupWrite, db: AsyncSession = De
 async def update_group(group_id: uuid.UUID, payload: PolicyHierarchyGroupWrite, db: AsyncSession = Depends(get_db)):
     await policy_lock(db)
     group = await _get_or_404(db, group_id)
+    edit_version.ensure_current(payload.expected_version, _version(group))
     duplicate = await db.scalar(select(PolicyHierarchyGroup.id).where(
         PolicyHierarchyGroup.name == payload.name, PolicyHierarchyGroup.id != group_id))
     if duplicate:

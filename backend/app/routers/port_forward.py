@@ -10,6 +10,7 @@ from app.errors import ErrorCode, api_error
 from app.database import get_db
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, PortForwardRevision
+from app.services import rule_management_guard_service, variables_service
 from app.services.policy_service import effective_hosts, policy_lock, ensure_editable
 from app.services.port_forward_policy_service import PORT_FORWARD_FIELDS, snapshot, revision, preview, workflow
 from app.models.port_forward import PortForwardRule
@@ -155,11 +156,24 @@ async def deploy(rule_id: uuid.UUID, approval: DeployApproval | None = Body(defa
                 detail = describe_alias_contents(contents)
                 raise api_error(409, ErrorCode.ALIAS_CONTENT_DIFFERS, field_label=field_label, alias=value, detail=detail)
     await ensure_aliases_settled(db, hosts, [rule.source_net, rule.destination_net, rule.target])
+    if not (approval and approval.acknowledge_management_risk):
+        # A destination NAT is applied before the filter rules: one for the firewall's own address takes the management traffic away (R12).
+        guard = await rule_management_guard_service.check_port_forward(db, rule, hosts, fresh=True)
+        if guard["risk"] == "blocks":
+            raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] == "blocks"))
     await deploy_port_forward(db, rule, hosts)
     await db.refresh(rule, attribute_names=["deployments"])
     for d in rule.deployments:
         await db.refresh(d, attribute_names=["host"])
     return _to_read(rule, hosts, rule.deployments)
+
+
+@router.get("/{rule_id}/management-check")
+async def port_forward_management_check(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Read-only hint next to the preview (R12): would this port forward take the management traffic (OPNexus or a management source to the firewall) away from the firewall? Reads the firewalls, writes nothing."""
+    rule = await _load_rule(db, rule_id)
+    hosts = variables_service.applicable_hosts(_payload_for, rule, [h for h in effective_hosts(rule) if h.enabled])
+    return await rule_management_guard_service.check_port_forward(db, rule, hosts)
 
 
 @router.post("/{rule_id}/confirm", response_model=PortForwardRead)

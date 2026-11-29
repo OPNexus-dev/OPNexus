@@ -5,6 +5,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, update
 
+from tests import access
 from app.config import settings
 from app.database import SessionLocal
 from app.main import app
@@ -69,7 +70,7 @@ async def _login(username: str, password: str) -> AsyncClient:
     ],
 )
 def test_scope_matrix(scope, method, path, denied):
-    assert api_token_service.denies(scope, method, path) is denied
+    assert access.denies(scope, method, path) is denied
 
 
 @pytest.mark.asyncio

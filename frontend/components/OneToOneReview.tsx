@@ -1,6 +1,7 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
+import { withManagementAck } from "@/lib/managementAck";
 import { api, OneToOne, OneToOneCreate, NatPreview, OneToOneRevision } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
@@ -45,7 +46,12 @@ export function OneToOneReview({ rule, mode, onClose, onDeployed, onRestore, onC
   async function push() {
     if (!plan) return;
     setBusy(true); setError(null);
-    try { await api.deployOneToOne(rule.id, plan.token); toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed(); }
+    try {
+      // A destination NAT is applied before the filter rules: one for the firewall's own address takes the management traffic away (R12).
+      const done = await withManagementAck((ack) => api.deployOneToOne(rule.id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnywayNat", { hosts }), { danger: true }));
+      if (done.declined) return;
+      toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed();
+    }
     catch (e) { setError(errorMessage(e, "review.pushFailed")); setPlan(null); onChanged(); }
     finally { setBusy(false); }
   }

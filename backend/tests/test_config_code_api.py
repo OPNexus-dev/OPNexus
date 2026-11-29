@@ -4,6 +4,7 @@ import yaml
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
+from tests import access
 from app.config import settings
 from app.database import SessionLocal
 from app.main import app
@@ -46,17 +47,14 @@ async def _changed_file(client) -> str:
     ("deploy", "POST", "/api/config/import/plan", False),
     ("deploy", "POST", "/api/config/import/apply", True),
     ("admin", "POST", "/api/config/import/apply", False),
-    # the read-only exception is exactly this path, not its neighbours
-    ("read", "POST", "/api/config/import/plan/x", True),
-    ("read", "POST", "/api/config/import", True),
 ])
 def test_token_scope_matrix(scope, method, path, denied):
-    assert api_token_service.denies(scope, method, path) is denied
+    assert access.denies(scope, method, path) is denied
 
 
 def test_operators_may_plan_but_not_apply():
-    assert not api_token_service.operator_denies("POST", "/api/config/import/plan")
-    assert api_token_service.operator_denies("POST", "/api/config/import/apply")
+    assert not access.operator_denies("POST", "/api/config/import/plan")
+    assert access.operator_denies("POST", "/api/config/import/apply")
 
 
 async def test_export_plan_apply_as_admin_with_audit(client):

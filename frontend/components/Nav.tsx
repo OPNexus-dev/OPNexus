@@ -43,7 +43,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { usePermissions } from "@/lib/usePermissions";
 import { Menu } from "lucide-react";
 import { NavDrawer } from "@/components/NavDrawer";
 import { IconButton } from "@/components/ui/IconButton";
@@ -135,7 +136,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { href: "/logs", label: "Logs", icon: ScrollText, keywords: ["Firewall-Logs", "Geblockt", "Blocked", "Top Ports"] },
       { href: "/security", label: "Sicherheitslage", icon: ShieldAlert, keywords: ["Compliance", "Härtung", "Score", "Regel-Hygiene", "Any-Any", "SSH", "Sicherheit", "Prüfung"] },
-      { href: "/audit", label: "Audit", icon: History, keywords: ["Deploy-Historie", "Protokoll", "Verlauf"] },
+      { href: "/audit", label: "Audit", icon: History, keywords: ["Deploy-Historie", "Protokoll", "Verlauf", "Änderungsbericht", "Change report", "Stichtag"] },
     ],
   },
   {
@@ -233,12 +234,13 @@ export function Nav() {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuId = useId();
 
-  const activeGroup = navGroups.find((g) => g.items.some((i) => matchesNav(pathname, i.href))) ?? null;
+  const groups = useVisibleNavGroups();
+  const activeGroup = groups.find((g) => g.items.some((i) => matchesNav(pathname, i.href))) ?? null;
   const subItems = activeGroup ? activeGroup.items.filter((i) => !i.hideInNav) : [];
   const closeMenu = useCallback(() => setMenuOpen(false), []);
 
   useEffect(() => {
-    api.me().then((state) => { setReadOnly(state.role === "read_only"); setUsername(state.username); }).catch(() => {});
+    api.me().then((state) => { setReadOnly(state.read_only ?? state.role === "read_only"); setUsername(state.username); }).catch(() => {});
   }, []);
 
   // The menu closes on every navigation and when the screen grows into the desktop layout.
@@ -268,7 +270,7 @@ export function Nav() {
         </Link>
         {!compact && (
           <nav aria-label={t("nav.mainNavigation")} className="flex min-w-0 gap-0.5">
-            {navGroups.map(({ key, icon: Icon, items }) => {
+            {groups.map(({ key, icon: Icon, items }) => {
               const active = activeGroup?.key === key;
               return (
                 <Link
@@ -362,4 +364,35 @@ export function Nav() {
       )}
     </header>
   );
+}
+
+
+// The permission that lets an account look at a page (R29): without it the menu entry is not shown. The server refuses the data
+// anyway; this only spares people a page that would show an error. Longest matching prefix wins.
+const NAV_PERMISSION: [string, string][] = [
+  ["/hosts", "hosts.read"], ["/cluster", "hosts.read"], ["/network", "hosts.read"], ["/hostsystem", "hosts.read"],
+  ["/rules", "policy.read"], ["/analysis", "policy.read"], ["/policy-hierarchy", "policy.read"], ["/groups", "policy.read"],
+  ["/aliases", "policy.read"], ["/nat", "policy.read"],
+  ["/ipsec", "vpn.read"], ["/openvpn", "vpn.read"], ["/wireguard", "vpn.read"],
+  ["/certificates", "certificates.read"], ["/logs", "logs.read"], ["/security", "security.read"], ["/audit", "audit.read"],
+  ["/updates", "maintenance.read"], ["/rollouts", "maintenance.read"], ["/users", "users.read"], ["/config", "config.export"],
+];
+
+export function navPermission(href: string): string | null {
+  let found: [string, string] | null = null;
+  for (const entry of NAV_PERMISSION) {
+    if ((href === entry[0] || href.startsWith(entry[0] + "/")) && (!found || entry[0].length > found[0].length)) found = entry;
+  }
+  return found ? found[1] : null;
+}
+
+/** The menu groups with the pages this account may look at; before the answer is known (or from a server that does not say), all. */
+export function useVisibleNavGroups(): NavGroup[] {
+  const held = usePermissions();
+  return useMemo(() => {
+    if (!held.loaded || !held.known) return navGroups;
+    return navGroups
+      .map((g) => ({ ...g, items: g.items.filter((i) => { const need = navPermission(i.href); return !need || held.permissions.has(need); }) }))
+      .filter((g) => g.items.length > 0);
+  }, [held]);
 }

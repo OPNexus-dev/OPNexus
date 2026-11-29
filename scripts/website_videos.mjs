@@ -1,0 +1,117 @@
+// Videos of the opnexus.dev website: which clips exist, how they are grouped and described, German and English.
+// Rendered by scripts/build_website.mjs. The files (MP4, WebVTT subtitles, poster, manifest.json) live in website/assets/video/
+// and are produced by the video pipeline (re-encoded, no audio track: subtitles are native WebVTT tracks, one per language).
+// Every statement must match what the clip shows — these are real recordings against test firewalls, waits are sped up.
+
+export const UPLOAD_DATE = "2026-11-27";
+
+export const groups = {
+  de: [["start", "Hier starten"], ["safe", "Sicher ausrollen"], ["fleet", "Eine Flotte betreiben"], ["rules", "Regeln & Policies"]],
+  en: [["start", "Start here"], ["safe", "Deploy safely"], ["fleet", "Run a fleet"], ["rules", "Rules & policies"]],
+};
+
+// id = file name in assets/video/. Order = order on the page.
+export const items = [
+  { id: "demo", tag: ["Echter Lauf", "Real run"], group: "start",
+    de: ["OPNexus im Überblick: ein echter Lauf", "Anmelden, eine Regel als Entwurf anlegen, die Änderung pro Firewall ansehen, auf ein CARP-Paar ausrollen – und zusehen, wie OPNexus sie von selbst zurücknimmt, wenn niemand bestätigt. Aufgenommen an echten OPNsense-Firewalls."],
+    en: ["OPNexus at a glance: a real run", "Sign in, write a rule as a draft, review the change per firewall, deploy to a CARP pair – and watch OPNexus take it back by itself when nobody confirms. Recorded on real OPNsense firewalls."] },
+  { id: "install", tag: ["Installation in ~2 Min.", "Install in ~2 min"], group: "start",
+    de: ["Von null zur ersten Firewall", "Die Schnellstart-Anleitung, wirklich ausgeführt: Paket laden, mit Docker Compose starten, erste Anmeldung, Einrichtungsassistent, erste Firewall mit einem API-Benutzer mit eingeschränkten Rechten verbinden."],
+    en: ["From zero to your first firewall", "The quick start from the README, actually run: download the bundle, start it with Docker Compose, first sign-in, setup assistant, connect a first firewall with an API user of limited rights."] },
+  { id: "how-its-built", tag: ["Tests & Signatur", "Tests & signing"], group: "start",
+    de: ["Wie OPNexus gebaut und getestet wird", "OPNexus entsteht mit einem KI-Programmierassistenten. Deshalb hier, was es ehrlich hält: Testzahlen, Prüfdurchläufe, Live-Tests an echten Firewalls und signierte Images mit echter Signaturprüfung."],
+    en: ["How OPNexus is built and tested", "OPNexus is built with an AI coding assistant, so here is what keeps it honest: test counts, review passes, live tests on real firewalls and signed images, with a real signature check."] },
+  { id: "auto-rollback", tag: ["Automatischer Rollback", "Automatic rollback"], group: "safe",
+    de: ["Nicht bestätigt? Dann nimmt OPNexus die Regel zurück", "Eine Regel geht auf zwei Firewalls, niemand bestätigt, und nach Ablauf des Timers nimmt OPNexus sie selbst zurück."],
+    en: ["Not confirmed? It rolls back", "A rule goes to two firewalls, nobody confirms, and when the timer runs out OPNexus takes it back by itself."] },
+  { id: "lockout-check", tag: ["Aussperr-Warnung", "Lockout warning"], group: "safe",
+    de: ["Eine Regel, die dich aussperren würde", "Vor dem Ausrollen prüft OPNexus, ob eine Regel seinen eigenen Zugang zur Firewall kappt, warnt mit Begründung und verlangt eine ausdrückliche Bestätigung."],
+    en: ["A rule that would lock you out", "Before deploying, OPNexus checks whether a rule cuts its own access to the firewall, warns and says why, and asks for an explicit acknowledgement."] },
+  { id: "bulk-deploy", tag: ["3 Regeln, 3 Firewalls", "3 rules, 3 firewalls"], group: "safe",
+    de: ["Viele Regeln auf einmal ausrollen", "Mehrere Entwürfe auswählen, gemeinsam prüfen, jede Regel einzeln ausrollen und alles auf einmal bestätigen."],
+    en: ["Deploy many rules in one go", "Select several drafts, review them together, deploy each rule on its own and confirm everything at once."] },
+  { id: "carp-failover", tag: ["MASTER → BACKUP", "MASTER → BACKUP"], group: "fleet",
+    de: ["CARP-Umschaltung von einer Seite", "Ein echter, geplanter Wechsel eines CARP-Paars auf das Backup und zurück, mit Vorschau, Bestätigung und Rollenverlauf."],
+    en: ["CARP failover from one page", "A real, planned switch of a CARP pair to the backup and back, with preview, confirmation and role history."] },
+  { id: "fleet-update", tag: ["3 Firewalls, 2 Wellen", "3 firewalls, 2 waves"], group: "fleet",
+    de: ["Flotten-Update mit CARP-Übergabe", "Ein echtes Firmware-Update von drei Firewalls: erst die Canary, dann das HA-Paar mit CARP-Übergabe. Die Wartezeiten sind beschleunigt."],
+    en: ["A fleet update with a CARP handover", "A real firmware update of three firewalls: canary first, then the HA pair with a CARP handover. The waits are sped up."] },
+  { id: "self-update", tag: ["Update / Rollback", "Update / rollback"], group: "fleet",
+    de: ["OPNexus selbst aktualisieren", "Ein Befehl zum Aktualisieren mit Signaturprüfung, einer zum Zurückrollen. Echte Befehle, echte Ausgabe."],
+    en: ["Updating OPNexus itself", "One command to update with a signature check, one to roll back. Real commands, real output."] },
+  { id: "rule-analysis", tag: ["Ablauf pro Firewall", "Trace per firewall"], group: "rules",
+    de: ["Welche Regel entscheidet?", "Alle Firewalls auf einmal fragen, welche Regel für ein Paket entscheidet, mit dem ganzen Ablauf. Dazu das Aufräumen von Duplikaten und überdeckten Regeln."],
+    en: ["Which rule decides?", "Ask all firewalls at once which rule decides for a packet, with the full trace. Plus cleanup of duplicates and rules that another rule already covers."] },
+  { id: "adopt-rules", tag: ["Übernehmen statt neu anlegen", "Adopt, don't recreate"], group: "rules",
+    de: ["Handgemachte Regeln übernehmen", "Regeln, die direkt auf einer Firewall angelegt wurden, lassen sich in OPNexus übernehmen und ab dann zentral verwalten."],
+    en: ["Adopt hand-made rules", "Rules that were created directly on a firewall can be adopted into OPNexus and managed centrally from then on."] },
+  { id: "audit-log", tag: ["Wer, was, wann", "Who, what, when"], group: "rules",
+    de: ["Wer hat diese Regel geändert?", "Das Audit-Log: wer, was, wann, auf welcher Firewall. Mit Suche und Export, auch Änderungen, die das System selbst zurückgenommen hat."],
+    en: ["Who changed that rule?", "The audit log: who, what, when, on which firewall. With search and export, including changes the system took back on its own."] },
+  { id: "site-variables", tag: ["{{BRANCH_NET}}", "{{BRANCH_NET}}"], group: "rules",
+    de: ["Eine Regel, jeder Standort", "Standort-Variablen und Schnittstellen-Rollen lassen eine Regel auf Firewalls mit unterschiedlichen Netzen und Schnittstellen passen."],
+    en: ["One rule, every site", "Site variables and interface roles let one rule fit firewalls with different networks and interfaces."] },
+  { id: "policy-hierarchy", tag: ["Pre-/Post-Regeln", "Pre/post rules"], group: "rules",
+    de: ["Zentrale Regeln über Standortregeln", "Eine Policy-Hierarchie: Gruppen von Firewalls erben Regeln von der Gruppe darüber (Pre- und Post-Regeln)."],
+    en: ["Global rules above site rules", "A policy hierarchy: groups of firewalls inherit rules from the group above (pre and post rules)."] },
+  { id: "config-as-code", tag: ["YAML + Git", "YAML + Git"], group: "rules",
+    de: ["Firewall-Regeln in Git", "Alle zentralen Objekte als eine YAML-Datei exportieren, in Git prüfen, und beim Zurückspielen erst einen Plan sehen, bevor etwas zum Entwurf wird."],
+    en: ["Firewall rules in Git", "Export all central objects as one YAML file, review the change in Git, and see a plan before anything becomes a draft."] },
+];
+
+// Page texts (landing sections, install block, guide block, videos page, player).
+export const ui = {
+  de: {
+    heroBtn: "Video ansehen ({d})", playLabel: "Video abspielen",
+    navLabel: "Videos",
+    flow: { caps: [["draft", "", "Eine Regel liegt als Entwurf bereit. Noch ist nichts auf den Firewalls."], ["check", "1", "Prüfen: Vorab testet OPNexus, ob die Regel den eigenen Zugang kappen würde."],
+      ["review", "1", "Prüfen: jedes Feld, pro Firewall, bevor du entscheidest."], ["deploy", "2", "Ausrollen: Die Regel geht auf beide Firewalls, zunächst auf Probe."],
+      ["pending", "3", "Bestätigen: Jetzt läuft ein Zeitfenster (standardmäßig 3 Minuten)."], ["wait", "3", "Niemand bestätigt … (Warten, beschleunigt)"],
+      ["back", "3", "Nicht bestätigt: OPNexus hat den alten Stand wiederhergestellt. Die Regel ist wieder ein Entwurf."]],
+      alt: "Echte Aufnahme: eine Regel wird geprüft, ausgerollt und nicht bestätigt, worauf OPNexus sie von selbst zurücknimmt.",
+      note: "Echte Aufnahme an Test-Firewalls, Wartezeiten beschleunigt. Hier bestätigt niemand, also nimmt OPNexus die Regel selbst zurück.",
+      lockout: "Und wenn eine Regel OPNexus selbst aussperren würde? Dann warnt die Vorabprüfung, denn dann hilft auch kein Rollback.", lockoutLink: "Video: Eine Regel, die dich aussperren würde",
+      pause: "Video pausieren", play: "Video abspielen" },
+    see: { id: "ansehen", eyebrow: "Echte Aufnahmen", h2: "Erst zusehen, dann installieren",
+      lead: "Keine Mockups: echte Oberfläche, echte OPNsense-Firewalls im Testlabor (ein CARP-Paar und eine einzelne Firewall). Die Szenarien sind bewusst herbeigeführt, Wartezeiten beschleunigt, und das steht jeweils dabei.",
+      ticks: ["Jede Änderung beginnt als Entwurf, und du siehst vorher genau, was sich auf jeder Firewall ändert", "Bestätigst du nicht, nimmt OPNexus die Änderung selbst zurück", "Weitere Clips unten: Installation, CARP-Umschaltung, Flotten-Update"],
+      install: "Selbst installieren", all: "Alle Videos", more: "Weitere Videos" },
+    installVideo: { eyebrow: "Erst ansehen", text: "So sieht die Installation aus: Video, 1:58 Min. Der Start selbst dauert etwa ein bis zwei Minuten." },
+    guideVideo: { eyebrow: "Im Video" },
+    page: { path: "/videos/", title: "Videos – OPNexus", desc: "OPNexus in Aktion: echte Aufnahmen an echten OPNsense-Firewalls. Sicher ausrollen, CARP, Flotten-Updates, Regelanalyse, Installation.",
+      h1: "OPNexus in Aktion", lead: "Echte Aufnahmen an echten OPNsense-Firewalls im Testlabor, ohne Ton, mit Untertiteln. Keine Mockups: Die Szenarien sind bewusst herbeigeführt, Wartezeiten beschleunigt und lange Ausgaben gekürzt, das steht jeweils dabei.",
+      all: "Alle", filterLabel: "Videos filtern",
+      note: "Die Aufnahmen zeigen ein Testlabor. Namen und Adressen darin sind Laborwerte. Alle Clips sind ohne Ton und haben Untertitel.",
+      transH: "Transkripte", transP: "Der Untertiteltext aller Videos zum Lesen und Durchsuchen.",
+      ctaH: "Genug gesehen?", ctaP: "Die Installation dauert etwa zwei Minuten. OPNexus läuft auf einem eigenen Server und braucht keine Cloud.", ctaB1: "Jetzt installieren", ctaB2: "Screenshots ansehen" },
+    player: { play: "Abspielen", close: "Schließen", watch: "Video ansehen", min: "Min.", captions: "Untertitel", transcript: "Was im Video passiert", silent: "Ohne Ton, mit Untertiteln.", noScript: "Video direkt öffnen", ctaInstall: "OPNexus installieren", ctaAll: "Alle Videos", fallback: "Dein Browser kann dieses Video nicht abspielen. Du kannst es", fallbackLink: "herunterladen" },
+  },
+  en: {
+    heroBtn: "Watch the video ({d})", playLabel: "Play video",
+    navLabel: "Videos",
+    flow: { caps: [["draft", "", "A rule is waiting as a draft. Nothing has touched the firewalls yet."], ["check", "1", "Review: first OPNexus checks that the rule won't cut off its own access."],
+      ["review", "1", "Review: every field, per firewall, before you decide."], ["deploy", "2", "Deploy: the rule goes to both firewalls, on probation first."],
+      ["pending", "3", "Confirm: a time window starts (3 minutes by default)."], ["wait", "3", "Nobody confirms … (waiting, sped up)"],
+      ["back", "3", "Not confirmed: OPNexus restored the previous state. The rule is a draft again."]],
+      alt: "Real recording: a rule is reviewed, deployed and left unconfirmed, so OPNexus takes it back by itself.",
+      note: "A real recording on test firewalls, waits sped up. Here nobody confirms, so OPNexus takes the rule back by itself.",
+      lockout: "What if a rule would lock OPNexus itself out? The review warns before anything goes out, because no rollback could help then.", lockoutLink: "Video: A rule that would lock you out",
+      pause: "Pause video", play: "Play video" },
+    see: { id: "see-it", eyebrow: "Real recordings", h2: "Watch it work before you install it",
+      lead: "No mockups: the real interface on real OPNsense firewalls in a test lab (a CARP pair and a single firewall). The scenarios are staged on purpose, waits are sped up, and each clip says so.",
+      ticks: ["Every change starts as a draft, and you see exactly what changes on each firewall first", "If you do not confirm it, OPNexus takes it back by itself", "More clips below: install, CARP failover, fleet update"],
+      install: "Install it yourself", all: "All videos", more: "More videos" },
+    installVideo: { eyebrow: "Watch first", text: "This is what the install looks like: video, 1:58. Starting it takes about one to two minutes." },
+    guideVideo: { eyebrow: "In the video" },
+    page: { path: "/en/videos/", title: "Videos – OPNexus", desc: "OPNexus in action: real recordings on real OPNsense firewalls. Safe deploys, CARP, fleet updates, rule analysis, installation.",
+      h1: "OPNexus in action", lead: "Real recordings on real OPNsense firewalls in a test lab, no sound, with subtitles. No mockups: scenarios are staged on purpose, waits are sped up and long output is shortened, and each clip says so.",
+      all: "All", filterLabel: "Filter videos",
+      note: "The recordings show a test lab. Names and addresses in them are lab values. All clips have no sound and come with subtitles.",
+      transH: "Transcripts", transP: "The subtitle text of every video, to read and search.",
+      ctaH: "Seen enough?", ctaP: "Installing takes about two minutes. OPNexus runs on your own server and needs no cloud.", ctaB1: "Install now", ctaB2: "See the screenshots" },
+    player: { play: "Play", close: "Close", watch: "Watch video", min: "min", captions: "Subtitles", transcript: "What happens in the video", silent: "No sound, with subtitles.", noScript: "Open the video", ctaInstall: "Install OPNexus", ctaAll: "All videos", fallback: "Your browser cannot play this video. You can", fallbackLink: "download it" },
+  },
+};
+
+// Which video belongs next to which guide (guide id -> video id).
+export const guideVideos = { central: "demo", rollout: "auto-rollback", ha: "carp-failover" };

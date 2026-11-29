@@ -1,0 +1,69 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { api } from "@/lib/api";
+
+// What the signed-in account may do (R29). The server decides again on every request: this only shows or greys out controls.
+// One request is shared by every component of the page; it is asked again after a minute or when the page calls
+// `forgetPermissions()` (sign-in, sign-out, a role that was just changed).
+export interface Held {
+  loaded: boolean;
+  permissions: ReadonlySet<string>;
+  /** The server told us what the account holds (an older answer has only the role name: then nothing is hidden or greyed out here). */
+  known: boolean;
+  /** Holds nothing that changes anything. */
+  readOnly: boolean;
+}
+
+const EMPTY: Held = { loaded: false, known: false, permissions: new Set(), readOnly: false };
+const MAX_AGE_MS = 60_000;
+let cache: { at: number; promise: Promise<Held> } | null = null;
+
+export function forgetPermissions(): void {
+  cache = null;
+}
+
+function load(): Promise<Held> {
+  if (cache && Date.now() - cache.at < MAX_AGE_MS) return cache.promise;
+  const promise = api
+    .me()
+    .then((state): Held => ({
+      loaded: true,
+      known: state.permissions !== undefined,
+      permissions: new Set(state.permissions ?? []),
+      readOnly: state.read_only ?? state.role === "read_only",
+    }))
+    .catch((): Held => {
+      cache = null;
+      return EMPTY;
+    });
+  cache = { at: Date.now(), promise };
+  return promise;
+}
+
+export function usePermissions(): Held {
+  const [held, setHeld] = useState<Held>(EMPTY);
+  useEffect(() => {
+    let active = true;
+    load().then((h) => {
+      if (active && h.loaded) setHeld(h);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  return held;
+}
+
+/** May the account do this? Optimistic until the answer is known: pages wrap their controls in <fieldset disabled>, and briefly
+ *  enabled controls that get disabled a moment later are less confusing than everything flashing disabled for an administrator. */
+export function useCan(permission: string): boolean {
+  const held = usePermissions();
+  return !held.loaded || !held.known || held.permissions.has(permission);
+}
+
+/** Strict version for what should only be shown to those who hold it (false until known). */
+export function useHolds(permission: string): boolean {
+  const held = usePermissions();
+  return held.loaded && held.permissions.has(permission);
+}

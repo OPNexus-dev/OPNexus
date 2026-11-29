@@ -12,7 +12,7 @@ import { useToast } from "@/components/ui/Toast";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
 import { api, ApiError, ConfigAction, ConfigFileError, ConfigPlan, ConfigPlanItem } from "@/lib/api";
-import { useNotAdmin } from "@/lib/useReadOnly";
+import { useCan } from "@/lib/usePermissions";
 import { CheckCircle2, Download, FileCode2, TriangleAlert, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -31,7 +31,7 @@ function show(value: unknown): string {
 export default function ConfigCodePage() {
   const { t, errorMessage } = useLanguage();
   const toast = useToast();
-  const notAdmin = useNotAdmin();
+  const notAdmin = !useCan("config.apply");
   const fileInput = useRef<HTMLInputElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
   const [yaml, setYaml] = useState("");

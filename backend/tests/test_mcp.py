@@ -38,7 +38,7 @@ async def test_handshake_and_tool_list_with_a_read_token(client):
         note = await api.post("/api/mcp", json=_rpc("notifications/initialized", id_=None))
         assert note.status_code == 202 and note.content == b""
         tools = (await api.post("/api/mcp", json=_rpc("tools/list"))).json()["result"]["tools"]
-        assert {"fleet_overview", "list_hosts", "recent_audit", "search", "api_get"} <= {t["name"] for t in tools}
+        assert {"fleet_overview", "list_hosts", "recent_audit", "change_report", "search", "api_get"} <= {t["name"] for t in tools}
         assert all("inputSchema" in t and "path" not in t for t in tools)
         assert (await api.post("/api/mcp", json=_rpc("ping"))).json()["result"] == {}
         unknown = (await api.post("/api/mcp", json=_rpc("resources/list"))).json()
@@ -63,6 +63,9 @@ async def test_tools_read_through_the_callers_own_permissions(client):
         assert "findable-group" in found["content"][0]["text"]
         audit = await _call(api, "recent_audit", limit=5)
         assert audit["isError"] is False
+        report = await _call(api, "change_report", since="2020-01-01T00:00:00Z", include_refused=False)
+        assert report["isError"] is False and '"items"' in report["content"][0]["text"]
+        assert (await _call(api, "change_report"))["isError"] is True      # a date is required
         overview = await _call(api, "fleet_overview")
         assert "pending_actions" in overview["content"][0]["text"]
 

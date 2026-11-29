@@ -6,17 +6,18 @@ read_only user may manage their own tokens, but only with read scope (an operato
 """
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import permissions
 from app.database import get_db
 from app.errors import ErrorCode, api_error
 from app.models.api_token import ApiToken
 from app.models.user import AdminUser
 from app.routers.auth import _account_failure, _account_success, _check_account_budget, current_user
 from app.schemas.api_token import ApiTokenCreate, ApiTokenCreated, ApiTokenRead, TokenScope
-from app.services import api_token_service, auth_service
+from app.services import api_token_service, auth_service, permission_service
 
 router = APIRouter(prefix="/tokens", tags=["tokens"])
 
@@ -30,10 +31,10 @@ def _read(token: ApiToken, owner: str) -> dict:
 
 
 @router.get("", response_model=list[ApiTokenRead])
-async def list_tokens(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    """Own tokens; an admin sees everybody's (to be able to revoke them)."""
+async def list_tokens(request: Request, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
+    """Own tokens; whoever may manage tokens (an admin) sees everybody's (to be able to revoke them)."""
     query = select(ApiToken, AdminUser.username).join(AdminUser, ApiToken.user_id == AdminUser.id)
-    if user.role != "admin":
+    if not permissions.has(request, "tokens.manage"):
         query = query.where(ApiToken.user_id == user.id)
     rows = (await db.execute(query.order_by(ApiToken.created_at.desc()))).all()
     return [_read(token, owner) for token, owner in rows]
@@ -43,8 +44,7 @@ async def list_tokens(db: AsyncSession = Depends(get_db), user: AdminUser = Depe
 async def create_token(
     payload: ApiTokenCreate, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)
 ):
-    allowed = {"admin": (TokenScope.read, TokenScope.deploy, TokenScope.admin), "operator": (TokenScope.read, TokenScope.deploy)}
-    if payload.scope not in allowed.get(user.role, (TokenScope.read,)):
+    if payload.scope.value not in permissions.allowed_scopes(await permission_service.role_permissions(db, user.role)):
         raise api_error(403, ErrorCode.API_TOKEN_SCOPE_TOO_HIGH)
     _check_account_budget(user, "create-token")
     if not await auth_service.verify_password_async(user.password_hash, payload.current_password):
@@ -59,10 +59,10 @@ async def create_token(
 
 @router.delete("/{token_id}", status_code=204)
 async def revoke_token(
-    token_id: uuid.UUID, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)
+    token_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)
 ):
     token = await db.get(ApiToken, token_id)
-    if token is None or (token.user_id != user.id and user.role != "admin"):
+    if token is None or (token.user_id != user.id and not permissions.has(request, "tokens.manage")):
         raise api_error(404, ErrorCode.API_TOKEN_NOT_FOUND)
     await db.delete(token)
     await db.commit()

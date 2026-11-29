@@ -1,6 +1,7 @@
 import logging
 import uuid
 from app.errors import ErrorCode, api_error
+from app.services import edit_version
 from app.models.port_forward_deployment import PortForwardDeployment
 from app.models.one_to_one_deployment import OneToOneDeployment
 from app.models.outbound_nat_deployment import OutboundNatDeployment
@@ -49,8 +50,14 @@ def _upstream_error(host: OpnsenseHost, exc: OpnsenseAPIError) -> HTTPException:
     return api_error(502, ErrorCode.HOST_REQUEST_FAILED, host=host.name)
 
 
+def _version(host: OpnsenseHost) -> str:
+    return edit_version.version_of(name=host.name, base_url=host.base_url, verify_tls=host.verify_tls, pin=bool(host.tls_ca_pem),
+                                   enabled=host.enabled, cluster=host.cluster_name, group=host.policy_hierarchy_group_id)
+
+
 def _to_read(host: OpnsenseHost, info: dict) -> HostRead:
     return HostRead(
+        version=_version(host),
         id=host.id,
         name=host.name,
         base_url=host.base_url,
@@ -181,6 +188,7 @@ async def get_host(host_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 async def update_host(host_id: uuid.UUID, payload: HostUpdate, db: AsyncSession = Depends(get_db)):
     await policy_lock(db)
     host = await _get_host_or_404(db, host_id)
+    edit_version.ensure_current(payload.expected_version, _version(host))
     if (payload.base_url is not None or payload.enabled is not None or payload.clear_cluster_name
             or payload.cluster_name is not None):
         # An open rule cleanup (1.31) reverts through this address and this cluster pairing: not while it is open.
@@ -342,9 +350,7 @@ async def download_host_backup(
     (who/which snapshot, never the content)."""
     host = await _get_host_or_404(db, host_id)
     event = {"kind": "backup", "action": "download", "entity_id": backup_id[:36], "host_id": str(host_id), "host_name": host.name}
-    if user.role != "admin":
-        await audit_service.persist(**event, status="denied", message="Rohdownload nur für Administratoren")
-        raise api_error(403, ErrorCode.READ_ONLY_ACCESS)
+    # Who may download is decided before this runs (permission backups.download; a refusal is audited by the middleware).
     content = backup_store.read_snapshot(host_id, backup_id)
     if content is None:
         raise api_error(404, ErrorCode.BACKUP_NICHT_GEFUNDEN)

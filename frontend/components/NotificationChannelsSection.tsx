@@ -12,7 +12,7 @@ import { useToast } from "@/components/ui/Toast";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
 import { api, ChannelType, NotificationChannel } from "@/lib/api";
-import { useNotAdmin } from "@/lib/useReadOnly";
+import { useCan } from "@/lib/usePermissions";
 import { BellRing } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -63,7 +63,7 @@ function ChannelForm({ channel, onClose, onSaved }: { channel: NotificationChann
     setError("");
     try {
       if (channel) {
-        await api.updateNotificationChannel(channel.id, { name, enabled, config, ...(secret ? { secret } : {}), clear_secret: clearSecret });
+        await api.updateNotificationChannel(channel.id, { name, enabled, config, ...(secret ? { secret } : {}), clear_secret: clearSecret, expected_updated_at: channel.updated_at });
       } else {
         await api.createNotificationChannel({ name, channel_type: type, enabled, config, ...(secret ? { secret } : {}) });
       }
@@ -142,7 +142,7 @@ export function NotificationChannelsSection() {
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
   const toast = useToast();
-  const readOnly = useNotAdmin();
+  const readOnly = !useCan("settings.write");
   const [channels, setChannels] = useState<NotificationChannel[] | null>(null);
   const [editing, setEditing] = useState<NotificationChannel | "new" | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -168,7 +168,7 @@ export function NotificationChannelsSection() {
   async function toggle(c: NotificationChannel) {
     setBusy(c.id);
     try {
-      await api.updateNotificationChannel(c.id, { enabled: !c.enabled });
+      await api.updateNotificationChannel(c.id, { enabled: !c.enabled, expected_updated_at: c.updated_at });
       load();
     } catch (e) {
       toast.show(errorMessage(e, "common.saveFailed"), "danger");
