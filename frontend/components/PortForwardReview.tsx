@@ -2,6 +2,7 @@
 
 import { useConfirm } from "@/components/ui/Confirm";
 import { withManagementAck } from "@/lib/managementAck";
+import { ManagementGuardHint, ManagementGuardState, NO_GUARD, guardAcknowledged, guardPending } from "@/components/ManagementGuardHint";
 import { api, PortForward, PortForwardCreate, NatPreview, PortForwardRevision } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
@@ -9,7 +10,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/components/LanguageProvider";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { Loading } from "@/components/ui/Loading";
 function display(value: unknown): string { return value == null || value === "" ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value); }
@@ -26,6 +27,8 @@ export function PortForwardReview({ rule, mode, onClose, onDeployed, onRestore, 
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [guard, setGuard] = useState<ManagementGuardState>(NO_GUARD);
+  const onGuard = useCallback((state: ManagementGuardState) => setGuard(state), []);
   const toast = useToast();
   const { t, ts, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
@@ -48,7 +51,7 @@ export function PortForwardReview({ rule, mode, onClose, onDeployed, onRestore, 
     setBusy(true); setError(null);
     try {
       // A destination NAT is applied before the filter rules: one for the firewall's own address takes the management traffic away (R12).
-      const done = await withManagementAck((ack) => api.deployPortForward(rule.id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnywayNat", { hosts }), { danger: true }));
+      const done = await withManagementAck((ack) => api.deployPortForward(rule.id, plan.token, ack || guardAcknowledged(guard)), (hosts) => confirmAction(t("rules.management.askAnywayNat", { hosts }), { danger: true }));
       if (done.declined) return;
       toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed();
     }
@@ -90,7 +93,8 @@ export function PortForwardReview({ rule, mode, onClose, onDeployed, onRestore, 
         </tbody></table>}
       </div>)}
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
-      {plan.can_deploy && <div className="space-y-2"><Button disabled={busy || loading} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
+      {plan.can_deploy && <ManagementGuardHint kind="nat" check={() => api.portForwardManagementCheck(rule.id)} checkKey={`${rule.id}:${plan.token}`} onChange={onGuard} />}
+      {plan.can_deploy && <div className="space-y-2"><Button disabled={busy || loading || guardPending(guard)} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
     </div>}
     {mode === "history" && !loading && <div className="space-y-3">
       <p className="flex items-center gap-1.5 text-sm font-medium text-slate-700">{t("review.historyTitle")}<InfoTip text={t("review.historyHintGroups")} /></p>

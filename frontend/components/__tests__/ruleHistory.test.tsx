@@ -19,7 +19,7 @@ vi.mock("@/lib/api", async () => {
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }));
 vi.mock("@/components/ui/Confirm", () => ({ useConfirm: () => () => Promise.resolve(true) }));
 vi.mock("@/components/OverlapHint", () => ({ OverlapHint: () => null }));
-vi.mock("@/components/ManagementGuardHint", () => ({ ManagementGuardHint: () => null }));
+vi.mock("@/components/ManagementGuardHint", async () => ({ ...(await vi.importActual<typeof import("@/components/ManagementGuardHint")>("@/components/ManagementGuardHint")), ManagementGuardHint: () => null }));
 vi.mock("@/components/DeployCommentField", () => ({ DeployCommentField: () => null, useDeployCommentRequired: () => false }));
 
 import { RuleReview } from "@/components/RuleReview";

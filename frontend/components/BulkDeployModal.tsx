@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Loading } from "@/components/ui/Loading";
 import { Modal } from "@/components/ui/Modal";
 import { OverlapHint } from "@/components/OverlapHint";
-import { ManagementGuardHint, ManagementGuardState } from "@/components/ManagementGuardHint";
+import { ManagementGuardHint, ManagementGuardState, NO_GUARD } from "@/components/ManagementGuardHint";
 import { DeployCommentField, useDeployCommentRequired } from "@/components/DeployCommentField";
 import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -38,7 +38,7 @@ export function BulkDeployModal({ rules: initialRules, onClose, onDone }: { rule
   const commentRequired = useDeployCommentRequired();
   const [guards, setGuards] = useState<Record<string, ManagementGuardState>>({});
   // The selected rules together (R12): a combination can block what no single rule blocks.
-  const [together, setTogether] = useState<ManagementGuardState>({ risk: "none", acknowledged: false });
+  const [together, setTogether] = useState<ManagementGuardState>(NO_GUARD);
   const setGuard = (id: string) => (state: ManagementGuardState) => setGuards((g) => (g[id]?.risk === state.risk && g[id]?.acknowledged === state.acknowledged ? g : { ...g, [id]: state }));
   const fieldLabel = (field: string) => (`fields.${field}` !== t(`fields.${field}`) ? t(`fields.${field}`) : field);
 

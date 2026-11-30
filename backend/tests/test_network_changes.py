@@ -439,6 +439,49 @@ async def test_dns_override_on_unknown_management_path_is_not_treated_as_risky(c
 
 
 @pytest.mark.asyncio
+async def test_dns_change_on_a_firewall_entered_by_name_needs_acknowledgement(client, respx_mock):
+    """R12b-3 (G11): OPNexus finds the firewall by name; a change to the firewall's own Unbound can break that lookup."""
+    base = "https://fw-hostname.lab.test"
+    host_id = await _setup(client, respx_mock, "fw-d4", base=base)
+    _item(respx_mock, "/unbound/settings/get_host_override/h1", "host",
+          {"hostname": "nas", "domain": "lan.example", "server": "192.168.1.5", "rr": {"A": {"value": "A", "selected": 1}}}, base=base)
+    plan = (await _preview(client, host_id, kind="dns_host", action="set", uuid="h1", fields={"server": "192.168.1.6"})).json()
+    assert [r["code"] for r in plan["risks"]] == ["hostname_dns"]
+    assert plan["risks"][0]["params"] == {"host": "fw-hostname.lab.test"}
+    assert plan["requires_acknowledgement"] is True and plan["can_execute"] is True
+    refused = await _execute(client, host_id, plan["token"], kind="dns_host", action="set", uuid="h1", fields={"server": "192.168.1.6"})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "NETWORK_ACK_REQUIRED"
+    assert "hostname_dns" in refused.json()["detail"]["params"]["reasons"]
+    forward = (await _preview(client, host_id, kind="dns_forward", action="add", fields={"domain": "x.test", "server": "10.0.0.53"})).json()
+    assert [r["code"] for r in forward["risks"]] == ["hostname_dns"]
+
+
+@pytest.mark.asyncio
+async def test_dns_change_on_a_firewall_entered_by_ip_is_still_harmless(client, respx_mock):
+    host_id = await _setup(client, respx_mock, "fw-d5", base="https://10.20.30.97")
+    _item(respx_mock, "/unbound/settings/get_host_override/h1", "host",
+          {"hostname": "nas", "domain": "lan.example", "server": "192.168.1.5", "rr": {"A": {"value": "A", "selected": 1}}}, base="https://10.20.30.97")
+    plan = (await _preview(client, host_id, kind="dns_host", action="set", uuid="h1", fields={"server": "192.168.1.6"})).json()
+    assert plan["risks"] == [] and plan["requires_acknowledgement"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_hostname_only_matters_for_dns_changes(client, respx_mock):
+    base = "https://fw-hostname2.lab.test"
+    host_id = await _setup(client, respx_mock, "fw-d6", base=base)
+    plan = (await _preview(client, host_id, **VLAN_ADD)).json()
+    assert "hostname_dns" not in [r["code"] for r in plan["risks"]]
+
+
+def test_base_url_hostname_tells_names_from_addresses():
+    from types import SimpleNamespace
+    from app.services.network_change_service import base_url_hostname
+    name = lambda url: base_url_hostname(SimpleNamespace(base_url=url))
+    assert name("https://fw.example.org:8443") == "fw.example.org"
+    assert name("https://10.1.2.3") is None and name("https://[2001:db8::1]:8443") is None and name("") is None
+
+
+@pytest.mark.asyncio
 async def test_template_turns_tokenizer_fields_into_comma_text(client, respx_mock):
     host_id = await _setup(client, respx_mock, "fw-d3")
     _item(respx_mock, "/dnsmasq/settings/getHost", "host", {

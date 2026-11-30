@@ -13,6 +13,7 @@ touched; moves on one firewall that are still open are undone newest first.
 
 A rule managed by the policy hierarchy is not movable here: the hierarchy decides its place and puts it back.
 """
+import logging
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -25,6 +26,8 @@ from app.models.policy_hierarchy_rule_deployment import PolicyHierarchyRuleDeplo
 from app.models.rule_order import OPEN_STATUSES, RuleOrderChange
 from app.services import opnsense_client
 from app.services.opnsense_client import OpnsenseAPIError
+
+logger = logging.getLogger(__name__)
 
 MAX_SEQUENCE = 999999
 
@@ -123,6 +126,12 @@ async def hierarchy_uuids(db: AsyncSession, host: OpnsenseHost) -> set[str]:
         PolicyHierarchyRuleDeployment.opnsense_policy_hierarchy_uuid.is_not(None)))).all())
 
 
+async def _combined(check) -> dict:
+    """``check_move`` answers for one firewall; the shared helpers speak of a list of them."""
+    from app.services import management_guard
+    return management_guard.combine([await check])
+
+
 async def move_rule(db: AsyncSession, host: OpnsenseHost, *, actor: str, rule_uuid: str, before_uuid: str | None,
                     acknowledge_management_risk: bool = False) -> RuleOrderChange | None:
     """Move ``rule_uuid`` directly before ``before_uuid`` (None = to the end of its group). Returns None if it already
@@ -151,12 +160,10 @@ async def move_rule(db: AsyncSession, host: OpnsenseHost, *, actor: str, rule_uu
         raise api_error(409, ErrorCode.ORDER_RULE_NOT_MOVABLE)
     if is_directly_before(ids, rule_uuid, before_uuid):
         return None
-    if not acknowledge_management_risk:
-        # The way back of a move needs the way OPNexus -> firewall; only a SURE finding stops it (R12).
-        from app.services import rule_management_guard_service
-        guard = await rule_management_guard_service.check_move(db, host, rule_uuid, before_uuid, fresh=True)
-        if guard["risk"] == "blocks":
-            raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=host.name)
+    # The way back of a move needs the way OPNexus -> firewall; only a SURE finding stops it (R12).
+    from app.services import management_guard, rule_management_guard_service
+    acknowledged = await management_guard.checked(
+        lambda: _combined(rule_management_guard_service.check_move(db, host, rule_uuid, before_uuid, fresh=True)), acknowledge_management_risk)
     i = ids.index(rule_uuid)
     change = RuleOrderChange(
         host_id=host.id, rule_uuid=rule_uuid, description=str(own.get("description") or "")[:255], prio_group=group,
@@ -176,6 +183,15 @@ async def move_rule(db: AsyncSession, host: OpnsenseHost, *, actor: str, rule_uu
             change.status, change.revert_deadline, change.finished_at = "failed", None, _now()
         await db.commit()
         raise api_error(502, ErrorCode.ORDER_MOVE_FAILED, host=host.name, reason=str(exc)[:200]) from exc
+    if acknowledged:
+        # A move writes no deployment row that could carry the acknowledgement: it gets an entry of its own (R12b-2).
+        # The move is live by now: not being able to write that entry must not turn it into an error (nor skip the steps below).
+        from app.services import audit_service
+        try:
+            await audit_service.record_management_ack(kind="rule", action="move", host=host, entity_id=rule_uuid, entity_name=str(own.get("description") or "")[:255],
+                                                      findings=acknowledged)
+        except Exception:  # noqa: BLE001
+            logger.warning("Audit entry of the acknowledged management finding for the move on %s not written", host.name, exc_info=True)
     # Every open move of this host gets a fresh window: the whole series is confirmed or taken back together.
     deadline = _now() + _window()
     for open_change in await open_changes(db, [host.id]):

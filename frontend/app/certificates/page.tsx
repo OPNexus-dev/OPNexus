@@ -27,7 +27,7 @@ import {
 import { Pencil, Plus, RefreshCw, Rocket, ShieldCheck, Trash2 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { useReadOnly } from "@/lib/useReadOnly";
+import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { useLanguage } from "@/components/LanguageProvider";
 
 import { Loading } from "@/components/ui/Loading";
@@ -67,7 +67,7 @@ export default function CertificatesPage() {
 function CertificatesContent() {
   const { t, ts, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
-  const readOnly = useReadOnly();
+  const readOnly = useReadOnlyFor("certificates.write");
   const router = useRouter();
   const params = useSearchParams();
   const certFilter = params.get("cert") ?? "";

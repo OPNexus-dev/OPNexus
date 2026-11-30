@@ -1,11 +1,11 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
-import { withManagementAck } from "@/lib/managementAck";
+import { confirmWithFinding, withManagementAck } from "@/lib/managementAck";
 import { api, AuditOperation, Rule, RuleCreate, RulePreview, RuleRevision } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { OverlapHint } from "@/components/OverlapHint";
-import { ManagementGuardHint, ManagementGuardState } from "@/components/ManagementGuardHint";
+import { ManagementGuardHint, ManagementGuardState, NO_GUARD, guardAcknowledged, guardPending } from "@/components/ManagementGuardHint";
 import { DeployCommentField, useDeployCommentRequired } from "@/components/DeployCommentField";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
@@ -30,7 +30,7 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [guard, setGuard] = useState<ManagementGuardState>({ risk: "none", acknowledged: false });
+  const [guard, setGuard] = useState<ManagementGuardState>(NO_GUARD);
   const onGuard = useCallback((state: ManagementGuardState) => setGuard(state), []);
   const [comment, setComment] = useState("");
   const commentRequired = useDeployCommentRequired();
@@ -63,7 +63,7 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
   async function push() {
     if (!plan) return;
     setBusy(true); setError(null);
-    try { await api.deployRule(rule.id, plan.token, guard.risk === "blocks" && guard.acknowledged, comment); toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed(); }
+    try { await api.deployRule(rule.id, plan.token, guardAcknowledged(guard), comment); toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed(); }
     catch (e) { setError(errorMessage(e, "review.pushFailed")); setPlan(null); }
     finally { setBusy(false); }
   }
@@ -72,11 +72,17 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
     const question = action === "remove"
       ? t("review.rule.removeConfirm", { name: rule.description, host: host.host_name })
       : t("review.rule.rollbackConfirm", { host: host.host_name });
-    if (!(await confirmAction(question))) return;
+    // Taking a rule off a firewall cannot be undone from OPNexus: one question that names the finding (R12b-1).
+    let early = false;
+    if (action === "remove") {
+      const ask = await confirmWithFinding({ check: () => api.ruleManagementCheck(rule.id, "remove", host.host_id), plain: question, risky: (hosts) => t("rules.management.askRemoval", { hosts }), confirm: confirmAction, strict: true });
+      if (!ask.proceed) return;
+      early = ask.acknowledged;
+    } else if (!(await confirmAction(question))) return;
     setBusy(true); setError(null); setNotice(null);
     try {
       if (action === "remove") {
-        const done = await withManagementAck((ack) => api.removePreviousTarget(rule.id, host.host_id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+        const done = await withManagementAck((ack) => api.removePreviousTarget(rule.id, host.host_id, plan.token, ack || early), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
         if (done.declined) { setBusy(false); return; }
       }
       else await api.retryRollback(rule.id, host.host_id, plan.token);
@@ -107,7 +113,7 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
         </tbody></table>}
       </div>)}
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
-      {plan.can_deploy && <div className="space-y-2"><DeployCommentField value={comment} onChange={setComment} required={commentRequired} disabled={busy} /><Button disabled={busy || loading || (guard.risk === "blocks" && !guard.acknowledged) || (commentRequired && !comment.trim())} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
+      {plan.can_deploy && <div className="space-y-2"><DeployCommentField value={comment} onChange={setComment} required={commentRequired} disabled={busy} /><Button disabled={busy || loading || guardPending(guard) || (commentRequired && !comment.trim())} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
     </div>}
     {mode === "history" && !loading && draftPlan && <section className="mb-4 space-y-2" aria-label={t("review.rule.draftVsDeployed")}>
       <p className="text-sm font-medium text-slate-700">{t("review.rule.draftVsDeployed")}</p>

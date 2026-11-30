@@ -1250,6 +1250,7 @@ Mehrsprachigkeit (Deutsch/Englisch) vollständig — siehe Handbuch,
   benannter Regex-Gruppen.
 
 378 Backend-Tests grün, `tsc --noEmit`/`next build` sauber.
+- **Eigene Rollen: Menü, Schaltflächen und Meldungen passen zur Rolle.** Das Menü behielt nach einem Wechsel des Kontos die Seiten des vorherigen Kontos, bis die Seite neu geladen wurde (bis zu einer Minute); eine eingeschränkte Rolle sah kurz alle Gruppen. Es wird jetzt bei jeder An- und Abmeldung neu abgefragt. Das Menü blendet eine Gruppe aus, wenn keine ihrer Seiten gelesen werden darf, und auch Dashboard und Management-Tunnel, wenn das passende Leserecht fehlt; entschieden wird weiter auf dem Server, ein direkter Link öffnet die Seite mit ihrer Meldung. Die Schaltflächen Neu, Übernehmen und Bearbeiten auf Regeln, Aliasen, Gruppen, NAT, Hierarchie, VPN, Zertifikaten und den Netzwerkseiten sind für eine Rolle ohne das passende Schreibrecht ausgegraut (vorher waren sie für jede Rolle frei, die irgendwo anders etwas ändern darf, und wurden erst danach abgelehnt). Die Ablehnung nennt jetzt in Worten, was fehlt, wie im Rollen-Editor: „Ihre Rolle enthält dieses Recht nicht: „Regeln, Aliase, NAT und die Regel-Analyse sehen“.“ statt des rohen Schlüssels. Das Dashboard fragt Compliance, Benachrichtigungen, Firmware-Stand und die Versionsprüfung nicht mehr ab, wenn die Rolle sie nicht lesen darf (keine stillen 403), und lässt die Karten weg, die sie bräuchten.
 
 ## [1.4.0] "Merlin" — 2026-09-17
 

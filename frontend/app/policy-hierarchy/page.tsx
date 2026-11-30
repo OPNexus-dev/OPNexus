@@ -3,7 +3,7 @@
 import { useDirty } from "@/lib/useDirty";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
-import { withManagementAck } from "@/lib/managementAck";
+import { confirmWithFinding, riskyHosts, withManagementAck } from "@/lib/managementAck";
 import { protocolSelect } from "@/lib/protocols";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -28,7 +28,7 @@ import { FieldGroup, Input, Select } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { WorkflowBadge } from "@/components/WorkflowBadge";
 import { PolicyHierarchyRuleReview } from "@/components/PolicyHierarchyRuleReview";
-import { useReadOnly } from "@/lib/useReadOnly";
+import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { useLanguage } from "@/components/LanguageProvider";
 import { Loading } from "@/components/ui/Loading";
 import {
@@ -96,7 +96,7 @@ export default function PolicyHierarchyPage() {
 function PolicyHierarchyContent() {
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
-  const readOnly = useReadOnly();
+  const readOnly = useReadOnlyFor("policy.write");
   const router = useRouter();
   const params = useSearchParams();
   const selectedGroupId = params.get("group") ?? "";
@@ -222,9 +222,10 @@ function PolicyHierarchyContent() {
   }
 
   async function deleteRule(rule: PolicyHierarchyRule) {
-    if (!(await confirmAction(t("ph.deleteRuleConfirm", { name: rule.description }), { danger: true }))) return;
+    const ask = await confirmWithFinding({ check: () => api.hierarchyRuleManagementCheck(rule.id, "delete"), plain: t("ph.deleteRuleConfirm", { name: rule.description }), risky: (hosts) => t("rules.management.askRemoval", { hosts }), confirm: confirmAction, strict: true, danger: true });
+    if (!ask.proceed) return;
     try {
-      const done = await withManagementAck((ack) => api.deletePolicyHierarchyRule(rule.id, ack), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+      const done = await withManagementAck((ack) => api.deletePolicyHierarchyRule(rule.id, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
       if (done.declined) return;
       await load();
     } catch (e) {
@@ -266,11 +267,14 @@ function PolicyHierarchyContent() {
   }
 
   async function handleReassert(group: PolicyHierarchyGroup) {
+    // Moving rules is live at once: when the read-only check already sees a sure finding, ask once with it (R12b-1).
+    const hosts = await riskyHosts(() => api.hierarchyReassertCheck(group.id));
+    if (hosts && !(await confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }))) return;
     setReasserting(true);
     setNotice(null);
     setError(null);
     try {
-      const done = await withManagementAck((ack) => api.reassertHierarchyOrdering(group.id, ack), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+      const done = await withManagementAck((ack) => api.reassertHierarchyOrdering(group.id, ack || Boolean(hosts)), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
       if (!done.declined) {
         setNotice(t("ph.reassertDone", { name: group.name }));
         await load();

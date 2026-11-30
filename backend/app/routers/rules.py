@@ -23,7 +23,7 @@ from app.services.rule_deploy_service import _build_payload as _payload_for
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services.rule_deploy_service import confirm_rule, deploy_rule, undeploy_rule, revert_deployment
 from app.routers.governance import get_settings as get_governance_settings
-from app.services import audit_service, rule_adopt_service, rule_management_guard_service, rule_overlap_service, rule_usage_service, variables_service
+from app.services import audit_service, management_guard, rule_adopt_service, rule_management_guard_service, rule_overlap_service, rule_usage_service, variables_service
 from app.services.adopt_common import LINK_ERRORS, link_api_error
 from app.schemas.rule import AdoptRequest, BULK_LIMIT, UnmanagedRule
 
@@ -292,17 +292,17 @@ async def _deploy_checked(db: AsyncSession, rule_id: uuid.UUID, preview_token: s
                 detail = describe_alias_contents(contents)
                 raise api_error(409, ErrorCode.ALIAS_CONTENT_DIFFERS, field_label=field_label, alias=value, detail=detail)
     await ensure_aliases_settled(db, hosts, [rule.source_net, rule.destination_net, rule.source_port, rule.destination_port])
-    if not acknowledge_management_risk:
-        # The automatic revert needs the way OPNexus -> firewall. Only a SURE finding stops the deploy (R11); unknown is a hint.
-        # Read the firewall again: this check guards a real push (a hand-made change a minute ago, the rule deployed just before in a bulk run).
-        guard = await rule_management_guard_service.check_rule(db, rule, hosts, fresh=True)
-        if guard["risk"] == "blocks":
-            names = ", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] == "blocks")
-            raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=names)
+    # The automatic revert needs the way OPNexus -> firewall. Only a SURE finding stops the deploy (R11); unknown is a hint.
+    # Read the firewall again: this check guards a real push (a hand-made change a minute ago, the rule deployed just before in a bulk run).
+    # An acknowledged sure finding goes into the audit entries below (R12b-2).
+    await management_guard.checked(lambda: rule_management_guard_service.check_rule(db, rule, hosts, fresh=True), acknowledge_management_risk)
     audit_ctx = audit_service.context.get()
     if audit_ctx is not None:
         audit_ctx["comment"] = comment   # picked up by the deployment audit entries written below
-    await deploy_rule(db, rule, hosts)
+    try:
+        await deploy_rule(db, rule, hosts)
+    finally:
+        management_guard.clear_ack()
     await db.refresh(rule, attribute_names=["deployments"])
     for d in rule.deployments:
         await db.refresh(d, attribute_names=["host"])
@@ -336,11 +336,9 @@ def _removal_hosts(rule: FirewallRule, action: str, host_id: uuid.UUID | None) -
 
 async def _refuse_unacknowledged_removal(db: AsyncSession, rule: FirewallRule, hosts: list[OpnsenseHost], acknowledged: bool) -> None:
     """Taking a rule off a firewall cannot be undone by the automatic revert; a sure finding needs the acknowledgement (R12)."""
-    if acknowledged or not hosts:
+    if not hosts:
         return
-    guard = await rule_management_guard_service.check_removal(db, rule, hosts, fresh=True)
-    if guard["risk"] == "blocks":
-        raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] == "blocks"))
+    await management_guard.checked(lambda: rule_management_guard_service.check_removal(db, rule, hosts, fresh=True), acknowledged)
 
 
 @router.delete("/{rule_id}", status_code=204)

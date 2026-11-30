@@ -1,14 +1,15 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
-import { withManagementAck } from "@/lib/managementAck";
+import { confirmWithFinding, withManagementAck } from "@/lib/managementAck";
+import { ManagementGuardHint, ManagementGuardState, NO_GUARD, guardAcknowledged, guardPending } from "@/components/ManagementGuardHint";
 import { api, PolicyHierarchyRule, PolicyHierarchyRuleCreate, PolicyHierarchyRuleRevision, RulePreview } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/components/LanguageProvider";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { Loading } from "@/components/ui/Loading";
 // Copy-adapted from RuleReview.tsx rather than generalized — same pattern
@@ -28,6 +29,8 @@ export function PolicyHierarchyRuleReview({ rule, mode, onClose, onDeployed, onR
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [guard, setGuard] = useState<ManagementGuardState>(NO_GUARD);
+  const onGuard = useCallback((state: ManagementGuardState) => setGuard(state), []);
   const toast = useToast();
   const { t, ts, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
@@ -49,7 +52,7 @@ export function PolicyHierarchyRuleReview({ rule, mode, onClose, onDeployed, onR
     if (!plan) return;
     setBusy(true); setError(null);
     try {
-      const done = await withManagementAck((ack) => api.deployPolicyHierarchyRule(rule.id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+      const done = await withManagementAck((ack) => api.deployPolicyHierarchyRule(rule.id, plan.token, ack || guardAcknowledged(guard)), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
       if (done.declined) return;
       toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed();
     }
@@ -61,11 +64,17 @@ export function PolicyHierarchyRuleReview({ rule, mode, onClose, onDeployed, onR
     const question = action === "remove"
       ? t("review.rule.removeConfirm", { name: rule.description, host: host.host_name })
       : t("review.rule.rollbackConfirm", { host: host.host_name });
-    if (!(await confirmAction(question))) return;
+    // Taking a rule off a firewall cannot be undone from OPNexus: one question that names the finding (R12b-1).
+    let early = false;
+    if (action === "remove") {
+      const ask = await confirmWithFinding({ check: () => api.hierarchyRuleManagementCheck(rule.id, "remove", host.host_id), plain: question, risky: (hosts) => t("rules.management.askRemoval", { hosts }), confirm: confirmAction, strict: true });
+      if (!ask.proceed) return;
+      early = ask.acknowledged;
+    } else if (!(await confirmAction(question))) return;
     setBusy(true); setError(null); setNotice(null);
     try {
       if (action === "remove") {
-        const done = await withManagementAck((ack) => api.removePolicyHierarchyPreviousTarget(rule.id, host.host_id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+        const done = await withManagementAck((ack) => api.removePolicyHierarchyPreviousTarget(rule.id, host.host_id, plan.token, ack || early), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
         if (done.declined) return;
       }
       else await api.retryPolicyHierarchyRollback(rule.id, host.host_id, plan.token);
@@ -94,7 +103,8 @@ export function PolicyHierarchyRuleReview({ rule, mode, onClose, onDeployed, onR
         </tbody></table>}
       </div>)}
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
-      {plan.can_deploy && <div className="space-y-2"><Button disabled={busy || loading} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.hierarchy.pushInfo")} size={13} /></p></div>}
+      {plan.can_deploy && <ManagementGuardHint kind="rule" check={() => api.hierarchyRuleManagementCheck(rule.id)} checkKey={`${rule.id}:${plan.token}`} onChange={onGuard} />}
+      {plan.can_deploy && <div className="space-y-2"><Button disabled={busy || loading || guardPending(guard)} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.hierarchy.pushInfo")} size={13} /></p></div>}
     </div>}
     {mode === "history" && !loading && <div className="space-y-3">
       <p className="flex items-center gap-1.5 text-sm font-medium text-slate-700">{t("review.historyTitle")}<InfoTip text={t("review.historyHint")} /></p>

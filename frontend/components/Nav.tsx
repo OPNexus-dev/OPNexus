@@ -44,7 +44,7 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { usePermissions } from "@/lib/usePermissions";
+import { forgetPermissions, usePermissions } from "@/lib/usePermissions";
 import { Menu } from "lucide-react";
 import { NavDrawer } from "@/components/NavDrawer";
 import { IconButton } from "@/components/ui/IconButton";
@@ -248,6 +248,7 @@ export function Nav() {
 
   async function handleLogout() {
     await api.logout();
+    forgetPermissions();   // the next account to sign in on this page must not inherit what this one was allowed to see
     router.push("/login");
   }
 
@@ -370,12 +371,13 @@ export function Nav() {
 // The permission that lets an account look at a page (R29): without it the menu entry is not shown. The server refuses the data
 // anyway; this only spares people a page that would show an error. Longest matching prefix wins.
 const NAV_PERMISSION: [string, string][] = [
-  ["/hosts", "hosts.read"], ["/cluster", "hosts.read"], ["/network", "hosts.read"], ["/hostsystem", "hosts.read"],
+  ["/dashboard", "hosts.read"], ["/hosts", "hosts.read"], ["/cluster", "hosts.read"], ["/network", "hosts.read"], ["/hostsystem", "hosts.read"],
   ["/rules", "policy.read"], ["/analysis", "policy.read"], ["/policy-hierarchy", "policy.read"], ["/groups", "policy.read"],
   ["/aliases", "policy.read"], ["/nat", "policy.read"],
   ["/ipsec", "vpn.read"], ["/openvpn", "vpn.read"], ["/wireguard", "vpn.read"],
   ["/certificates", "certificates.read"], ["/logs", "logs.read"], ["/security", "security.read"], ["/audit", "audit.read"],
   ["/updates", "maintenance.read"], ["/rollouts", "maintenance.read"], ["/users", "users.read"], ["/config", "config.export"],
+  ["/overlay", "settings.read"],
 ];
 
 export function navPermission(href: string): string | null {

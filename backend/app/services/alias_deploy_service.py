@@ -8,6 +8,8 @@ kept as a separate module rather than a shared generic implementation so a
 bug in alias handling can't affect the already-relied-upon rule deploy
 path.
 """
+import json
+import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -25,6 +27,50 @@ from app.services.opnsense_client import OpnsenseAmbiguousError, OpnsenseAPIErro
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+class AliasUsedOnFirewall(OpnsenseAPIError):
+    """EVERY firewall that failed to delete the alias refused because something there still uses it (typically a rule OPNexus does
+    not manage). Nothing was changed on those firewalls; the alias stays in OPNexus (R12b-4). ``refusals`` = [(host, usage)]."""
+
+    def __init__(self, message: str, *, alias: str, refusals: list[tuple[str, str]]):
+        super().__init__(message)
+        self.alias, self.refusals = alias, refusals
+
+    @property
+    def host(self) -> str:
+        return ", ".join(h for h, _ in self.refusals)
+
+    @property
+    def usage(self) -> str:
+        if len(self.refusals) == 1:
+            return self.refusals[0][1]
+        return "; ".join(f"{h}: {u or '?'}" for h, u in self.refusals)
+
+
+# OPNsense (Firewall\Api\AliasController::delItemAction): HTTP 500 {"errorMessage": "Cannot delete alias. Currently in use by <where>"} up to
+# 26.1; 26.7 and later name the alias: "Cannot delete alias <name>. Currently in use by <where>". The name is therefore optional.
+_IN_USE = re.compile(r"Cannot delete alias(?:\s+(?P<alias>[^\s.]+))?\.\s*Currently in use by\s*(?P<usage>.*)", re.IGNORECASE | re.DOTALL)
+
+
+def in_use_refusal(exc: Exception) -> tuple[str | None, str] | None:
+    """(alias name or None when the firewall does not say, what uses it) when this error is the firewall's "alias is in use" refusal, else None."""
+    text = str(exc)
+    candidates = [text]
+    start = text.find("{")
+    if start >= 0:
+        try:
+            body = json.loads(text[start:])
+            if isinstance(body, dict) and body.get("errorMessage"):
+                candidates.insert(0, str(body["errorMessage"]))
+        except ValueError:
+            pass
+    for candidate in candidates:
+        found = _IN_USE.search(candidate)
+        if found:
+            usage = re.sub(r"\s+", " ", found.group("usage")).strip().strip('"}').strip()
+            return found.group("alias"), usage[:300]
+    return None
 
 
 def _build_payload(alias: FirewallAlias, host: OpnsenseHost | None = None) -> dict:
@@ -134,6 +180,8 @@ async def undeploy_alias(db: AsyncSession, alias: FirewallAlias) -> None:
     from app.services.host_maintenance_service import ensure_no_open_cleanup_on
     await ensure_no_open_cleanup_on(db, AliasDeployment, AliasDeployment.alias_id == alias.id)
     failures = []
+    refusals: list[tuple[str, str]] = []
+    refused_alias: str | None = None
     result = await db.execute(select(AliasDeployment).where(AliasDeployment.alias_id == alias.id))
     for deployment in result.scalars().all():
         host = await db.get(OpnsenseHost, deployment.host_id)
@@ -142,15 +190,25 @@ async def undeploy_alias(db: AsyncSession, alias: FirewallAlias) -> None:
                 await opnsense_client.del_alias_item(host, deployment.opnsense_alias_uuid)
                 await opnsense_client.reconfigure_aliases(host)
             except OpnsenseAPIError as exc:
-                deployment.status = "error"
-                deployment.message = str(exc)
                 failures.append(f"{host.name} ({str(exc)[:200]})")
+                refusal = in_use_refusal(exc)
+                if refusal:
+                    # The firewall said no and changed nothing: the deployment there is as it was (no "error" state).
+                    refusals.append((host.name, refusal[1]))
+                    refused_alias = refused_alias or refusal[0]
+                else:
+                    deployment.status = "error"
+                    deployment.message = str(exc)
                 continue
         await db.delete(deployment)
     await db.flush()
     if failures:
         await db.commit()
-        raise OpnsenseAPIError("Alias konnte nicht von allen Hosts entfernt werden: " + ", ".join(failures))
+        message = "Alias konnte nicht von allen Hosts entfernt werden: " + ", ".join(failures)
+        if refusals and len(refusals) == len(failures):
+            # Only when EVERY failure is such a refusal: another kind of failure must stay visible (502 with all of them).
+            raise AliasUsedOnFirewall(message, alias=refused_alias or alias.name, refusals=sorted(refusals))
+        raise OpnsenseAPIError(message)
 
 
 @tracked_rollback("alias")

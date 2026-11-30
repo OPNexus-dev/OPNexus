@@ -180,7 +180,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         await audit_service.persist(**event, status="requested")
                     response = await call_next(request)
                     if tracked:
-                        await audit_service.persist(**event, status="accepted" if response.status_code < 400 else "rejected",
+                        # A VPN change has no deployment row of its own: the request entry carries what was acknowledged (R12b-2).
+                        acknowledged = (audit_service.context.get() or {}).get("management_ack")
+                        await audit_service.persist(**{**event, "details": {**event["details"], "management_ack": acknowledged} if acknowledged else event["details"]},
+                                                    status="accepted" if response.status_code < 400 else "rejected",
                                                     message=f"HTTP {response.status_code}")
                     return response
                 except Exception:

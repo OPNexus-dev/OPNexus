@@ -15,7 +15,7 @@ const shown: [string, string?][] = [];
 const calls = { updateRule: vi.fn(), createRule: vi.fn() };
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
-vi.mock("@/lib/useReadOnly", () => ({ useReadOnly: () => readOnly }));
+vi.mock("@/lib/useReadOnly", () => ({ useReadOnly: () => readOnly, useReadOnlyFor: () => readOnly }));
 vi.mock("@/lib/usePermissions", () => ({ useCan: () => true, useHolds: () => true, usePermissions: () => ({ loaded: true, permissions: new Set<string>(), readOnly: false }), forgetPermissions: () => {} }));
 vi.mock("@/components/ui/Confirm", () => ({ useConfirm: () => () => Promise.resolve(confirmAnswer) }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: (m: string, tone?: string) => shown.push([m, tone]) }) }));

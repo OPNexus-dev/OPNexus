@@ -38,7 +38,7 @@ import { FilterBar } from "@/components/ui/FilterBar";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Tabs } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
-import { useReadOnly } from "@/lib/useReadOnly";
+import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { Loading } from "@/components/ui/Loading";
 import {
   api,
@@ -78,7 +78,7 @@ function AliasesContent() {
   const confirmAction = useConfirm();
   const typeLabel = (type: string) => (aliasTypes.includes(type as PolicyAliasType) ? t(`aliases.type.${type}`) : type);
   const typeHint = (type: PolicyAliasType) => t(`aliases.hint.${type}`);
-  const readOnly = useReadOnly();
+  const readOnly = useReadOnlyFor("policy.write");
   const [showAdopt, setShowAdopt] = useState(false);
   const [usageFor, setUsageFor] = useState<{ id: string; name: string } | null>(null);
   const toast = useToast();

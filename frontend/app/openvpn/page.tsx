@@ -3,7 +3,7 @@
 import { useDirty } from "@/lib/useDirty";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
-import { withManagementAck } from "@/lib/managementAck";
+import { confirmWithFinding, withManagementAck } from "@/lib/managementAck";
 import { Tooltip, InfoTip } from "@/components/ui/Tooltip";
 import { WorkflowBadge } from "@/components/WorkflowBadge";
 import { Badge } from "@/components/ui/Badge";
@@ -31,7 +31,7 @@ import {
 import { AlertTriangle, CheckCircle2, History, KeyRound, Pencil, Rocket, Trash2, Plus } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { useReadOnly } from "@/lib/useReadOnly";
+import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { useLanguage } from "@/components/LanguageProvider";
 
 import { Loading } from "@/components/ui/Loading";
@@ -72,7 +72,7 @@ export default function OpenVpnPage() {
 function OpenVpnContent() {
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
-  const readOnly = useReadOnly();
+  const readOnly = useReadOnlyFor("vpn.write");
   const router = useRouter();
   const params = useSearchParams();
   const instanceFilter = params.get("instance") ?? "";
@@ -169,10 +169,12 @@ function OpenVpnContent() {
   }
 
   async function handleDelete(id: string) {
-    if (!(await confirmAction(t("ovpn.deleteConfirm"), { danger: true }))) return;
+    // Without a way back a doubtful answer counts too (R12b-1); the server's 409 stays the safety net.
+    const ask = await confirmWithFinding({ check: () => api.openVpnManagementCheck(id, "delete"), plain: t("ovpn.deleteConfirm"), risky: (hosts) => t("rules.management.askAnywayVpn", { hosts }), confirm: confirmAction, strict: true, danger: true });
+    if (!ask.proceed) return;
     const name = instances?.find((i) => i.id === id)?.description ?? t("ovpn.instanceFallback");
     try {
-      const done = await withManagementAck((ack) => api.deleteOpenVpnInstance(id, ack), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      const done = await withManagementAck((ack) => api.deleteOpenVpnInstance(id, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
       if (done.declined) return;
       toast.show(t("ovpn.deleted", { name }), "success"); await load();
     }

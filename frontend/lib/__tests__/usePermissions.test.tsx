@@ -7,8 +7,8 @@ vi.mock("@/lib/api", async () => {
   return { ...actual, api: { me: (...a: unknown[]) => me(...a) } };
 });
 
-import { forgetPermissions, useCan, useHolds, usePermissions } from "@/lib/usePermissions";
-import { useReadOnly } from "@/lib/useReadOnly";
+import { forgetPermissions, useCan, useHolds, usePermissions, usePermitted } from "@/lib/usePermissions";
+import { useReadOnly, useReadOnlyFor } from "@/lib/useReadOnly";
 
 beforeEach(() => {
   forgetPermissions();
@@ -41,5 +41,31 @@ describe("permissions of the signed-in account (R29)", () => {
     me = vi.fn(() => Promise.resolve({ authenticated: true, role: "read_only" }));
     const { result } = renderHook(() => useReadOnly());
     await waitFor(() => expect(result.current).toBe(true));
+  });
+
+  it("usePermitted waits for the answer instead of guessing, and an older server is asked anyway", async () => {
+    const { result } = renderHook(() => ({ audit: usePermitted("audit.read"), deploy: usePermitted("policy.deploy") }));
+    expect(result.current).toEqual({ audit: null, deploy: null });
+    await waitFor(() => expect(result.current).toEqual({ audit: true, deploy: false }));
+    me = vi.fn(() => Promise.resolve({ authenticated: true, role: "read_only" }));
+    forgetPermissions();
+    const old = renderHook(() => usePermitted("policy.deploy"));
+    await waitFor(() => expect(old.result.current).toBe(true));
+  });
+
+  it("forgetPermissions makes components that are already showing ask again (sign-in as someone else)", async () => {
+    const { result } = renderHook(() => useHolds("audit.read"));
+    await waitFor(() => expect(result.current).toBe(true));
+    me = vi.fn(() => Promise.resolve({ authenticated: true, role: "x", permissions: ["logs.read"], read_only: true }));
+    forgetPermissions();
+    await waitFor(() => expect(result.current).toBe(false));
+  });
+
+  it("useReadOnlyFor greys out for a role that holds other write rights but not the one asked for", async () => {
+    me = vi.fn(() => Promise.resolve({ authenticated: true, role: "x", permissions: ["policy.read", "vpn.write"], read_only: false }));
+    const { result } = renderHook(() => ({ policy: useReadOnlyFor("policy.write"), vpn: useReadOnlyFor("vpn.write"), both: useReadOnlyFor("vpn.write", "policy.write") }));
+    await waitFor(() => expect(result.current.policy).toBe(true));
+    expect(result.current.vpn).toBe(false);
+    expect(result.current.both).toBe(true);
   });
 });

@@ -13,7 +13,7 @@ import { NetworkCompare } from "@/components/NetworkCompare";
 import { NetworkObjectSection } from "@/components/NetworkObjectSection";
 import { Button } from "@/components/ui/Button";
 import { api, Host, HostNetwork, NetworkAction, NetworkKind } from "@/lib/api";
-import { useReadOnly } from "@/lib/useReadOnly";
+import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { AlertTriangle, Cable, Pencil, Plus, Trash2 } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -59,7 +59,7 @@ export default function NetworkPage() {
   const { tab } = useParams<{ tab: string }>();
   const section: Section = (["interfaces", "vlans", "vips", "gateways", "routes", "dns", "dhcp", "devices", "compare"].includes(tab) ? tab : "interfaces") as Section;
   const [change, setChange] = useState<Change | null>(null);
-  const readOnly = useReadOnly();
+  const readOnly = useReadOnlyFor("hosts.prepare", "hosts.operate");
   const [reloadKey, setReloadKey] = useState(0);
   const shownHost = useRef("");
 

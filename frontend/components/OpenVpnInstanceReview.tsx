@@ -1,7 +1,8 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
-import { withManagementAck } from "@/lib/managementAck";
+import { confirmWithFinding, withManagementAck } from "@/lib/managementAck";
+import { ManagementGuardHint, ManagementGuardState, NO_GUARD, guardAcknowledged, guardPending } from "@/components/ManagementGuardHint";
 import { api, OpenVpnPreview, OpenVpnInstance, OpenVpnInstanceBase, OpenVpnInstanceRevision } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
@@ -9,7 +10,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/components/LanguageProvider";
 import { AlertTriangle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { Loading } from "@/components/ui/Loading";
 // Hard-to-miss, non-breezy warning shown before every apply action —
@@ -33,6 +34,8 @@ export function OpenVpnInstanceReview({ instance, mode, onClose, onDeployed, onR
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [guard, setGuard] = useState<ManagementGuardState>(NO_GUARD);
+  const onGuard = useCallback((state: ManagementGuardState) => setGuard(state), []);
   // The explicit "are you sure" gate: armed only after the user has
   // actively acknowledged the no-rollback warning for THIS push attempt.
   // Reset whenever the plan reloads so a stale confirmation can never
@@ -61,7 +64,7 @@ export function OpenVpnInstanceReview({ instance, mode, onClose, onDeployed, onR
     if (!plan || !armed) return;
     setBusy(true); setError(null);
     try {
-      const done = await withManagementAck((ack) => api.deployOpenVpnInstance(instance.id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      const done = await withManagementAck((ack) => api.deployOpenVpnInstance(instance.id, plan.token, ack || guardAcknowledged(guard)), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
       if (done.declined) return;
       toast.show(t("review.instance.deployed", { name: instance.description }), "success"); onDeployed();
     }
@@ -71,10 +74,12 @@ export function OpenVpnInstanceReview({ instance, mode, onClose, onDeployed, onR
 
   async function removeTarget(host: OpenVpnPreview["hosts"][number]) {
     if (!plan) return;
-    if (!(await confirmAction(t("review.instance.removeConfirm", { name: instance.description, host: host.host_name }), { danger: true }))) return;
+    // Taking a firewall off a VPN has no way back: one question that names the finding (R12b-1).
+    const ask = await confirmWithFinding({ check: () => api.openVpnManagementCheck(instance.id, "remove", host.host_id), plain: t("review.instance.removeConfirm", { name: instance.description, host: host.host_name }), risky: (hosts) => t("rules.management.askAnywayVpn", { hosts }), confirm: confirmAction, strict: true, danger: true });
+    if (!ask.proceed) return;
     setBusy(true); setError(null); setNotice(null);
     try {
-      const done = await withManagementAck((ack) => api.removeOpenVpnInstancePreviousTarget(instance.id, host.host_id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      const done = await withManagementAck((ack) => api.removeOpenVpnInstancePreviousTarget(instance.id, host.host_id, plan.token, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
       if (done.declined) return;
       setNotice(t("review.instance.removed", { host: host.host_name }));
     } catch (e) { setError(errorMessage(e, "review.actionFailed")); }
@@ -105,12 +110,13 @@ export function OpenVpnInstanceReview({ instance, mode, onClose, onDeployed, onR
         </tbody></table>}
       </div>)}
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
-      {plan.can_deploy && !armed && <Button variant="danger" disabled={busy || loading} onClick={() => setArmed(true)}>{t("review.armWarning")}</Button>}
+      {plan.can_deploy && <ManagementGuardHint kind="vpn" strict check={() => api.openVpnManagementCheck(instance.id)} checkKey={`${instance.id}:${plan.token}`} onChange={onGuard} />}
+      {plan.can_deploy && !armed && <Button variant="danger" disabled={busy || loading || guardPending(guard)} onClick={() => setArmed(true)}>{t("review.armWarning")}</Button>}
       {plan.can_deploy && armed && <div className="space-y-2 rounded-xl border-2 border-red-300 bg-red-50 p-4">
         <p className="text-sm font-medium text-red-800">{t("review.armSure")}</p>
         <div className="flex gap-2">
           <Button variant="ghost" disabled={busy} onClick={() => setArmed(false)}>{t("common.cancel")}</Button>
-          <Button variant="danger" disabled={busy} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.yesDeploy")}</Button>
+          <Button variant="danger" disabled={busy || guardPending(guard)} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.yesDeploy")}</Button>
         </div>
       </div>}
     </div>}

@@ -15,7 +15,7 @@ import { useToast } from "@/components/ui/Toast";
 import { Layers, Plus, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useReadOnly } from "@/lib/useReadOnly";
+import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { useLanguage } from "@/components/LanguageProvider";
 
 import { Loading } from "@/components/ui/Loading";
@@ -33,7 +33,7 @@ export default function GroupsPage() {
 function GroupsContent() {
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
-  const readOnly = useReadOnly();
+  const readOnly = useReadOnlyFor("policy.write");
   const toast = useToast();
   const router = useRouter();
   const params = useSearchParams();

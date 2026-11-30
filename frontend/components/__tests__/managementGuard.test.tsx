@@ -46,7 +46,7 @@ describe("ManagementGuardHint", () => {
     expect(single).toHaveBeenCalledWith("r1");
     expect(together).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("checkbox"));
-    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ risk: "blocks", acknowledged: true }));
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ risk: "blocks", acknowledged: true, required: true }));
   });
 
   it("asks about several rules together and says it is the combination", async () => {

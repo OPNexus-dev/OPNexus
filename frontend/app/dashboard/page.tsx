@@ -21,6 +21,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { usePermitted } from "@/lib/usePermissions";
 import { useLanguage } from "@/components/LanguageProvider";
 import { ApiRightsBadge, GatewayStateBadge, gatewayNumbers, isUnmonitored } from "@/components/GatewayStatus";
 import { labelFor, type Language } from "@/lib/i18n";
@@ -132,12 +133,19 @@ export default function DashboardPage() {
     return () => clearInterval(timer);
   }, []);
 
+  // What a role may not read is not asked for (it would only come back as a 403 in the console): the cards that need it go away
+  // or stay empty. `null` = not known yet, nothing is asked until it is (a limited role must not get the first call either).
+  const mayProblems = usePermitted("notifications.read");
+  const mayMaintenance = usePermitted("maintenance.read");
+  const mayCompliance = usePermitted("security.read");
+  const [reachable, setReachable] = useState<DashboardSummary["hosts"] | null>(null);
+
   useEffect(() => {
     let active = true;
 
     api
       .dashboard()
-      .then(async (data) => {
+      .then((data) => {
         if (!active) return;
         setSummary(data);
         // Fresh install: nothing to manage yet and the setup assistant was
@@ -149,27 +157,50 @@ export default function DashboardPage() {
             })
             .catch(() => {});
         }
-        const reachableHosts = data.hosts.filter((h) => h.status !== "offline" && h.status !== "disabled");
-        const results = await Promise.all(
-          reachableHosts.map(async (host) => {
-            try {
-              const maintenance = await api.hostMaintenance(host.id);
-              const status = maintenance.state?.firmware_status;
-              if (status === "update" || status === "upgrade") {
-                return { hostId: host.id, hostName: host.name, kind: status === "upgrade" ? "major_update" : "update" } as FirmwareWarning;
-              }
-            } catch {
-              // Unreachable right now — already surfaced as a host_offline problem below, no need to double-report.
-            }
-            return null;
-          })
-        );
-        if (active) setFirmwareWarnings(results.filter((r): r is FirmwareWarning => r !== null));
+        setReachable(data.hosts.filter((h) => h.status !== "offline" && h.status !== "disabled"));
       })
       .catch((e) => setError(errorMessage(e, "dashboard.loadFailed")));
 
-    api.listCompliance().then((d) => active && setPosture(d)).catch(() => active && setPosture([]));
+    return () => {
+      active = false;
+    };
+  }, [errorMessage, router]);
 
+  useEffect(() => {
+    if (mayMaintenance === null || reachable === null) return;
+    if (!mayMaintenance) { setFirmwareWarnings([]); return; }
+    let active = true;
+    Promise.all(
+      reachable.map(async (host) => {
+        try {
+          const maintenance = await api.hostMaintenance(host.id);
+          const status = maintenance.state?.firmware_status;
+          if (status === "update" || status === "upgrade") {
+            return { hostId: host.id, hostName: host.name, kind: status === "upgrade" ? "major_update" : "update" } as FirmwareWarning;
+          }
+        } catch {
+          // Unreachable right now — already surfaced as a host_offline problem below, no need to double-report.
+        }
+        return null;
+      })
+    ).then((results) => {
+      if (active) setFirmwareWarnings(results.filter((r): r is FirmwareWarning => r !== null));
+    });
+    return () => { active = false; };
+  }, [mayMaintenance, reachable]);
+
+  useEffect(() => {
+    if (mayCompliance === null) return;
+    if (!mayCompliance) { setPosture([]); return; }
+    let active = true;
+    api.listCompliance().then((d) => active && setPosture(d)).catch(() => active && setPosture([]));
+    return () => { active = false; };
+  }, [mayCompliance]);
+
+  useEffect(() => {
+    if (mayProblems === null) return;
+    if (!mayProblems) { setProblems([]); return; }
+    let active = true;
     api
       .notificationProblems(false)
       .then((data) => {
@@ -178,11 +209,8 @@ export default function DashboardPage() {
       .catch(() => {
         if (active) setProblems([]);
       });
-
-    return () => {
-      active = false;
-    };
-  }, [errorMessage, router]);
+    return () => { active = false; };
+  }, [mayProblems]);
 
   const healthProblems = (problems ?? []).filter((p) => ["host_offline", "cert_expiry", "rule_drift", "gateway_down", "resource_threshold", "service_down", "api_rights_missing", "server_disk", "ha_standby_down", "ha_replication_lag", "ha_slot_retention", "ha_sync_stale", "ha_split_brain", "ha_agent_down"].includes(p.problem_type));
   const gatewayOrder: Record<string, number> = { offline: 0, degraded: 1, unknown: 2, forced_down: 3, online: 4 };
@@ -191,6 +219,9 @@ export default function DashboardPage() {
     .sort((a, b) => gatewayOrder[a.gateway.state] - gatewayOrder[b.gateway.state]);
   const monitoredGateways = gatewayRows.filter(({ gateway }) => !isUnmonitored(gateway));
   const unmonitoredGateways = gatewayRows.length - monitoredGateways.length;
+  // No cards for what the role may not see (an empty card would read as "all fine").
+  const showPosture = mayCompliance !== false;
+  const showWarnings = mayProblems !== false || mayMaintenance !== false;
   const securityWarningsLoading = problems === null || firmwareWarnings === null;
   const securityWarningCount = healthProblems.length + (firmwareWarnings?.length ?? 0);
 
@@ -226,7 +257,7 @@ export default function DashboardPage() {
             href="/hosts"
           />
           <SummaryTile label={t("dashboard.pendingActions")} value={summary.pending_actions.length} icon={ClipboardList} tone="bg-flame-50 text-flame-700" href="#pending-actions" />
-          <SummaryTile label={t("dashboard.securityWarnings")} value={securityWarningsLoading ? 0 : securityWarningCount} icon={ShieldAlert} tone="bg-red-50 text-red-700" href="#security-warnings" />
+          {showWarnings && <SummaryTile label={t("dashboard.securityWarnings")} value={securityWarningsLoading ? 0 : securityWarningCount} icon={ShieldAlert} tone="bg-red-50 text-red-700" href="#security-warnings" />}
         </div>
       )}
 
@@ -286,7 +317,7 @@ export default function DashboardPage() {
           )}
         </SectionCard>
 
-        <SectionCard title={t("dashboard.securityPosture")} icon={ShieldAlert}>
+        {showPosture && <SectionCard title={t("dashboard.securityPosture")} icon={ShieldAlert}>
           {posture === null ? (
             <Skeleton className="h-10" />
           ) : posture.filter((h) => h.score !== null).length === 0 ? (
@@ -304,7 +335,7 @@ export default function DashboardPage() {
               ))}
             </ul>
           )}
-        </SectionCard>
+        </SectionCard>}
 
         <SectionCard id="pending-actions" title={t("dashboard.pendingActions")} icon={ClipboardList}>
           {summary === null ? (
@@ -331,7 +362,7 @@ export default function DashboardPage() {
           )}
         </SectionCard>
 
-        <SectionCard id="security-warnings" title={t("dashboard.securityAndExpiryWarnings")} icon={ShieldAlert}>
+        {showWarnings && <SectionCard id="security-warnings" title={t("dashboard.securityAndExpiryWarnings")} icon={ShieldAlert}>
           {securityWarningsLoading ? (
             <div className="space-y-2">{[0, 1].map((i) => <Skeleton key={i} className="h-10" />)}</div>
           ) : securityWarningCount === 0 ? (
@@ -412,7 +443,7 @@ export default function DashboardPage() {
               ))}
             </ul>
           )}
-        </SectionCard>
+        </SectionCard>}
 
         <SectionCard title={t("dashboard.activity")} icon={Activity}>
           {summary === null ? (

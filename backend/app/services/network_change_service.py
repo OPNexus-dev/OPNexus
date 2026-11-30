@@ -27,6 +27,7 @@ import hashlib
 import ipaddress
 import json
 import re
+from urllib.parse import urlparse
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,6 +87,9 @@ OBJECT_COLUMNS: dict[str, list[str]] = {
 }
 # These change how the network is wired; the others (DNS/DHCP data) cannot cut the connection to the firewall.
 WIRING_KINDS = {"vlan", "vip", "gateway", "route", "interface", "lagg", "bridge", "gre", "gif", "vxlan"}
+# Unbound's own data: the host overrides and the forwarding servers. OPNexus finds a firewall that is entered by NAME through DNS, and
+# on many networks that DNS is the Unbound of this very firewall (R12b-3, docs/DESIGN-MANAGEMENT-GUARD.md G11).
+DNS_KINDS = {"dns_host", "dns_forward"}
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # Integer ranges of the firewall's own model (Interfaces/Vlan.xml, Interfaces/Vip.xml, read 2026-10-23). Checked before the
 # preview so a wrong number is a 422 with the field name, not a 502 after the firewall refused it (T6 of the 1.31.0 test
@@ -163,6 +167,21 @@ def _risk(code: str, **params) -> dict:
     return {"code": code, "params": params}
 
 
+def base_url_hostname(host: OpnsenseHost) -> str | None:
+    """The name OPNexus reaches this firewall by, or None when the address in ``base_url`` is an IP address (or unreadable)."""
+    try:
+        name = urlparse(host.base_url or "").hostname
+    except ValueError:
+        return None
+    if not name:
+        return None
+    try:
+        ipaddress.ip_address(name)
+        return None
+    except ValueError:
+        return name
+
+
 def assess(kind: str, action: str, uuid: str | None, before: dict, after: dict,
            net, mgmt_addresses: set, peers: list[str], context: dict | None = None) -> tuple[list[dict], list[dict], list[dict]]:
     """Returns (risks needing acknowledgement, plain warnings, hard blocks)."""
@@ -204,6 +223,9 @@ def assess(kind: str, action: str, uuid: str | None, before: dict, after: dict,
             risks.append(_risk("management_member", device=mgmt_device))
         elif mgmt_device is None and action in ("set", "del"):
             pass  # already covered by management_unknown above
+    if kind in DNS_KINDS and context.get("base_url_hostname"):
+        # The way OPNexus -> firewall starts with a name lookup; if this firewall answers it, a change here can break it.
+        risks.append(_risk("hostname_dns", host=context["base_url_hostname"]))
     if kind == "tunable":
         # sysctl values can change how the whole system behaves (and some only apply after a reboot).
         risks.append(_risk("tunable_change"))
@@ -328,7 +350,7 @@ async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
         before = {k: v for k, v in flatten(kind, node).items() if k in FIELDS[kind]}
     after = {} if action == "del" else ({**before, **fields} if action == "set" else dict(fields))
     mgmt_addresses = await network_service.management_addresses(host)
-    context: dict = {}
+    context: dict = {"base_url_hostname": base_url_hostname(host) if kind in DNS_KINDS else None}
     if kind == "interface":
         if net.can_configure_interfaces:
             context["pending"] = await opnsense_client.interface_changes_pending(host)

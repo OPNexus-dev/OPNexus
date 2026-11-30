@@ -16,7 +16,6 @@ import re
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
 from app.services import management_guard
 
@@ -71,8 +70,7 @@ async def check_vpn(db: AsyncSession, kind: str, entity, hosts: list[OpnsenseHos
 
 async def refuse_unless_acknowledged(db: AsyncSession, kind: str, entity, hosts: list[OpnsenseHost], acknowledged: bool) -> None:
     """Without a way back a doubtful answer needs the acknowledgement too (docs/DESIGN-MANAGEMENT-GUARD.md, decision 3)."""
-    if acknowledged or not hosts:
+    if not hosts:
         return
-    guard = await check_vpn(db, kind, entity, hosts)
-    if guard["risk"] != "none":
-        raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] != "none"))
+    # The question is asked with the acknowledgement given too: what it finds is what the audit entry records (R12b-2).
+    await management_guard.checked(lambda: check_vpn(db, kind, entity, hosts), acknowledged, strict=True)

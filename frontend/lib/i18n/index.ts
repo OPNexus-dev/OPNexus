@@ -83,6 +83,8 @@ const CODE_LIST_PARAMS: Record<string, { param: string; prefix: string }> = {
   GUI_GATEWAY_NOT_CONFIGURED: { param: "reasons", prefix: "guiAccess.reason" },
   NETWORK_CHANGE_BLOCKED: { param: "reasons", prefix: "network.blocks" },
   NETWORK_ACK_REQUIRED: { param: "reasons", prefix: "network.risks" },
+  PERMISSION_MISSING: { param: "permission", prefix: "accessRoles.perm" },
+  ROLE_PERMISSION_NOT_YOURS: { param: "permissions", prefix: "accessRoles.perm" },
   HOST_CONNECTION_FAILED: { param: "reason", prefix: "hosts.connection" },
   BEREINIGUNG_REGEL_NICHT_AENDERBAR: { param: "reason", prefix: "cleanup.refuse" },
   BEREINIGUNG_OFFENE_OPERATION: { param: "reason", prefix: "cleanup.openReason" },

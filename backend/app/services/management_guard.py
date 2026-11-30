@@ -21,12 +21,13 @@ from __future__ import annotations
 import ipaddress
 import logging
 from dataclasses import dataclass
-from typing import Callable
+from typing import Awaitable, Callable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
-from app.services import opnsense_client
+from app.services import audit_service, opnsense_client
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services.rule_analysis import context as ctx_mod, coverage, protection
 from app.services.rule_analysis.engine import UNKNOWN, Query, eval_leg, guess_iface
@@ -70,6 +71,64 @@ def combine(results: list[dict]) -> dict:
     risk = "blocks" if any(r["risk"] == "blocks" for r in results) else (
         "unknown" if any(r["risk"] == "unknown" for r in results) else "none")
     return {"hosts": results, "risk": risk}
+
+
+# ── Refusing, and remembering an acknowledgement (R12, R12b-2) ───────────────────────────────────────────────
+
+ACK_KEY = "management_ack"      # key in the audit context: picked up by the deployment audit entries and by the request entry
+_FINDING_FIELDS = ("who", "port", "interface", "verdict", "reason")   # not "network": the audit log is readable with audit.read, management sources are admin-only
+
+
+def risky_hosts(guard: dict, *, strict: bool = False) -> list[dict]:
+    """The hosts the answer is about: those with a sure finding; ``strict`` (VPN: there is no way back) also those that are only doubtful."""
+    return [h for h in guard.get("hosts", []) if (h["risk"] != "none" if strict else h["risk"] == "blocks")]
+
+
+def acknowledged_findings(guard: dict, *, strict: bool = False) -> list[dict]:
+    """What a person acknowledged: the findings that made the check refuse, per host (only the facts, never an address or a network)."""
+    out = []
+    for host in risky_hosts(guard, strict=strict):
+        for finding in host.get("findings", []):
+            if strict or finding.get("sure"):
+                out.append({"host": host["host_name"], **{k: finding[k] for k in _FINDING_FIELDS if finding.get(k) is not None}})
+    return out
+
+
+def clear_ack() -> None:
+    """The write that carried an acknowledgement is done: later audit entries of the same request (the next rule of a bulk run) must not."""
+    ctx = audit_service.context.get()
+    if ctx is not None:
+        ctx.pop(ACK_KEY, None)
+
+
+def enforce(guard: dict, acknowledged: bool, *, strict: bool = False) -> list[dict]:
+    """Refuse (409 MANAGEMENT_PATH_AT_RISK) unless acknowledged. A sure finding that is acknowledged goes into the audit context
+    (``details.management_ack`` of the entries this request writes); no finding, no key. Returns the acknowledged findings."""
+    risky = risky_hosts(guard, strict=strict)
+    if risky and not acknowledged:
+        raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in risky))
+    clear_ack()
+    findings = acknowledged_findings(guard, strict=strict) if risky else []
+    ctx = audit_service.context.get()
+    if findings and ctx is not None:
+        ctx[ACK_KEY] = findings
+    return findings
+
+
+async def checked(check: Callable[[], Awaitable[dict]], acknowledged: bool, *, strict: bool = False) -> list[dict]:
+    """Ask ``check`` (an awaitable returning the combined answer) and ``enforce`` it. Also with the acknowledgement already given
+    the question is asked (to see whether it WOULD have refused: that is what the audit entry records), but then the check must never
+    be the reason a write fails: whatever goes wrong in it, the person had said yes."""
+    try:
+        guard = await check()
+        return enforce(guard, acknowledged, strict=strict)
+    except Exception:  # noqa: BLE001 - enforce() raises its refusal only without the acknowledgement; there it must pass on
+        if not acknowledged:
+            raise
+        # An answer that is malformed (a field missing) is no finding either.
+        logger.info("Management check for the audit entry not possible", exc_info=True)
+        clear_ack()
+        return []
 
 
 def _representative(net: ipaddress.IPv4Network | ipaddress.IPv6Network):

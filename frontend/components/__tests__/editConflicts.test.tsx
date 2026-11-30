@@ -16,7 +16,7 @@ vi.mock("@/lib/api", async () => {
     },
   };
 });
-vi.mock("@/lib/useReadOnly", () => ({ useReadOnly: () => false }));
+vi.mock("@/lib/useReadOnly", () => ({ useReadOnly: () => false, useReadOnlyFor: () => false }));
 vi.mock("@/lib/usePermissions", () => ({ useCan: () => true, useHolds: () => true, usePermissions: () => ({ loaded: true, permissions: new Set<string>(), readOnly: false }), forgetPermissions: () => {} }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }));
 

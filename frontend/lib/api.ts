@@ -4,7 +4,7 @@
 // runs client-side in the viewer's own browser, deriving the backend URL
 // from window.location at runtime instead adapts automatically — the
 // backend is reached on this same origin (proxy) or, in direct dev mode, on port 8100.
-import { detectLanguage, translate, translateServerParams, translateServerText, type Language } from "@/lib/i18n";
+import { detectLanguage, translate, translateReasonParams, translateServerParams, translateServerText, type Language } from "@/lib/i18n";
 export type { Language } from "@/lib/i18n";
 
 function resolveApiUrl(): string {
@@ -41,7 +41,7 @@ function makeApiError(status: number, detail: string, code?: string, params?: Re
   // A standby node of an HA pair answers its whole API with NODE_STANDBY except its own door: send the browser there
   // (the page /standby signs in without writing and offers the takeover).
   if (code === "NODE_STANDBY" && typeof window !== "undefined" && window.location.pathname !== "/standby") window.location.replace("/standby");
-  if (code) return new ApiError(status, translate(language, `errors.${code}`, translateServerParams(language, params)), code, params);
+  if (code) return new ApiError(status, translate(language, `errors.${code}`, translateReasonParams(language, code, translateServerParams(language, params))), code, params);
   return new ApiError(status, translateServerText(language, detail));
 }
 
@@ -1733,7 +1733,18 @@ export const api = {
   repairRuleLinks: (hostId: string, token: string) =>
     request<{ repaired: number }>(`/rule-order/hosts/${hostId}/links/repair`, { method: "POST", body: JSON.stringify({ token }) }),
   ruleOverlap: (id: string) => request<RuleOverlap>(`/rules/${id}/overlap`),
-  ruleManagementCheck: (id: string) => request<RuleManagementCheck>(`/rules/${id}/management-check`),
+  /** Read-only hint for a deploy; with ``action`` for taking the rule off one firewall ("remove", with ``hostId``) or deleting it everywhere ("delete"). */
+  ruleManagementCheck: (id: string, action: ManagementAction = "deploy", hostId?: string) => request<RuleManagementCheck>(`/rules/${id}/management-check${managementQuery(action, hostId)}`),
+  aliasManagementCheck: (id: string) => request<RuleManagementCheck>(`/aliases/${id}/management-check`),
+  portForwardManagementCheck: (id: string) => request<RuleManagementCheck>(`/port-forward/${id}/management-check`),
+  oneToOneManagementCheck: (id: string) => request<RuleManagementCheck>(`/one-to-one/${id}/management-check`),
+  hierarchyRuleManagementCheck: (id: string, action: ManagementAction = "deploy", hostId?: string) => request<RuleManagementCheck>(`/policy-hierarchy/rules/${id}/management-check${managementQuery(action, hostId)}`),
+  hierarchyReassertCheck: (groupId: string) => request<RuleManagementCheck>(`/policy-hierarchy/groups/${groupId}/reassert-check`),
+  ipsecManagementCheck: (id: string, action: ManagementAction = "deploy", hostId?: string) => request<RuleManagementCheck>(`/ipsec/tunnels/${id}/management-check${managementQuery(action, hostId)}`),
+  openVpnManagementCheck: (id: string, action: ManagementAction = "deploy", hostId?: string) => request<RuleManagementCheck>(`/openvpn/instances/${id}/management-check${managementQuery(action, hostId)}`),
+  wireguardManagementCheck: (id: string, action: ManagementAction = "deploy", hostId?: string) => request<RuleManagementCheck>(`/wireguard/tunnels/${id}/management-check${managementQuery(action, hostId)}`),
+  moveManagementCheck: (hostId: string, ruleUuid: string, beforeUuid: string | null) =>
+    request<RuleManagementCheck>(`/rule-order/hosts/${hostId}/management-check?rule_uuid=${encodeURIComponent(ruleUuid)}${beforeUuid ? `&before_uuid=${encodeURIComponent(beforeUuid)}` : ""}`),
   /** All selected rules together, deployed one after the other (R12): the bulk dialog asks this on top of the single checks. */
   bulkManagementCheck: (ids: string[]) => request<RuleManagementCheck>(`/rules/bulk/management-check?${ids.map((id) => `rule_id=${encodeURIComponent(id)}`).join("&")}`),
   deployRule: (id: string, previewToken: string, acknowledgeManagementRisk = false, comment = "") => request<Rule>(`/rules/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}), ...(comment.trim() ? { comment: comment.trim() } : {}) }) }),
@@ -1977,6 +1988,12 @@ export interface RuleOverlapHost {
 }
 export interface RuleOverlap { hosts: RuleOverlapHost[]; has_findings: boolean }
 export type ManagementRisk = "none" | "unknown" | "blocks";
+/** What the management check is asked about: putting a change on the firewalls, taking it off one of them, or deleting it everywhere. */
+export type ManagementAction = "deploy" | "remove" | "delete";
+export function managementQuery(action: ManagementAction, hostId?: string): string {
+  if (action === "deploy") return "";
+  return `?action=${action}${hostId ? `&host_id=${encodeURIComponent(hostId)}` : ""}`;
+}
 export interface RuleManagementCheck {
   risk: ManagementRisk;
   hosts: { host_id: string; host_name: string; status: "ok" | "unavailable" | "skipped"; risk: ManagementRisk; opnexus_address_known: boolean | null;

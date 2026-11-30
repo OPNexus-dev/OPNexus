@@ -48,7 +48,7 @@ import {
   Download,
 } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { useReadOnly } from "@/lib/useReadOnly";
+import { useReadOnlyFor } from "@/lib/useReadOnly";
 
 import { Loading } from "@/components/ui/Loading";
 interface ComboOption {
@@ -122,7 +122,7 @@ export default function OneToOnePanel() {
 function OneToOneContent() {
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
-  const readOnly = useReadOnly();
+  const readOnly = useReadOnlyFor("policy.write");
   const [showAdopt, setShowAdopt] = useState(false);
   const toast = useToast();
   const router = useRouter();

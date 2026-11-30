@@ -262,6 +262,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('GET', '/api/overlay/peers/{peer_id}/instructions', 'settings.view', ''),
     ('PUT', '/api/overlay/settings', 'settings.write', ''),
     # ── policy_hierarchy
+    ('GET', '/api/policy-hierarchy/groups/{group_id}/reassert-check', 'policy.read', ''),
     ('POST', '/api/policy-hierarchy/groups/{group_id}/reassert-ordering', 'policy.deploy', ''),
     ('PUT', '/api/policy-hierarchy/groups/{group_id}/rules/{rulebase}/order', 'policy.write', ''),
     ('GET', '/api/policy-hierarchy/rules', 'policy.read', ''),

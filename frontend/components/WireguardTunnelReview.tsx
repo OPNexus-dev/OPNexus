@@ -1,7 +1,8 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
-import { withManagementAck } from "@/lib/managementAck";
+import { confirmWithFinding, withManagementAck } from "@/lib/managementAck";
+import { ManagementGuardHint, ManagementGuardState, NO_GUARD, guardAcknowledged, guardPending } from "@/components/ManagementGuardHint";
 import { api, WireguardPreview, WireguardTunnel, WireguardTunnelBase, WireguardTunnelRevision } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
@@ -9,7 +10,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/components/LanguageProvider";
 import { AlertTriangle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { Loading } from "@/components/ui/Loading";
 // Hard-to-miss, non-breezy warning shown before every apply action —
@@ -34,6 +35,8 @@ export function WireguardTunnelReview({ tunnel, mode, onClose, onDeployed, onRes
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [guard, setGuard] = useState<ManagementGuardState>(NO_GUARD);
+  const onGuard = useCallback((state: ManagementGuardState) => setGuard(state), []);
   // The explicit "are you sure" gate: armed only after the user has
   // actively acknowledged the no-rollback warning for THIS push attempt.
   // Reset whenever the plan reloads so a stale confirmation can never
@@ -62,7 +65,7 @@ export function WireguardTunnelReview({ tunnel, mode, onClose, onDeployed, onRes
     if (!plan || !armed) return;
     setBusy(true); setError(null);
     try {
-      const done = await withManagementAck((ack) => api.deployWireguardTunnel(tunnel.id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      const done = await withManagementAck((ack) => api.deployWireguardTunnel(tunnel.id, plan.token, ack || guardAcknowledged(guard)), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
       if (done.declined) return;
       toast.show(t("review.tunnel.deployed", { name: `${tunnel.server_name} → ${tunnel.peer_name}` }), "success"); onDeployed();
     }
@@ -72,10 +75,12 @@ export function WireguardTunnelReview({ tunnel, mode, onClose, onDeployed, onRes
 
   async function removeTarget(host: WireguardPreview["hosts"][number]) {
     if (!plan) return;
-    if (!(await confirmAction(t("review.tunnel.removeConfirm", { name: tunnel.server_name, host: host.host_name }), { danger: true }))) return;
+    // Taking a firewall off a VPN has no way back: one question that names the finding (R12b-1).
+    const ask = await confirmWithFinding({ check: () => api.wireguardManagementCheck(tunnel.id, "remove", host.host_id), plain: t("review.tunnel.removeConfirm", { name: tunnel.server_name, host: host.host_name }), risky: (hosts) => t("rules.management.askAnywayVpn", { hosts }), confirm: confirmAction, strict: true, danger: true });
+    if (!ask.proceed) return;
     setBusy(true); setError(null); setNotice(null);
     try {
-      const done = await withManagementAck((ack) => api.removeWireguardTunnelPreviousTarget(tunnel.id, host.host_id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      const done = await withManagementAck((ack) => api.removeWireguardTunnelPreviousTarget(tunnel.id, host.host_id, plan.token, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
       if (done.declined) return;
       setNotice(t("review.tunnel.removed", { host: host.host_name }));
     } catch (e) { setError(errorMessage(e, "review.actionFailed")); }
@@ -106,12 +111,13 @@ export function WireguardTunnelReview({ tunnel, mode, onClose, onDeployed, onRes
         </tbody></table>}
       </div>)}
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
-      {plan.can_deploy && !armed && <Button variant="danger" disabled={busy || loading} onClick={() => setArmed(true)}>{t("review.armWarning")}</Button>}
+      {plan.can_deploy && <ManagementGuardHint kind="vpn" strict check={() => api.wireguardManagementCheck(tunnel.id)} checkKey={`${tunnel.id}:${plan.token}`} onChange={onGuard} />}
+      {plan.can_deploy && !armed && <Button variant="danger" disabled={busy || loading || guardPending(guard)} onClick={() => setArmed(true)}>{t("review.armWarning")}</Button>}
       {plan.can_deploy && armed && <div className="space-y-2 rounded-xl border-2 border-red-300 bg-red-50 p-4">
         <p className="text-sm font-medium text-red-800">{t("review.armSure")}</p>
         <div className="flex gap-2">
           <Button variant="ghost" disabled={busy} onClick={() => setArmed(false)}>{t("common.cancel")}</Button>
-          <Button variant="danger" disabled={busy} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.yesDeploy")}</Button>
+          <Button variant="danger" disabled={busy || guardPending(guard)} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.yesDeploy")}</Button>
         </div>
       </div>}
     </div>}

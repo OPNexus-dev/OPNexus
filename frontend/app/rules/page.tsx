@@ -28,8 +28,8 @@ import { pendingRules, rolledBackRules, type PendingRules } from "@/lib/rollback
 import { LiveRulesDrift } from "@/components/LiveRulesDrift";
 import { AdoptRulesModal } from "@/components/AdoptRulesModal";
 import { HostLocalRules } from "@/components/HostLocalRules";
-import { useReadOnly } from "@/lib/useReadOnly";
-import { withManagementAck } from "@/lib/managementAck";
+import { useReadOnlyFor } from "@/lib/useReadOnly";
+import { confirmWithFinding, withManagementAck } from "@/lib/managementAck";
 import { CURSOR_CLASS, moveCursor, SHORTCUTS, useRuleShortcuts, type ShortcutAction } from "@/lib/ruleShortcuts";
 import { copyDescription, isRuleLocked, ruleToCreate, runPerRule, type BulkOutcome } from "@/lib/ruleBulk";
 import {
@@ -135,7 +135,7 @@ export default function RulesPage() {
 }
 
 function RulesContent() {
-  const readOnly = useReadOnly();
+  const readOnly = useReadOnlyFor("policy.write");
   const toast = useToast();
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
@@ -433,10 +433,12 @@ function RulesContent() {
   }
 
   async function handleDelete(id: string) {
-    if (!(await confirmAction(t("rules.deleteConfirm"), { danger: true }))) return;
     const description = rules?.find((r) => r.id === id)?.description;
+    // One question that names the finding when deleting would cut the way in (R12b-1); the server's 409 stays the safety net.
+    const ask = await confirmWithFinding({ check: () => api.ruleManagementCheck(id, "delete"), plain: t("rules.deleteConfirm"), risky: (hosts) => t("rules.management.askRemoval", { hosts }), confirm: confirmAction, strict: true, danger: true });
+    if (!ask.proceed) return;
     try {
-      const done = await withManagementAck((ack) => api.deleteRule(id, ack), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+      const done = await withManagementAck((ack) => api.deleteRule(id, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
       if (done.declined) return;
       await load(); toast.show(description ? t("rules.deletedNamed", { name: description }) : t("rules.deleted"), "success");
     }

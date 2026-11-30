@@ -2,6 +2,7 @@
 
 import { useConfirm } from "@/components/ui/Confirm";
 import { withManagementAck } from "@/lib/managementAck";
+import { ManagementGuardHint, ManagementGuardState, NO_GUARD, guardAcknowledged, guardPending } from "@/components/ManagementGuardHint";
 import { api, PolicyAlias, PolicyAliasCreate, PolicyAliasRevision, RulePreview } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
@@ -9,7 +10,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/components/LanguageProvider";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 
 import { Loading } from "@/components/ui/Loading";
@@ -24,6 +25,8 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [guard, setGuard] = useState<ManagementGuardState>(NO_GUARD);
+  const onGuard = useCallback((state: ManagementGuardState) => setGuard(state), []);
   const toast = useToast();
   const { t, ts, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
@@ -46,7 +49,7 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
     setBusy(true); setError(null);
     try {
       // A rule that names this alias may let the management traffic through only because of what it holds: the server says so (R12).
-      const done = await withManagementAck((ack) => api.deployAlias(alias.id, plan.token, ack), (hosts) => confirmAction(t("rules.management.askAnywayAlias", { hosts }), { danger: true }));
+      const done = await withManagementAck((ack) => api.deployAlias(alias.id, plan.token, ack || guardAcknowledged(guard)), (hosts) => confirmAction(t("rules.management.askAnywayAlias", { hosts }), { danger: true }));
       if (done.declined) return;
       toast.show(t("review.alias.deployed", { name: alias.name }), "success"); onDeployed();
     }
@@ -88,7 +91,8 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
         </tbody></table>}
       </div>)}
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
-      {plan.can_deploy && <div className="space-y-2"><Button disabled={busy || loading} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.alias.pushInfo")} size={13} /></p></div>}
+      {plan.can_deploy && <ManagementGuardHint kind="alias" check={() => api.aliasManagementCheck(alias.id)} checkKey={`${alias.id}:${plan.token}`} onChange={onGuard} />}
+      {plan.can_deploy && <div className="space-y-2"><Button disabled={busy || loading || guardPending(guard)} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.alias.pushInfo")} size={13} /></p></div>}
     </div>}
     {mode === "history" && !loading && <div className="space-y-3">
       <p className="flex items-center gap-1.5 text-sm font-medium text-slate-700">{t("review.historyTitle")}<InfoTip text={t("review.historyHintGroups")} /></p>

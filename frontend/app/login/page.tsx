@@ -7,6 +7,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { FieldGroup, Input } from "@/components/ui/Field";
 import { api, ApiError } from "@/lib/api";
 import { LOGIN_INFO_STORAGE_KEY } from "@/lib/loginInfo";
+import { forgetPermissions } from "@/lib/usePermissions";
 import { APP_CODENAME, APP_MAINTAINER, APP_VERSION } from "@/lib/version";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -33,6 +34,9 @@ export default function LoginPage() {
   // which reloads the page and throws away what was typed. method="post" on the form is only a backstop for a native submit.
   const [ready, setReady] = useState(false);
   useEffect(() => setReady(true), []);
+  // Whoever signs in here may hold other permissions than the account the page last showed (a sign-out, an expired session):
+  // what the menu and the buttons were decided by must not carry over.
+  useEffect(() => forgetPermissions(), []);
 
   useEffect(() => {
     api.oidcConfig().then(setSso).catch(() => setSso(null));

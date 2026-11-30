@@ -1,3 +1,4 @@
+import logging
 import uuid
 from typing import Literal
 
@@ -24,7 +25,7 @@ from app.schemas.policy_hierarchy import (
 from app.services.alias_service import check_alias_consistency, describe_alias_contents, ensure_aliases_settled
 from app.services.interface_service import check_interface_consistency, role_targets
 from app.services.policy_hierarchy_deploy_service import _build_payload as _payload_for
-from app.services import rule_management_guard_service, variables_service
+from app.services import audit_service, management_guard, rule_management_guard_service, variables_service
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services.policy_hierarchy_deploy_service import (
     confirm_hierarchy_rule,
@@ -43,6 +44,8 @@ from app.services.policy_hierarchy_service import (
     revision,
     workflow,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/policy-hierarchy", tags=["policy-hierarchy"])
 
@@ -278,11 +281,10 @@ async def deploy(rule_id: uuid.UUID, approval: PolicyHierarchyDeployApproval | N
                 detail = describe_alias_contents(contents)
                 raise api_error(409, ErrorCode.ALIAS_CONTENT_DIFFERS, field_label=field_label, alias=value, detail=detail)
     await ensure_aliases_settled(db, hosts, [rule.source_net, rule.destination_net, rule.source_port, rule.destination_port])
-    if not (approval and approval.acknowledge_management_risk):
-        # The automatic revert needs the way OPNexus -> firewall; only a SURE finding stops the deploy (R12). Read again, not the copy.
-        guard = await rule_management_guard_service.check_hierarchy_rule(db, rule, hosts, fresh=True)
-        if guard["risk"] == "blocks":
-            raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] == "blocks"))
+    # The automatic revert needs the way OPNexus -> firewall; only a SURE finding stops the deploy (R12). Read again, not the copy.
+    # An acknowledged sure finding goes into the audit entries of this deploy (R12b-2).
+    await management_guard.checked(lambda: rule_management_guard_service.check_hierarchy_rule(db, rule, hosts, fresh=True),
+                                   bool(approval and approval.acknowledge_management_risk))
     await deploy_hierarchy_rule(db, rule, hosts)
     await db.refresh(rule, attribute_names=["deployments"])
     for d in rule.deployments:
@@ -303,11 +305,9 @@ def _removal_hosts(rule, action: str, host_id: uuid.UUID | None) -> list:
 
 async def _refuse_unacknowledged_removal(db: AsyncSession, rule, hosts: list, acknowledged: bool) -> None:
     """Taking a rule off a firewall cannot be undone by the automatic revert; a sure finding needs the acknowledgement (R12)."""
-    if acknowledged or not hosts:
+    if not hosts:
         return
-    guard = await rule_management_guard_service.check_removal(db, rule, hosts, fresh=True)
-    if guard["risk"] == "blocks":
-        raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] == "blocks"))
+    await management_guard.checked(lambda: rule_management_guard_service.check_removal(db, rule, hosts, fresh=True), acknowledged)
 
 
 @router.get("/rules/{rule_id}/management-check")
@@ -402,6 +402,16 @@ async def retry_rollback(rule_id: uuid.UUID, host_id: uuid.UUID, approval: Polic
         raise api_error(502, ErrorCode.ROLLBACK_ERNEUT_FEHLGESCHLAGEN_PRUEFE_DIE_ERREICHBARKEIT_DER_FIREWALL)
 
 
+@router.get("/groups/{group_id}/reassert-check")
+async def reassert_management_check(group_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Read-only hint next to the "reassert ordering" button (R12b-1): would moving the group's rules back to their places block the
+    way OPNexus or a management source reaches a firewall? Reads the firewalls, writes nothing."""
+    group = await db.get(PolicyHierarchyGroup, group_id)
+    if not group:
+        raise api_error(404, ErrorCode.GRUPPE_NICHT_GEFUNDEN)
+    return await rule_management_guard_service.check_reassert(db, await reassert_targets(db, group))
+
+
 @router.post("/groups/{group_id}/reassert-ordering")
 async def reassert_ordering(group_id: uuid.UUID, acknowledge_management_risk: bool = False, db: AsyncSession = Depends(get_db)):
     """Explicit ordering repair for a group subtree.
@@ -414,12 +424,20 @@ async def reassert_ordering(group_id: uuid.UUID, acknowledge_management_risk: bo
     group = await db.get(PolicyHierarchyGroup, group_id)
     if not group:
         raise api_error(404, ErrorCode.GRUPPE_NICHT_GEFUNDEN)
-    if not acknowledge_management_risk:
-        # Moving rules is live at once and has no way back of its own: a sure finding needs the acknowledgement (R12, G4).
-        guard = await rule_management_guard_service.check_reassert(db, await reassert_targets(db, group), fresh=True)
-        if guard["risk"] == "blocks":
-            raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] == "blocks"))
+    # Moving rules is live at once and has no way back of its own: a sure finding needs the acknowledgement (R12, G4).
+    targets = await reassert_targets(db, group)
+    acknowledged = await management_guard.checked(lambda: rule_management_guard_service.check_reassert(db, targets, fresh=True), acknowledge_management_risk)
     errors = await reassert_group_ordering(db, group)
     if errors:
         raise api_error(502, ErrorCode.ORDERING_FAILED, reason='; '.join(errors))
+    if acknowledged:
+        # Moving rules writes no deployment row, so the acknowledgement gets an entry of its own (R12b-2).
+        # The order is live by now: not being able to write an entry must not turn that into an error.
+        for host, _interfaces in targets:
+            if any(f["host"] == host.name for f in acknowledged):
+                try:
+                    await audit_service.record_management_ack(kind="policy_hierarchy", action="reassert-ordering", host=host, entity_id=str(group.id),
+                                                              entity_name=group.name, findings=[f for f in acknowledged if f["host"] == host.name])
+                except Exception:  # noqa: BLE001
+                    logger.warning("Audit entry of the acknowledged management finding for the reassert on %s not written", host.name, exc_info=True)
     return {"status": "ok"}

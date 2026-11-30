@@ -747,7 +747,26 @@
       "whoBoth": "from OPNexus and a management source",
       "acknowledge": "I understand the firewall would then have to be reset by hand, and I want to deploy anyway.",
       "unknown": "Whether this rule blocks management access could not be checked (address of OPNexus or management source unknown). If something goes wrong, the automatic revert cannot step in.",
-      "needsAck": "Please acknowledge the management-connection warning first."
+      "needsAck": "Please acknowledge the management-connection warning first.",
+      "blocksAlias": "Warning: on {host} a rule that uses this alias lets access {who} through to the firewall today, and the new content would no longer contain that address. The automatic revert runs in OPNexus and could then no longer step in; the firewall would have to be reset by hand.",
+      "blocksNat": "Warning: on {host} this NAT would take access {who} to the firewall itself over to another machine. The automatic revert runs in OPNexus and could then no longer step in; the firewall would have to be reset by hand.",
+      "blocksVpn": "Warning: on {host} access {who} to the firewall runs through this VPN. A VPN has no automatic revert: if the connection breaks, the firewall has to be repaired by hand.",
+      "blocksRemoval": "Warning: on {host} taking this away would block access {who} to the firewall. What is taken off a firewall cannot be put back from OPNexus automatically, and the revert would have no way in.",
+      "blocksMove": "Warning: on {host} this move would block access {who} to the firewall. Taking the move back needs that access as well.",
+      "blocksReassert": "Warning: on {host} moving the group's rules back to their places would block access {who} to the firewall. This has no way back of its own.",
+      "unknownAlias": "Whether this alias change blocks management access could not be checked (the content cannot be resolved, or the address of OPNexus or a management source is unknown). If something goes wrong, the automatic revert cannot step in.",
+      "unknownNat": "Whether this NAT takes management access away could not be checked (the address of OPNexus or a management source is unknown, or a field cannot be resolved). If something goes wrong, the automatic revert cannot step in.",
+      "unknownVpn": "Whether OPNexus or a management source reaches this firewall through this VPN could not be determined (a network is an alias or a name, or the address of OPNexus is unknown). A VPN has no automatic revert: if the connection breaks, the firewall has to be repaired by hand.",
+      "unknownRemoval": "Whether taking this away blocks management access could not be checked. What is taken off a firewall cannot be put back from OPNexus automatically.",
+      "unknownMove": "Whether this move blocks management access could not be checked (address of OPNexus or management source unknown).",
+      "unknownReassert": "Whether moving the group's rules back to their places blocks management access could not be checked (address of OPNexus or management source unknown).",
+      "acknowledgeAlias": "I understand the firewall would then have to be reset by hand, and I want to deploy anyway.",
+      "acknowledgeNat": "I understand the firewall would then have to be reset by hand, and I want to deploy anyway.",
+      "acknowledgeVpn": "I understand the firewall would then have to be repaired by hand if the connection breaks, and I want to deploy anyway.",
+      "acknowledgeRemoval": "I understand this cannot be put back from OPNexus and the firewall might have to be reset by hand, and I want to remove it anyway.",
+      "acknowledgeMove": "I understand the firewall would then have to be reset by hand, and I want to move it anyway.",
+      "acknowledgeReassert": "I understand the firewall would then have to be reset by hand, and I want to move the rules anyway.",
+      "askRemoval": "On {hosts} taking this away may block access from OPNexus or a management source to the firewall (or that could not be ruled out). What is taken off a firewall cannot be put back from OPNexus automatically. Do it anyway?"
     },
     "overlap": {
       "checking": "Checking the target firewalls for overlaps…",
@@ -1280,6 +1299,7 @@
     "LOG_FILTER_INVALID": "“{value}” is not a single IP address. Please enter exactly one address for source and destination.",
     "DEPLOY_COMMENT_REQUIRED": "A comment is required when deploying (administrator setting). Please add a short reason for the change.",
     "ALIAS_STILL_USED": "The alias is still used by {count} object(s): {names}. Remove the use first, then delete it.",
+    "ALIAS_USED_ON_FIREWALL": "Refused to delete the alias {alias}: the firewall {host} says it is still used there by {usage}. That is something OPNexus does not manage (for example a rule created by hand on the firewall). Nothing was changed on that firewall, and the alias stays in OPNexus. Remove the use there first, then delete the alias again.",
     "MANAGEMENT_PATH_AT_RISK": "The rule would block management access to {hosts}. The automatic revert could then no longer step in. Deploy only after explicit acknowledgement.",
     "SERVICE_NOT_FOUND": "{service}: service not found on this firewall",
     "SERVICE_LOCKED": "{service}: service is locked and cannot be controlled via the API",
@@ -1337,7 +1357,7 @@
     "UPDATE_CHECK_MANAGED_BY_SERVER": "The version check is fixed by UPDATE_CHECK_URL in the server's .env and cannot be changed here.",
     "UPDATE_CHECK_URL_INVALID": "The feed address must start with http:// or https:// and must not contain spaces.",
     "ADMIN_REQUIRED": "This function requires the “Admin” role.",
-    "PERMISSION_MISSING": "Your role does not include the permission “{permission}”.",
+    "PERMISSION_MISSING": "Your role does not include this permission: “{permission}”.",
     "ROLE_NOT_FOUND": "This role does not exist.",
     "ROLE_EXISTS": "A role with this name already exists.",
     "ROLE_BUILTIN": "Built-in roles cannot be changed or deleted. Copy one to make your own.",
@@ -3057,7 +3077,9 @@
       "ticket": "Ticket issued",
       "redeem": "Session started",
       "end": "Session ended",
-      "relink": "Link repaired"
+      "relink": "Link repaired",
+      "move": "Move",
+      "reassert-ordering": "Reassert order"
     },
     "status": {
       "requested": "Requested",
@@ -3557,6 +3579,7 @@
       "route_covers_management": "The route {network} covers the firewall's own address. Replies to OPNexus may take a different path.",
       "interface_rules_removed": "Removing it makes OPNsense itself delete {count} rule(s) that use this interface: {names}",
       "management_member": "{device} is the interface OPNexus uses to reach the firewall, and it is a member of this device. The connection may drop.",
+      "hostname_dns": "This firewall is entered by name ({host}). If its own DNS (Unbound) answers that name, a change here can break the way OPNexus reaches it.",
       "tunable_change": "Tunables change how the whole system behaves; some only apply after a reboot and some can make the firewall unusable."
     },
     "warnings": {

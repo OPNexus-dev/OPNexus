@@ -10,12 +10,12 @@ from app.database import get_db
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, AliasRevision
 from app.services.policy_service import effective_hosts, policy_lock, ensure_editable
-from app.services import alias_usage_service, rule_management_guard_service
+from app.services import alias_usage_service, management_guard, rule_management_guard_service
 from app.services.alias_policy_service import ALIAS_FIELDS, snapshot, revision, preview, workflow
 from app.models.alias import FirewallAlias
 from app.models.alias_deployment import AliasDeployment
 from app.schemas.alias import DeploymentResult, AliasCreate, AliasRead, AliasEdit, DeployApproval
-from app.services.alias_deploy_service import confirm_alias, deploy_alias, undeploy_alias, revert_alias_deployment
+from app.services.alias_deploy_service import AliasUsedOnFirewall, confirm_alias, deploy_alias, undeploy_alias, revert_alias_deployment
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services.policy_hierarchy_target_service import hydrate_hierarchy_targets, validate_hierarchy_group
 from app.routers.adopt_routes import add_adopt_routes
@@ -129,11 +129,10 @@ async def deploy(alias_id: uuid.UUID, approval: DeployApproval | None = Body(def
     hosts = [h for h in effective_hosts(alias) if h.enabled]
     if not hosts:
         raise api_error(400, ErrorCode.ALIAS_HAT_KEINE_ZIEL_HOSTS)
-    if not (approval and approval.acknowledge_management_risk):
-        # A rule that names this alias may let the management traffic through only because of what the alias holds (R12). Read again.
-        guard = await rule_management_guard_service.check_alias(db, alias, hosts, fresh=True)
-        if guard["risk"] == "blocks":
-            raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] == "blocks"))
+    # A rule that names this alias may let the management traffic through only because of what the alias holds (R12). Read again.
+    # An acknowledged sure finding goes into the audit entries of this deploy (R12b-2).
+    await management_guard.checked(lambda: rule_management_guard_service.check_alias(db, alias, hosts, fresh=True),
+                                   bool(approval and approval.acknowledge_management_risk))
     await deploy_alias(db, alias, hosts)
     await db.refresh(alias, attribute_names=["deployments"])
     for d in alias.deployments:
@@ -168,6 +167,10 @@ async def delete_alias(alias_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
         raise api_error(409, ErrorCode.ALIAS_STILL_USED, count=used["total"], names=names)
     try:
         await undeploy_alias(db, alias)
+    except AliasUsedOnFirewall as exc:
+        # Something on the firewall that OPNexus does not manage (a rule, typically) still uses the alias: the firewall said no and
+        # kept it, so does OPNexus. Say which rule instead of showing the firewall's raw answer (R12b-4).
+        raise api_error(409, ErrorCode.ALIAS_USED_ON_FIREWALL, alias=exc.alias or alias.name, host=exc.host, usage=exc.usage or "?") from exc
     except OpnsenseAPIError as exc:
         raise api_error(502, ErrorCode.UPSTREAM_REJECTED, reason=str(exc)) from exc
     await db.refresh(alias, attribute_names=["deployments"])

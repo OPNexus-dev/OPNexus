@@ -215,7 +215,7 @@ async def test_a_move_that_the_check_calls_sure_is_refused_until_acknowledged_an
     ok = await client.post(f"/api/rule-order/hosts/{host['id']}/move",
                            json={"rule_uuid": "delta", "before_uuid": "bravo", "acknowledge_management_risk": True})
     assert ok.status_code == 200 and fw.order() == ["alpha", "delta", "bravo", "charlie"]
-    assert len(seen) == 1                                              # acknowledged: not asked again
+    assert seen == [("delta", "bravo", True)] * 2                       # acknowledged: asked again, to record what was acknowledged (R12b-2)
 
 
 @pytest.mark.asyncio

@@ -88,6 +88,11 @@ def deployment_history(session, flush_context, instances):
         }
         if ctx.get("comment"):
             details["comment"] = ctx["comment"]
+        # The change would have cut the way OPNexus reaches the firewall and someone acknowledged that (R12b-2): the entry of a host
+        # carries the findings of that host only (a deploy to several firewalls acknowledged a finding on one of them).
+        own_ack = [f for f in (ctx.get("management_ack") or []) if host is not None and f.get("host") == host.name]
+        if own_ack:
+            details["management_ack"] = copy.deepcopy(own_ack)
         # A failed push may never have populated last_payload. Preserve the
         # intended payload separately from the last known applied state.
         if entity is not None and action == "deploy":
@@ -135,3 +140,10 @@ def tracked_rollback(kind):
                     context.reset(token)
         return wrapped
     return decorate
+
+
+async def record_management_ack(*, kind: str, action: str, host, entity_id: str | None, entity_name: str | None, findings: list[dict]) -> None:
+    """An entry of its own for a change that has no deployment row to carry the acknowledgement (moving a rule, enforcing a group's order)."""
+    await persist(kind=kind, action=action, status="accepted", entity_id=entity_id, entity_name=entity_name,
+                  host_id=str(host.id) if host is not None else None, host_name=host.name if host is not None else None,
+                  details={"management_ack": findings})

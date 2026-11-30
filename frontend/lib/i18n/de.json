@@ -747,7 +747,26 @@
       "whoBoth": "von OPNexus und einer Verwaltungsquelle",
       "acknowledge": "Ich habe verstanden, dass die Firewall dann von Hand zurückgesetzt werden muss, und will trotzdem ausrollen.",
       "unknown": "Ob diese Regel den Verwaltungszugriff blockiert, ließ sich nicht prüfen (Adresse von OPNexus oder Verwaltungsquelle unbekannt). Bei einem Fehler kann der automatische Rollback dann nicht eingreifen.",
-      "needsAck": "Bestätige zuerst die Warnung zur Verwaltungsverbindung."
+      "needsAck": "Bestätige zuerst die Warnung zur Verwaltungsverbindung.",
+      "blocksAlias": "Achtung: Auf {host} lässt heute eine Regel, die diesen Alias benutzt, den Zugriff {who} auf die Firewall durch, und der neue Inhalt würde diese Adresse nicht mehr enthalten. Der automatische Rollback läuft in OPNexus und könnte dann nicht mehr eingreifen; die Firewall müsste von Hand zurückgesetzt werden.",
+      "blocksNat": "Achtung: Auf {host} würde diese NAT den Zugriff {who} auf die Firewall selbst zu einem anderen Rechner umleiten. Der automatische Rollback läuft in OPNexus und könnte dann nicht mehr eingreifen; die Firewall müsste von Hand zurückgesetzt werden.",
+      "blocksVpn": "Achtung: Auf {host} läuft der Zugriff {who} auf die Firewall durch dieses VPN. Ein VPN hat keinen automatischen Rollback: reißt die Verbindung ab, muss die Firewall von Hand repariert werden.",
+      "blocksRemoval": "Achtung: Auf {host} würde das Entfernen den Zugriff {who} auf die Firewall blockieren. Was von einer Firewall entfernt wird, kann OPNexus nicht automatisch wiederherstellen, und der Rollback käme nicht mehr hinein.",
+      "blocksMove": "Achtung: Auf {host} würde dieses Verschieben den Zugriff {who} auf die Firewall blockieren. Auch das Zurücknehmen des Verschiebens braucht diesen Zugriff.",
+      "blocksReassert": "Achtung: Auf {host} würde das Zurücksetzen der Gruppenregeln an ihre Plätze den Zugriff {who} auf die Firewall blockieren. Dafür gibt es keinen eigenen Rückweg.",
+      "unknownAlias": "Ob diese Alias-Änderung den Verwaltungszugriff blockiert, ließ sich nicht prüfen (der Inhalt lässt sich nicht auflösen, oder die Adresse von OPNexus oder einer Verwaltungsquelle ist unbekannt). Geht etwas schief, kann der automatische Rollback nicht eingreifen.",
+      "unknownNat": "Ob diese NAT den Verwaltungszugriff wegnimmt, ließ sich nicht prüfen (die Adresse von OPNexus oder einer Verwaltungsquelle ist unbekannt, oder ein Feld lässt sich nicht auflösen). Geht etwas schief, kann der automatische Rollback nicht eingreifen.",
+      "unknownVpn": "Ob OPNexus oder eine Verwaltungsquelle diese Firewall durch dieses VPN erreicht, ließ sich nicht feststellen (ein Netz ist ein Alias oder ein Name, oder die Adresse von OPNexus ist unbekannt). Ein VPN hat keinen automatischen Rollback: reißt die Verbindung ab, muss die Firewall von Hand repariert werden.",
+      "unknownRemoval": "Ob das Entfernen den Verwaltungszugriff blockiert, ließ sich nicht prüfen. Was von einer Firewall entfernt wird, kann OPNexus nicht automatisch wiederherstellen.",
+      "unknownMove": "Ob dieses Verschieben den Verwaltungszugriff blockiert, ließ sich nicht prüfen (Adresse von OPNexus oder Verwaltungsquelle unbekannt).",
+      "unknownReassert": "Ob das Zurücksetzen der Gruppenregeln an ihre Plätze den Verwaltungszugriff blockiert, ließ sich nicht prüfen (Adresse von OPNexus oder Verwaltungsquelle unbekannt).",
+      "acknowledgeAlias": "Mir ist klar, dass die Firewall dann von Hand zurückgesetzt werden müsste, und ich will trotzdem ausrollen.",
+      "acknowledgeNat": "Mir ist klar, dass die Firewall dann von Hand zurückgesetzt werden müsste, und ich will trotzdem ausrollen.",
+      "acknowledgeVpn": "Mir ist klar, dass die Firewall bei einem Verbindungsabbruch von Hand repariert werden müsste, und ich will trotzdem ausrollen.",
+      "acknowledgeRemoval": "Mir ist klar, dass sich das von OPNexus aus nicht wiederherstellen lässt und die Firewall von Hand zurückgesetzt werden müsste, und ich will es trotzdem entfernen.",
+      "acknowledgeMove": "Mir ist klar, dass die Firewall dann von Hand zurückgesetzt werden müsste, und ich will trotzdem verschieben.",
+      "acknowledgeReassert": "Mir ist klar, dass die Firewall dann von Hand zurückgesetzt werden müsste, und ich will die Regeln trotzdem verschieben.",
+      "askRemoval": "Auf {hosts} könnte das Entfernen den Zugriff von OPNexus oder einer Verwaltungsquelle auf die Firewall blockieren (oder das ließ sich nicht ausschließen). Was von einer Firewall entfernt wird, kann OPNexus nicht automatisch wiederherstellen. Trotzdem fortfahren?"
     },
     "overlap": {
       "checking": "Die Ziel-Firewalls werden auf Überschneidungen geprüft …",
@@ -1280,6 +1299,7 @@
     "LOG_FILTER_INVALID": "„{value}“ ist keine einzelne IP-Adresse. Für Quelle und Ziel bitte genau eine Adresse eintragen.",
     "DEPLOY_COMMENT_REQUIRED": "Beim Ausrollen ist ein Kommentar Pflicht (Einstellung des Administrators). Bitte kurz eintragen, warum die Änderung nötig ist.",
     "ALIAS_STILL_USED": "Der Alias wird noch von {count} Objekt(en) verwendet: {names}. Erst die Verwendung entfernen, dann löschen.",
+    "ALIAS_USED_ON_FIREWALL": "Das Löschen des Alias {alias} wurde abgelehnt: Die Firewall {host} meldet, er werde dort noch benutzt von {usage}. Das ist etwas, das OPNexus nicht verwaltet (zum Beispiel eine von Hand angelegte Regel auf der Firewall). Auf dieser Firewall wurde nichts geändert, und der Alias bleibt in OPNexus bestehen. Erst die Verwendung dort entfernen, dann den Alias erneut löschen.",
     "MANAGEMENT_PATH_AT_RISK": "Die Regel würde den Verwaltungszugriff auf {hosts} blockieren. Der automatische Rollback könnte dann nicht mehr eingreifen. Ausrollen nur nach ausdrücklicher Bestätigung.",
     "SERVICE_NOT_FOUND": "{service}: Dienst auf dieser Firewall nicht gefunden",
     "SERVICE_LOCKED": "{service}: Dienst ist gesperrt und kann nicht per API gesteuert werden",
@@ -1337,7 +1357,7 @@
     "UPDATE_CHECK_MANAGED_BY_SERVER": "Die Versionsprüfung ist durch UPDATE_CHECK_URL in der .env des Servers festgelegt und lässt sich hier nicht ändern.",
     "UPDATE_CHECK_URL_INVALID": "Die Feed-Adresse muss mit http:// oder https:// beginnen und darf keine Leerzeichen enthalten.",
     "ADMIN_REQUIRED": "Diese Funktion erfordert die Rolle „Admin“.",
-    "PERMISSION_MISSING": "Ihre Rolle enthält das Recht „{permission}“ nicht.",
+    "PERMISSION_MISSING": "Ihre Rolle enthält dieses Recht nicht: „{permission}“.",
     "ROLE_NOT_FOUND": "Diese Rolle gibt es nicht.",
     "ROLE_EXISTS": "Eine Rolle mit diesem Namen gibt es schon.",
     "ROLE_BUILTIN": "Eingebaute Rollen lassen sich weder ändern noch löschen. Kopieren Sie eine, um eine eigene anzulegen.",
@@ -3057,7 +3077,9 @@
       "ticket": "Ticket ausgestellt",
       "redeem": "Sitzung gestartet",
       "end": "Sitzung beendet",
-      "relink": "Verknüpfung repariert"
+      "relink": "Verknüpfung repariert",
+      "move": "Verschieben",
+      "reassert-ordering": "Reihenfolge durchgesetzt"
     },
     "status": {
       "requested": "Angefordert",
@@ -3557,6 +3579,7 @@
       "route_covers_management": "Die Route {network} deckt die Adresse der Firewall ab. Die Antworten an OPNexus können einen anderen Weg nehmen.",
       "interface_rules_removed": "Beim Entfernen löscht OPNsense selbst {count} Regel(n), die diese Schnittstelle nutzen: {names}",
       "management_member": "{device} ist die Schnittstelle, über die OPNexus die Firewall erreicht, und gehört zu diesem Gerät. Die Verbindung kann abbrechen.",
+      "hostname_dns": "Diese Firewall ist über einen Namen eingetragen ({host}). Wenn ihr eigenes DNS (Unbound) diesen Namen auflöst, kann eine Änderung hier den Weg von OPNexus zur Firewall unterbrechen.",
       "tunable_change": "Tunables ändern das Verhalten des gesamten Systems; manche greifen erst nach einem Neustart und manche können die Firewall unbrauchbar machen."
     },
     "warnings": {

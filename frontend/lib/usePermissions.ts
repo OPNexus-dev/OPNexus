@@ -19,8 +19,13 @@ const EMPTY: Held = { loaded: false, known: false, permissions: new Set(), readO
 const MAX_AGE_MS = 60_000;
 let cache: { at: number; promise: Promise<Held> } | null = null;
 
+const listeners = new Set<() => void>();
+
+/** Throw the answer away and let every component that shows something depending on it ask again: after signing in or out (the
+ *  next account may hold something else, and the old answer must never decide what it sees) and after a role was changed. */
 export function forgetPermissions(): void {
   cache = null;
+  for (const listener of listeners) listener();
 }
 
 function load(): Promise<Held> {
@@ -45,11 +50,16 @@ export function usePermissions(): Held {
   const [held, setHeld] = useState<Held>(EMPTY);
   useEffect(() => {
     let active = true;
-    load().then((h) => {
-      if (active && h.loaded) setHeld(h);
-    });
+    const ask = () => {
+      load().then((h) => {
+        if (active && h.loaded) setHeld(h);
+      });
+    };
+    ask();
+    listeners.add(ask);
     return () => {
       active = false;
+      listeners.delete(ask);
     };
   }, []);
   return held;
@@ -66,4 +76,13 @@ export function useCan(permission: string): boolean {
 export function useHolds(permission: string): boolean {
   const held = usePermissions();
   return held.loaded && held.permissions.has(permission);
+}
+
+/** May a request that needs this permission be sent? `null` until the answer is known, so a page waits instead of firing a call
+ *  that a limited role would only get a 403 for. Unlike `useCan` this is never optimistic; a server that does not say what the
+ *  account holds is asked anyway (it decides). */
+export function usePermitted(permission: string): boolean | null {
+  const held = usePermissions();
+  if (!held.loaded) return null;
+  return !held.known || held.permissions.has(permission);
 }

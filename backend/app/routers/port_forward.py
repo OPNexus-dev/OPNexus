@@ -10,7 +10,7 @@ from app.errors import ErrorCode, api_error
 from app.database import get_db
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, PortForwardRevision
-from app.services import rule_management_guard_service, variables_service
+from app.services import management_guard, rule_management_guard_service, variables_service
 from app.services.policy_service import effective_hosts, policy_lock, ensure_editable
 from app.services.port_forward_policy_service import PORT_FORWARD_FIELDS, snapshot, revision, preview, workflow
 from app.models.port_forward import PortForwardRule
@@ -156,11 +156,10 @@ async def deploy(rule_id: uuid.UUID, approval: DeployApproval | None = Body(defa
                 detail = describe_alias_contents(contents)
                 raise api_error(409, ErrorCode.ALIAS_CONTENT_DIFFERS, field_label=field_label, alias=value, detail=detail)
     await ensure_aliases_settled(db, hosts, [rule.source_net, rule.destination_net, rule.target])
-    if not (approval and approval.acknowledge_management_risk):
-        # A destination NAT is applied before the filter rules: one for the firewall's own address takes the management traffic away (R12).
-        guard = await rule_management_guard_service.check_port_forward(db, rule, hosts, fresh=True)
-        if guard["risk"] == "blocks":
-            raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in guard["hosts"] if h["risk"] == "blocks"))
+    # A destination NAT is applied before the filter rules: one for the firewall's own address takes the management traffic away (R12).
+    # An acknowledged sure finding goes into the audit entries of this deploy (R12b-2).
+    await management_guard.checked(lambda: rule_management_guard_service.check_port_forward(db, rule, hosts, fresh=True),
+                                   bool(approval and approval.acknowledge_management_risk))
     await deploy_port_forward(db, rule, hosts)
     await db.refresh(rule, attribute_names=["deployments"])
     for d in rule.deployments:

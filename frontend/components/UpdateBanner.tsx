@@ -2,7 +2,7 @@
 
 import { api, VersionCheck } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
-import { useCan } from "@/lib/usePermissions";
+import { useCan, usePermitted } from "@/lib/usePermissions";
 import { ArrowUpCircle, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -26,11 +26,17 @@ function readDismissed(): string | null {
 export function UpdateBanner() {
   const { t } = useLanguage();
   const readOnly = !useCan("system.update");
+  // The check is only for those who may act on it (the banner is hidden for everyone else), and it needs system.read: a role
+  // without either does not send the request just to be refused.
+  const mayRead = usePermitted("system.read");
+  const mayUpdate = usePermitted("system.update");
+  const asks = mayRead === true && mayUpdate === true;
   const [check, setCheck] = useState<VersionCheck | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
 
   useEffect(() => {
     setDismissed(readDismissed());
+    if (!asks) return;
     let active = true;
     api
       .versionCheck()
@@ -43,7 +49,7 @@ export function UpdateBanner() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [asks]);
 
   if (readOnly || !check?.update_available || !check.latest || dismissed === check.latest) return null;
 
