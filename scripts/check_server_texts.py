@@ -134,7 +134,7 @@ def lookup(samples: list) -> subprocess.CompletedProcess:
             os.chmod(tmp, 0o755)
             os.chmod(path, 0o644)
             return subprocess.run(["docker", "run", "--rm", "-v", f"{ROOT}:/repo:ro", "-v", f"{tmp}:/samples:ro", "-w", "/repo",
-                                   "node:20-alpine", "sh", "-c", inner], capture_output=True, text=True)
+                                   "node:24-alpine", "sh", "-c", inner], capture_output=True, text=True)
         return subprocess.CompletedProcess([], 2, "", "TypeScript not found: run `npm ci` in frontend/ first (or install Docker).")
 
 

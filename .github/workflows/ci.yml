@@ -48,13 +48,13 @@ jobs:
           ref: ${{ inputs.source_ref || github.ref }}
       # pg_dump/pg_restore 16 wie im Backend-Image (Dumps nur gleiche Hauptversion).
       - run: backend/scripts/install_pg_client.sh 16
-      - run: pip install -r backend/requirements.txt
+      - run: pip install -r backend/requirements-dev.txt
       - run: python -m pytest -q
         working-directory: backend
 
   frontend:
     runs-on: ubuntu-latest
-    container: node:20
+    container: node:24
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,7 +70,7 @@ jobs:
   # Schnelle Konsistenzprüfungen, die ohne Datenbank und Build auskommen.
   checks:
     runs-on: ubuntu-latest
-    container: node:20
+    container: node:24
     steps:
       - uses: actions/checkout@v4
         with:

@@ -9,6 +9,9 @@
 {
 	admin off
 	local_certs
+	# Caddy would otherwise write its own root CA into the container's system trust store. Nothing inside the container needs that
+	# (clients import the CA themselves), and the root filesystem is read-only since 1.42.3.
+	skip_install_trust
 	# Clients that connect by bare IP send no SNI, and behind Docker the proxy
 	# cannot see which host IP was dialled - so name the certificate to use then.
 	default_sni {$OPNEXUS_DEFAULT_SNI}

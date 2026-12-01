@@ -31,6 +31,10 @@ services:
     # way running VACUUM on a multi-GB table (see docs/HANDBUCH.md's "Logs" section for how
     # large that table gets). Official Postgres image docs recommend raising this.
     shm_size: "256mb"
+    # Nur no-new-privileges und eine großzügige Prozessgrenze (ein Prozess je Verbindung). Capabilities bleiben unangetastet: der
+    # offizielle Entrypoint stellt Besitzer um und wechselt den Benutzer, und ein Fehler hier träfe die Daten.
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
     environment:
       # Datenbank- und Benutzername. Wirken nur beim allerersten Start eines
       # leeren Volumes; eine bestehende Installation behält ihre Namen und
@@ -70,6 +74,8 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     logging: *default-logging
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
     depends_on:
       postgres:
         condition: service_healthy
@@ -159,7 +165,15 @@ services:
       - updater_state:/updater:ro
     # Das Backend startet als root nur, um die Volumes umzustellen, und läuft dann
     # als uid 10001 (backend/scripts/start.sh). Neue Rechte kann es nicht mehr erlangen.
+    # Die Capabilities sind genau die, die start.sh braucht: Besitzer umstellen (CHOWN, FOWNER, DAC_OVERRIDE für root-eigene Altdateien),
+    # Benutzer wechseln (SETUID, SETGID) und danach die Bounding-Menge leeren (SETPCAP). Das Wurzeldateisystem ist schreibgeschützt;
+    # beschreibbar sind nur /tmp (RAM) und die Datenvolumes.
     security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    cap_add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "SETPCAP"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    pids_limit: 512
     # Bound to loopback only by default — reachable from this host, not
     # the network. Set BIND_ADDRESS in .env (e.g. to 0.0.0.0, or a
     # specific interface IP) for network-wide access instead of editing
@@ -193,6 +207,10 @@ services:
     # Capabilities.
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
+    # Nur lesbares Wurzeldateisystem: Next schreibt Zwischenspeicher nach /tmp und .next/cache, beides im RAM (Benutzer node, uid 1000).
+    read_only: true
+    tmpfs: ["/tmp", "/app/.next/cache:uid=1000,gid=1000"]
+    pids_limit: 512
     depends_on:
       backend:
         condition: service_healthy
@@ -224,6 +242,14 @@ services:
       # auto: ein Zertifikat für alle Adressen aus der internen CA (Standard) | internal: Caddy je Adresse | custom: eigenes Zertifikat (Handbuch)
       OPNEXUS_WEB_CERT: ${OPNEXUS_WEB_CERT:-auto}
       OPNEXUS_GUI_SITES: ${OPNEXUS_GUI_SITES:-https://localhost:9441}
+    # Caddy läuft als root im Container, braucht aber nur die Ports 80/443 (NET_BIND_SERVICE; ohne sie startet das caddy-Programm gar nicht,
+    # siehe ha-gate). Das Wurzeldateisystem ist schreibgeschützt: beschrieben werden nur die Volumes und /tmp (RAM).
+    cap_drop: ["ALL"]
+    cap_add: ["NET_BIND_SERVICE"]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    pids_limit: 512
     ports:
       - "${PROXY_BIND_ADDRESS:-0.0.0.0}:${PROXY_HTTPS_PORT:-443}:443"
       - "${PROXY_BIND_ADDRESS:-0.0.0.0}:${PROXY_HTTP_PORT:-80}:80"
@@ -253,6 +279,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
     command: ["python", "-m", "app.overlay_hub"]
+    pids_limit: 256
     cap_add:
       - NET_ADMIN
     sysctls:
@@ -289,6 +316,7 @@ services:
     read_only: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 3).close()"]
       interval: 10s
@@ -309,6 +337,12 @@ services:
     image: ${OPNEXUS_IMAGE_REPO:-local}/opnexus-updater:${OPNEXUS_VERSION:-latest}
     restart: unless-stopped
     logging: *default-logging
+    # Bewusst nur no-new-privileges und eine Prozessgrenze, KEIN cap_drop/read_only: der Updater führt die `opnexus`-Kommandozeile aus
+    # (Dateien des Projektverzeichnisses beliebiger Besitzer, ssh zum Partner, Sicherung/Wiederherstellung) und braucht dafür die
+    # Root-Rechte im Container; wer ihn kapert, hat über den Docker-Socket ohnehin Root auf dem Host. Eine Einschränkung im Container
+    # brächte kaum Schutz und könnte Aktualisierungen brechen. Siehe SECURITY.md, "Updater".
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
     volumes:
       # Docker-Socket des Hosts. Rootless Docker legt ihn unter
       # /run/user/<UID>/docker.sock, nicht unter /var/run/docker.sock;
@@ -350,6 +384,7 @@ services:
     cap_drop: ["ALL"]
     cap_add: ["NET_BIND_SERVICE"]
     security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
     volumes:
       - ha_gate:/gate:ro
     ports:

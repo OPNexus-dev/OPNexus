@@ -1,0 +1,42 @@
+# Prüft die Abhängigkeiten auf bekannte Schwachstellen: wöchentlich, bei Änderung der Sperrdateien und auf Knopfdruck.
+# Bewusst ein eigener Workflow und nicht Teil von ci.yml: eine neu bekannt gewordene Lücke soll sichtbar werden, aber nicht
+# jeden unbeteiligten Pull-Request und nicht einen Release blockieren.
+name: Dependency audit
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - 'backend/requirements.txt'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - '.github/workflows/audit.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    container: python:3.12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Feste Version des Prüfwerkzeugs: ein neuer Release von pip-audit soll nicht unbemerkt die Regeln ändern.
+      - run: pip install pip-audit==2.10.1
+      - run: pip-audit -r backend/requirements.txt --progress-spinner off
+
+  node:
+    runs-on: ubuntu-latest
+    container: node:20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Nur Laufzeit-Abhängigkeiten, ab Schweregrad „high“. Test- und Build-Werkzeuge (vitest, eslint) landen in keinem Image.
+      - run: npm audit --omit=dev --audit-level=high
+        working-directory: frontend

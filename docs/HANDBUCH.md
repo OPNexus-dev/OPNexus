@@ -2419,6 +2419,18 @@ Voraussetzungen: Release-Images und ein aktiver Release-Feed. Ein Update wechsel
 Images, **nicht** die Compose-Datei; braucht eine Version neue Compose-Einträge,
 steht das in den Release-Notes.
 
+**Was das Risiko wirklich ist, und wie du es verkleinerst:**
+- Wer den Updater-Container übernimmt, hat damit **Root auf dem Docker-Host**. Das ist keine Schwäche, die sich wegfiltern ließe: Ein Update muss
+  Container mit eigenen Einhängepunkten anlegen können, und das allein ist schon Root-gleich. Ein Filter vor dem Docker-Socket (ein „Socket-Proxy“) würde das
+  nicht ändern und wird deshalb nicht angeboten.
+- Der Updater ist dagegen so klein wie möglich gehalten: kein veröffentlichter Port, nur ein eigenes Token, nur Admin-Anfragen, nur die festen Handgriffe
+  oben, und die Container-Einstellungen `no-new-privileges` und eine Prozessgrenze (`docker-compose.yml`). Fremde Anfragen erreichen ihn nur über das Backend.
+- **Weglassen:** Der Updater ist standardmäßig aus. Ohne ihn aktualisierst du mit `./opnexus update` von der Konsole (gleiche Prüfungen, gleiche
+  Signaturkontrolle, gleicher Rückweg). Wer den Docker-Socket auf diesem Rechner nicht weiterreichen will, bleibt dabei; `./opnexus updater disable` nimmt ihn wieder weg.
+- **Besser betreiben: Rootless Docker.** Läuft Docker ohne Root-Rechte (Socket unter `/run/user/<UID>/docker.sock`, wird von `./opnexus updater enable`
+  erkannt und als `DOCKER_HOST_SOCKET` eingetragen), ist „Root im Updater“ nur noch der eingeschränkte Benutzer, der Docker betreibt, nicht der Host. Das ist
+  die Betriebsart mit dem kleinsten Schaden, wenn der Updater doch einmal missbraucht wird.
+
 ### Datenbank-Namen
 
 Neue Installationen legen Datenbank und Benutzer als `opnexus` an (die Namen setzen
