@@ -6,12 +6,15 @@
 export const UPLOAD_DATE = "2026-11-27";
 
 export const groups = {
-  de: [["start", "Hier starten"], ["safe", "Sicher ausrollen"], ["fleet", "Eine Flotte betreiben"], ["rules", "Regeln & Policies"]],
-  en: [["start", "Start here"], ["safe", "Deploy safely"], ["fleet", "Run a fleet"], ["rules", "Rules & policies"]],
+  de: [["new", "Neu in 1.42"], ["start", "Hier starten"], ["safe", "Sicher ausrollen"], ["fleet", "Eine Flotte betreiben"], ["rules", "Regeln & Policies"]],
+  en: [["new", "New in 1.42"], ["start", "Start here"], ["safe", "Deploy safely"], ["fleet", "Run a fleet"], ["rules", "Rules & policies"]],
 };
 
 // id = file name in assets/video/. Order = order on the page.
 export const items = [
+  { id: "whats-new-142", tag: ["Neu in 1.42", "New in 1.42"], group: "new", date: "2026-11-30",
+    de: ["Neu in 1.42 „Dublin“: sechs Neuerungen in 2½ Minuten", "Aussperr-Schutz für weitere Änderungen, eigene Rollen, Tastatur und Sammelaktionen auf der Regelseite, Regelverlauf, vom Log zur Regel und der Änderungsbericht. Echte Aufnahme an Test-Firewalls."],
+    en: ["New in 1.42 “Dublin”: six new things in 2½ minutes", "Lockout protection for more kinds of change, roles of your own, keyboard and bulk actions on the rules page, rule history, from the log to the rule, and the change report. A real recording on test firewalls."] },
   { id: "demo", tag: ["Echter Lauf", "Real run"], group: "start",
     de: ["OPNexus im Überblick: ein echter Lauf", "Anmelden, eine Regel als Entwurf anlegen, die Änderung pro Firewall ansehen, auf ein CARP-Paar ausrollen – und zusehen, wie OPNexus sie von selbst zurücknimmt, wenn niemand bestätigt. Aufgenommen an echten OPNsense-Firewalls."],
     en: ["OPNexus at a glance: a real run", "Sign in, write a rule as a draft, review the change per firewall, deploy to a CARP pair – and watch OPNexus take it back by itself when nobody confirms. Recorded on real OPNsense firewalls."] },
@@ -76,6 +79,17 @@ export const ui = {
       lead: "Keine Mockups: echte Oberfläche, echte OPNsense-Firewalls im Testlabor (ein CARP-Paar und eine einzelne Firewall). Die Szenarien sind bewusst herbeigeführt, Wartezeiten beschleunigt, und das steht jeweils dabei.",
       ticks: ["Jede Änderung beginnt als Entwurf, und du siehst vorher genau, was sich auf jeder Firewall ändert", "Bestätigst du nicht, nimmt OPNexus die Änderung selbst zurück", "Weitere Clips unten: Installation, CARP-Umschaltung, Flotten-Update"],
       install: "Selbst installieren", all: "Alle Videos", more: "Weitere Videos" },
+    news: { id: "neu-in-1-42", eyebrow: "Neu in 1.42 „Dublin“", h2: "Das ist neu in 1.42",
+      lead: "Sechs Neuerungen in zweieinhalb Minuten, als echte Aufnahme an Test-Firewalls. Klick auf ein Kapitel startet das Video genau dort.",
+      chapters: [
+        [4, "Aussperr-Schutz überall", "Vor dem Ausrollen prüft OPNexus, ob eine Änderung seinen eigenen Weg zur Firewall kappt. Jetzt auch bei Aliasen, Portweiterleitungen, 1:1-NAT, VPN, Verschieben und Löschen."],
+        [31, "Eigene Rollen", "Neben Admin, Operator und Nur-Lesen baust du Rollen aus einzelnen Rechten, etwa einen Auditor, der nur Logs und Audit liest. Alles andere lehnt der Server ab."],
+        [68, "Tastatur und Sammelaktionen", "Die Regelliste per Tastatur (j/k, x, c, ?) und Sammelaktionen auf der Auswahl: deaktivieren, aktivieren, klonen. Es ändern sich nur Entwürfe."],
+        [93, "Regelverlauf", "Der Entwurf gegen das Ausgerollte, dazu was mit der Regel geschehen ist."],
+        [108, "Vom Log zur Regel", "Jede Zeile im Firewall-Log nennt die OPNexus-Regel, die entschieden hat. Ein Klick öffnet sie."],
+        [125, "Änderungsbericht", "Alles, was sich seit einem Datum geändert hat, filterbar nach Firewall, Benutzer und Art, mit CSV-Download und Druckansicht."]],
+      note: "Aufgenommen mit 1.42.0 an Test-Firewalls. Das Patch-Release 1.42.1 zeigt die Prüfung in weiteren Dialogen und blendet eingeschränkten Rollen die Menüpunkte aus, die sie nicht nutzen dürfen.",
+      more: "Alle Änderungen", changelog: "Changelog" },
     installVideo: { eyebrow: "Erst ansehen", text: "So sieht die Installation aus: Video, 1:58 Min. Der Start selbst dauert etwa ein bis zwei Minuten." },
     guideVideo: { eyebrow: "Im Video" },
     page: { path: "/videos/", title: "Videos – OPNexus", desc: "OPNexus in Aktion: echte Aufnahmen an echten OPNsense-Firewalls. Sicher ausrollen, CARP, Flotten-Updates, Regelanalyse, Installation.",
@@ -101,6 +115,17 @@ export const ui = {
       lead: "No mockups: the real interface on real OPNsense firewalls in a test lab (a CARP pair and a single firewall). The scenarios are staged on purpose, waits are sped up, and each clip says so.",
       ticks: ["Every change starts as a draft, and you see exactly what changes on each firewall first", "If you do not confirm it, OPNexus takes it back by itself", "More clips below: install, CARP failover, fleet update"],
       install: "Install it yourself", all: "All videos", more: "More videos" },
+    news: { id: "new-in-1-42", eyebrow: "New in 1.42 “Dublin”", h2: "What is new in 1.42",
+      lead: "Six new things in two and a half minutes, as a real recording on test firewalls. Click a chapter and the video starts right there.",
+      chapters: [
+        [4, "Lockout protection everywhere", "Before a deploy, OPNexus checks whether a change would cut its own way to the firewall. Now also for aliases, port forwards, 1:1 NAT, VPN, moves and deletes."],
+        [31, "Roles of your own", "Besides admin, operator and read-only you build roles from single permissions, for example an auditor who only reads the logs and the audit trail. The server refuses everything else."],
+        [68, "Keyboard and bulk actions", "The rules list from the keyboard (j/k, x, c, ?) and bulk actions on the selection: disable, enable, clone. Only drafts change."],
+        [93, "Rule history", "The draft against what is deployed, plus what happened to the rule."],
+        [108, "From the log to the rule", "Every line in the firewall log names the OPNexus rule that decided it. One click opens it."],
+        [125, "Change report", "Everything that changed since a date, filterable by firewall, user and type, with CSV download and a print view."]],
+      note: "Recorded with 1.42.0 on test firewalls. The patch release 1.42.1 shows the check in more dialogs and hides the menu items a limited role may not use.",
+      more: "All changes", changelog: "Changelog" },
     installVideo: { eyebrow: "Watch first", text: "This is what the install looks like: video, 1:58. Starting it takes about one to two minutes." },
     guideVideo: { eyebrow: "In the video" },
     page: { path: "/en/videos/", title: "Videos – OPNexus", desc: "OPNexus in action: real recordings on real OPNsense firewalls. Safe deploys, CARP, fleet updates, rule analysis, installation.",

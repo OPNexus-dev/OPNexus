@@ -26,6 +26,10 @@ in the footer of every page, on `/about` and in the settings.
 
 Next codenames (in order, when the next MINOR version is due): Copenhagen, Dublin, Edinburgh, Florence.
 
+## [1.42.2] "Dublin" — 2026-12-01
+
+- **Fewer findings in image scanners (Docker Scout, Trivy).** No exploitable vulnerability was known, but the scanners flagged a long list of outdated parts in the images, and now far fewer remain. *Updater:* cosign (checks the signature of new images before an update) moves from 3.1.3 to 3.1.6, which is built with a current Go and clears all critical findings of that image; the Alpine packages are brought up to date at build time (krb5-libs). *Frontend:* npm, npx, corepack and yarn of the base image are removed, because only `node server.js` runs there; their built-in dependencies were most of its findings. Alpine packages are updated as well. *Backend:* curl and gnupg, which were only needed while building to fetch the PostgreSQL package key, are removed from the image, and the Debian packages are updated at build time. What remains in the backend are Debian base-library findings for which Debian has not published a fix yet; the code does not use the affected parts (see `SECURITY.md`). Signature checks of updates behave as before.
+
 ## [1.42.1] "Dublin" — 2026-11-30
 
 - **The management check in front of every dialog that can cut OPNexus off.** The preview dialogs of aliases, port forwards, 1:1 NAT, hierarchy rules and IPsec/OpenVPN/WireGuard now show the same read-only check as the rule preview: a sure finding asks for a tick before the deploy button works, an unclear answer shows as a note. VPN changes have no automatic revert, so there an unclear answer needs the tick as well. Deleting a rule, a hierarchy rule or a VPN object, taking a firewall off one, and the *Reassert ordering* button ask one question that names the finding instead of a second question after the refusal; for deleting and removing, an unclear answer counts too. The server still refuses only on a sure finding (VPN: also on an unclear one), and the question after a refusal stays as the safety net.

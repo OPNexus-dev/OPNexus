@@ -8,6 +8,14 @@ WORKDIR /app
 COPY scripts/install_pg_client.sh /tmp/install_pg_client.sh
 RUN /tmp/install_pg_client.sh 16 && rm /tmp/install_pg_client.sh
 
+# curl und gnupg braucht nur das Skript oben (Schlüssel der Postgres-Quelle holen und prüfen); zur Laufzeit nutzt sie nichts.
+# Sie bleiben sonst im Image und bringen rund 30 Befunde der Image-Scanner mit. Danach die Debian-Pakete auf den neuesten
+# Stand bringen, weil das Basisimage den Sicherheitskorrekturen hinterherhinkt.
+RUN apt-get update \
+    && apt-get purge -y --auto-remove curl gnupg \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
 # Management-Overlay (nur der wg-hub-Container nutzt das, siehe app/overlay_hub.py).
 RUN apt-get update && apt-get install -y --no-install-recommends wireguard-tools iproute2 iptables \
     && rm -rf /var/lib/apt/lists/*

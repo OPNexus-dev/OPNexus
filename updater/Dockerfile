@@ -4,16 +4,17 @@
 FROM python:3.12-alpine
 
 # openssl: Zertifikat des HA-Gate; iproute2/iputils (arping, ping): VIP und Nachbarn im Hilfscontainer des HA-Agenten (--network host).
-RUN apk add --no-cache bash docker-cli docker-cli-compose openssl iproute2 iputils
+# `apk upgrade` zuerst: das Basisimage hinkt den Sicherheitskorrekturen von Alpine oft ein paar Tage hinterher (krb5-libs).
+RUN apk upgrade --no-cache && apk add --no-cache bash docker-cli docker-cli-compose openssl iproute2 iputils
 
 # cosign prüft vor einem Update die Signatur der neuen Images (cosign.pub liegt im gemounteten
 # Projektverzeichnis, siehe scripts/opnexus). Version und Prüfsummen sind fest eingetragen.
-ARG COSIGN_VERSION=v3.1.3
+ARG COSIGN_VERSION=v3.1.6
 ARG TARGETARCH
 RUN set -e; arch="${TARGETARCH:-amd64}"; \
     case "$arch" in \
-      amd64) sha=4629c757b7618056f8ddd7e2625ae9fdd94c0372a65049520bc7d9df9efc7f71 ;; \
-      arm64) sha=c5d324e091826b0d7a78eb16fef316450b4eb9aaec045611c08ba06f5e73220a ;; \
+      amd64) sha=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;; \
+      arm64) sha=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;; \
       *) echo "Architektur $arch nicht unterstützt" >&2; exit 1 ;; \
     esac; \
     python -c "import urllib.request; urllib.request.urlretrieve('https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-${arch}', '/usr/local/bin/cosign')"; \
