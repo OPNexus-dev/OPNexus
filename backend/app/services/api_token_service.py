@@ -92,7 +92,10 @@ async def resolve(db: AsyncSession, raw: str, ip: str | None) -> tuple[AdminUser
 
 
 async def revoke_all(db: AsyncSession, user_id, *, commit: bool = True) -> None:
-    """Delete every token of an account (password reset: answer to a suspected compromise)."""
+    """Delete every token of an account (password reset: answer to a suspected compromise). The approval requests that were made with one
+    of them are withdrawn first (R18, DESIGN-APPROVAL 7.3)."""
+    from app.services import approval_service   # late: approval_service reads the token table
+    await approval_service.withdraw_for_tokens(db, (await db.scalars(select(ApiToken.id).where(ApiToken.user_id == user_id))).all())
     await db.execute(delete(ApiToken).where(ApiToken.user_id == user_id))
     if commit:
         await db.commit()

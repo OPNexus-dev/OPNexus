@@ -2,6 +2,7 @@
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { useConfirm } from "@/components/ui/Confirm";
 import { DataTable } from "@/components/ui/DataTable";
 import { FieldGroup, Input } from "@/components/ui/Field";
@@ -10,6 +11,7 @@ import { useToast } from "@/components/ui/Toast";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
 import { api, PermissionInfo, RoleInfo } from "@/lib/api";
+import { useEditConflict } from "@/lib/editConflict";
 import { roleLabel } from "@/lib/roles";
 import { useCan, usePermissions } from "@/lib/usePermissions";
 import { Copy, Eye, Pencil, Plus, Trash2 } from "lucide-react";
@@ -98,6 +100,7 @@ export function RolesSection() {
           catalogue={catalogue}
           canManage={canManage}
           onClose={() => setEditing(null)}
+          onReloaded={() => load()}
           onSaved={async (created) => {
             setEditing(null);
             toast.show(t(created ? "accessRoles.created" : "accessRoles.saved"), "success");
@@ -109,8 +112,8 @@ export function RolesSection() {
   );
 }
 
-function RoleEditor({ role, seed, catalogue, canManage, onClose, onSaved }: {
-  role: RoleInfo | null; seed?: RoleInfo; catalogue: PermissionInfo[]; canManage: boolean; onClose: () => void; onSaved: (created: boolean) => void;
+function RoleEditor({ role, seed, catalogue, canManage, onClose, onSaved, onReloaded }: {
+  role: RoleInfo | null; seed?: RoleInfo; catalogue: PermissionInfo[]; canManage: boolean; onClose: () => void; onSaved: (created: boolean) => void; onReloaded?: () => void;
 }) {
   const { t, errorMessage } = useLanguage();
   const held = usePermissions();
@@ -121,6 +124,8 @@ function RoleEditor({ role, seed, catalogue, canManage, onClose, onSaved }: {
   const [chosen, setChosen] = useState<Set<string>>(new Set(source?.permissions ?? []));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [version, setVersion] = useState(role?.version);     // R23: the fingerprint of the role this editor was filled from
+  const { conflict, capture, clear } = useEditConflict();
 
   const areas = Array.from(new Set(catalogue.map((p) => p.area)));
   // Nobody hands out what they do not hold themselves; what the role already has stays (and can be taken away).
@@ -135,16 +140,30 @@ function RoleEditor({ role, seed, catalogue, canManage, onClose, onSaved }: {
     setChosen(on ? new Set(catalogue.filter(mine).map((p) => p.name)) : new Set());
   }
 
+  // "Reload" after a conflict: the current role replaces what was typed.
+  async function reload() {
+    if (!role) return;
+    const current = (await api.listRoles()).find((r) => r.key === role.key);
+    if (!current) throw new Error(t("editConflict.gone"));
+    setName(current.name);
+    setDescription(current.description ?? "");
+    setChosen(new Set(current.permissions));
+    setVersion(current.version);
+    setError("");
+    clear();
+    onReloaded?.();
+  }
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     setError("");
     try {
       const body = { name: name.trim(), description: description.trim(), permissions: Array.from(chosen).sort() };
-      if (role) await api.updateRole(role.key, body); else await api.createRole(body);
+      if (role) await api.updateRole(role.key, { ...body, ...(version ? { expected_version: version } : {}) }); else await api.createRole(body);
       onSaved(!role);
     } catch (err) {
-      setError(errorMessage(err, "common.saveFailed"));
+      if (!capture(err)) setError(errorMessage(err, "common.saveFailed"));
     } finally {
       setSaving(false);
     }
@@ -200,6 +219,7 @@ function RoleEditor({ role, seed, catalogue, canManage, onClose, onSaved }: {
           </div>
         </fieldset>
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+        {conflict && <ConflictNotice conflict={conflict} onReload={reload} />}
         <div className="flex justify-end gap-2 pt-2">
           <Button type="button" variant="ghost" onClick={onClose}>{locked ? t("common.close") : t("common.cancel")}</Button>
           {!locked && <Button type="submit" disabled={saving || !name.trim()} loading={saving}>{t("common.save")}</Button>}

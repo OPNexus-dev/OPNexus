@@ -1,0 +1,91 @@
+{
+ "status": "ok",
+ "size": 10000000,
+ "used": 2998,
+ "details": {
+  "__lan_network": {
+   "count": 1,
+   "updated": null,
+   "eval_nomatch": 0,
+   "eval_match": 0,
+   "in_block_p": 0,
+   "in_block_b": 0,
+   "in_pass_p": 0,
+   "in_pass_b": 0,
+   "out_block_p": 0,
+   "out_block_b": 0,
+   "out_pass_p": 0,
+   "out_pass_b": 0
+  },
+  "__lo0_network": {
+   "count": 2,
+   "updated": null,
+   "eval_nomatch": 0,
+   "eval_match": 0,
+   "in_block_p": 0,
+   "in_block_b": 0,
+   "in_pass_p": 0,
+   "in_pass_b": 0,
+   "out_block_p": 0,
+   "out_block_b": 0,
+   "out_pass_p": 0,
+   "out_pass_b": 0
+  },
+  "__wan_network": {
+   "count": 1,
+   "updated": null,
+   "eval_nomatch": 0,
+   "eval_match": 0,
+   "in_block_p": 0,
+   "in_block_b": 0,
+   "in_pass_p": 0,
+   "in_pass_b": 0,
+   "out_block_p": 0,
+   "out_block_b": 0,
+   "out_pass_p": 0,
+   "out_pass_b": 0
+  },
+  "__wireguard_network": {
+   "count": 0,
+   "updated": null,
+   "eval_nomatch": 0,
+   "eval_match": 0,
+   "in_block_p": 0,
+   "in_block_b": 0,
+   "in_pass_p": 0,
+   "in_pass_b": 0,
+   "out_block_p": 0,
+   "out_block_b": 0,
+   "out_pass_p": 0,
+   "out_pass_b": 0
+  },
+  "bogons": {
+   "count": 2994,
+   "updated": null,
+   "eval_nomatch": 0,
+   "eval_match": 0,
+   "in_block_p": 0,
+   "in_block_b": 0,
+   "in_pass_p": 0,
+   "in_pass_b": 0,
+   "out_block_p": 0,
+   "out_block_b": 0,
+   "out_pass_p": 0,
+   "out_pass_b": 0
+  },
+  "bogonsv6": {
+   "count": 0,
+   "updated": null,
+   "eval_nomatch": 0,
+   "eval_match": 0,
+   "in_block_p": 0,
+   "in_block_b": 0,
+   "in_pass_p": 0,
+   "in_pass_b": 0,
+   "out_block_p": 0,
+   "out_block_b": 0,
+   "out_pass_p": 0,
+   "out_pass_b": 0
+  }
+ }
+}

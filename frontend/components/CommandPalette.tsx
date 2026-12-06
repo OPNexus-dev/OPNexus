@@ -1,11 +1,12 @@
 "use client";
 
 import { navLabelKey, useVisibleNavGroups } from "@/components/Nav";
+import { useBlueprintNav } from "@/lib/blueprintNav";
 import { useLanguage } from "@/components/LanguageProvider";
 import { api, Host, SearchHit } from "@/lib/api";
 import { OPEN_COMMAND_PALETTE_EVENT } from "@/lib/events";
 import clsx from "clsx";
-import { CornerDownLeft, Loader2, Network, Search, Shield, Tag, Waypoints, KeyRound, GitBranch, Layers } from "lucide-react";
+import { CornerDownLeft, Loader2, Network, Search, Shield, Tag, Waypoints, KeyRound, GitBranch, Layers, Rocket } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -103,6 +104,17 @@ export function CommandPalette() {
         })
       ),
     [t, groups]
+  );
+  // R20: "Set up a firewall" (the blueprint wizard) is its own entry while blueprints are switched on; with the switch off the list is unchanged.
+  const blueprints = useBlueprintNav();
+  const withBlueprintEntry: PaletteItem[] = useMemo(
+    () => blueprints.visible
+      ? [...navItems, {
+          key: "nav:/blueprints/run/new", href: "/blueprints/run/new", label: t("blueprints.palette.setup"), hint: t("nav.items.blueprints"), icon: Rocket,
+          keywords: ["Firewall einrichten", "Neue Firewall", "Blueprint", "Filiale", "Set up a firewall", "New firewall", "Branch"], category: "navigation",
+        }]
+      : navItems,
+    [blueprints.visible, navItems, t]
   );
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -204,9 +216,9 @@ export function CommandPalette() {
   // server-side via the backend's own scoring).
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return [...navItems, ...hostItems];
-    return [...rankAndFilter(navItems, q), ...rankAndFilter(hostItems, q), ...remoteItems];
-  }, [query, navItems, hostItems, remoteItems]);
+    if (!q) return [...withBlueprintEntry, ...hostItems];
+    return [...rankAndFilter(withBlueprintEntry, q), ...rankAndFilter(hostItems, q), ...remoteItems];
+  }, [query, withBlueprintEntry, hostItems, remoteItems]);
 
   useEffect(() => {
     setActiveIndex(0);

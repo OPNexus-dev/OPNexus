@@ -80,6 +80,11 @@ LABELS_EN = {
     "ha_sync_stale": "High availability: secrets sync outdated",
     "ha_split_brain": "High availability: two primaries (split brain)",
     "ha_agent_down": "High availability: agent not responding",
+    "approval_pending": "Approval request",
+    "approvals_disabled": "Approval duty switched off",
+    "rule_review_due": "Rule review due",
+    "rule_expiring": "Rule expiring",
+    "rule_expiry_problem": "Rule expiry not carried out",
     "test": "Test notification",
 }
 
@@ -174,3 +179,216 @@ def value_text(value, language: str):
     for pattern, replacement in _SUBSTITUTIONS_EN:
         result = pattern.sub(replacement, result)
     return result
+
+
+# ── Four-eyes approval (R18): the two problem types are rendered from codes, not from stored prose ─────────────────
+
+APPROVAL_TYPES = ("approval_pending", "approvals_disabled")
+
+_KIND_NAMES = {
+    "rule": ("Regel", "Rule"), "alias": ("Alias", "Alias"), "port_forward": ("Port-Forward", "Port forward"),
+    "one_to_one": ("1:1-NAT", "1:1 NAT"), "outbound_nat": ("Outbound-NAT", "Outbound NAT"),
+    "hierarchy_rule": ("Hierarchie-Regel", "Hierarchy rule"), "hierarchy_group": ("Hierarchie-Gruppe", "Hierarchy group"),
+    "ipsec": ("IPsec-Tunnel", "IPsec tunnel"), "openvpn": ("OpenVPN-Instanz", "OpenVPN instance"), "wireguard": ("WireGuard-Tunnel", "WireGuard tunnel"),
+    "certificate": ("Zertifikat", "Certificate"), "acme_account": ("ACME-Konto", "ACME account"), "acme_request": ("ACME-Zertifikat", "ACME certificate"),
+    "network": ("Netzwerkänderung", "Network change"), "rule_order": ("Regelreihenfolge", "Rule order"),
+}
+_ACTION_NAMES = {
+    "deploy": ("ausrollen", "deploy"), "remove": ("von der Firewall entfernen", "remove from the firewall"), "delete": ("löschen", "delete"),
+    "push": ("übertragen", "push"), "register": ("registrieren", "register"), "sign": ("signieren", "sign"), "reassert": ("Reihenfolge durchsetzen", "enforce the order"),
+    "move": ("verschieben", "move"), "execute": ("ausführen", "execute"),
+}
+_OUTCOME = {  # outcome -> (German, English): what became of a request
+    "executed": ("ausgeführt", "executed"), "failed": ("ausgeführt, aber fehlgeschlagen", "executed, but failed"),
+    "rejected": ("abgelehnt", "rejected"), "withdrawn": ("zurückgezogen", "withdrawn"),
+    "stale": ("überholt", "superseded"), "expired": ("abgelaufen", "expired"), "closed": ("erledigt", "closed"),
+}
+_BY = {"executed": ("ausgeführt von", "executed by"), "failed": ("ausgeführt von", "executed by"), "rejected": ("abgelehnt von", "rejected by"),
+       "withdrawn": ("zurückgezogen von", "withdrawn by")}
+_REASON = {
+    "approvals_disabled": ("die Freigabepflicht wurde ausgeschaltet", "the approval duty was switched off"),
+    "requester_changed": ("das Konto des Antragstellers wurde geändert", "the requester's account was changed"),
+    "account_reset": ("das Konto des Antragstellers wurde zurückgesetzt", "the requester's account was reset"),
+    "token_revoked": ("der API-Token des Antragstellers wurde widerrufen", "the requester's API token was revoked"),
+    "outcome_unknown": ("der Ausgang ist unklar", "the outcome is unclear"),
+}
+
+
+_WEAKENED = {   # what a settings change took away from the duty (approval_policy.weakenings): (German, English)
+    "mode_lowered": ("sie gilt für weniger Firewalls (alle -> ausgewählte)", "it covers fewer firewalls (all -> selected)"),
+    "hosts_removed": ("Firewalls wurden aus der Auswahl genommen", "firewalls were removed from the selection"),
+    "non_approvers": ("sie gilt nur noch für Konten ohne das Recht zu entscheiden", "it applies only to accounts that cannot decide"),
+    "self_approval": ("Selbstfreigabe ist erlaubt (bei nur einem Freigeber)", "self-approval is allowed (with a single approver)"),
+}
+
+
+def _pick(table: dict, key, language: str) -> str:
+    pair = table.get(key)
+    return pair[1 if language == "en" else 0] if pair else str(key or "")
+
+
+def _approval_subject_label(problem_type: str, language: str) -> str:
+    de, en = {"approval_pending": ("Freigabe-Antrag", "Approval request"), "approvals_disabled": ("Freigabepflicht ausgeschaltet", "Approval duty switched off")}[problem_type]
+    return en if language == "en" else de
+
+
+def _approval_what(context: dict, language: str) -> str:
+    kind = _pick(_KIND_NAMES, context.get("object_kind"), language) or ("Änderung" if language == "de" else "Change")
+    name = f" „{context['object_name']}“" if context.get("object_name") and language == "de" else (f' "{context["object_name"]}"' if context.get("object_name") else "")
+    action = _pick(_ACTION_NAMES, context.get("action"), language)
+    extra = ""
+    if context.get("objects"):
+        extra = f" (+{int(context['objects']) - 1} weitere)" if language == "de" else f" (+{int(context['objects']) - 1} more)"
+    firewalls = ", ".join(context.get("firewalls") or [])
+    on = (f" auf {firewalls}" if language == "de" else f" on {firewalls}") if firewalls else ""
+    return f"{kind}{name}{extra}: {action}{on}" if action else f"{kind}{name}{extra}{on}"
+
+
+def _stamp(value: str | None) -> str:
+    """'2026-12-06T14:30:00+00:00' -> '2026-12-06 14:30 UTC' (anything else is shown as it is)."""
+    if isinstance(value, str) and len(value) >= 16 and value[10] == "T":
+        return f"{value[:10]} {value[11:16]} UTC"
+    return value or ""
+
+
+def render_approval(problem, transition: str, language: str) -> tuple[str, str]:
+    """(subject, body) of the approval messages. The body has the shape of every other message (subject, empty line, lines). Only the
+    object kind, name, firewalls, the requester and the comments of people are in it, never the stored call or its preview."""
+    context = problem.context or {}
+    de = language != "en"
+    label = _approval_subject_label(problem.problem_type, language)
+    if problem.problem_type == "approvals_disabled":
+        weaker = context.get("switched_off") is False      # older messages have no such key: they were all "switched off"
+        if weaker:
+            label = "Freigabepflicht abgeschwächt" if de else "Approval duty weakened"
+        subject = f"OPNexus: {label}"
+        lines = [(("Die Freigabepflicht wurde abgeschwächt von" if de else "The approval duty was weakened by") if weaker else
+                  ("Die Freigabepflicht wurde ausgeschaltet von" if de else "The approval duty was switched off by")) + f" {context.get('changed_by', '?')}"
+                 + (f" ({_stamp(context.get('at'))})" if context.get("at") else "") + "."]
+        for code in context.get("weakened") or []:
+            if code in _WEAKENED:
+                lines.append(("Änderung: " if de else "Change: ") + _pick(_WEAKENED, code, language))
+        if context.get("withdrawn"):
+            lines.append(f"Offene Anträge zurückgezogen: {context['withdrawn']}" if de else f"Open requests withdrawn: {context['withdrawn']}")
+        return subject, "\n".join([subject, "", *lines])
+
+    what = _approval_what(context, language)
+    if transition == "resolved":
+        outcome = context.get("outcome") or "closed"
+        subject = f"OPNexus: {label} {_pick(_OUTCOME, outcome, language)}"
+        lines = [what]
+        by = context.get("decided_by")
+        if outcome in _BY and by:
+            lines.append(f"{_pick(_BY, outcome, language)} {by}")
+        if outcome == "stale":
+            lines.append("Das Objekt wurde nach dem Antrag geändert." if de else "The object was changed after the request.")
+        reason = context.get("close_reason")
+        if outcome == "withdrawn" and reason in _REASON:
+            lines.append(("Grund: " if de else "Reason: ") + _pick(_REASON, reason, language))
+        if context.get("requested_by"):
+            lines.append(("Antragsteller: " if de else "Requested by: ") + str(context["requested_by"]))
+        if context.get("decision_comment"):
+            lines.append(("Kommentar zur Entscheidung: " if de else "Decision comment: ") + str(context["decision_comment"]))
+        return subject, "\n".join([subject, "", *lines])
+
+    subject = f"OPNexus: {'Neuer Freigabe-Antrag' if de else 'New approval request'}"
+    head = (f"Neuer Antrag: {what}, von {context.get('requested_by', '?')}" if de else f"New request: {what}, from {context.get('requested_by', '?')}")
+    if context.get("expires_at"):
+        head += f", läuft ab {_stamp(context['expires_at'])}" if de else f", expires {_stamp(context['expires_at'])}"
+    lines = [head]
+    if context.get("comment"):
+        lines.append(("Kommentar: " if de else "Comment: ") + str(context["comment"]))
+    return subject, "\n".join([subject, "", *lines])
+
+
+# ── Rule lifecycle (R22): review due, expiry near, expiry problem. Rendered from codes, like the approval messages ─────────────────────
+
+LIFECYCLE_TYPES = ("rule_review_due", "rule_expiring", "rule_expiry_problem")
+
+_LIFECYCLE_REASON = {   # the reason codes of the expiry job (services/rule_lifecycle_service.py): (German, English)
+    "already_disabled": ("die Regel war schon überall ausgeschaltet", "the rule was already switched off everywhere"),
+    "never_deployed": ("die Regel war nie ausgerollt, nur der Entwurf wurde ausgeschaltet", "the rule was never rolled out, only the draft was switched off"),
+    "open_deployment": ("eine Änderung der Regel wartet noch auf Bestätigung oder Rollback", "a change of the rule still waits for confirmation or a rollback"),
+    "draft_differs": ("der Entwurf weicht von dem ab, was auf den Firewalls liegt (eine ungeprüfte Änderung würde mit ausgerollt)",
+                      "the draft differs from what is on the firewalls (an unreviewed change would be rolled out with it)"),
+    "retained_target": ("die Regel ist auf einer Firewall noch aktiv, die kein Ziel mehr ist", "the rule is still active on a firewall that is no longer a target"),
+    "missing_variable": ("für eine Variable der Regel fehlt auf einer Firewall der Wert", "a variable of the rule has no value on a firewall"),
+    "maintenance": ("eine Wartung läuft", "a maintenance operation is running"),
+    "cleanup": ("eine Regel-Bereinigung ist offen", "a rule cleanup is open"),
+    "unreachable": ("eine Firewall war nicht erreichbar oder nicht prüfbar", "a firewall could not be reached or checked"),
+    "management_path": ("das Ausschalten könnte den Weg abschneiden, auf dem OPNexus oder ein Administrator die Firewall erreicht",
+                        "switching the rule off could cut the way OPNexus or an administrator reaches the firewall"),
+    "inconsistent": ("Schnittstelle oder Alias bedeuten auf den Firewalls nicht dasselbe", "interface or alias differ between the firewalls"),
+    "write_failed": ("das Ausschalten auf der Firewall ist fehlgeschlagen (kein neuer Versuch; ein offenes Rückrollen übernimmt OPNexus)",
+                     "switching the rule off on the firewall failed (no new attempt; OPNexus takes back anything still open)"),
+    "verify_failed": ("die Prüfung nach dem Ausschalten war nicht sauber; die Änderung wurde nicht bestätigt und wird zurückgenommen",
+                      "the check after switching off was not clean; the change was not confirmed and is taken back"),
+    "interrupted": ("der Ablauf wurde unterbrochen (OPNexus wurde beendet oder umgeschaltet) und konnte nicht sicher beendet werden",
+                    "the run was interrupted (OPNexus was stopped or switched over) and could not be finished safely"),
+    "missed": ("der Ablauf lag zu weit zurück (der Regel-Lebenszyklus war ausgeschaltet oder OPNexus lief nicht) und wird nicht nachgeholt",
+               "the expiry lay too far back (the rule lifecycle was off or OPNexus was not running) and is not made up for"),
+    "disabled_host": ("die Regel ist auf einer deaktivierten Firewall noch aktiv", "the rule is still active on a disabled firewall"),
+}
+
+
+def _lifecycle_name(context: dict, de: bool) -> str:
+    name = context.get("name") or ("(ohne Namen)" if de else "(no name)")
+    return f"„{name}“" if de else f'"{name}"'
+
+
+def _lifecycle_reason(code, language: str) -> str:
+    return _pick(_LIFECYCLE_REASON, code, language) if code else ""
+
+
+def render_lifecycle(problem, transition: str, language: str) -> tuple[str, str]:
+    """(subject, body) of the three rule lifecycle messages. Only rule names, owners, tickets, dates, states and reason codes of the job."""
+    context = problem.context or {}
+    de = language != "en"
+    label = {"rule_review_due": ("Regel-Prüfung fällig", "Rule review due"), "rule_expiring": ("Regel läuft ab", "Rule expiring"),
+             "rule_expiry_problem": ("Regel-Ablauf nicht ausgeführt", "Rule expiry not carried out")}[problem.problem_type][0 if de else 1]
+    if transition == "resolved":
+        subject = f"OPNexus: {label} {'behoben' if de else RESOLVED_EN}"
+        return subject, "\n".join([subject, "", *( [_lifecycle_name(context, de)] if context.get("name") else [])])
+    subject = f"OPNexus: {label}"
+    lines: list[str] = []
+    if problem.problem_type == "rule_review_due":
+        count = int(context.get("count") or 0)
+        lines.append(f"{count} Regel(n) sind zur Prüfung fällig:" if de else f"{count} rule(s) are due for review:")
+        for rule in context.get("rules") or []:
+            owner = rule.get("owner")
+            suffix = (f" ({'Besitzer' if de else 'owner'}: {owner})" if owner else "")
+            lines.append(f"- {rule.get('name') or '?'}, {'fällig seit' if de else 'due since'} {rule.get('review_on', '')}{suffix}")
+        if context.get("more"):
+            lines.append(f"… und {context['more']} weitere" if de else f"… and {context['more']} more")
+    elif problem.problem_type == "rule_expiring":
+        name = _lifecycle_name(context, de)
+        when = _stamp(context.get("expires_at"))
+        if context.get("expired"):
+            lines.append(f"Regel {name} ist abgelaufen ({when})." if de else f"Rule {name} has expired ({when}).")
+        elif context.get("auto_disable"):
+            lines.append(f"Regel {name} läuft am {when} ab und wird dann automatisch deaktiviert." if de
+                         else f"Rule {name} expires on {when} and is then switched off automatically.")
+        else:
+            lines.append(f"Regel {name} läuft am {when} ab (nur Erinnerung, sie wird nicht automatisch deaktiviert)." if de
+                         else f"Rule {name} expires on {when} (reminder only, it is not switched off automatically).")
+        lines.append("Ablauf verschieben oder entfernen, falls die Regel weiter gebraucht wird." if de else "Move or remove the expiry if the rule is still needed.")
+    else:
+        name = _lifecycle_name(context, de)
+        state = context.get("state")
+        lines.append({"skipped": (f"Regel {name} wurde zum Ablauf nicht deaktiviert; OPNexus versucht es weiter.",
+                                  f"Rule {name} was not switched off at its expiry; OPNexus keeps trying."),
+                      "failed": (f"Regel {name} konnte zum Ablauf nicht deaktiviert werden; es gibt keinen neuen Versuch von selbst (in OPNexus „Erneut versuchen“).",
+                                 f"Rule {name} could not be switched off at its expiry; there is no new attempt on its own (use \"Try again\" in OPNexus)."),
+                      "missed": (f"Der Ablauf der Regel {name} wurde nicht ausgeführt.", f"The expiry of rule {name} was not carried out."),
+                      "done": (f"Regel {name} wurde ausgeschaltet, ist aber nicht überall aus.", f"Rule {name} was switched off, but not everywhere.")
+                      }.get(state, (f"Regel {name}: Ablauf nicht ausgeführt.", f"Rule {name}: expiry not carried out."))[0 if de else 1])
+        reason = _lifecycle_reason(context.get("reason"), language)
+        if reason:
+            lines.append(("Grund: " if de else "Reason: ") + reason)
+        if context.get("hosts"):
+            lines.append(("Firewalls: " if de else "Firewalls: ") + ", ".join(context["hosts"]))
+        if context.get("gave_up"):
+            lines.append("Nach 24 Stunden aufgegeben." if de else "Given up after 24 hours.")
+    if problem.problem_type != "rule_review_due" and context.get("owner"):
+        lines.append(("Besitzer: " if de else "Owner: ") + str(context["owner"]))
+    return subject, "\n".join([subject, "", *lines])

@@ -1,5 +1,7 @@
 "use client";
 import { useDirty } from "@/lib/useDirty";
+import { useEditConflict } from "@/lib/editConflict";
+import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { ScrollRow } from "@/components/ui/ScrollRow";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { TwoFactorSection } from "@/components/TwoFactorSection";
@@ -17,6 +19,10 @@ import { useReadOnly } from "@/lib/useReadOnly";
 import { useCan, usePermissions } from "@/lib/usePermissions";
 import { RolesSection } from "@/components/RolesSection";
 import { OidcSection } from "@/components/OidcSection";
+import { ApprovalSettingsSection } from "@/components/ApprovalSettingsSection";
+import { RuleLifecycleSettingsSection } from "@/components/RuleLifecycleSettingsSection";
+import { useRuleLifecycle } from "@/lib/ruleLifecycle";
+import { useApprovalSummary } from "@/lib/approval";
 import { CleanupSettings } from "@/components/CleanupSettings";
 import { BackupSettingsSection } from "@/components/BackupSettingsSection";
 import { GuiAccessSection } from "@/components/GuiAccessSection";
@@ -50,6 +56,7 @@ function NotificationsSection() {
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<"webhook" | "email" | null>(null);
+  const { conflict, capture, clear } = useEditConflict();   // R23: somebody saved these settings first
 
   const [webhookEnabled, setWebhookEnabled] = useState(false);
   const [webhookUrl, setWebhookUrl] = useState("");
@@ -84,6 +91,12 @@ function NotificationsSection() {
   const [rolloutProblems, setRolloutProblems] = useState(true);
   const [apiRights, setApiRights] = useState(true);
   const [haAlerts, setHaAlerts] = useState(true);
+  // R18: only a server that knows approvals sends this switch, and it is only shown while the approval duty is on.
+  const [approvalRequests, setApprovalRequests] = useState<boolean | null>(null);
+  const approvals = useApprovalSummary();
+  // R22: the switch for the lifecycle alerts; only a server that knows the lifecycle sends it, and it is only shown while the lifecycle is on.
+  const [lifecycleAlerts, setLifecycleAlerts] = useState<boolean | null>(null);
+  const lifecycleOn = useRuleLifecycle() !== null;
   const [serverDisk, setServerDisk] = useState(true);
   const [serverDiskLimit, setServerDiskLimit] = useState(90);
   const [gatewayLoss, setGatewayLoss] = useState(20);
@@ -99,6 +112,7 @@ function NotificationsSection() {
   const [textLanguage, setTextLanguage] = useState<"auto" | "de" | "en">("auto");
 
   function applyFromServer(data: NotificationSettings) {
+    clear();
     setNs(data);
     setWebhookEnabled(data.webhook_enabled);
     setWebhookUrl(data.webhook_url ?? "");
@@ -127,6 +141,8 @@ function NotificationsSection() {
     setRolloutProblems(data.rollout_problems_enabled ?? true);
     setApiRights(data.api_rights_enabled ?? true);
     setHaAlerts(data.ha_alerts_enabled ?? true);
+    setApprovalRequests(data.approval_requests_enabled ?? null);
+    setLifecycleAlerts(data.rule_lifecycle_enabled ?? null);
     setServerDisk(data.server_disk_enabled ?? true);
     setServerDiskLimit(data.server_disk_threshold_pct ?? 90);
     setGatewayLoss(data.gateway_loss_threshold_pct);
@@ -183,6 +199,8 @@ function NotificationsSection() {
     rollout_problems_enabled: rolloutProblems,
     api_rights_enabled: apiRights,
     ha_alerts_enabled: haAlerts,
+    ...(approvalRequests !== null ? { approval_requests_enabled: approvalRequests } : {}),
+    ...(lifecycleAlerts !== null ? { rule_lifecycle_enabled: lifecycleAlerts } : {}),
     server_disk_enabled: serverDisk,
     server_disk_threshold_pct: serverDiskLimit,
     gateway_loss_threshold_pct: gatewayLoss,
@@ -205,11 +223,11 @@ function NotificationsSection() {
     setNotice("");
     setSaving(true);
     try {
-      const data = await api.saveNotificationSettings(payload);
+      const data = await api.saveNotificationSettings({ ...payload, ...(ns?.version ? { expected_version: ns.version } : {}) });
       applyFromServer(data);
       setNotice(t("settings.notify.saved"));
     } catch (e) {
-      setError(errorMessage(e, "common.saveFailed"));
+      if (!capture(e)) setError(errorMessage(e, "common.saveFailed"));
     } finally {
       setSaving(false);
     }
@@ -345,6 +363,8 @@ function NotificationsSection() {
             [t("settings.notify.event.apiRights"), apiRights, setApiRights],
             [t("settings.notify.event.serverDisk"), serverDisk, setServerDisk],
             [t("settings.notify.event.haAlerts"), haAlerts, setHaAlerts],
+            ...(approvals.enabled && approvalRequests !== null ? [[t("approvals.settings.notifyEvent"), approvalRequests, setApprovalRequests]] : []),
+            ...(lifecycleOn && lifecycleAlerts !== null ? [[t("ruleLifecycle.settings.notifyEvent"), lifecycleAlerts, setLifecycleAlerts]] : []),
           ].map(([label, value, setter]) => (
             <label key={label as string} className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={value as boolean} onChange={(e) => (setter as (v: boolean) => void)(e.target.checked)} />
@@ -392,6 +412,7 @@ function NotificationsSection() {
           </FieldGroup>
         </div>
 
+        {conflict && <ConflictNotice conflict={conflict} onReload={async () => { setError(""); applyFromServer(await api.notificationSettings()); }} />}
         <div className="flex justify-end border-t border-slate-100 pt-4"><Button type="submit" disabled={saving || !ns || !dirty}>{t("common.save")}</Button></div>
         </fieldset>
       </form>
@@ -438,6 +459,7 @@ function LogIngestSection() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const { conflict, capture, clear } = useEditConflict();   // R23: somebody saved these settings first
 
   const [enabled, setEnabled] = useState(true);
   const [pollInterval, setPollInterval] = useState(30);
@@ -445,6 +467,7 @@ function LogIngestSection() {
   const [maxSizeGb, setMaxSizeGb] = useState(10);
 
   function applyFromServer(data: LogSettings) {
+    clear();
     setLs(data);
     setEnabled(data.enabled);
     setPollInterval(data.poll_interval_seconds);
@@ -465,11 +488,11 @@ function LogIngestSection() {
     setNotice("");
     setSaving(true);
     try {
-      const data = await api.saveLogSettings(payload);
+      const data = await api.saveLogSettings({ ...payload, ...(ls?.version ? { expected_version: ls.version } : {}) });
       applyFromServer(data);
       setNotice(t("settings.logs.saved"));
     } catch (e) {
-      setError(errorMessage(e, "common.saveFailed"));
+      if (!capture(e)) setError(errorMessage(e, "common.saveFailed"));
     } finally {
       setSaving(false);
     }
@@ -499,6 +522,7 @@ function LogIngestSection() {
             </label>
           </div>
           {ls && <LogUsage used={ls.used_bytes} entries={ls.entries} limitGb={ls.max_size_gb} oldest={ls.oldest_at} />}
+          {conflict && <ConflictNotice conflict={conflict} onReload={async () => { setError(""); applyFromServer(await api.logSettings()); }} />}
           <div className="flex justify-end border-t border-slate-100 pt-4"><Button type="submit" disabled={saving || !ls || !dirty}>{t("common.save")}</Button></div>
         </fieldset>
       </form>
@@ -518,7 +542,7 @@ type CategoryKey = "account" | "notifications" | "access" | "operation" | "data"
 const CATEGORIES: { key: CategoryKey; icon: typeof User; anchors: string[]; adminOnly?: boolean }[] = [
   { key: "account", icon: User, anchors: ["account", "appearance", "language", "password", "two-factor"] },
   { key: "notifications", icon: Bell, anchors: ["notifications", "channels", "system-integrations"] },
-  { key: "access", icon: KeyRound, anchors: ["access", "system-security", "sso", "duties", "roles", "web-certificate", "gui-access"] },
+  { key: "access", icon: KeyRound, anchors: ["access", "system-security", "sso", "duties", "roles", "approvals", "rule-lifecycle", "web-certificate", "gui-access"] },
   { key: "operation", icon: SlidersHorizontal, anchors: ["operation", "system-operation", "system-monitoring", "logs", "cleanup"] },
   { key: "data", icon: HardDrive, anchors: ["data", "backups", "audit-export"], adminOnly: true },
   { key: "system", icon: Info, anchors: ["system", "opnexus-update", "ha", "setup", "about"] },
@@ -617,7 +641,7 @@ export default function SettingsPage(){
   const content: Record<CategoryKey, React.ReactNode> = {
     account,
     notifications: <><NotificationsSection/><SystemSettingsSection groups={["integrations"]}/></>,
-    access: <><SystemSettingsSection groups={["security"]}/><OidcSection/><RolesSection/><WebCertificateSection/><GuiAccessSection/></>,
+    access: <><SystemSettingsSection groups={["security"]}/><OidcSection/><RolesSection/><ApprovalSettingsSection/><RuleLifecycleSettingsSection/><WebCertificateSection/><GuiAccessSection/></>,
     operation: <><SystemSettingsSection groups={["operation","monitoring"]}/><div id="logs" className="scroll-mt-4"><LogIngestSection/></div><CleanupSettings/></>,
     data: <><BackupSettingsSection/><AuditExportSection/></>,
     system: <><OpnexusUpdateSection/><HaSection/><div id="setup" className="scroll-mt-4"><SetupAssistantSection/></div>{about}</>,

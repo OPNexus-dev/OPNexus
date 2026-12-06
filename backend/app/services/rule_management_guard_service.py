@@ -7,8 +7,9 @@ other write paths is in ``management_guard``. Nothing is written to a firewall.
 from __future__ import annotations
 
 import copy
+import logging
 import re
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,10 +19,14 @@ from app.services import management_guard, nat_management_guard, variables_servi
 from app.services.alias_deploy_service import _build_payload as _alias_payload
 from app.services.one_to_one_deploy_service import _build_payload as _one_to_one_payload
 from app.services.port_forward_deploy_service import _build_payload as _port_forward_payload
-from app.services.rule_analysis import context as ctx_mod
+from app.services.rule_analysis import context as ctx_mod, coverage
+from app.services.rule_analysis.engine import SURE, UNKNOWN, eval_leg
+from app.services.rule_analysis.normalize import normalize
 from app.services.policy_hierarchy_deploy_service import _build_payload as _hierarchy_payload
 from app.services.rule_deploy_service import _build_payload
 from app.services.rule_overlap_service import DRAFT_UUID, _new_sort_order, _row_from_payload, _tail
+
+logger = logging.getLogger(__name__)
 
 
 def _apply(rows: list[dict], payload: dict, deployed_uuid: str | None, ctx: ctx_mod.Context, draft_uuid: str) -> tuple[list[dict], bool]:
@@ -37,6 +42,15 @@ def _apply(rows: list[dict], payload: dict, deployed_uuid: str | None, ctx: ctx_
     return [*rows, _row_from_payload(payload, sort_order, draft_uuid)], in_place
 
 
+_BLOCK_ACTIONS = ("block", "reject")
+
+
+def _action_of(rows: list[dict], deployed_uuid: str | None) -> str | None:
+    """The action of the deployed copy of the rule in the firewall's rule list (None: not there)."""
+    row = next((r for r in rows if deployed_uuid and str(r.get("uuid", "")).lower() == deployed_uuid.lower()), None)
+    return str(row.get("action") or "").lower() if row else None
+
+
 def _mark_drafts(after) -> None:
     for rule in after:
         if rule.uuid.startswith(DRAFT_UUID):
@@ -48,9 +62,13 @@ def _scenario(steps: list[tuple[dict, str | None]], ctx: ctx_mod.Context) -> man
     before_rows = copy.deepcopy(ctx.rows)
     rows, can_only_add = copy.deepcopy(ctx.rows), True
     for number, (payload, deployed_uuid) in enumerate(steps):
+        before_action = _action_of(rows, deployed_uuid)
         rows, in_place = _apply(rows, payload, deployed_uuid, ctx, DRAFT_UUID if len(steps) == 1 else f"{DRAFT_UUID}-{number}")
-        # A new pass rule cannot take away a pass; only a blocking rule or the change of an existing one can.
-        can_only_add = can_only_add and payload.get("action") == "pass" and not in_place
+        # A new pass rule cannot take away a pass; only a blocking rule or the change of an existing one can. Switching a blocking rule
+        # off (it stays a blocking rule, only ``enabled`` goes to 0: the expiry of a block, DESIGN-CAPACITY-LIFECYCLE B4.7) only adds permission too.
+        adds_only = (payload.get("action") == "pass" and not in_place) or (
+            in_place and payload.get("enabled") == "0" and payload.get("action") in _BLOCK_ACTIONS and before_action in _BLOCK_ACTIONS)
+        can_only_add = can_only_add and adds_only
     return management_guard.Scenario(before=replace(ctx, rows=before_rows), after=replace(ctx, rows=rows),
                                      adjust=_mark_drafts, cannot_block=can_only_add)
 
@@ -123,6 +141,15 @@ async def check_removal(db: AsyncSession, rule, hosts: list[OpnsenseHost], *, fr
             continue
         results.append(await management_guard.assess(db, host, lambda ctx, u=uuid_: _removal_scenario({u}, ctx), fresh=fresh))
     return management_guard.combine(results)
+
+
+async def check_removals(db: AsyncSession, rules, host: OpnsenseHost, *, fresh: bool = False) -> dict:
+    """What happens on ``host`` when the deployed copies of ALL these rules go away together. One question, not one per rule: two rules that
+    each cover for the other pass the check one by one and still cut the way in when both are gone (a delete cannot be rolled back)."""
+    uuids = {u for rule in rules if (u := _deployed_uuid(rule, host))}
+    if not uuids:
+        return management_guard.combine([])
+    return management_guard.combine([await management_guard.assess(db, host, lambda ctx: _removal_scenario(uuids, ctx), fresh=fresh)])
 
 
 # ── Moving a rule (R12, G3) ──────────────────────────────────────────────────────────────────────────────────
@@ -287,3 +314,113 @@ async def check_port_forward(db: AsyncSession, rule, hosts: list[OpnsenseHost], 
 
 async def check_one_to_one(db: AsyncSession, rule, hosts: list[OpnsenseHost], *, fresh: bool = False) -> dict:
     return await _check_nat(db, rule, hosts, _one_to_one_payload, nat_management_guard.one_to_one_scenario, fresh=fresh)
+
+
+# ── A whole set-up at once (R20, G-BP) ───────────────────────────────────────────────────────────────────────────
+# A blueprint puts aliases, destination NAT, rules and hierarchy rules on a new firewall in one go. Each object on its own can look
+# harmless (an alias nobody uses, a block rule that names an alias which does not exist yet) and still lock the management path out
+# together. So the question is asked ONCE about the end state: the existing builders are chained, each one applied to the picture the
+# one before it left (aliases, then the destination NAT entries, the rules in the order they are pushed). The result has the usual
+# shape; it is an additional check, every single push is still checked on its own, fresh.
+
+@dataclass
+class BundlePlan:
+    """What a set-up would put on one firewall, as the payloads OPNexus would send, each list in the order it is pushed.
+
+    ``rules`` holds the ordinary rules and then the hierarchy rules; a payload with ``"placement": "top"`` goes in front of its
+    group, the others behind it (the same convention as a single deploy, so the simulated order is the order the run produces)."""
+    aliases: list[dict] = field(default_factory=list)
+    port_forwards: list[dict] = field(default_factory=list)
+    one_to_ones: list[dict] = field(default_factory=list)
+    rules: list[dict] = field(default_factory=list)
+
+    @property
+    def empty(self) -> bool:
+        return not (self.aliases or self.port_forwards or self.one_to_ones or self.rules)
+
+
+def _bundle_verdict(after: ctx_mod.Context, adjust, *, forwards: bool, binat: bool):
+    """The verdict of a packet with destination NAT in the picture: NAT decides first (a redirect takes the packet away from the
+    firewall), then the filter rules. What the NAT lists cannot settle makes a "pass" an "unknown", never a "block"."""
+    cache: dict[int, list] = {}
+
+    def rules_of(ctx: ctx_mod.Context):
+        if id(ctx) not in cache:
+            rules, _ = normalize(ctx)
+            if ctx is after and adjust is not None:
+                adjust(rules)
+            cache[id(ctx)] = rules
+        return cache[id(ctx)]
+
+    def verdict(ctx: ctx_mod.Context, q, iface: str) -> tuple[str | None, str]:
+        unclear = False
+        for wanted, ask in ((forwards, nat_management_guard.forward_verdict), (binat, nat_management_guard.one_to_one_verdict)):
+            if not wanted:
+                continue
+            nat, _ = ask(ctx, q, iface)
+            if nat == "redirect":
+                return nat, SURE
+            unclear = unclear or nat is None
+        leg = eval_leg(rules_of(ctx), q, ctx, "in", iface)
+        if unclear and leg.action == "pass":
+            return None, UNKNOWN
+        return leg.action, leg.confidence
+    return verdict
+
+
+def _bundle_scenario(plan: BundlePlan, ctx: ctx_mod.Context) -> management_guard.Scenario:
+    if plan.rules:
+        base = _scenario([(payload, None) for payload in plan.rules], ctx)
+        before, after, adjust, cannot_block = base.before, base.after, base.adjust, base.cannot_block
+    else:
+        before, after, adjust, cannot_block = replace(ctx, rows=copy.deepcopy(ctx.rows)), replace(ctx, rows=copy.deepcopy(ctx.rows)), None, True
+    for payload in plan.aliases:
+        step = _alias_scenario(payload, after)       # asked against the picture that already holds the new rules
+        after, cannot_block = step.after, cannot_block and step.cannot_block
+    if plan.aliases:
+        before = replace(before, refs={})            # what pf says about table membership describes the OLD content: left out on both sides
+    for payload in plan.port_forwards:
+        after = nat_management_guard.port_forward_scenario(payload, None, after).after
+    for payload in plan.one_to_ones:
+        after = nat_management_guard.one_to_one_scenario(payload, None, after).after
+    nat = bool(plan.port_forwards or plan.one_to_ones)
+    scenario = management_guard.Scenario(before=before, after=after, adjust=adjust, cannot_block=cannot_block and not nat)
+    if nat:
+        scenario.verdict = _bundle_verdict(after, adjust, forwards=bool(plan.port_forwards), binat=bool(plan.one_to_ones))
+        scenario.unreadable = (bool(plan.port_forwards) and ctx.port_forwards is None) or (bool(plan.one_to_ones) and ctx.one_to_one is None)
+    return scenario
+
+
+async def check_bundle(db: AsyncSession, host: OpnsenseHost, plan: BundlePlan, *, fresh: bool = False) -> dict:
+    """Would the finished set-up (everything in ``plan`` together) cut OPNexus or an admin off ``host``? Same answer shape as the
+    single checks (``management_guard.combine``). An empty plan has nothing to lose."""
+    if plan.empty:
+        return management_guard.combine([management_guard.new_result(host)])
+    return management_guard.combine([await management_guard.assess(db, host, lambda ctx: _bundle_scenario(plan, ctx), fresh=fresh)])
+
+
+async def bundle_overlaps(db: AsyncSession, host: OpnsenseHost, plan: BundlePlan, *, fresh: bool = False) -> list[dict]:
+    """The rules of the plan that something already on the firewall (not part of the plan) makes pointless: the typical case is a
+    block rule behind "Default allow LAN to any". ``index`` is the position in ``plan.rules``. A hint only: where a new rule lands
+    is OPNsense's decision, so no finding is ever "sure". An unreadable firewall gives no hints."""
+    if not plan.rules:
+        return []
+    try:
+        ctx = await ctx_mod.load_context(host, use_cache=not fresh)
+        scenario = _bundle_scenario(plan, ctx)
+        rules, notes = normalize(scenario.after)
+        if scenario.adjust is not None:
+            scenario.adjust(rules)
+        overlaps = coverage.analyse(rules, scenario.after, order_guessed=coverage.order_doubtful(notes))
+    except Exception as exc:  # noqa: BLE001 - a hint must never fail the preview
+        logger.info("Overlap check of the set-up on %s not possible: %s", host.name, exc)
+        return []
+    found = []
+    for overlap in overlaps:
+        if not overlap.rule.uuid.startswith(DRAFT_UUID) or overlap.by.uuid.startswith(DRAFT_UUID):
+            continue
+        suffix = overlap.rule.uuid[len(DRAFT_UUID) + 1:]
+        found.append({"index": int(suffix) if suffix.isdigit() else 0, "kind": overlap.kind,
+                      "confidence": coverage.weakest(overlap.confidence, coverage.PROBABLE) or coverage.PROBABLE,
+                      "by": {"uuid": overlap.by.uuid, "description": overlap.by.description, "automatic": bool(overlap.by.automatic)}})
+    return sorted(found, key=lambda f: f["index"])

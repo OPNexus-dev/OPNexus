@@ -12,6 +12,7 @@ from app.singleton import get_or_create
 from app.config import settings
 from app.models.log_settings import LogSettings
 from app.schemas.logs import LogSettingsUpdate
+from app.services import edit_version
 from sqlalchemy.ext.asyncio import AsyncSession
 
 _SINGLETON_ID = 1
@@ -19,6 +20,11 @@ _SINGLETON_ID = 1
 
 async def get_settings(db: AsyncSession) -> LogSettings:
     return await get_or_create(db, LogSettings)
+
+
+def version_of(row: LogSettings) -> str:
+    return edit_version.version_of(enabled=row.enabled, poll_interval_seconds=row.poll_interval_seconds, retention_days=row.retention_days,
+                                   max_size_gb=row.max_size_gb)
 
 
 async def update_settings(db: AsyncSession, payload: LogSettingsUpdate) -> LogSettings:

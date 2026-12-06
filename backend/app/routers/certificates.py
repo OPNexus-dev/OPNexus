@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ErrorCode, api_error
 from app.database import get_db
+from app.services import approval_gate
 from app.models.acme_account import AcmeAccount
 from app.models.acme_certificate_request import AcmeCertificateRequest
 from app.models.host import OpnsenseHost
@@ -105,6 +106,7 @@ async def push_managed_certificate(cert_id: uuid.UUID, db: AsyncSession = Depend
     cert = await db.get(ManagedCertificate, cert_id)
     if not cert:
         raise api_error(404, ErrorCode.ZERTIFIKAT_NICHT_GEFUNDEN)
+    await approval_gate.enforce("certificates.push", db, cert)
     host = await _get_enabled_host(db, cert.host_id)
     await ensure_no_maintenance(db, [host])
     return await managed_certificate_service.push_certificate(db, cert, host)
@@ -116,6 +118,7 @@ async def delete_managed_certificate(cert_id: uuid.UUID, db: AsyncSession = Depe
     cert = await db.get(ManagedCertificate, cert_id)
     if not cert:
         raise api_error(404, ErrorCode.ZERTIFIKAT_NICHT_GEFUNDEN)
+    await approval_gate.enforce("certificates.delete", db, cert)
     host = await db.get(OpnsenseHost, cert.host_id)
     try:
         await managed_certificate_service.delete_certificate(db, cert, host)
@@ -174,6 +177,7 @@ async def push_acme_account(account_id: uuid.UUID, db: AsyncSession = Depends(ge
     account = await db.get(AcmeAccount, account_id)
     if not account:
         raise api_error(404, ErrorCode.ACCOUNT_NICHT_GEFUNDEN)
+    await approval_gate.enforce("acme_accounts.push", db, account)
     host = await _get_enabled_host(db, account.host_id)
     await ensure_no_maintenance(db, [host])
     return await acme_service.push_account(db, account, host)
@@ -189,6 +193,7 @@ async def register_acme_account(account_id: uuid.UUID, db: AsyncSession = Depend
     account = await db.get(AcmeAccount, account_id)
     if not account:
         raise api_error(404, ErrorCode.ACCOUNT_NICHT_GEFUNDEN)
+    await approval_gate.enforce("acme_accounts.register", db, account)
     if not account.opnsense_uuid:
         raise api_error(400, ErrorCode.ACCOUNT_MUSS_ZUERST_AUF_DIE_FIREWALL_GESCHRIEBEN_WERDEN_EEEA04A9)
     host = await _get_enabled_host(db, account.host_id)
@@ -204,6 +209,7 @@ async def delete_acme_account(account_id: uuid.UUID, db: AsyncSession = Depends(
     account = await db.get(AcmeAccount, account_id)
     if not account:
         raise api_error(404, ErrorCode.ACCOUNT_NICHT_GEFUNDEN)
+    await approval_gate.enforce("acme_accounts.delete", db, account)
     if await db.scalar(select(AcmeCertificateRequest.id).where(AcmeCertificateRequest.account_id == account_id).limit(1)):
         raise api_error(409, ErrorCode.ACCOUNT_WIRD_NOCH_VON_MINDESTENS_EINER_ZERTIFIKATSANFRAGE_REFERENZIERT)
     host = await db.get(OpnsenseHost, account.host_id)
@@ -263,6 +269,7 @@ async def push_acme_certificate_request(request_id: uuid.UUID, db: AsyncSession 
     req = await db.get(AcmeCertificateRequest, request_id)
     if not req:
         raise api_error(404, ErrorCode.ZERTIFIKATSANFRAGE_NICHT_GEFUNDEN)
+    await approval_gate.enforce("acme_requests.push", db, req)
     host = await _get_enabled_host(db, req.host_id)
     account = await db.get(AcmeAccount, req.account_id)
     if not account:
@@ -279,6 +286,7 @@ async def sign_acme_certificate_request(request_id: uuid.UUID, db: AsyncSession 
     req = await db.get(AcmeCertificateRequest, request_id)
     if not req:
         raise api_error(404, ErrorCode.ZERTIFIKATSANFRAGE_NICHT_GEFUNDEN)
+    await approval_gate.enforce("acme_requests.sign", db, req)
     if not req.opnsense_uuid:
         raise api_error(400, ErrorCode.ZERTIFIKATSANFRAGE_MUSS_ZUERST_AUF_DIE_FIREWALL_GESCHRIEBEN_WERDEN_F684C449)
     host = await _get_enabled_host(db, req.host_id)
@@ -308,6 +316,7 @@ async def delete_acme_certificate_request(request_id: uuid.UUID, db: AsyncSessio
     req = await db.get(AcmeCertificateRequest, request_id)
     if not req:
         raise api_error(404, ErrorCode.ZERTIFIKATSANFRAGE_NICHT_GEFUNDEN)
+    await approval_gate.enforce("acme_requests.delete", db, req)
     host = await db.get(OpnsenseHost, req.host_id)
     try:
         await acme_service.delete_certificate_request(db, req, host)

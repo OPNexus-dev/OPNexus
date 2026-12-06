@@ -73,7 +73,7 @@ async def create_group(payload: PolicyHierarchyGroupWrite, db: AsyncSession = De
 async def update_group(group_id: uuid.UUID, payload: PolicyHierarchyGroupWrite, db: AsyncSession = Depends(get_db)):
     await policy_lock(db)
     group = await _get_or_404(db, group_id)
-    edit_version.ensure_current(payload.expected_version, _version(group))
+    await edit_version.check(db, payload.expected_version, _version(group), named=False)   # not in the audit trail: no name to give
     duplicate = await db.scalar(select(PolicyHierarchyGroup.id).where(
         PolicyHierarchyGroup.name == payload.name, PolicyHierarchyGroup.id != group_id))
     if duplicate:
@@ -105,6 +105,8 @@ async def delete_group(group_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     for model, label in inherited_resources:
         if await db.scalar(select(model.id).where(model.policy_hierarchy_group_id == group_id).limit(1)):
             raise api_error(409, ErrorCode.GROUP_HAS_ASSIGNED_ITEMS, label=label)
+    from app.services.blueprint_service import ensure_hierarchy_group_free
+    await ensure_hierarchy_group_free(db, group_id)
     # Hosts assigned directly to this group are unassigned (ondelete="SET
     # NULL" on OpnsenseHost.policy_hierarchy_group_id), not blocked — a
     # group with only host members and no children/rules is safe to remove.

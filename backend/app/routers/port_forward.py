@@ -8,40 +8,26 @@ from sqlalchemy.orm import selectinload
 
 from app.errors import ErrorCode, api_error
 from app.database import get_db
+from app.services import approval_gate
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, PortForwardRevision
-from app.services import management_guard, rule_management_guard_service, variables_service
+from app.services import checked_deploy, rule_management_guard_service, variables_service
 from app.services.policy_service import effective_hosts, policy_lock, ensure_editable
 from app.services.port_forward_policy_service import PORT_FORWARD_FIELDS, snapshot, revision, preview, workflow
 from app.models.port_forward import PortForwardRule
 from app.models.port_forward_deployment import PortForwardDeployment
 from app.schemas.port_forward import DeploymentResult, PortForwardCreate, PortForwardRead, PortForwardEdit, DeployApproval
-from app.services.alias_service import check_alias_consistency, describe_alias_contents, ensure_aliases_settled
-from app.services.interface_service import check_interface_consistency, role_targets
 from app.services.port_forward_deploy_service import _build_payload as _payload_for
 from app.services.opnsense_client import OpnsenseAPIError
-from app.services.port_forward_deploy_service import confirm_port_forward, deploy_port_forward, undeploy_port_forward, revert_deployment
+from app.services.port_forward_deploy_service import confirm_port_forward, undeploy_port_forward, revert_deployment
 from app.services.policy_hierarchy_target_service import hydrate_hierarchy_targets, validate_hierarchy_group
 from app.routers.adopt_routes import add_adopt_routes
 
 router = APIRouter(prefix="/port-forward", tags=["port-forward"])
 
 
-def _load_options():
-    return [
-        selectinload(PortForwardRule.targets),
-        selectinload(PortForwardRule.groups).selectinload(DeviceGroup.hosts),
-        selectinload(PortForwardRule.deployments).selectinload(PortForwardDeployment.host),
-    ]
-
-
-async def _load_rule(db: AsyncSession, rule_id: uuid.UUID) -> PortForwardRule:
-    await policy_lock(db)
-    rule = await db.get(PortForwardRule, rule_id, options=_load_options())
-    if not rule:
-        raise api_error(404, ErrorCode.PORT_FORWARD_REGEL_NICHT_GEFUNDEN)
-    await hydrate_hierarchy_targets(db, [rule])
-    return rule
+_load_options = checked_deploy.port_forward_load_options     # the loading lives with the checked deploy (services/checked_deploy.py)
+_load_rule = checked_deploy.load_port_forward
 
 
 def _to_read(rule: PortForwardRule, hosts: list[OpnsenseHost], deployments: list[PortForwardDeployment]) -> PortForwardRead:
@@ -128,43 +114,11 @@ async def create_port_forward_rule(payload: PortForwardCreate, db: AsyncSession 
 
 @router.post("/{rule_id}/deploy", response_model=PortForwardRead)
 async def deploy(rule_id: uuid.UUID, approval: DeployApproval | None = Body(default=None), db: AsyncSession = Depends(get_db)):
-    rule = await _load_rule(db, rule_id)
-    plan = preview(rule)
-    if approval and approval.preview_token != plan["token"]:
-        raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
-    if any(d.status in ("pending", "revert_failed") for d in rule.deployments):
-        raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN)
-    hosts = [h for h in effective_hosts(rule) if h.enabled]
-    if not hosts:
-        raise api_error(400, ErrorCode.REGEL_HAT_KEINE_ZIEL_HOSTS)
-    hosts = await role_targets(_payload_for, rule, hosts)
-    if len(hosts) > 1:
-        labels = await check_interface_consistency(hosts, rule.interface)
-        distinct = set(labels.values())
-        if len(distinct) > 1:
-            detail = ", ".join(f"{name}={label}" for name, label in sorted(labels.items()))
-            raise api_error(409, ErrorCode.INTERFACE_MEANING_DIFFERS, interface=rule.interface, detail=detail)
-        for field_label, value in (
-            ("Source", rule.source_net),
-            ("Destination", rule.destination_net),
-            ("Ziel (Target)", rule.target),
-        ):
-            if not value:
-                continue
-            contents = await check_alias_consistency(hosts, value)
-            if len(set(contents.values())) > 1:
-                detail = describe_alias_contents(contents)
-                raise api_error(409, ErrorCode.ALIAS_CONTENT_DIFFERS, field_label=field_label, alias=value, detail=detail)
-    await ensure_aliases_settled(db, hosts, [rule.source_net, rule.destination_net, rule.target])
-    # A destination NAT is applied before the filter rules: one for the firewall's own address takes the management traffic away (R12).
-    # An acknowledged sure finding goes into the audit entries of this deploy (R12b-2).
-    await management_guard.checked(lambda: rule_management_guard_service.check_port_forward(db, rule, hosts, fresh=True),
-                                   bool(approval and approval.acknowledge_management_risk))
-    await deploy_port_forward(db, rule, hosts)
-    await db.refresh(rule, attribute_names=["deployments"])
-    for d in rule.deployments:
-        await db.refresh(d, attribute_names=["host"])
-    return _to_read(rule, hosts, rule.deployments)
+    async def gate(rule) -> None:
+        await approval_gate.enforce("port_forward.deploy", db, rule)
+    done = await checked_deploy.deploy_checked(db, checked_deploy.PORT_FORWARD, rule_id, preview_token=approval.preview_token if approval else None,
+                                               acknowledge=bool(approval and approval.acknowledge_management_risk), gate=gate)
+    return _to_read(done.entity, done.hosts, done.entity.deployments)
 
 
 @router.get("/{rule_id}/management-check")
@@ -185,6 +139,7 @@ async def confirm(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 @router.delete("/{rule_id}", status_code=204)
 async def delete_port_forward_rule(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     rule = await _load_rule(db, rule_id)
+    await approval_gate.enforce("port_forward.delete", db, rule)
     if any(d.status in ("pending", "revert_failed") for d in rule.deployments):
         raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_KLAEREN)
     try:
@@ -249,6 +204,7 @@ async def remove_previous_target(rule_id: uuid.UUID, host_id: uuid.UUID, approva
     if not entry["can_remove"]:
         raise api_error(409, ErrorCode.NUR_FRUEHERE_AKTIVE_ZIELE_OHNE_OFFENEN_ROLLBACK_KOENNEN_06DE0ADB)
     deployment = next(d for d in rule.deployments if d.host_id == host_id)
+    await approval_gate.enforce("port_forward.remove", db, rule, host=deployment.host)
     from app.services.host_maintenance_service import ensure_no_open_cleanup
     await ensure_no_open_cleanup(db, [deployment.host])  # a rule cleanup (1.31) owns the firewall: no other writes
     from app.services import opnsense_client

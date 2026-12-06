@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 from app.errors import ErrorCode, api_error
 from app.services import vpn_management_guard
 from app.database import get_db
+from app.services import approval_gate
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, OpenVpnInstanceRevision
 from app.models.openvpn_instance import OpenVpnInstance
@@ -172,6 +173,7 @@ async def list_revisions(instance_id: uuid.UUID, db: AsyncSession = Depends(get_
 async def deploy(instance_id: uuid.UUID, approval: OpenVpnDeployApproval, db: AsyncSession = Depends(get_db)):
     instance = await _load_instance(db, instance_id)
     plan = preview(instance)
+    await approval_gate.enforce("openvpn.deploy", db, instance)
     if approval.preview_token != plan["token"]:
         raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
     if instance.tls_key_enabled and not instance.tls_key_material_set:
@@ -190,6 +192,7 @@ async def deploy(instance_id: uuid.UUID, approval: OpenVpnDeployApproval, db: As
 @router.delete("/{instance_id}", status_code=204)
 async def delete_instance(instance_id: uuid.UUID, acknowledge_management_risk: bool = False, db: AsyncSession = Depends(get_db)):
     instance = await _load_instance(db, instance_id)
+    await approval_gate.enforce("openvpn.delete", db, instance)
     await vpn_management_guard.refuse_unless_acknowledged(db, "openvpn", instance, [d.host for d in instance.deployments if d.host is not None], acknowledge_management_risk)
     try:
         await undeploy_instance(db, instance)
@@ -214,6 +217,7 @@ async def remove_previous_target(instance_id: uuid.UUID, host_id: uuid.UUID, app
         raise api_error(409, ErrorCode.NUR_FRUEHERE_AKTIVE_ZIELE_KOENNEN_BEREINIGT_WERDEN)
     async with resource_lease("openvpn", instance.id):
         deployment = next(d for d in instance.deployments if d.host_id == host_id)
+        await approval_gate.enforce("openvpn.remove", db, instance, host=deployment.host)
         from app.services.host_maintenance_service import ensure_no_open_cleanup
         await ensure_no_open_cleanup(db, [deployment.host])  # a rule cleanup (1.31) owns the firewall: no other writes
         await vpn_management_guard.refuse_unless_acknowledged(db, "openvpn", instance, [deployment.host], approval.acknowledge_management_risk)

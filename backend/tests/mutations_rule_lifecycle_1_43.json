@@ -1,0 +1,233 @@
+[
+ {
+  "name": "deploy_checked not strict",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "None, False, comment, strict_guard=True, origin=\"job\")",
+  "new": "None, False, comment, strict_guard=False, origin=\"job\")",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_the_guard_that_runs_inside"
+ },
+ {
+  "name": "own guard not strict",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "risky = management_guard.risky_hosts(guard, strict=True)",
+  "new": "risky = management_guard.risky_hosts(guard, strict=False)",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_a_finding_or_a_doubtful"
+ },
+ {
+  "name": "unreadable firewall passes the guard",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "    if unreadable:\n",
+  "new": "    if False:\n",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_a_firewall_that_cannot_be_checked"
+ },
+ {
+  "name": "draft_differs check removed",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "    if differing:\n",
+  "new": "    if False:\n",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_an_unreviewed_draft"
+ },
+ {
+  "name": "retained check removed",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "    if retained:\n",
+  "new": "    if False:\n",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_a_rule_still_active_on_a_firewall"
+ },
+ {
+  "name": "confirm without machine check",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "    if bad or not wanted:\n",
+  "new": "    if False:\n",
+  "tests": "tests/test_rule_lifecycle_job.py -k 'test_a_firewall_that_did_not_take or test_a_firewall_that_cannot_be_read_back'"
+ },
+ {
+  "name": "missed rule removed",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "    if enabled_at is not None and row.expires_at < enabled_at:\n",
+  "new": "    if False:\n",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_an_expiry_that_passed_while"
+ },
+ {
+  "name": "open deployment details lost (check removed)",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "    if any(is_unsettled(d) for d in deployments):\n",
+  "new": "    if False:\n",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_an_open_confirmation_window"
+ },
+ {
+  "name": "24 hour limit removed",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "if state == \"skipped\" and now - (row.expiry_since or now) >= RETRY_LIMIT:",
+  "new": "if False:",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_after_24_hours"
+ },
+ {
+  "name": "no next try after a skip",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "row.expiry_next_try = now + RETRY_INTERVAL if state == \"skipped\" else None",
+  "new": "row.expiry_next_try = None",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_an_open_confirmation_window"
+ },
+ {
+  "name": "attempt counter not counted",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "row.expiry_attempts or 0) + 1",
+  "new": "row.expiry_attempts or 0) + 0",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_an_open_confirmation_window"
+ },
+ {
+  "name": "refused write retried (skipped instead of failed)",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "        return _failed(\"write_failed\", hosts=_names(d.host for d in bad if d.host is not None))",
+  "new": "        return _skip(\"write_failed\", hosts=_names(d.host for d in bad if d.host is not None))",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_a_refused_write"
+ },
+ {
+  "name": "draft not switched off",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "    rule.enabled = False\n    rule.updated_at = _now()\n    policy_service.revision(db, rule, REVISION_NOTE)\n    try:\n        blocked",
+  "new": "    rule.updated_at = _now()\n    policy_service.revision(db, rule, REVISION_NOTE)\n    try:\n        blocked",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_an_expiry_switches_the_rule_off"
+ },
+ {
+  "name": "SKIP LOCKED removed",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "            .with_for_update(skip_locked=True)\n            .execution_options(populate_existing=True))\n        if row is None:\n            await db.commit()\n            return counts",
+  "new": "            .with_for_update()\n            .execution_options(populate_existing=True))\n        if row is None:\n            await db.commit()\n            return counts",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_a_row_locked_by_another_instance"
+ },
+ {
+  "name": "leader check removed",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "        await leader.checkpoint()          # a node",
+  "new": "        pass          # a node",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_a_node_that_is_not_the_leader"
+ },
+ {
+  "name": "loop not registered in the leader gate",
+  "file": "app/main.py",
+  "old": "        \"rule-lifecycle\": _rule_lifecycle_loop,\n",
+  "new": "",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_the_loop_asks_the_leader_gate"
+ },
+ {
+  "name": "loop does not ask the leader gate",
+  "file": "app/main.py",
+  "old": "    while True:\n        await leader.checkpoint()\n        try:\n            async with SessionLocal() as db:\n                result = await rule_lifecycle_service.run_due(db)",
+  "new": "    while True:\n        try:\n            async with SessionLocal() as db:\n                result = await rule_lifecycle_service.run_due(db)",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_the_loop_asks_the_leader_gate"
+ },
+ {
+  "name": "feature off still starts work",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "    if not enabled:\n        return counts\n",
+  "new": "",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_with_the_feature_off_nothing_new_starts"
+ },
+ {
+  "name": "dead run: closing window still confirmed",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "and d.revert_deadline is not None and d.revert_deadline > now + VERIFY_MARGIN for d in unsettled)",
+  "new": "for d in unsettled)",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_a_dead_run_whose_window_has_run_out"
+ },
+ {
+  "name": "dead run: nothing written is not restarted",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "    return Outcome(\"done\")      # written AND confirmed before the process died\n    return None\n",
+  "new": "    return Outcome(\"done\")      # written AND confirmed before the process died\n    return Outcome(\"done\")\n",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_a_process_that_died_before_the_push"
+ },
+ {
+  "name": "confirm audit action lost",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "        audit.set(\"confirm\", comment)\n",
+  "new": "",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_an_expiry_switches_the_rule_off"
+ },
+ {
+  "name": "already disabled path removed",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "    if not rule.enabled and not changing:\n",
+  "new": "    if False:\n",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_already_disabled_everywhere"
+ },
+ {
+  "name": "a closing window still gets confirmed",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "bad += [d.host for d in pending if d.revert_deadline is None or d.revert_deadline <= now + VERIFY_MARGIN]",
+  "new": "pass",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_a_window_that_is_about_to_close"
+ },
+ {
+  "name": "guard: a block rule switched off is not exempt",
+  "file": "app/services/rule_management_guard_service.py",
+  "old": "in_place and payload.get(\"enabled\") == \"0\" and payload.get(\"action\") in _BLOCK_ACTIONS and before_action in _BLOCK_ACTIONS)",
+  "new": "False)",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_a_block_rule_expires tests/test_rule_lifecycle_approval.py -k test_only_switching"
+ },
+ {
+  "name": "guard: exemption ignores what was there before",
+  "file": "app/services/rule_management_guard_service.py",
+  "old": "and before_action in _BLOCK_ACTIONS)",
+  "new": ")",
+  "tests": "tests/test_rule_lifecycle_approval.py -k test_only_switching"
+ },
+ {
+  "name": "router: set expiry skips the approver check",
+  "file": "app/routers/rule_lifecycle.py",
+  "old": "    if payload.auto_disable or (row is not None and row.auto_disable):\n        await store.ensure_approver_free(db, rule)",
+  "new": "    if False:\n        await store.ensure_approver_free(db, rule)",
+  "tests": "tests/test_rule_lifecycle_approval.py -k test_an_operator_under_the_duty"
+ },
+ {
+  "name": "router: clear skips the approver check",
+  "file": "app/routers/rule_lifecycle.py",
+  "old": "    if row.auto_disable and row.expires_at is not None:\n        await store.ensure_approver_free(db, rule)",
+  "new": "    if False:\n        await store.ensure_approver_free(db, rule)",
+  "tests": "tests/test_rule_lifecycle_approval.py -k test_an_operator_under_the_duty"
+ },
+ {
+  "name": "job asks the approval gate",
+  "file": "app/services/rule_lifecycle_service.py",
+  "old": "    early = await _preconditions(db, rule)\n",
+  "new": "    await approval_gate.enforce('rules.deploy', db, rule)\n    early = await _preconditions(db, rule)\n",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_the_job_runs_with_the_approval_duty_on"
+ },
+ {
+  "name": "notification: review due excludes today",
+  "file": "app/services/notification_checks.py",
+  "old": "RuleLifecycle.review_on <= rule_lifecycle_store.today()",
+  "new": "RuleLifecycle.review_on < rule_lifecycle_store.today()",
+  "tests": "tests/test_rule_lifecycle_notifications.py -k test_a_review_date_in_the_future"
+ },
+ {
+  "name": "notification: slow transient reasons alarm at once",
+  "file": "app/services/notification_checks.py",
+  "old": "now - (row.expiry_since or row.expires_at or now) < TRANSIENT_ALERT_AFTER",
+  "new": "False",
+  "tests": "tests/test_rule_lifecycle_notifications.py -k test_a_skip_for_a_reason"
+ },
+ {
+  "name": "notification: a done expiry still warns",
+  "file": "app/services/notification_checks.py",
+  "old": "RuleLifecycle.expiry_state.not_in((\"done\", *PROBLEM_STATES))",
+  "new": "RuleLifecycle.expiry_state.not_in(PROBLEM_STATES)",
+  "tests": "tests/test_rule_lifecycle_notifications.py -k test_an_expiry_carried_out"
+ },
+ {
+  "name": "notification: review due is one per rule",
+  "file": "app/services/notification_checks.py",
+  "old": "return {\"review\": {\"count\"",
+  "new": "return {str(i): {\"count\"",
+  "tests": "tests/test_rule_lifecycle_notifications.py -k test_many_rules_due"
+ },
+ {
+  "name": "notification: feature off still reports",
+  "file": "app/services/notification_checks.py",
+  "old": "    if not await _lifecycle_on(db):\n        return {}\n    rows = (await db.execute(\n        select(FirewallRule.description",
+  "new": "    if False:\n        return {}\n    rows = (await db.execute(\n        select(FirewallRule.description",
+  "tests": "tests/test_rule_lifecycle_notifications.py -k test_with_the_feature_off"
+ }
+]

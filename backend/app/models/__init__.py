@@ -121,3 +121,8 @@ __all__ += ["HaState"]
 
 from app.models.role import OidcRoleMapping, Role
 __all__ += ["Role", "OidcRoleMapping"]
+
+from app.models.approval import ApprovalSettings, ApprovalHost, ApprovalRequest, ApprovalItem
+__all__ += ["ApprovalSettings", "ApprovalHost", "ApprovalRequest", "ApprovalItem"]
+from app.models.rule_lifecycle import RuleLifecycle
+__all__ += ["RuleLifecycle"]

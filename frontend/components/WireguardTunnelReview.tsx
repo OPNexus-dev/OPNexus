@@ -1,6 +1,7 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
+import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { confirmWithFinding, withManagementAck } from "@/lib/managementAck";
 import { ManagementGuardHint, ManagementGuardState, NO_GUARD, guardAcknowledged, guardPending } from "@/components/ManagementGuardHint";
 import { api, WireguardPreview, WireguardTunnel, WireguardTunnelBase, WireguardTunnelRevision } from "@/lib/api";
@@ -45,6 +46,8 @@ export function WireguardTunnelReview({ tunnel, mode, onClose, onDeployed, onRes
   const toast = useToast();
   const { t, ts, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
+  const approval = useApproval();
+  const needsApproval = approval.requires(plan?.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id));
 
   useEffect(() => {
     let active = true;
@@ -65,7 +68,9 @@ export function WireguardTunnelReview({ tunnel, mode, onClose, onDeployed, onRes
     if (!plan || !armed) return;
     setBusy(true); setError(null);
     try {
-      const done = await withManagementAck((ack) => api.deployWireguardTunnel(tunnel.id, plan.token, ack || guardAcknowledged(guard)), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      const out = await approval.guard(() => withManagementAck((ack) => api.deployWireguardTunnel(tunnel.id, plan.token, ack || guardAcknowledged(guard)), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true })));
+      if (out.pending) { setArmed(false); return; }
+      const done = out.value;
       if (done.declined) return;
       toast.show(t("review.tunnel.deployed", { name: `${tunnel.server_name} → ${tunnel.peer_name}` }), "success"); onDeployed();
     }
@@ -80,7 +85,9 @@ export function WireguardTunnelReview({ tunnel, mode, onClose, onDeployed, onRes
     if (!ask.proceed) return;
     setBusy(true); setError(null); setNotice(null);
     try {
-      const done = await withManagementAck((ack) => api.removeWireguardTunnelPreviousTarget(tunnel.id, host.host_id, plan.token, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      const out = await approval.guard(() => withManagementAck((ack) => api.removeWireguardTunnelPreviousTarget(tunnel.id, host.host_id, plan.token, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true })));
+      if (out.pending) return;
+      const done = out.value;
       if (done.declined) return;
       setNotice(t("review.tunnel.removed", { host: host.host_name }));
     } catch (e) { setError(errorMessage(e, "review.actionFailed")); }
@@ -89,6 +96,7 @@ export function WireguardTunnelReview({ tunnel, mode, onClose, onDeployed, onRes
 
   return <Modal title={mode === "preview" ? t("review.previewTitle") : t("review.tunnel.historyTitle")} onClose={() => { if (!busy) onClose(); }}>
     <p className="mb-4 font-medium text-slate-700">{tunnel.server_name} → {tunnel.peer_name}</p>
+    <ApprovalBadge kind="wireguard" id={tunnel.id} hint className="-mt-2 mb-4" />
     {loading && <Loading className="py-4">{t("common.loading")}</Loading>}
     {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
     {notice && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
@@ -117,7 +125,7 @@ export function WireguardTunnelReview({ tunnel, mode, onClose, onDeployed, onRes
         <p className="text-sm font-medium text-red-800">{t("review.armSure")}</p>
         <div className="flex gap-2">
           <Button variant="ghost" disabled={busy} onClick={() => setArmed(false)}>{t("common.cancel")}</Button>
-          <Button variant="danger" disabled={busy || guardPending(guard)} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.yesDeploy")}</Button>
+          <Button variant="danger" disabled={busy || guardPending(guard)} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : "review.yesDeploy")}</Button>
         </div>
       </div>}
     </div>}

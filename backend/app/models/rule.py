@@ -49,6 +49,11 @@ class FirewallRule(Base):
     deployments: Mapped[list["RuleDeployment"]] = relationship(
         "RuleDeployment", back_populates="rule", cascade="all, delete-orphan"
     )
+    # Owner, ticket, review date, expiry (R22): its own table, read only through selectinload / explicit queries and
+    # removed by the database with the rule (never part of the rule's wire payload, snapshot or revisions).
+    lifecycle: Mapped["RuleLifecycle | None"] = relationship(
+        "RuleLifecycle", uselist=False, back_populates="rule", cascade="all, delete-orphan", passive_deletes=True, lazy="raise_on_sql"
+    )
 
 
 register_config_key(FirewallRule, "r")

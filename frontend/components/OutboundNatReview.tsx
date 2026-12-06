@@ -1,6 +1,7 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
+import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { api, OutboundNat, OutboundNatCreate, NatPreview, OutboundNatRevision } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
@@ -28,6 +29,8 @@ export function OutboundNatReview({ rule, mode, onClose, onDeployed, onRestore, 
   const toast = useToast();
   const { t, ts, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
+  const approval = useApproval();
+  const needsApproval = approval.requires(plan?.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id));
   const fieldLabel = (field: string) => (`fields.${field}` !== t(`fields.${field}`) ? t(`fields.${field}`) : field);
   useEffect(() => {
     let active = true;
@@ -50,7 +53,7 @@ export function OutboundNatReview({ rule, mode, onClose, onDeployed, onRestore, 
   async function push() {
     if (!plan) return;
     setBusy(true); setError(null);
-    try { await api.deployOutboundNat(rule.id, plan.token); toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed(); }
+    try { const out = await approval.guard(() => api.deployOutboundNat(rule.id, plan.token)); if (out.pending) return; toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed(); }
     catch (e) { setError(errorMessage(e, "review.pushFailed")); setPlan(null); onChanged(); }
     finally { setBusy(false); }
   }
@@ -62,7 +65,7 @@ export function OutboundNatReview({ rule, mode, onClose, onDeployed, onRestore, 
     if (!(await confirmAction(question))) return;
     setBusy(true); setError(null); setNotice(null);
     try {
-      if (action === "remove") await api.removeOutboundNatPreviousTarget(rule.id, host.host_id, plan.token);
+      if (action === "remove") { const out = await approval.guard(() => api.removeOutboundNatPreviousTarget(rule.id, host.host_id, plan.token)); if (out.pending) return; }
       else await api.retryOutboundNatRollback(rule.id, host.host_id, plan.token);
       setNotice(action === "remove" ? t("review.rule.removed", { host: host.host_name }) : t("review.rollbackDone", { host: host.host_name }));
     } catch (e) { setError(errorMessage(e, "review.actionFailed")); }
@@ -70,6 +73,7 @@ export function OutboundNatReview({ rule, mode, onClose, onDeployed, onRestore, 
   }
   return <Modal title={mode === "preview" ? t("review.previewTitle") : t("review.rule.historyTitle")} onClose={() => { if (!busy) onClose(); }}>
     <p className="mb-4 font-medium text-slate-700">{rule.description}</p>
+    <ApprovalBadge kind="outbound_nat" id={rule.id} hint className="-mt-2 mb-4" />
     {loading && <Loading className="py-4">{t("common.loading")}</Loading>}
     {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
     {notice && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
@@ -89,7 +93,7 @@ export function OutboundNatReview({ rule, mode, onClose, onDeployed, onRestore, 
         </tbody></table>}
       </div>)}
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
-      {plan.can_deploy && <div className="space-y-2"><Button disabled={busy || loading} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
+      {plan.can_deploy && <div className="space-y-2"><Button disabled={busy || loading} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : "review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
     </div>}
     {mode === "history" && !loading && <div className="space-y-3">
       <p className="flex items-center gap-1.5 text-sm font-medium text-slate-700">{t("review.historyTitle")}<InfoTip text={t("review.historyHintGroups")} /></p>

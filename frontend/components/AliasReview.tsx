@@ -1,8 +1,10 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
+import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { withManagementAck } from "@/lib/managementAck";
 import { ManagementGuardHint, ManagementGuardState, NO_GUARD, guardAcknowledged, guardPending } from "@/components/ManagementGuardHint";
+import { CapacityHint, CapacityState, NO_CAPACITY, capacityBlocks } from "@/components/CapacityHint";
 import { api, PolicyAlias, PolicyAliasCreate, PolicyAliasRevision, RulePreview } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
@@ -27,9 +29,13 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
   const [busy, setBusy] = useState(false);
   const [guard, setGuard] = useState<ManagementGuardState>(NO_GUARD);
   const onGuard = useCallback((state: ManagementGuardState) => setGuard(state), []);
+  const [capacity, setCapacity] = useState<CapacityState>(NO_CAPACITY);
+  const onCapacity = useCallback((state: CapacityState) => setCapacity(state), []);
   const toast = useToast();
   const { t, ts, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
+  const approval = useApproval();
+  const needsApproval = approval.requires(plan?.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id));
   const fieldLabel = (field: string) => (`fields.${field}` !== t(`fields.${field}`) ? t(`fields.${field}`) : field);
   useEffect(() => {
     let active = true;
@@ -49,7 +55,9 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
     setBusy(true); setError(null);
     try {
       // A rule that names this alias may let the management traffic through only because of what it holds: the server says so (R12).
-      const done = await withManagementAck((ack) => api.deployAlias(alias.id, plan.token, ack || guardAcknowledged(guard)), (hosts) => confirmAction(t("rules.management.askAnywayAlias", { hosts }), { danger: true }));
+      const out = await approval.guard(() => withManagementAck((ack) => api.deployAlias(alias.id, plan.token, ack || guardAcknowledged(guard)), (hosts) => confirmAction(t("rules.management.askAnywayAlias", { hosts }), { danger: true })));
+      if (out.pending) return;
+      const done = out.value;
       if (done.declined) return;
       toast.show(t("review.alias.deployed", { name: alias.name }), "success"); onDeployed();
     }
@@ -64,7 +72,7 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
     if (!(await confirmAction(question))) return;
     setBusy(true); setError(null); setNotice(null);
     try {
-      if (action === "remove") await api.removeAliasPreviousTarget(alias.id, host.host_id, plan.token);
+      if (action === "remove") { const out = await approval.guard(() => api.removeAliasPreviousTarget(alias.id, host.host_id, plan.token)); if (out.pending) return; }
       else await api.retryAliasRollback(alias.id, host.host_id, plan.token);
       setNotice(action === "remove" ? t("review.alias.removed", { host: host.host_name }) : t("review.rollbackDone", { host: host.host_name }));
     } catch (e) { setError(errorMessage(e, "review.actionFailed")); }
@@ -72,6 +80,7 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
   }
   return <Modal title={mode === "preview" ? t("review.previewTitle") : t("review.alias.historyTitle")} onClose={() => { if (!busy) onClose(); }}>
     <p className="mb-4 font-medium text-slate-700">{alias.name}</p>
+    <ApprovalBadge kind="alias" id={alias.id} hint className="-mt-2 mb-4" />
     {loading && <Loading className="py-4">{t("common.loading")}</Loading>}
     {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
     {notice && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
@@ -91,8 +100,9 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
         </tbody></table>}
       </div>)}
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
+      {plan.can_deploy && <CapacityHint check={() => api.aliasCapacityCheck(alias.id)} checkKey={`${alias.id}:${plan.token}`} onChange={onCapacity} />}
       {plan.can_deploy && <ManagementGuardHint kind="alias" check={() => api.aliasManagementCheck(alias.id)} checkKey={`${alias.id}:${plan.token}`} onChange={onGuard} />}
-      {plan.can_deploy && <div className="space-y-2"><Button disabled={busy || loading || guardPending(guard)} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.alias.pushInfo")} size={13} /></p></div>}
+      {plan.can_deploy && <div className="space-y-2"><Button disabled={busy || loading || guardPending(guard) || capacityBlocks(capacity)} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : "review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.alias.pushInfo")} size={13} /></p></div>}
     </div>}
     {mode === "history" && !loading && <div className="space-y-3">
       <p className="flex items-center gap-1.5 text-sm font-medium text-slate-700">{t("review.historyTitle")}<InfoTip text={t("review.historyHintGroups")} /></p>

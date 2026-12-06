@@ -138,6 +138,12 @@ export default function DashboardPage() {
   const mayProblems = usePermitted("notifications.read");
   const mayMaintenance = usePermitted("maintenance.read");
   const mayCompliance = usePermitted("security.read");
+  // The summary only carries what the role may read (audit trail: audit.read; open actions: per kind policy.read, vpn.read,
+  // maintenance.read), so a card that could only ever be empty is not shown instead of claiming "nothing pending".
+  const mayAudit = usePermitted("audit.read");
+  const mayPolicy = usePermitted("policy.read");
+  const mayVpn = usePermitted("vpn.read");
+  const showPending = mayPolicy !== false || mayVpn !== false || mayMaintenance !== false;
   const [reachable, setReachable] = useState<DashboardSummary["hosts"] | null>(null);
 
   useEffect(() => {
@@ -256,7 +262,7 @@ export default function DashboardPage() {
             tone="bg-emerald-50 text-emerald-700"
             href="/hosts"
           />
-          <SummaryTile label={t("dashboard.pendingActions")} value={summary.pending_actions.length} icon={ClipboardList} tone="bg-flame-50 text-flame-700" href="#pending-actions" />
+          {showPending && <SummaryTile label={t("dashboard.pendingActions")} value={summary.pending_actions.length} icon={ClipboardList} tone="bg-flame-50 text-flame-700" href="#pending-actions" />}
           {showWarnings && <SummaryTile label={t("dashboard.securityWarnings")} value={securityWarningsLoading ? 0 : securityWarningCount} icon={ShieldAlert} tone="bg-red-50 text-red-700" href="#security-warnings" />}
         </div>
       )}
@@ -337,7 +343,7 @@ export default function DashboardPage() {
           )}
         </SectionCard>}
 
-        <SectionCard id="pending-actions" title={t("dashboard.pendingActions")} icon={ClipboardList}>
+        {showPending && <SectionCard id="pending-actions" title={t("dashboard.pendingActions")} icon={ClipboardList}>
           {summary === null ? (
             <div className="space-y-2">{[0, 1].map((i) => <Skeleton key={i} className="h-10" />)}</div>
           ) : summary.pending_actions.length === 0 ? (
@@ -360,7 +366,7 @@ export default function DashboardPage() {
               ))}
             </ul>
           )}
-        </SectionCard>
+        </SectionCard>}
 
         {showWarnings && <SectionCard id="security-warnings" title={t("dashboard.securityAndExpiryWarnings")} icon={ShieldAlert}>
           {securityWarningsLoading ? (
@@ -445,7 +451,7 @@ export default function DashboardPage() {
           )}
         </SectionCard>}
 
-        <SectionCard title={t("dashboard.activity")} icon={Activity}>
+        {mayAudit !== false && <SectionCard title={t("dashboard.activity")} icon={Activity}>
           {summary === null ? (
             <div className="space-y-2">{[0, 1].map((i) => <Skeleton key={i} className="h-10" />)}</div>
           ) : summary.recent_activity.length === 0 ? (
@@ -473,7 +479,7 @@ export default function DashboardPage() {
               </Link>
             </>
           )}
-        </SectionCard>
+        </SectionCard>}
       </div>
     </div>
   );

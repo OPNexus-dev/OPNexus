@@ -14,8 +14,8 @@ export const guardPending = (guard: ManagementGuardState) => guard.required && !
 export const guardAcknowledged = (guard: ManagementGuardState) => guard.required && guard.acknowledged;
 
 /** Which kind of change the hint is about; the texts differ (a rule blocks, a VPN carries the way in, a removal cannot be undone). */
-export type GuardKind = "rule" | "alias" | "nat" | "vpn" | "removal" | "move" | "reassert";
-const SUFFIX: Record<GuardKind, string> = { rule: "", alias: "Alias", nat: "Nat", vpn: "Vpn", removal: "Removal", move: "Move", reassert: "Reassert" };
+export type GuardKind = "rule" | "alias" | "nat" | "vpn" | "removal" | "move" | "reassert" | "blueprint";
+const SUFFIX: Record<GuardKind, string> = { rule: "", alias: "Alias", nat: "Nat", vpn: "Vpn", removal: "Removal", move: "Move", reassert: "Reassert", blueprint: "Blueprint" };
 
 /**
  * Read-only check next to a preview (and in front of a removal): would the change block the way OPNexus (or a management source)

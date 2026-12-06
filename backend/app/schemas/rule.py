@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.adopt import LinkTarget
+from app.schemas.rule_lifecycle import RuleLifecycleRead
 
 
 class RuleCreate(BaseModel):
@@ -77,6 +78,8 @@ class RuleRead(BaseModel):
     workflow_state: Literal["attention", "pending", "cleanup", "unassigned", "disabled", "draft", "synced"]
     workflow_counts: dict[str, int]
     deployments: list[DeploymentResult]
+    # Owner, ticket, review date, expiry (R22): only filled while the rule lifecycle is switched on and the rule has data, else null.
+    lifecycle: RuleLifecycleRead | None = None
 
 
 class RuleEdit(RuleCreate):

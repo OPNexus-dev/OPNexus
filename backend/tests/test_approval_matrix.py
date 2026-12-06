@@ -1,0 +1,491 @@
+"""R18 (A3): the approval gate sits in EVERY route of the register, and nowhere else.
+
+The matrix drives the real HTTP routes (session, token ``deploy``, token ``admin``) and checks, per route of the register:
+
+* T2   the duty on, no approval: 409 APPROVAL_REQUIRED naming the route, nothing written to a firewall
+* T2   the duty on, a valid claim for exactly that call: the gate lets it through (the route then goes on to its own checks)
+* T3   a bulk deploy: refused as a whole (no partial success), and every rule of it must be covered by the claim
+* T4   (L2) an unapproved change of the order of the hierarchy rules makes an approved alias deploy stale: it reaches the route
+* T20  the ways back, the rule cleanup and the central drafts are never gated
+* T24  the duty off (no row, mode off, a firewall that is not selected): every route answers and behaves byte for byte as with no gate
+"""
+import json
+import re
+import uuid
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from app.database import Base, SessionLocal, engine
+from app.models.approval import ApprovalItem, ApprovalRequest
+from app.models.audit import AuditEvent
+from app.models.host import OpnsenseHost
+from app.models.user import AdminUser
+from app.services import approval_fingerprints as fp
+from app.services import approval_gate
+from app.services import approval_registry as registry
+from tests.approval_support import ADMIN_PERMISSIONS, caller, load_object, make_request, make_world, set_mode
+from tests.test_api_tokens import _bearer, _make
+from tests.test_network_changes import VLAN_ADD, _setup as network_setup
+
+ALL_KEYS = sorted(registry.BY_KEY)
+BASES = {"rules": ("rule", "/api/rules"), "aliases": ("alias", "/api/aliases"), "port_forward": ("port_forward", "/api/port-forward"),
+         "one_to_one": ("one_to_one", "/api/one-to-one"), "outbound_nat": ("outbound_nat", "/api/outbound-nat"),
+         "hierarchy": ("hierarchy_rule", "/api/policy-hierarchy/rules"), "ipsec": ("ipsec", "/api/ipsec/tunnels"),
+         "openvpn": ("openvpn", "/api/openvpn/instances"), "wireguard": ("wireguard", "/api/wireguard/tunnels")}
+ZERO = "0" * 64   # a preview token that never fits: a call that passes the gate stops right after it, at the route's own token check
+APPROVAL_CODES = {"APPROVAL_REQUIRED", "APPROVAL_CLAIM_INVALID", "APPROVAL_STALE"}
+
+
+# ── The world ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+async def _add_deployments(world) -> None:
+    """Every central object was once deployed to the firewall ``fw-old`` (which it no longer targets): delete and remove have
+    something to take off. The three certificate objects count as written once they have a firewall-side uuid."""
+    from tests.test_rules import _create_host
+    old = await _create_host(world["client"], "fw-old", "https://fw-old.test")
+    world["old_host_id"] = old["id"]
+    async with SessionLocal() as db:
+        for _, (kind, _base) in BASES.items():
+            spec = registry.KINDS[kind]
+            obj = await db.get(registry._resolve(spec.model), uuid.UUID(world[kind]))
+            relation = type(obj).deployments.property
+            deployment = relation.mapper.class_(host_id=uuid.UUID(old["id"]), status="success", **{relation.local_remote_pairs[0][1].key: obj.id})
+            for attr in spec.deployed_attrs:
+                setattr(deployment, attr, f"fw-{attr}")
+            db.add(deployment)
+        for kind in registry.CERT_KINDS:
+            (await db.get(registry._resolve(registry.KINDS[kind].model), uuid.UUID(world[kind]))).opnsense_uuid = f"fw-{kind}"
+        await db.commit()
+
+
+async def matrix_world(client, respx_mock) -> dict:
+    from tests.test_rules import _create_host
+    world = await make_world(client, respx_mock)
+    world["client"] = client
+    await _add_deployments(world)
+    world["net_host_id"] = await network_setup(client, respx_mock, "fw-net")
+    world["order_host_id"] = (await _create_host(client, "fw-ord", "https://fw-ord.test"))["id"]
+    return world
+
+
+async def calls_of(client, world) -> dict[str, tuple[str, str, dict | None]]:
+    """The HTTP call of every route of the register: (method, url, body). A deploy carries a token that never fits, a remove the real one."""
+    out = {}
+    for prefix, (kind, base) in BASES.items():
+        oid = world[kind]
+        token = (await client.get(f"{base}/{oid}/preview")).json()["token"]
+        out[f"{prefix}.deploy"] = ("POST", f"{base}/{oid}/deploy", {"preview_token": ZERO})
+        out[f"{prefix}.delete"] = ("DELETE", f"{base}/{oid}", None)
+        out[f"{prefix}.remove"] = ("POST", f"{base}/{oid}/deployments/{world['old_host_id']}/remove", {"preview_token": token})
+    out["rules.bulk_deploy"] = ("POST", "/api/rules/bulk/deploy", {"items": [{"rule_id": world["rule"], "preview_token": ZERO}]})
+    out["hierarchy.reassert"] = ("POST", f"/api/policy-hierarchy/groups/{world['hierarchy_group']}/reassert-ordering", None)
+    out["order.move"] = ("POST", f"/api/rule-order/hosts/{world['order_host_id']}/move", {"rule_uuid": "alpha", "before_uuid": None})
+    out["network.execute"] = ("POST", f"/api/hosts/{world['net_host_id']}/network/changes", {**VLAN_ADD, "preview_token": ZERO, "acknowledge": False})
+    for key, base, kind, suffix in (("certificates.push", "/api/certificates/managed", "certificate", "/push"), ("certificates.delete", "/api/certificates/managed", "certificate", ""),
+                                    ("acme_accounts.push", "/api/acme/accounts", "acme_account", "/push"), ("acme_accounts.register", "/api/acme/accounts", "acme_account", "/register"),
+                                    ("acme_accounts.delete", "/api/acme/accounts", "acme_account", ""), ("acme_requests.push", "/api/acme/certificates", "acme_request", "/push"),
+                                    ("acme_requests.sign", "/api/acme/certificates", "acme_request", "/sign"), ("acme_requests.delete", "/api/acme/certificates", "acme_request", "")):
+        out[key] = ("DELETE" if key.endswith(".delete") else "POST", f"{base}/{world[kind]}{suffix}", None)
+    assert set(out) == set(registry.BY_KEY), set(out) ^ set(registry.BY_KEY)
+    assert all(registry.BY_KEY[k].method == m for k, (m, _u, _b) in out.items())
+    return out
+
+
+async def send(client, call, headers=None):
+    """The response, or the exception the route ended in AFTER the gate (an unmocked firewall call, say): never an approval answer."""
+    method, url, body = call
+    try:
+        return await client.request(method, url, json=body, headers=headers or {})
+    except Exception as exc:                                                       # noqa: BLE001 - the route went on past the gate into an unmocked call
+        return exc
+
+
+def _code(resp) -> str | None:
+    if isinstance(resp, Exception):
+        return None
+    try:
+        detail = resp.json().get("detail")
+    except Exception:                                                              # noqa: BLE001
+        return None
+    return detail.get("code") if isinstance(detail, dict) else None
+
+
+# ── An approved request for exactly one call ──────────────────────────────────────────────────────────────────────────────────────
+
+APPROVER_NAME = "admin"
+
+
+async def _approver_id() -> uuid.UUID:
+    from app.config import settings
+    async with SessionLocal() as db:
+        return (await db.scalar(select(AdminUser.id).where(AdminUser.username == settings.admin_username)))
+
+
+async def _item_for(db, world, key, call, *, object_id=None) -> dict:
+    route = registry.BY_KEY[key]
+    method, url, body = call
+    host = None
+    if route.kind in ("network", "rule_order"):
+        obj = await db.get(OpnsenseHost, uuid.UUID(world["net_host_id"] if route.kind == "network" else world["order_host_id"]))
+    else:
+        obj = await load_object(key, object_id or world[route.kind], db)
+        host = await db.get(OpnsenseHost, uuid.UUID(world["old_host_id"])) if route.action == "remove" else None
+    payload = body if route.kind in ("network", "rule_order") else None
+    return {"object_kind": route.kind, "object_id": registry.object_id(route, obj), "action": route.action,
+            "host_id": registry.item_host_id(route, obj, host), "fingerprint": await fp.compute(route, db, obj, host=host, payload=payload)}
+
+
+async def claim_for(world, key, call, *, rule_ids=None) -> str:
+    """The claim header of an approved request that covers this call (a bulk deploy: one item per rule)."""
+    nonce = "n" * 43
+    async with SessionLocal() as db:
+        if registry.BY_KEY[key].bulk:
+            single = registry.BY_KEY["rules.deploy"]
+            items = [await _item_for(db, world, "rules.deploy", ("POST", "", None), object_id=rid) for rid in (rule_ids or [world["rule"]])]
+            assert all(i["action"] == single.action for i in items)
+        else:
+            items = [await _item_for(db, world, key, call)]
+    request_id = await make_request(route_key=key, items=items, status="approved", decided_by_id=await _approver_id(), decided_by_name="boss",
+                                    requested_by_name="op", nonce=nonce)
+    return f"{request_id}.{nonce}"
+
+
+@pytest.fixture
+def gate_spy(monkeypatch):
+    """What the gate answered at each place it was asked: [(route key, "ok" | the error code)]."""
+    seen: list[tuple[str, str]] = []
+    real, real_bulk = approval_gate.enforce, approval_gate.enforce_bulk
+
+    def spy(inner):
+        async def wrapped(key, db, obj, **kwargs):
+            try:
+                await inner(key, db, obj, **kwargs)
+            except Exception as exc:                                                # noqa: BLE001
+                seen.append((key, (getattr(exc, "detail", None) or {}).get("code", type(exc).__name__)))
+                raise
+            seen.append((key, "ok"))
+        return wrapped
+
+    monkeypatch.setattr(approval_gate, "enforce", spy(real))
+    monkeypatch.setattr(approval_gate, "enforce_bulk", spy(real_bulk))
+    return seen
+
+
+# ── T2: refused without an approval ───────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("key", ALL_KEYS)
+@pytest.mark.asyncio
+async def test_gated_routes_refuse_without_approval(client, respx_mock, key):
+    world = await matrix_world(client, respx_mock)
+    call = (await calls_of(client, world))[key]
+    await set_mode("all")
+    for principal in ("session", "deploy", "admin"):
+        if principal == "session":
+            before = len(respx_mock.calls)
+            resp = await send(client, call)
+        else:
+            token = (await _make(client, scope=principal, name=f"t-{principal}"))["token"]
+            before = len(respx_mock.calls)
+            async with _bearer(token) as bearer:
+                resp = await send(bearer, call)
+        assert not isinstance(resp, Exception), (key, principal, resp)
+        assert resp.status_code == 409 and _code(resp) == "APPROVAL_REQUIRED", (key, principal, resp.status_code, resp.text[:300])
+        params = resp.json()["detail"]["params"]
+        assert params["route_key"] == key and params["host_ids"], (key, principal, params)
+        assert len(respx_mock.calls) == before, (key, principal, "the firewall was touched")              # nothing read or written
+    async with SessionLocal() as db:
+        assert (await db.scalars(select(ApprovalRequest))).all() == []                                  # the gate never creates a request itself
+
+
+@pytest.mark.parametrize("key", ALL_KEYS)
+@pytest.mark.asyncio
+async def test_a_valid_claim_lets_every_gated_route_through_the_gate(client, respx_mock, gate_spy, key):
+    world = await matrix_world(client, respx_mock)
+    call = (await calls_of(client, world))[key]
+    await set_mode("all")
+    claim = await claim_for(world, key, call)
+    del gate_spy[:]
+    resp = await send(client, call, {"X-OPNexus-Approval": claim})
+    assert _code(resp) not in APPROVAL_CODES, (key, getattr(resp, "text", resp))
+    assert gate_spy and all(outcome == "ok" for _, outcome in gate_spy), (key, gate_spy)
+    asked = {k for k, _ in gate_spy}
+    assert asked == ({"rules.bulk_deploy", "rules.deploy"} if key == "rules.bulk_deploy" else {key}), (key, gate_spy)
+    if not isinstance(resp, Exception):
+        assert resp.status_code != 403 or _code(resp) != "APPROVAL_CLAIM_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_a_claim_is_good_for_its_own_call_only(client, respx_mock, gate_spy):
+    world = await matrix_world(client, respx_mock)
+    calls = await calls_of(client, world)
+    await set_mode("all")
+    claim = await claim_for(world, "aliases.deploy", calls["aliases.deploy"])
+    for key in ("rules.deploy", "aliases.delete", "aliases.remove", "port_forward.deploy", "ipsec.deploy", "certificates.push", "network.execute"):
+        resp = await send(client, calls[key], {"X-OPNexus-Approval": claim})
+        assert resp.status_code == 403 and _code(resp) == "APPROVAL_CLAIM_INVALID", (key, resp.text[:200])
+    # and the claim itself still works for the alias deploy, and is no replacement for a missing one elsewhere
+    assert _code(await send(client, calls["aliases.deploy"], {"X-OPNexus-Approval": claim})) not in APPROVAL_CODES
+
+
+@pytest.mark.asyncio
+async def test_a_claim_of_another_account_is_refused_at_the_route(client, respx_mock):
+    world = await matrix_world(client, respx_mock)
+    calls = await calls_of(client, world)
+    await set_mode("all")
+    item = await _claim_item(world, "rules.deploy", calls["rules.deploy"])
+    request_id = await make_request(route_key="rules.deploy", items=[item], status="approved", decided_by_id=uuid.uuid4(), decided_by_name="somebody",
+                                    nonce="n" * 43)
+    resp = await send(client, calls["rules.deploy"], {"X-OPNexus-Approval": f"{request_id}.{'n' * 43}"})
+    assert resp.status_code == 403 and _code(resp) == "APPROVAL_CLAIM_INVALID"
+
+
+async def _claim_item(world, key, call) -> dict:
+    async with SessionLocal() as db:
+        return await _item_for(db, world, key, call)
+
+
+# ── T3: the bulk deploy ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+async def _second_rule(client, world, host_id) -> str:
+    from tests import test_rules
+    resp = await client.post("/api/rules", json=test_rules._rule_payload([host_id], description="second"))
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_bulk_deploy_gated_whole_and_per_item(client, respx_mock, gate_spy):
+    from tests.test_rules import _create_host
+    world = await matrix_world(client, respx_mock)
+    other = (await _create_host(client, "fw-free", "https://fw-free.test"))["id"]
+    second = await _second_rule(client, world, other)
+    body = {"items": [{"rule_id": world["rule"], "preview_token": ZERO}, {"rule_id": second, "preview_token": ZERO}]}
+    call = ("POST", "/api/rules/bulk/deploy", body)
+
+    # only the firewall of the FIRST rule needs an approval: the whole call is refused, the free rule is not deployed either
+    await set_mode("selected", host_ids=[world["host_id"]])
+    before = len(respx_mock.calls)
+    resp = await send(client, call)
+    assert resp.status_code == 409 and _code(resp) == "APPROVAL_REQUIRED" and resp.json()["detail"]["params"]["route_key"] == "rules.bulk_deploy"
+    assert len(respx_mock.calls) == before
+    # the same when it is the LAST rule that needs one (the gate looks at all of them, not at the first)
+    body["items"].reverse()
+    await set_mode("selected", host_ids=[world["host_id"]])
+    assert _code(await send(client, call)) == "APPROVAL_REQUIRED"
+    body["items"].reverse()
+
+    # a claim for the first rule only does not cover the second one that needs it too
+    await set_mode("all")
+    only_first = await claim_for(world, "rules.bulk_deploy", call, rule_ids=[world["rule"]])
+    resp = await send(client, call, {"X-OPNexus-Approval": only_first})
+    assert resp.status_code == 403 and _code(resp) == "APPROVAL_CLAIM_INVALID"
+    # a claim that names both goes through, and every rule is checked again on the single-rule path
+    async with SessionLocal() as db:
+        await db.execute(ApprovalItem.__table__.update().values(active=False))                 # the first request is over: one open request per object
+        await db.commit()
+    del gate_spy[:]
+    both = await claim_for(world, "rules.bulk_deploy", call, rule_ids=[world["rule"], second])
+    resp = await send(client, call, {"X-OPNexus-Approval": both})
+    assert resp.status_code == 200, resp.text
+    assert [r["status"] for r in resp.json()["results"]] == ["failed", "failed"]                          # both stopped at their own (never fitting) token
+    assert [k for k, o in gate_spy if o == "ok"].count("rules.deploy") == 2 and ("rules.bulk_deploy", "ok") in gate_spy
+    assert all(r["error"]["code"] == "ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN" for r in resp.json()["results"])
+
+
+@pytest.mark.asyncio
+async def test_bulk_deploy_with_a_missing_rule_is_still_reported_per_item(client, respx_mock):
+    world = await matrix_world(client, respx_mock)
+    await set_mode("all")
+    ghost = str(uuid.uuid4())
+    resp = await send(client, ("POST", "/api/rules/bulk/deploy", {"items": [{"rule_id": ghost, "preview_token": ZERO}]}))
+    assert resp.status_code == 200 and resp.json()["results"][0]["status"] == "failed"                  # nothing to approve: the loop reports it as before
+    await set_mode("off")
+    assert (await send(client, ("POST", "/api/rules/bulk/deploy", {"items": [{"rule_id": ghost, "preview_token": ZERO}]}))).status_code == 200
+
+
+# ── T4 (L2): the order of the hierarchy rules reaches the routes ──────────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_hierarchy_order_draft_makes_an_approved_alias_deploy_stale_at_the_route(client, respx_mock):
+    from tests import test_aliases, test_policy_hierarchy
+    from app.models.policy_hierarchy_rule_deployment import PolicyHierarchyRuleDeployment
+    world = await matrix_world(client, respx_mock)
+    group, host = world["hierarchy_group"], world["hierarchy_host"]["id"]
+    second = (await client.post("/api/policy-hierarchy/rules", json=test_policy_hierarchy._hrule_payload(group, description="Allow HTTPS", destination_port="443")))
+    assert second.status_code == 201, second.text
+    first_id, second_id = world["hierarchy_rule"], second.json()["id"]
+    async with SessionLocal() as db:                                                # both hierarchy rules are on that firewall: the order means something
+        for number, rid in enumerate((first_id, second_id)):
+            db.add(PolicyHierarchyRuleDeployment(policy_hierarchy_id=uuid.UUID(rid), host_id=uuid.UUID(host), status="success",
+                                                 opnsense_policy_hierarchy_uuid=f"h-{number}"))
+        await db.commit()
+    alias = (await client.post("/api/aliases", json=test_aliases._alias_payload([host], name="Behind_Hierarchy")))
+    assert alias.status_code == 201, alias.text
+    alias_id = alias.json()["id"]
+    await set_mode("all")
+    call = ("POST", f"/api/aliases/{alias_id}/deploy", {"preview_token": ZERO})
+    async with SessionLocal() as db:
+        item = await _item_for(db, {"alias": alias_id}, "aliases.deploy", call, object_id=alias_id)
+    request_id = await make_request(route_key="aliases.deploy", items=[item], status="approved", decided_by_id=await _approver_id(), decided_by_name="boss",
+                                    nonce="n" * 43)
+    claim = {"X-OPNexus-Approval": f"{request_id}.{'n' * 43}"}
+    assert _code(await send(client, call, claim)) == "ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN"      # the gate lets it through to the route's own token check
+    # an unapproved change of the order draft (the central draft is free): the alias deploy would carry it to the firewall
+    rows = (await client.get(f"/api/policy-hierarchy/rules?hierarchy_group_id={group}")).json()
+    pre = sorted((r for r in rows if r["rulebase"] == "pre" and r["hierarchy_group_id"] == group), key=lambda r: r["sequence"])
+    assert len(pre) == 2
+    swapped = await client.put(f"/api/policy-hierarchy/groups/{group}/rules/pre/order",
+                               json={"items": [{"id": r["id"], "expected_updated_at": r["updated_at"]} for r in reversed(pre)]})
+    assert swapped.status_code == 200, swapped.text
+    resp = await send(client, call, claim)
+    assert resp.status_code == 409 and _code(resp) == "APPROVAL_STALE", resp.text[:300]
+
+
+# ── T20: the ways back and the exception are never gated ─────────────────────────────────────────────────────────────────────
+
+_WORLD_IDS = {"rule_id": "rule", "alias_id": "alias", "op_id": "rule", "host_id": "host_id", "operation_id": "rule", "item_id": "rule"}
+
+
+def _fill(template: str, world) -> str:
+    base = template.split("/{")[0]
+    kind = {"/api/rules": "rule", "/api/aliases": "alias", "/api/port-forward": "port_forward", "/api/one-to-one": "one_to_one",
+            "/api/outbound-nat": "outbound_nat", "/api/policy-hierarchy/rules": "hierarchy_rule"}.get(base)
+    def value(match):
+        name = match.group(1)
+        if name == "rule_id":
+            return world[kind or "rule"]
+        if name == "host_id":
+            return world["old_host_id"] if kind else world["host_id"]
+        return str(uuid.uuid4())
+    return re.sub(r"\{(\w+)\}", value, template)
+
+
+@pytest.mark.asyncio
+async def test_way_back_never_gated(client, respx_mock):
+    world = await matrix_world(client, respx_mock)
+    await set_mode("all")
+    for method, template in sorted(registry.WAY_BACK | registry.EXEMPT | registry.CENTRAL):
+        body = {"preview_token": ZERO} if template.endswith("retry-rollback") else ({"rule_ids": [world["rule"]]} if template.endswith("bulk/confirm") else
+                {"token": "t" * 64} if template.endswith("repair") else {})
+        resp = await send(client, (method, _fill(template, world), body))
+        assert _code(resp) not in APPROVAL_CODES, (method, template, getattr(resp, "text", resp))
+    async with SessionLocal() as db:
+        required = (await db.scalars(select(AuditEvent).where(AuditEvent.kind == "approval"))).all()
+    assert required == []                                                           # not one of them asked the gate
+
+
+# ── T24: the duty off changes nothing ─────────────────────────────────────────────────────────────────────────────────────────
+
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+_TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:?\d\d)?")
+_KEEP_TABLES = {"admin_users", "sessions"}
+
+
+async def _reset_database() -> None:
+    from sqlalchemy import text
+    async with engine.begin() as conn:
+        for table in reversed(Base.metadata.sorted_tables):
+            if table.name in _KEEP_TABLES:
+                continue
+            await conn.execute(text("TRUNCATE TABLE audit_events") if table.name == "audit_events" else table.delete())
+
+
+def _normalise(value) -> str:
+    seen: dict[str, str] = {}
+    text = json.dumps(value, sort_keys=True, default=str)
+    text = _TIME.sub("<time>", text)
+    return _UUID.sub(lambda m: seen.setdefault(m.group(0).lower(), f"<id{len(seen)}>"), text)
+
+
+async def _observe(client, respx_mock, key: str, prepare) -> str:
+    """Run one route against a freshly made world; what it answered, what it asked of the firewalls, what it audited and what it left in the
+    approval tables - ids and times made comparable."""
+    await _reset_database()
+    world = await matrix_world(client, respx_mock)
+    call = (await calls_of(client, world))[key]
+    await prepare(world)
+    async with SessionLocal() as db:
+        known = set((await db.scalars(select(AuditEvent.id))).all())
+    sent = len(respx_mock.calls)
+    resp = await send(client, call)
+    outcome = ["exception", type(resp).__name__, str(resp)] if isinstance(resp, Exception) else ["response", resp.status_code, resp.text]
+    firewall = [[c.request.method, str(c.request.url), c.request.content.decode(errors="replace")] for c in list(respx_mock.calls)[sent:]]
+    async with SessionLocal() as db:
+        audit = [[e.actor, e.kind, e.action, e.status, e.entity_id, e.entity_name, e.host_id, e.host_name, e.message, e.details]
+                 for e in (await db.scalars(select(AuditEvent).order_by(AuditEvent.created_at, AuditEvent.id))).all() if e.id not in known]
+        approvals = [len((await db.scalars(select(model))).all()) for model in (ApprovalRequest, ApprovalItem)]
+    return _normalise({"outcome": outcome, "firewall": firewall, "audit": audit, "approval_rows": approvals})
+
+
+@pytest.mark.parametrize("key", ALL_KEYS)
+@pytest.mark.asyncio
+async def test_gate_off_identical(client, respx_mock, monkeypatch, key):
+    async def nothing(*args, **kwargs):
+        return None
+
+    async def free(world):
+        return None
+
+    async def off_row(world):
+        await set_mode("off")
+
+    async def selected_elsewhere(world):
+        async with SessionLocal() as db:
+            other = OpnsenseHost(id=uuid.uuid4(), name="elsewhere", base_url="https://else.test", api_key="x", verify_tls=False)
+            db.add(other)
+            await db.commit()
+        await set_mode("selected", host_ids=[other.id])
+
+    # the reference: the gate replaced by a function that does nothing, as before 1.43
+    with monkeypatch.context() as patch:
+        patch.setattr(approval_gate, "enforce", nothing)
+        patch.setattr(approval_gate, "enforce_bulk", nothing)
+        reference = await _observe(client, respx_mock, key, free)
+    assert json.loads(reference)["approval_rows"] == [0, 0]
+    for name, prepare in (("no settings row", free), ("mode off", off_row), ("selected, not this firewall", selected_elsewhere)):
+        assert await _observe(client, respx_mock, key, prepare) == reference, (key, name)
+
+
+@pytest.mark.asyncio
+async def test_off_writes_no_approval_rows_and_asks_the_gate_for_nothing_but_the_settings(client, respx_mock):
+    world = await matrix_world(client, respx_mock)
+    for key, call in (await calls_of(client, world)).items():
+        await send(client, call)
+    async with SessionLocal() as db:
+        assert (await db.scalars(select(ApprovalRequest))).all() == [] and (await db.scalars(select(ApprovalItem))).all() == []
+        assert [e for e in (await db.scalars(select(AuditEvent).where(AuditEvent.kind == "approval"))).all()] == []
+
+
+# ── A certificate record that never reached the firewall is free to delete (DESIGN-APPROVAL 3.2) ────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_deleting_a_record_that_never_reached_the_firewall_is_free_and_written_one_is_not(client, respx_mock):
+    world = await matrix_world(client, respx_mock)
+    calls = await calls_of(client, world)
+    await set_mode("all")
+    for key, kind in (("certificates.delete", "certificate"), ("acme_accounts.delete", "acme_account"), ("acme_requests.delete", "acme_request")):
+        assert _code(await send(client, calls[key])) == "APPROVAL_REQUIRED", key                  # written to the firewall: gated
+        async with SessionLocal() as db:
+            (await db.get(registry._resolve(registry.KINDS[kind].model), uuid.UUID(world[kind]))).opnsense_uuid = None
+            await db.commit()
+        resp = await send(client, calls[key])
+        assert _code(resp) != "APPROVAL_REQUIRED", (key, getattr(resp, "text", resp))              # nothing on a firewall: free (it may still hit another rule)
+
+
+@pytest.mark.asyncio
+async def test_central_drafts_are_free_under_the_duty(client, respx_mock):
+    """Editing a central draft writes no firewall: only the roll-out is under the duty (DESIGN-APPROVAL 3.1)."""
+    from tests import test_aliases, test_rules
+    world = await matrix_world(client, respx_mock)
+    await set_mode("all")
+    rule = next(r for r in (await client.get("/api/rules")).json() if r["id"] == world["rule"])
+    resp = await client.put(f"/api/rules/{world['rule']}", json={**test_rules._rule_payload([world["host_id"]]), "expected_updated_at": rule["updated_at"]})
+    assert resp.status_code == 200, resp.text
+    alias = next(a for a in (await client.get("/api/aliases")).json() if a["id"] == world["alias"])
+    resp = await client.put(f"/api/aliases/{world['alias']}", json={**test_aliases._alias_payload([world["host_id"]]), "expected_updated_at": alias["updated_at"]})
+    assert resp.status_code == 200, resp.text
+    assert (await client.post("/api/rules", json=test_rules._rule_payload([world["host_id"]], description="another"))).status_code == 201
+    async with SessionLocal() as db:
+        assert (await db.scalars(select(AuditEvent).where(AuditEvent.kind == "approval"))).all() == []

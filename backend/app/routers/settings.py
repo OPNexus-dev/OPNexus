@@ -10,7 +10,7 @@ from app.models.preferences import UserPreferences
 from app.models.user import AdminUser
 from app.routers.auth import current_user
 from app.errors import ErrorCode, api_error
-from app.services import audit_service
+from app.services import audit_service, edit_version
 
 router=APIRouter(prefix='/settings',tags=['settings'])
 
@@ -48,16 +48,18 @@ async def update(payload:Preferences,user:AdminUser=Depends(current_user),db:Asy
 class SystemSettingsUpdate(BaseModel):
     # key -> new value; null (or "") resets the setting to its default.
     values: dict[str, Any] = Field(max_length=50)
+    expected_version: str | None = Field(default=None, max_length=32)   # R23: the ``version`` of the settings this editor was filled from
 
 
 @router.get('/system')
 async def read_system(user: AdminUser = Depends(current_user)):
-    return {'settings': runtime_settings.describe()}
+    return {'settings': runtime_settings.describe(), 'version': runtime_settings.version()}
 
 
 @router.put('/system')
 async def update_system(payload: SystemSettingsUpdate, user: AdminUser = Depends(current_user),
                         db: AsyncSession = Depends(get_db)):
+    await edit_version.check(db, payload.expected_version, runtime_settings.version(), 'settings', 'system', actions=('edit', 'system_settings'))
     before = {item['key']: item for item in runtime_settings.describe()}
     changes = {}
     for key, new in payload.values.items():
@@ -77,4 +79,4 @@ async def update_system(payload: SystemSettingsUpdate, user: AdminUser = Depends
     except runtime_settings.SettingError as exc:
         await db.rollback()
         raise api_error(422, ErrorCode.SETTING_INVALID, setting=exc.key, reason=exc.reason) from None
-    return {'settings': runtime_settings.describe()}
+    return {'settings': runtime_settings.describe(), 'version': runtime_settings.version()}

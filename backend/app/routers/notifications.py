@@ -21,7 +21,7 @@ from app.schemas.notification import (
     NotificationSettingsUpdate,
     TestNotificationRequest,
 )
-from app.services import edit_version, notification_channels, notification_delivery, notification_i18n, notification_secret_store, notification_settings_service, url_guard
+from app.services import approval_policy, edit_version, notification_channels, notification_delivery, notification_i18n, notification_secret_store, notification_settings_service, url_guard
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
@@ -41,20 +41,28 @@ def _redact_url(url: str | None) -> str | None:
 @router.get("/settings", response_model=NotificationSettingsRead)
 async def read_settings(request: Request, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
     row = await notification_settings_service.get_settings(db)
-    result = NotificationSettingsRead.model_validate(row)
+    result = NotificationSettingsRead.model_validate(row).model_copy(update={"version": notification_settings_service.version_of(row)})
     if not permissions.has(request, "settings.write"):
         result = result.model_copy(update={"webhook_url": _redact_url(result.webhook_url)})
     return result
 
 
 @router.put("/settings", response_model=NotificationSettingsRead)
-async def update_settings(payload: NotificationSettingsUpdate, db: AsyncSession = Depends(get_db)):
+async def update_settings(payload: NotificationSettingsUpdate, request: Request, db: AsyncSession = Depends(get_db)):
+    if (payload.approval_requests_enabled is not None and getattr(request.state, "api_token", None) is not None
+            and payload.approval_requests_enabled != (await notification_settings_service.get_settings(db)).approval_requests_enabled
+            and approval_policy.is_on(await approval_policy.read_settings(db))):
+        # The switch of the approval messages belongs to the duty (R18): while it is on, like the duty's own settings it is not for a token
+        # (a token that could mute it could take the second pair of eyes out of the loop unseen). Sending the value it already has is fine,
+        # and with the duty off the switch is an ordinary setting.
+        raise api_error(403, ErrorCode.API_TOKEN_SCOPE_FORBIDDEN, scope="session")
     if payload.webhook_url:
         try:
             payload.webhook_url = url_guard.validate_url(payload.webhook_url)
         except ValueError as exc:
             raise api_error(422, ErrorCode.NOTIFICATION_WEBHOOK_URL_INVALID, reason=str(exc)) from None
-    return await notification_settings_service.update_settings(db, payload)
+    row = await notification_settings_service.update_settings(db, payload)
+    return NotificationSettingsRead.model_validate(row).model_copy(update={"version": notification_settings_service.version_of(row)})
 
 
 @router.get("/problems", response_model=list[NotificationProblemRead])
@@ -151,7 +159,7 @@ async def update_channel(
     db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user),
 ):
     row = await _get_channel(db, channel_id)
-    edit_version.ensure_current_time(payload.expected_updated_at, row.updated_at)
+    await edit_version.check(db, payload.expected_updated_at, row.updated_at, "notification", str(row.id), named=False)
     try:
         if payload.config is not None:
             row.config = notification_channels.clean_config(row.channel_type, payload.config)

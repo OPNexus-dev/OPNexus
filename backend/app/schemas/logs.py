@@ -66,6 +66,7 @@ class LogSettingsRead(BaseModel):
     used_bytes: int = 0
     entries: int = 0
     oldest_at: datetime | None = None
+    version: str = ""      # R23: send it back as ``expected_version``; filled by the router
 
 
 class LogSettingsUpdate(BaseModel):
@@ -78,3 +79,4 @@ class LogSettingsUpdate(BaseModel):
     retention_days: int | None = Field(default=None, ge=1)
     # 0 = unlimited; the upper bound only guards against typos.
     max_size_gb: float | None = Field(default=None, ge=0, le=100000)
+    expected_version: str | None = Field(default=None, max_length=32)   # R23: the ``version`` of the settings this editor was filled from

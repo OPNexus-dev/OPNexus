@@ -2,6 +2,7 @@
 
 import { useDirty } from "@/lib/useDirty";
 import { useConfirm } from "@/components/ui/Confirm";
+import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { protocolSelect } from "@/lib/protocols";
 import { Tooltip, InfoTip } from "@/components/ui/Tooltip";
 import Link from "next/link";
@@ -126,6 +127,7 @@ export default function OutboundNatPanel() {
 function OutboundNatContent() {
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
+  const approval = useApproval();
   const readOnly = useReadOnlyFor("policy.write");
   const [showAdopt, setShowAdopt] = useState(false);
   const toast = useToast();
@@ -355,7 +357,7 @@ function OutboundNatContent() {
   async function handleDelete(id: string) {
     if (!(await confirmAction(t("rules.deleteConfirm"), { danger: true }))) return;
     const description = rules?.find((r) => r.id === id)?.description;
-    try { await api.deleteOutboundNat(id); await load(); toast.show(description ? t("rules.deletedNamed", { name: description }) : t("rules.deleted"), "success"); }
+    try { const out = await approval.guard(() => api.deleteOutboundNat(id)); if (out.pending) return; await load(); toast.show(description ? t("rules.deletedNamed", { name: description }) : t("rules.deleted"), "success"); }
     catch (e) { setError(errorMessage(e, "common.deleteFailed")); }
   }
 
@@ -476,6 +478,7 @@ function OutboundNatContent() {
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="font-medium text-slate-900">{rule.description}</h2>
                     <WorkflowBadge state={rule.workflow_state} />
+                    <ApprovalBadge kind="outbound_nat" id={rule.id} />
                   </div>
                   <p className="mt-1 text-sm text-slate-500">
                     {rule.interface} · {rule.protocol} ·{" "}

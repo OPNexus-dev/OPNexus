@@ -7,7 +7,8 @@ import { useEffect, useRef } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
 import { IconButton } from "@/components/ui/IconButton";
 import { Logo } from "@/components/Logo";
-import { matchesNav, navLabelKey, useVisibleNavGroups } from "@/components/Nav";
+import { approvalsNavItem, matchesNav, NavCount, navLabelKey, useVisibleNavGroups } from "@/components/Nav";
+import { useApprovalNav } from "@/lib/approvalNav";
 import { OPEN_COMMAND_PALETTE_EVENT } from "@/lib/events";
 import { APP_CODENAME, APP_VERSION } from "@/lib/version";
 
@@ -34,6 +35,7 @@ export function NavDrawer({
   id: string;
 }) {
   const groups = useVisibleNavGroups();
+  const approvals = useApprovalNav();
   const { t } = useLanguage();
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -110,6 +112,7 @@ export function NavDrawer({
                         >
                           <Icon size={16} aria-hidden="true" />
                           {t(navLabelKey(href))}
+                          {href === approvalsNavItem.href && <NavCount count={approvals.count} className="ml-auto" />}
                         </Link>
                       </li>
                     );

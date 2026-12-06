@@ -60,6 +60,7 @@ SPECS: list[Spec] = [
     Spec("deploy_confirm_window_seconds", "operation", "int", "deploy_confirm_window_seconds", "seconds", 60, 1800),
     Spec("opnsense_timeout", "operation", "float", "opnsense_timeout", "seconds", 5, 120),
     Spec("migration_backup_keep", "operation", "int", "migration_backup_keep", "count", 1, 50),
+    Spec("capacity_warn_percent", "operation", "int", "capacity_warn_percent", "percent", 50, 99),
     # Monitoring
     Spec("resource_poll_interval_seconds", "monitoring", "int", "resource_poll_interval_seconds", "seconds", 30, 3600),
     Spec("resource_sample_retention_days", "monitoring", "int", "resource_sample_retention_days", "days", 1, 365),
@@ -225,6 +226,18 @@ async def save(db: AsyncSession, values: dict[str, Any], actor: str) -> list[str
     await db.commit()
     await refresh(db)
     return sorted(clean)
+
+
+def version() -> str:
+    """R23: a fingerprint of everything Settings > Operation shows. A pasted secret address counts as a hash only."""
+    from app.services import edit_version
+    items = []
+    for spec in SPECS:
+        val, source = shown(spec)
+        if spec.kind == "secret_url":
+            val = edit_version.secret_mark(_secret_name(spec.key)) if not from_server(spec) else bool(val)
+        items.append([spec.key, source, val])
+    return edit_version.version_of(items=items)
 
 
 def describe() -> list[dict]:

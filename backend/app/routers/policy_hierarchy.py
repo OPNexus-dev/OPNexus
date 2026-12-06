@@ -5,14 +5,13 @@ from typing import Literal
 from fastapi import APIRouter, Body, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.errors import ErrorCode, api_error
 from app.database import get_db
+from app.services import approval_gate, checked_deploy
 from app.models.policy import PolicyHierarchyRuleRevision
 from app.models.policy_hierarchy_group import PolicyHierarchyGroup
 from app.models.policy_hierarchy_rule import PolicyHierarchyRule
-from app.models.policy_hierarchy_rule_deployment import PolicyHierarchyRuleDeployment
 from app.schemas.rule import DeploymentResult
 from app.schemas.policy_hierarchy import (
     PolicyHierarchyDeployApproval,
@@ -22,14 +21,11 @@ from app.schemas.policy_hierarchy import (
     PolicyHierarchyRuleEdit,
     PolicyHierarchyRuleRead,
 )
-from app.services.alias_service import check_alias_consistency, describe_alias_contents, ensure_aliases_settled
-from app.services.interface_service import check_interface_consistency, role_targets
 from app.services.policy_hierarchy_deploy_service import _build_payload as _payload_for
 from app.services import audit_service, management_guard, rule_management_guard_service, variables_service
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services.policy_hierarchy_deploy_service import (
     confirm_hierarchy_rule,
-    deploy_hierarchy_rule,
     reassert_group_ordering,
     reassert_targets,
     revert_hierarchy_deployment,
@@ -50,28 +46,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/policy-hierarchy", tags=["policy-hierarchy"])
 
 
-def _rule_load_options():
-    return [selectinload(PolicyHierarchyRule.deployments).selectinload(PolicyHierarchyRuleDeployment.host)]
-
-
-async def _load_all_groups(db: AsyncSession) -> list[PolicyHierarchyGroup]:
-    return list((await db.scalars(
-        select(PolicyHierarchyGroup).options(selectinload(PolicyHierarchyGroup.hosts))
-    )).all())
-
-
-async def _load_rule(db: AsyncSession, rule_id: uuid.UUID) -> PolicyHierarchyRule:
-    await policy_lock(db)
-    # populate_existing=True: without it, a rule already in this request's
-    # identity map (e.g. right after create_rule's db.add()+commit(), or a
-    # second _load_rule call later in the same request) is returned as-is
-    # by db.get() and the selectinload(deployments) option is silently
-    # skipped — leaving `.deployments` unloaded and triggering a
-    # synchronous lazy-load attempt outside any greenlet context later.
-    rule = await db.get(PolicyHierarchyRule, rule_id, options=_rule_load_options(), populate_existing=True)
-    if not rule:
-        raise api_error(404, ErrorCode.REGEL_NICHT_GEFUNDEN)
-    return rule
+_rule_load_options = checked_deploy.hierarchy_rule_load_options     # the loading lives with the checked deploy (services/checked_deploy.py)
+_load_all_groups = checked_deploy.load_all_hierarchy_groups
+_load_rule = checked_deploy.load_hierarchy_rule
 
 
 def _to_read(rule: PolicyHierarchyRule, all_groups: list[PolicyHierarchyGroup]) -> PolicyHierarchyRuleRead:
@@ -251,45 +228,11 @@ async def move_rule(rule_id: uuid.UUID, payload: PolicyHierarchyMoveDirection, d
 
 @router.post("/rules/{rule_id}/deploy", response_model=PolicyHierarchyRuleRead)
 async def deploy(rule_id: uuid.UUID, approval: PolicyHierarchyDeployApproval | None = Body(default=None), db: AsyncSession = Depends(get_db)):
-    rule = await _load_rule(db, rule_id)
-    all_groups = await _load_all_groups(db)
-    plan = preview(rule, all_groups)
-    if approval and approval.preview_token != plan["token"]:
-        raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
-    if any(d.status in ("pending", "revert_failed") for d in rule.deployments):
-        raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN)
-    hosts = [h for h in effective_hosts(rule, all_groups) if h.enabled]
-    if not hosts:
-        raise api_error(400, ErrorCode.REGEL_HAT_KEINE_ZIEL_HOSTS)
-    hosts = await role_targets(_payload_for, rule, hosts)
-    if len(hosts) > 1:
-        labels = await check_interface_consistency(hosts, rule.interface)
-        distinct = set(labels.values())
-        if len(distinct) > 1:
-            detail = ", ".join(f"{name}={label}" for name, label in sorted(labels.items()))
-            raise api_error(409, ErrorCode.INTERFACE_MEANING_DIFFERS, interface=rule.interface, detail=detail)
-        for field_label, value in (
-            ("Source", rule.source_net),
-            ("Destination", rule.destination_net),
-            ("Source-Port", rule.source_port),
-            ("Destination-Port", rule.destination_port),
-        ):
-            if not value:
-                continue
-            contents = await check_alias_consistency(hosts, value)
-            if len(set(contents.values())) > 1:
-                detail = describe_alias_contents(contents)
-                raise api_error(409, ErrorCode.ALIAS_CONTENT_DIFFERS, field_label=field_label, alias=value, detail=detail)
-    await ensure_aliases_settled(db, hosts, [rule.source_net, rule.destination_net, rule.source_port, rule.destination_port])
-    # The automatic revert needs the way OPNexus -> firewall; only a SURE finding stops the deploy (R12). Read again, not the copy.
-    # An acknowledged sure finding goes into the audit entries of this deploy (R12b-2).
-    await management_guard.checked(lambda: rule_management_guard_service.check_hierarchy_rule(db, rule, hosts, fresh=True),
-                                   bool(approval and approval.acknowledge_management_risk))
-    await deploy_hierarchy_rule(db, rule, hosts)
-    await db.refresh(rule, attribute_names=["deployments"])
-    for d in rule.deployments:
-        await db.refresh(d, attribute_names=["host"])
-    return _to_read(rule, await _load_all_groups(db))
+    async def gate(rule: PolicyHierarchyRule) -> None:
+        await approval_gate.enforce("hierarchy.deploy", db, rule)
+    done = await checked_deploy.deploy_checked(db, checked_deploy.HIERARCHY_RULE, rule_id, preview_token=approval.preview_token if approval else None,
+                                               acknowledge=bool(approval and approval.acknowledge_management_risk), gate=gate)
+    return _to_read(done.entity, await _load_all_groups(db))
 
 
 @router.post("/rules/{rule_id}/confirm", response_model=PolicyHierarchyRuleRead)
@@ -326,6 +269,7 @@ async def rule_management_check(rule_id: uuid.UUID, action: Literal["deploy", "r
 @router.delete("/rules/{rule_id}", status_code=204)
 async def delete_rule(rule_id: uuid.UUID, acknowledge_management_risk: bool = False, db: AsyncSession = Depends(get_db)):
     rule = await _load_rule(db, rule_id)
+    await approval_gate.enforce("hierarchy.delete", db, rule)
     if any(d.status in ("pending", "revert_failed") for d in rule.deployments):
         raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_KLAEREN)
     await _refuse_unacknowledged_removal(db, rule, _removal_hosts(rule, "delete", None), acknowledge_management_risk)
@@ -367,6 +311,7 @@ async def remove_previous_target(rule_id: uuid.UUID, host_id: uuid.UUID, approva
     if not entry["can_remove"]:
         raise api_error(409, ErrorCode.NUR_FRUEHERE_AKTIVE_ZIELE_OHNE_OFFENEN_ROLLBACK_KOENNEN_06DE0ADB)
     deployment = next(d for d in rule.deployments if d.host_id == host_id)
+    await approval_gate.enforce("hierarchy.remove", db, rule, host=deployment.host)
     from app.services import opnsense_client
     from app.services.host_maintenance_service import ensure_no_open_cleanup
     await ensure_no_open_cleanup(db, [deployment.host])  # a rule cleanup (1.31) owns the firewall: no other writes
@@ -424,6 +369,7 @@ async def reassert_ordering(group_id: uuid.UUID, acknowledge_management_risk: bo
     group = await db.get(PolicyHierarchyGroup, group_id)
     if not group:
         raise api_error(404, ErrorCode.GRUPPE_NICHT_GEFUNDEN)
+    await approval_gate.enforce("hierarchy.reassert", db, group)
     # Moving rules is live at once and has no way back of its own: a sure finding needs the acknowledgement (R12, G4).
     targets = await reassert_targets(db, group)
     acknowledged = await management_guard.checked(lambda: rule_management_guard_service.check_reassert(db, targets, fresh=True), acknowledge_management_risk)

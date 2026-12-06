@@ -1,6 +1,8 @@
 "use client";
 
 import { useChanged, useDirty } from "@/lib/useDirty";
+import { useEditConflict } from "@/lib/editConflict";
+import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { DataTable } from "@/components/ui/DataTable";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -40,6 +42,8 @@ export default function OverlayPage() {
   const [adding, setAdding] = useState(false);
   const [showing, setShowing] = useState<{ name: string; ip: string; instructions: OverlayInstructions } | null>(null);
   const [editing, setEditing] = useState<OverlayPeer | null>(null);
+  const [editRound, setEditRound] = useState(0);   // bumped by "reload" after a conflict: the dialog starts over from the current peer
+  const { conflict, capture, clear } = useEditConflict();
 
   // The poll refreshes the status (peers, hub state) but must NOT overwrite what the user is typing: the form fields are filled from the
   // server only on the first load and after a save (applyForm).
@@ -49,6 +53,7 @@ export default function OverlayPage() {
       setSettings(data.settings);
       setPeers(data.peers);
       if (applyForm) {
+        clear();
         setApplied(data.settings);
         setEnabled(data.settings.enabled);
         setEndpoint(data.settings.endpoint ?? "");
@@ -72,14 +77,25 @@ export default function OverlayPage() {
     e.preventDefault();
     setSaving(true);
     try {
-      await api.updateOverlay({ enabled, endpoint, listen_port: port, subnet });
+      await api.updateOverlay({ enabled, endpoint, listen_port: port, subnet, ...(applied?.version ? { expected_version: applied.version } : {}) });
       await load(true);
       toast.show(t("overlay.saved"), "success");
     } catch (err) {
-      setError(errorMessage(err, "common.saveFailed"));
+      if (!capture(err)) setError(errorMessage(err, "common.saveFailed"));
     } finally {
       setSaving(false);
     }
+  }
+
+  /** After a conflict on a peer: the peer as it is now (the dialog then reopens filled from it). */
+  async function reloadEditing(id: string) {
+    const data = await api.getOverlay();
+    setSettings(data.settings);
+    setPeers(data.peers);
+    const fresh = data.peers.find((p) => p.id === id);
+    if (!fresh) throw new Error(t("editConflict.gone"));
+    setEditing(fresh);
+    setEditRound((n) => n + 1);
   }
 
   async function showInstructions(peer: OverlayPeer) {
@@ -144,6 +160,7 @@ export default function OverlayPage() {
                 {t("overlay.hubKey")} <code className="break-all font-mono">{settings.hub_public_key}</code> · {t("overlay.hubAddress")} <code className="font-mono">{settings.hub_address}</code>
               </p>
             )}
+            {conflict && <ConflictNotice conflict={conflict} onReload={() => load(true)} />}
             <Button type="submit" disabled={saving || notAdmin || !dirty} loading={saving}>{t("common.save")}</Button>
           </form>
         )}
@@ -187,8 +204,10 @@ export default function OverlayPage() {
       {showing && <InstructionsModal data={showing} onClose={() => setShowing(null)} />}
       {editing && (
         <LinkModal
+          key={`${editing.id}:${editRound}`}
           peer={editing}
           hosts={hosts}
+          onReload={() => reloadEditing(editing.id)}
           onClose={() => setEditing(null)}
           onSaved={async () => { setEditing(null); await load(); toast.show(t("overlay.saved"), "success"); }}
         />
@@ -281,22 +300,23 @@ function InstructionsModal({ data, onClose }: { data: { name: string; ip: string
   );
 }
 
-function LinkModal({ peer, hosts, onClose, onSaved }: { peer: OverlayPeer; hosts: Host[]; onClose: () => void; onSaved: () => void }) {
+function LinkModal({ peer, hosts, onClose, onSaved, onReload }: { peer: OverlayPeer; hosts: Host[]; onClose: () => void; onSaved: () => void; onReload: () => Promise<void> }) {
   const { t, errorMessage } = useLanguage();
   const [key, setKey] = useState(peer.public_key ?? "");
   const [hostId, setHostId] = useState(peer.host_id ?? "");
   const changed = useChanged({ key, hostId });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { conflict, capture } = useEditConflict();
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await api.updateOverlayPeer(peer.id, { public_key: key.trim(), ...(hostId ? { host_id: hostId } : { clear_host: true }) });
+      await api.updateOverlayPeer(peer.id, { public_key: key.trim(), ...(hostId ? { host_id: hostId } : { clear_host: true }), ...(peer.version ? { expected_version: peer.version } : {}) });
       onSaved();
     } catch (err) {
-      setError(errorMessage(err, "common.saveFailed"));
+      if (!capture(err)) setError(errorMessage(err, "common.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -314,6 +334,7 @@ function LinkModal({ peer, hosts, onClose, onSaved }: { peer: OverlayPeer; hosts
           </Select>
         </FieldGroup>
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+        {conflict && <ConflictNotice conflict={conflict} onReload={onReload} />}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>
           <Button type="submit" disabled={busy || !changed} loading={busy}>{t("common.save")}</Button>

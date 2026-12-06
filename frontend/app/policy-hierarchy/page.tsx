@@ -3,6 +3,7 @@
 import { useDirty } from "@/lib/useDirty";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
+import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { confirmWithFinding, riskyHosts, withManagementAck } from "@/lib/managementAck";
 import { protocolSelect } from "@/lib/protocols";
 import Link from "next/link";
@@ -96,6 +97,7 @@ export default function PolicyHierarchyPage() {
 function PolicyHierarchyContent() {
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
+  const approval = useApproval();
   const readOnly = useReadOnlyFor("policy.write");
   const router = useRouter();
   const params = useSearchParams();
@@ -225,7 +227,9 @@ function PolicyHierarchyContent() {
     const ask = await confirmWithFinding({ check: () => api.hierarchyRuleManagementCheck(rule.id, "delete"), plain: t("ph.deleteRuleConfirm", { name: rule.description }), risky: (hosts) => t("rules.management.askRemoval", { hosts }), confirm: confirmAction, strict: true, danger: true });
     if (!ask.proceed) return;
     try {
-      const done = await withManagementAck((ack) => api.deletePolicyHierarchyRule(rule.id, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+      const out = await approval.guard(() => withManagementAck((ack) => api.deletePolicyHierarchyRule(rule.id, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true })));
+      if (out.pending) return;
+      const done = out.value;
       if (done.declined) return;
       await load();
     } catch (e) {
@@ -274,7 +278,9 @@ function PolicyHierarchyContent() {
     setNotice(null);
     setError(null);
     try {
-      const done = await withManagementAck((ack) => api.reassertHierarchyOrdering(group.id, ack || Boolean(hosts)), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+      const out = await approval.guard(() => withManagementAck((ack) => api.reassertHierarchyOrdering(group.id, ack || Boolean(hosts)), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true })));
+      if (out.pending) return;
+      const done = out.value;
       if (!done.declined) {
         setNotice(t("ph.reassertDone", { name: group.name }));
         await load();
@@ -652,6 +658,7 @@ function RuleTable({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-slate-900">{rule.description}</span>
                     <WorkflowBadge state={rule.workflow_state} />
+                    <ApprovalBadge kind="hierarchy_rule" id={rule.id} />
                   </div>
                   <p className="mt-1 break-words text-sm text-slate-500">
                     {rule.interface} · {rule.direction === "in" ? t("rules.dirIn") : t("rules.dirOut")} · {rule.action} · {rule.protocol} ·{" "}

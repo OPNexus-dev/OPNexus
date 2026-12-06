@@ -22,6 +22,13 @@ def _now() -> datetime:
 
 
 # (problem_type, settings-enabled-flag, check function)
+ALWAYS = None      # "flag" of a check that no switch in the settings can mute
+
+
+def _enabled(settings_row, flag) -> bool:
+    return flag is ALWAYS or bool(getattr(settings_row, flag))
+
+
 _CHECKS = [
     ("host_offline", "host_offline_enabled", notification_checks.check_host_offline),
     ("cert_expiry", "cert_expiring_enabled", notification_checks.check_certificates),
@@ -49,11 +56,16 @@ _CHECKS = [
     ("ha_sync_stale", "ha_alerts_enabled", ha_checks.check_sync_stale),
     ("ha_split_brain", "ha_alerts_enabled", ha_checks.check_split_brain),
     ("ha_agent_down", "ha_alerts_enabled", ha_checks.check_agent_down),
+    ("approval_pending", "approval_requests_enabled", notification_checks.check_approval_pending),
+    ("approvals_disabled", ALWAYS, notification_checks.check_approvals_disabled),   # a weakened duty is always announced (F2, 1.43)
+    ("rule_review_due", "rule_lifecycle_enabled", notification_checks.check_rule_review_due),
+    ("rule_expiring", "rule_lifecycle_enabled", notification_checks.check_rule_expiring),
+    ("rule_expiry_problem", "rule_lifecycle_enabled", notification_checks.check_rule_expiry_problem),
 ]
 
 # Event-like problems: when they drop out of the window nothing was "fixed", so no
 # "behoben" message goes out for them.
-_NO_RESOLVED_NOTICE = {"scheduled_maintenance_failed", "rollout_start_failed"}
+_NO_RESOLVED_NOTICE = {"scheduled_maintenance_failed", "rollout_start_failed", "approvals_disabled"}
 
 
 # Delivery limits (1.29): a hanging channel must neither delay the others nor hold up the check loop.
@@ -147,7 +159,7 @@ async def run_notification_checks(db: AsyncSession) -> dict:
     pending: list[tuple[NotificationProblem, str]] = []
 
     for problem_type, enabled_flag, check_fn in _CHECKS:
-        if not getattr(settings_row, enabled_flag):
+        if not _enabled(settings_row, enabled_flag):
             # Deliberately leaves any already-open problems of this type
             # untouched rather than auto-resolving them — disabling a
             # check just stops new notifications, it isn't a claim that
@@ -160,12 +172,14 @@ async def run_notification_checks(db: AsyncSession) -> dict:
             continue
 
         opened, resolved = await notification_dedup.diff_and_update(db, problem_type, current)
+        if problem_type == "approval_pending":
+            await notification_checks.annotate_approval_outcomes(db, resolved)  # the "resolved" text names the outcome
         pending += [(problem, "opened") for problem in opened] + [(problem, "resolved") for problem in resolved]
         result["opened"] += len(opened)
         result["resolved"] += len(resolved)
 
     # Open problems that no target was ever tried for (an earlier cycle ran out of time) are sent now.
-    enabled_types = [t for t, flag, _fn in _CHECKS if getattr(settings_row, flag)]
+    enabled_types = [t for t, flag, _fn in _CHECKS if _enabled(settings_row, flag)]
     already = {id(problem) for problem, _transition in pending}
     undelivered = (await db.scalars(
         select(NotificationProblem).where(

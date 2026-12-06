@@ -2,6 +2,7 @@
 
 import { useDirty } from "@/lib/useDirty";
 import { useConfirm } from "@/components/ui/Confirm";
+import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { Tooltip, InfoTip } from "@/components/ui/Tooltip";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -76,6 +77,7 @@ export default function AliasesPage() {
 function AliasesContent() {
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
+  const approval = useApproval();
   const typeLabel = (type: string) => (aliasTypes.includes(type as PolicyAliasType) ? t(`aliases.type.${type}`) : type);
   const typeHint = (type: PolicyAliasType) => t(`aliases.hint.${type}`);
   const readOnly = useReadOnlyFor("policy.write");
@@ -220,7 +222,8 @@ function AliasesContent() {
     if (!(await confirmAction(t("aliases.deleteConfirm"), { danger: true }))) return;
     const name = aliases?.find((a) => a.id === id)?.name;
     try {
-      await api.deleteAlias(id);
+      const out = await approval.guard(() => api.deleteAlias(id));
+      if (out.pending) return;
       await load();
       toast.show(name ? t("aliases.deletedNamed", { name }) : t("aliases.deleted"), "success");
     } catch (e) {
@@ -340,6 +343,7 @@ function AliasesContent() {
                     <h2 className="font-mono font-medium text-slate-900">{alias.name}</h2>
                     <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-600">{typeLabel(alias.type)}</span>
                     <WorkflowBadge state={alias.workflow_state} />
+                    <ApprovalBadge kind="alias" id={alias.id} />
                   </div>
                   {alias.description && <p className="mt-1 text-sm text-slate-500">{alias.description}</p>}
                   <p className="mt-1 whitespace-pre-wrap font-mono text-xs text-slate-500">{alias.content || t("aliases.empty")}</p>

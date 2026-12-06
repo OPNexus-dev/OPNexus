@@ -40,14 +40,19 @@ import {
   FileCode2,
   History,
   ArrowLeftRight,
+  ClipboardCheck,
+  Copy,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { forgetPermissions, usePermissions } from "@/lib/usePermissions";
+import { useApprovalNav } from "@/lib/approvalNav";
+import { useBlueprintNav } from "@/lib/blueprintNav";
 import { Menu } from "lucide-react";
 import { NavDrawer } from "@/components/NavDrawer";
 import { IconButton } from "@/components/ui/IconButton";
+import { badgeToneClasses } from "@/components/ui/Badge";
 import { ScrollRow } from "@/components/ui/ScrollRow";
 import { useBreakpoint } from "@/lib/useBreakpoint";
 import { OPEN_COMMAND_PALETTE_EVENT } from "@/lib/events";
@@ -213,6 +218,35 @@ export const navGroups: NavGroup[] = [
   },
 ];
 
+/**
+ * The page of the four-eyes approvals (R18). It is NOT part of `navGroups`: it only appears (as the last page of the overview group) while the duty is
+ * on or requests are open, so with the duty off the menus, the sub navigation and the command palette are exactly what they were before.
+ */
+export const approvalsNavItem: NavItem = {
+  href: "/approvals",
+  label: "Freigaben",
+  icon: ClipboardCheck,
+  keywords: ["Antrag", "Anträge", "Vier-Augen", "Freigabe", "Approval", "Approvals", "Four eyes", "Request approval"],
+};
+
+/**
+ * The page of the blueprints (R20): a new firewall from a blueprint. Like the approvals it is NOT part of `navGroups`: it is appended to the policy
+ * group only while the switch "Blueprints" (Settings) is on and the account may read the policies. With the switch off the menus, the sub navigation
+ * and the command palette are exactly what they were before.
+ */
+export const blueprintsNavItem: NavItem = {
+  href: "/blueprints",
+  label: "Blueprints",
+  icon: Copy,
+  keywords: ["Firewall einrichten", "Neue Firewall", "Filiale", "Vorlage", "Blueprint", "Set up a firewall", "New firewall", "Template", "Branch", "Einrichtungsassistent"],
+};
+
+/** The number on a menu entry (waiting approvals); nothing at all for zero. Read aloud as part of the link's name. */
+export function NavCount({ count, className }: { count: number; className?: string }) {
+  if (count <= 0) return null;
+  return <span data-testid="approvals-count" className={clsx("inline-flex min-w-5 items-center justify-center rounded-full border px-1.5 text-xs font-semibold tabular-nums", badgeToneClasses.warning, className)}>{count > 99 ? "99+" : count}</span>;
+}
+
 /** i18n key for a nav item: "/network/vlans" -> nav.items.network-vlans (a slash would read as a nested path). */
 export function navLabelKey(href: string): string {
   return `nav.items.${href.slice(1).replace(/\//g, "-")}`;
@@ -235,6 +269,7 @@ export function Nav() {
   const menuId = useId();
 
   const groups = useVisibleNavGroups();
+  const approvals = useApprovalNav();
   const activeGroup = groups.find((g) => g.items.some((i) => matchesNav(pathname, i.href))) ?? null;
   const subItems = activeGroup ? activeGroup.items.filter((i) => !i.hideInNav) : [];
   const closeMenu = useCallback(() => setMenuOpen(false), []);
@@ -285,6 +320,7 @@ export function Nav() {
                 >
                   <Icon size={16} aria-hidden="true" className="hidden min-[1280px]:block" />
                   {t(`nav.groups.${key}`)}
+                  {key === "overview" && approvals.count > 0 && <span aria-hidden="true" data-testid="approvals-dot" className="h-2 w-2 rounded-full bg-[rgb(var(--tone-warning-text))]" />}
                 </Link>
               );
             })}
@@ -343,6 +379,7 @@ export function Nav() {
                       >
                         <Icon size={14} aria-hidden="true" />
                         {t(navLabelKey(href))}
+                        {href === approvalsNavItem.href && <NavCount count={approvals.count} />}
                       </Link>
                     );
                   })}
@@ -377,7 +414,7 @@ const NAV_PERMISSION: [string, string][] = [
   ["/ipsec", "vpn.read"], ["/openvpn", "vpn.read"], ["/wireguard", "vpn.read"],
   ["/certificates", "certificates.read"], ["/logs", "logs.read"], ["/security", "security.read"], ["/audit", "audit.read"],
   ["/updates", "maintenance.read"], ["/rollouts", "maintenance.read"], ["/users", "users.read"], ["/config", "config.export"],
-  ["/overlay", "settings.read"],
+  ["/overlay", "settings.read"], ["/approvals", "approvals.read"], ["/blueprints", "policy.read"],
 ];
 
 export function navPermission(href: string): string | null {
@@ -391,10 +428,19 @@ export function navPermission(href: string): string | null {
 /** The menu groups with the pages this account may look at; before the answer is known (or from a server that does not say), all. */
 export function useVisibleNavGroups(): NavGroup[] {
   const held = usePermissions();
+  const approvals = useApprovalNav();
+  const blueprints = useBlueprintNav();
   return useMemo(() => {
-    if (!held.loaded || !held.known) return navGroups;
-    return navGroups
+    // With the approval duty off (and nothing open) and the blueprint switch off this is the list of every release before R18, entry for entry.
+    const withApprovals = approvals.visible
+      ? navGroups.map((g) => (g.key === "overview" ? { ...g, items: [...g.items, approvalsNavItem] } : g))
+      : navGroups;
+    const base = blueprints.visible
+      ? withApprovals.map((g) => (g.key === "policy" ? { ...g, items: [...g.items, blueprintsNavItem] } : g))
+      : withApprovals;
+    if (!held.loaded || !held.known) return base;
+    return base
       .map((g) => ({ ...g, items: g.items.filter((i) => { const need = navPermission(i.href); return !need || held.permissions.has(need); }) }))
       .filter((g) => g.items.length > 0);
-  }, [held]);
+  }, [held, approvals.visible, blueprints.visible]);
 }

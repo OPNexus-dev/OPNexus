@@ -88,6 +88,8 @@ def deployment_history(session, flush_context, instances):
         }
         if ctx.get("comment"):
             details["comment"] = ctx["comment"]
+        if ctx.get("approval"):   # the change was approved by a second person (R18): who asked, who decided
+            details["approval"] = copy.deepcopy(ctx["approval"])
         # The change would have cut the way OPNexus reaches the firewall and someone acknowledged that (R12b-2): the entry of a host
         # carries the findings of that host only (a deploy to several firewalls acknowledged a finding on one of them).
         own_ack = [f for f in (ctx.get("management_ack") or []) if host is not None and f.get("host") == host.name]

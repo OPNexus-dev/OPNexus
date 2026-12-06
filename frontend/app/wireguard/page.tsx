@@ -3,6 +3,7 @@
 import { useDirty } from "@/lib/useDirty";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
+import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { confirmWithFinding, withManagementAck } from "@/lib/managementAck";
 import { Tooltip, InfoTip } from "@/components/ui/Tooltip";
 import { WorkflowBadge } from "@/components/WorkflowBadge";
@@ -63,6 +64,7 @@ export default function WireguardPage() {
 function WireguardContent() {
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
+  const approval = useApproval();
   const readOnly = useReadOnlyFor("vpn.write");
   const router = useRouter();
   const params = useSearchParams();
@@ -137,7 +139,9 @@ function WireguardContent() {
     const target = tunnels?.find((tn) => tn.id === id);
     const name = target ? `${target.server_name} → ${target.peer_name}` : t("ipsec.tunnelFallback");
     try {
-      const done = await withManagementAck((ack) => api.deleteWireguardTunnel(id, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      const out = await approval.guard(() => withManagementAck((ack) => api.deleteWireguardTunnel(id, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true })));
+      if (out.pending) return;
+      const done = out.value;
       if (done.declined) return;
       toast.show(t("ipsec.deleted", { name }), "success"); await load();
     }
@@ -181,6 +185,7 @@ function WireguardContent() {
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="font-medium text-slate-900">{tunnel.server_name} → {tunnel.peer_name}</h2>
                   <WorkflowBadge state={tunnel.workflow_state} />
+                  <ApprovalBadge kind="wireguard" id={tunnel.id} />
                   {!tunnel.server_private_key_set && (
                     <Badge tone="warning">
                       <KeyRound size={12} />{t("wg.noPrivateKey")}

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.services import approval_gate
 from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
 from app.routers.hosts import _upstream_error
@@ -50,6 +51,7 @@ async def preview_change(host_id: uuid.UUID, payload: NetworkChangeRequest, db: 
 async def execute_change(host_id: uuid.UUID, payload: NetworkChangeExecute, db: AsyncSession = Depends(get_db)):
     await policy_lock(db)
     host = await _host_or_404(db, host_id)
+    await approval_gate.enforce("network.execute", db, host, payload=payload)
     return await network_change_service.execute(
         db, host, payload.kind, payload.action, payload.uuid, payload.fields, payload.preview_token, payload.acknowledge)
 

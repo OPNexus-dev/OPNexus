@@ -2,7 +2,9 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
+from app.services import edit_version
 
 
 class UserRole(str, Enum):
@@ -25,8 +27,14 @@ class UserCreate(BaseModel):
     role: str = Field(default=UserRole.read_only.value, min_length=2, max_length=40, pattern=r"^[a-z0-9_-]+$")
 
 
+def user_version(role: str) -> str:
+    """What can be edited on an account: its role."""
+    return edit_version.version_of(role=role)
+
+
 class UserRoleUpdate(BaseModel):
     role: str = Field(min_length=2, max_length=40, pattern=r"^[a-z0-9_-]+$")
+    expected_version: str | None = Field(default=None, max_length=32)   # R23: the ``version`` of the account this editor was filled from
 
 
 class UserPasswordReset(BaseModel):
@@ -43,3 +51,8 @@ class UserRead(BaseModel):
     last_login_at: datetime | None
     totp_enabled: bool = False
     auth_source: str = "local"
+
+    @computed_field
+    @property
+    def version(self) -> str:
+        return user_version(self.role)

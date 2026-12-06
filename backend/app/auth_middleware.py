@@ -5,7 +5,10 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from sqlalchemy import select
+
 from app.database import SessionLocal
+from app.models.blueprint import BlueprintRun
 from app.errors import ErrorCode
 from app.routers.auth import session_token
 from app.routers.auth import client_ip
@@ -36,7 +39,7 @@ _PUBLIC_PATHS = {
 _SECURITY_KINDS = {
     "ipsec": "ipsec_tunnel", "openvpn": "openvpn_instance", "wireguard": "wireguard_tunnel",
     "certificates": "certificate", "acme": "acme", "notifications": "notification", "auth": "auth",
-    "tokens": "api_token", "rollouts": "rollout",
+    "tokens": "api_token", "rollouts": "rollout", "approvals": "approval",
 }
 _COLLECTIONS = {"tunnels", "instances", "managed", "accounts", "certificates", "settings", "plans", "runs"}
 
@@ -95,6 +98,21 @@ def _role_denial(role: str, method: str, entry, role_perms: frozenset[str], verd
     return ErrorCode.PERMISSION_MISSING, f"Recht fehlt: {entry.permission}", 403
 
 
+async def _operation_id(parts: list[str]) -> str:
+    """The correlation id of a request: its own, except for the requests of one set-up run from a blueprint (``/api/blueprint-runs/<id>/...``):
+    they all carry the id of the run, so the audit view shows the whole run as ONE operation (R20, DESIGN-BLUEPRINT 13). Only the id of a run
+    that exists: any other uuid in the path would put the entries of this request into somebody else's operation."""
+    if len(parts) > 2 and parts[1] == "blueprint-runs":
+        try:
+            run_id = uuid.UUID(parts[2])
+        except ValueError:
+            return str(uuid.uuid4())
+        async with SessionLocal() as db:
+            if await db.scalar(select(BlueprintRun.id).where(BlueprintRun.id == run_id)) is not None:
+                return str(run_id)
+    return str(uuid.uuid4())
+
+
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         if request.url.path in _PUBLIC_PATHS or request.url.path.startswith("/api/ha/standby/"):
@@ -141,7 +159,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         )
             if user is not None:
                 parts = request.url.path.strip("/").split("/")
-                kinds = {"rules": "rule", "aliases": "alias", "port-forward": "port_forward", "one-to-one": "one_to_one", "outbound-nat": "outbound_nat", "hosts": "host", "users": "user", "system": "system", "backups": "backup", "maintenance-windows": "maintenance_window", "groups": "group", "config": "config", "roles": "role"}
+                kinds = {"rules": "rule", "aliases": "alias", "port-forward": "port_forward", "one-to-one": "one_to_one", "outbound-nat": "outbound_nat", "hosts": "host", "users": "user", "system": "system", "backups": "backup", "maintenance-windows": "maintenance_window", "groups": "group", "config": "config", "roles": "role", "blueprints": "blueprint", "blueprint-runs": "blueprint_run"}
                 writing = request.method in ("POST", "PUT", "PATCH", "DELETE")
                 if len(parts) > 1 and parts[1] in _SECURITY_KINDS:
                     event = {**_security_event(parts, request.method), "details": {"method": request.method, "path": request.url.path}}
@@ -174,15 +192,22 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 request.state.role_permissions = role_perms
                 request.state.api_token = api_token
                 actor = user.username if api_token is None else f"{user.username} (API: {api_token.name})"[:150]
-                token = audit_service.context.set({"actor": actor, "id": str(uuid.uuid4()), "action": event["action"]})
+                # user_id, permissions and the approval claim are for the approval gate (services/approval_gate.py); they are never written to the log.
+                token = audit_service.context.set({"actor": actor, "id": await _operation_id(parts), "action": event["action"], "user_id": str(user.id),
+                                                   "permissions": held, "approval_claim": request.headers.get("x-opnexus-approval")})
                 try:
                     if tracked:
                         await audit_service.persist(**event, status="requested")
                     response = await call_next(request)
                     if tracked:
                         # A VPN change has no deployment row of its own: the request entry carries what was acknowledged (R12b-2).
-                        acknowledged = (audit_service.context.get() or {}).get("management_ack")
-                        await audit_service.persist(**{**event, "details": {**event["details"], "management_ack": acknowledged} if acknowledged else event["details"]},
+                        done = audit_service.context.get() or {}
+                        acknowledged, approval = done.get("management_ack"), done.get("approval")
+                        capacity = done.get("capacity")      # the numbers of an alias rollout near or over the table limit (R19)
+                        exempt = done.get("approval_exempt")   # the rule cleanup ran although the approval duty applies to the firewall (R18)
+                        extra = {**({"management_ack": acknowledged} if acknowledged else {}), **({"capacity": capacity} if capacity else {}),
+                                 **({"approval": approval} if approval else {}), **({"approval_exempt": exempt} if exempt else {})}
+                        await audit_service.persist(**{**event, "details": {**event["details"], **extra}},
                                                     status="accepted" if response.status_code < 400 else "rejected",
                                                     message=f"HTTP {response.status_code}")
                     return response

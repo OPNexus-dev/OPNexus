@@ -1,10 +1,11 @@
 from typing import Callable
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from app import permissions
 from app.database import get_db
 from app.models.alias import FirewallAlias
 from app.models.host import OpnsenseHost
@@ -32,6 +33,20 @@ MIN_QUERY_LENGTH = 2
 # — see _search_models — rather than giving each sub-type its own `limit`
 # slots regardless of how well it actually matches.
 Spec = tuple[type, list[ColumnElement], object, Callable[..., SearchHit]]
+
+# The search route itself needs only hosts.read (route_permissions.py); every result category additionally needs the read permission of
+# the pages it links to, so a role that may read firewalls but not rules, VPN or certificates (R29 custom roles) finds none of them.
+# The names are the same read permissions the list routes of those pages need (test_search_permissions checks this against the route table).
+CATEGORY_PERMISSION = {
+    "hosts": "hosts.read",
+    "rules": "policy.read",
+    "aliases": "policy.read",
+    "nat": "policy.read",
+    "vpn": "vpn.read",
+    "certificates": "certificates.read",
+    "groups": "policy.read",
+    "policy-hierarchy": "policy.read",
+}
 
 
 def _strip_scheme(base_url: str) -> str:
@@ -63,7 +78,11 @@ async def _search_models(
     specs: list[Spec],
     q: str,
     limit: int,
+    category: str,
+    request: Request,
 ) -> list[SearchHit]:
+    if not permissions.has(request, CATEGORY_PERMISSION[category]):
+        return []   # not even queried: neither the hits nor their number may tell what the role may not read
     like = f"%{q}%"
     # Widen the per-spec candidate pool beyond `limit` so the cross-spec
     # rescore below has enough to choose from — otherwise an early spec's
@@ -86,6 +105,7 @@ async def _search_models(
 
 @router.get("", response_model=list[SearchHit])
 async def search(
+    request: Request,
     q: str = Query(default=""),
     limit: int = Query(default=5, ge=1, le=25),
     db: AsyncSession = Depends(get_db),
@@ -113,6 +133,8 @@ async def search(
         ],
         q,
         limit,
+        "hosts",
+        request,
     )
 
     hits += await _search_models(
@@ -133,6 +155,8 @@ async def search(
         ],
         q,
         limit,
+        "rules",
+        request,
     )
 
     hits += await _search_models(
@@ -153,6 +177,8 @@ async def search(
         ],
         q,
         limit,
+        "aliases",
+        request,
     )
 
     hits += await _search_models(
@@ -197,6 +223,8 @@ async def search(
         ],
         q,
         limit,
+        "nat",
+        request,
     )
 
     hits += await _search_models(
@@ -241,6 +269,8 @@ async def search(
         ],
         q,
         limit,
+        "vpn",
+        request,
     )
 
     hits += await _search_models(
@@ -261,6 +291,8 @@ async def search(
         ],
         q,
         limit,
+        "certificates",
+        request,
     )
 
     hits += await _search_models(
@@ -281,6 +313,8 @@ async def search(
         ],
         q,
         limit,
+        "groups",
+        request,
     )
 
     hits += await _search_models(
@@ -301,6 +335,8 @@ async def search(
         ],
         q,
         limit,
+        "policy-hierarchy",
+        request,
     )
 
     return hits

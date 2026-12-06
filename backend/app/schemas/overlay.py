@@ -12,6 +12,7 @@ class OverlaySettingsRead(BaseModel):
     hub_public_key: str | None
     hub_address: str
     hub_state: str  # running | stale | absent
+    version: str    # R23: send it back as ``expected_version``
 
 
 class OverlaySettingsUpdate(BaseModel):
@@ -19,6 +20,7 @@ class OverlaySettingsUpdate(BaseModel):
     endpoint: str | None = Field(default=None, max_length=255)
     subnet: str | None = Field(default=None, max_length=18)
     listen_port: int | None = Field(default=None, ge=1, le=65535)
+    expected_version: str | None = Field(default=None, max_length=32)   # R23: the ``version`` of the settings this editor was filled from
 
 
 class PeerCreate(BaseModel):
@@ -29,6 +31,7 @@ class PeerUpdate(BaseModel):
     public_key: str | None = Field(default=None, max_length=44)
     host_id: uuid.UUID | None = None
     clear_host: bool = False
+    expected_version: str | None = Field(default=None, max_length=32)   # R23: the ``version`` of the peer this editor was filled from
 
 
 class PeerRead(BaseModel):
@@ -43,3 +46,4 @@ class PeerRead(BaseModel):
     rx_bytes: int
     tx_bytes: int
     remote_endpoint: str | None
+    version: str

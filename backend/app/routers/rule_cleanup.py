@@ -51,6 +51,20 @@ def _token(request: Request):
 
 
 
+async def _note_approval_exemption(db: AsyncSession, request: Request, host: OpnsenseHost) -> None:
+    """The rule cleanup is the one write the approval duty does not gate (own 5-minute preview, typed host name; DESIGN-APPROVAL 3.3).
+    When the duty applies to this firewall the exemption is for a person: a token is refused, and the audit entry of the call says
+    ``details.approval_exempt = "cleanup"``. With the duty off (the default) nothing changes."""
+    from app.services import approval_policy, audit_service
+    if not await approval_policy.requires(db, host):
+        return
+    if _token(request) is not None:
+        raise api_error(403, ErrorCode.API_TOKEN_SCOPE_FORBIDDEN, scope="session")
+    ctx = audit_service.context.get()
+    if ctx is not None:
+        ctx["approval_exempt"] = "cleanup"
+
+
 def _full_view(request: Request) -> bool:
     """Admins (session or admin-scope token) see the management sources/ports and firewall addresses in a plan."""
     from app.routers.audit import full_view
@@ -118,6 +132,7 @@ async def deploy(host_id: uuid.UUID, op_id: uuid.UUID, payload: ConfirmName, req
     """Execute a preview. Admin only; the live state must still give the fingerprint of the preview."""
     user = await resolve_user(request, db)
     host = await _host(db, host_id)
+    await _note_approval_exemption(db, request, host)
     return await _one(db, await service.deploy(db, host, op_id, actor=user.username, confirm_name=payload.confirm_name), request)
 
 

@@ -163,7 +163,9 @@ async def place_on_top(host: OpnsenseHost, rule_uuid: str) -> None:
         raise OpnsenseAPIError("Regel konnte nicht an die erste Stelle verschoben werden")
 
 
-async def deploy_rule(db: AsyncSession, rule: FirewallRule, hosts: list[OpnsenseHost]) -> list[RuleDeployment]:
+async def deploy_rule(db: AsyncSession, rule: FirewallRule, hosts: list[OpnsenseHost], *, reassert_hierarchy: bool = True) -> list[RuleDeployment]:
+    """``reassert_hierarchy`` False: the order of the hierarchy rules is not re-asserted after the push (the rule expiry job writes only the
+    switch of one rule and never an order nobody released, R22-3/F4)."""
     from app.services.host_maintenance_service import ensure_no_maintenance
     from app.services.policy_hierarchy_deploy_service import reassert_after_managed_change
     hosts = variables_service.applicable_hosts(_build_payload, rule, hosts)  # hosts without the interface role take no part
@@ -172,7 +174,7 @@ async def deploy_rule(db: AsyncSession, rule: FirewallRule, hosts: list[Opnsense
     deployments = [await _deploy_to_host(db, rule, host) for host in hosts]
     await db.flush()
     for host, deployment in zip(hosts, deployments):
-        if deployment.status != "pending":
+        if deployment.status != "pending" or not reassert_hierarchy:
             continue
         try:
             await reassert_after_managed_change(db, host, {_build_payload(rule, host)["interface"]})
@@ -189,6 +191,7 @@ async def confirm_rule(db: AsyncSession, rule: FirewallRule) -> list[RuleDeploym
     pending deployment of this rule permanent."""
     result = await db.execute(
         select(RuleDeployment).where(RuleDeployment.rule_id == rule.id, RuleDeployment.status == "pending", RuleDeployment.revert_deadline > _now())
+        .with_for_update()      # a revert that holds the row (the abort of a blueprint run) finishes first: what it took back is not "confirmed" afterwards
     )
     deployments = list(result.scalars().all())
     for deployment in deployments:

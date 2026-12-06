@@ -1,12 +1,16 @@
 "use client";
 
 import { Button } from "@/components/ui/Button";
+import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { Input, Select } from "@/components/ui/Field";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { useToast } from "@/components/ui/Toast";
-import { api, OidcRoleMapping, OidcSettings, RoleInfo } from "@/lib/api";
+import { setBlueprintsEnabled } from "@/lib/blueprintNav";
+import { api, GovernanceSettings, OidcRoleMapping, OidcSettings, RoleInfo } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
+import { useEditConflict } from "@/lib/editConflict";
 import { useDirty } from "@/lib/useDirty";
+import { announceVersion, useVersionSync } from "@/lib/versionSync";
 import { roleLabel } from "@/lib/roles";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -36,10 +40,17 @@ export function OidcSection() {
   const [roles, setRoles] = useState<RoleInfo[]>([]);
   const [operatorsDeploy, setOperatorsDeploy] = useState(true);
   const [requireComment, setRequireComment] = useState(false);
+  const [blueprintsOn, setBlueprintsOn] = useState(false);   // R20: show blueprints in the menus (default off)
+  const [govVersion, setGovVersion] = useState<string | undefined>(undefined);   // R23: version of the governance settings the two switches were loaded from
+  const { conflict, capture, clear } = useEditConflict();
+  const duties = useEditConflict();
+  // Another form of this page (the cleanup lists) writes the same governance object: follow its version, or the switches would be refused after it saved.
+  useVersionSync("governance", govVersion, setGovVersion);
 
   const dirty = useDirty({ enabled, name, issuer, clientId, secret, scopes, claim, mappings }, cfg);
 
   function apply(d: OidcSettings) {
+    clear();
     setCfg(d);
     setEnabled(d.enabled);
     setName(d.display_name);
@@ -55,10 +66,18 @@ export function OidcSection() {
     ]);
   }
 
+  function applyDuties(g: GovernanceSettings) {
+    duties.clear();
+    setOperatorsDeploy(g.operators_may_deploy);
+    setRequireComment(!!g.require_deploy_comment);
+    setBlueprintsOn(!!g.blueprints_enabled);
+    setGovVersion(g.version);
+  }
+
   useEffect(() => {
     api.getOidcSettings().then(apply).catch(() => setHidden(true));
     api.listRoles().then(setRoles).catch(() => {});
-    api.getGovernance().then((g) => { setOperatorsDeploy(g.operators_may_deploy); setRequireComment(!!g.require_deploy_comment); }).catch(() => {});
+    api.getGovernance().then(applyDuties).catch(() => {});
   }, []);
 
   if (hidden) return null;
@@ -71,11 +90,12 @@ export function OidcSection() {
       apply(await api.updateOidcSettings({
         enabled, display_name: name, issuer, client_id: clientId, scopes, groups_claim: claim,
         role_mappings: mappings.filter((m) => m.group.trim()).map((m) => ({ group: m.group.trim(), role: m.role })), ...(secret ? { client_secret: secret } : {}),
+        ...(cfg?.version ? { expected_version: cfg.version } : {}),
       }));
       toast.show(t("sso.saved"), "success");
       return true;
     } catch (err) {
-      setError(errorMessage(err, "common.saveFailed"));
+      if (!capture(err)) setError(errorMessage(err, "common.saveFailed"));
       return false;
     } finally {
       setBusy(null);
@@ -98,22 +118,40 @@ export function OidcSection() {
   async function toggleDuties(value: boolean) {
     setOperatorsDeploy(value);
     try {
-      await api.updateGovernance(value);
+      const saved = await api.updateGovernance(value, govVersion);
+      announceVersion("governance", govVersion, saved.version);
+      setGovVersion(saved.version ?? govVersion);
       toast.show(t("sso.dutiesSaved"), "success");
     } catch (err) {
       setOperatorsDeploy(!value);
-      setError(errorMessage(err, "common.saveFailed"));
+      if (!duties.capture(err)) setError(errorMessage(err, "common.saveFailed"));
     }
   }
 
   async function toggleComment(value: boolean) {
     setRequireComment(value);
     try {
-      await api.setRequireDeployComment(value);
+      const saved = await api.setRequireDeployComment(value, govVersion);
+      announceVersion("governance", govVersion, saved.version);
+      setGovVersion(saved.version ?? govVersion);
       toast.show(t("sso.dutiesSaved"), "success");
     } catch (err) {
       setRequireComment(!value);
-      setError(errorMessage(err, "common.saveFailed"));
+      if (!duties.capture(err)) setError(errorMessage(err, "common.saveFailed"));
+    }
+  }
+
+  async function toggleBlueprints(value: boolean) {
+    setBlueprintsOn(value);
+    try {
+      const saved = await api.setBlueprintsEnabled(value, govVersion);
+      announceVersion("governance", govVersion, saved.version);
+      setGovVersion(saved.version ?? govVersion);
+      setBlueprintsEnabled(!!saved.blueprints_enabled);   // the menu, the palette and the hosts page follow at once
+      toast.show(t("sso.dutiesSaved"), "success");
+    } catch (err) {
+      setBlueprintsOn(!value);
+      if (!duties.capture(err)) setError(errorMessage(err, "common.saveFailed"));
     }
   }
 
@@ -184,6 +222,7 @@ export function OidcSection() {
             <p className="text-xs text-slate-500">{t("sso.mappingHint")}</p>
           </fieldset>
           {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+          {conflict && <ConflictNotice conflict={conflict} onReload={async () => { setError(""); apply(await api.getOidcSettings()); }} />}
           <div className="flex gap-2">
             <Button type="submit" disabled={busy !== null || !cfg || !dirty} loading={busy === "save"}>{t("common.save")}</Button>
             <Button type="button" variant="ghost" disabled={busy !== null || !cfg || !issuer} loading={busy === "test"} onClick={test}>{t("sso.test")}</Button>
@@ -204,6 +243,12 @@ export function OidcSection() {
           <input type="checkbox" checked={requireComment} onChange={(e) => toggleComment(e.target.checked)} />
           {t("sso.requireComment")}
         </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={blueprintsOn} onChange={(e) => toggleBlueprints(e.target.checked)} />
+          {t("blueprints.settings.enable")}
+          <InfoTip text={t("blueprints.settings.help")} />
+        </label>
+        {duties.conflict && <ConflictNotice conflict={duties.conflict} onReload={async () => { applyDuties(await api.getGovernance()); }} />}
       </section>
     </>
   );

@@ -11,3 +11,4 @@ __pycache__/
 dist/
 .public-repo/
 updater/docker-compose.release.yml
+tools/docs/node_modules/

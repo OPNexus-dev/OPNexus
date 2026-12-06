@@ -3,10 +3,11 @@ whatever's currently bad. Pure detection — no delivery, no state tracking
 here (see notification_dedup.py for the open/resolved diffing that turns
 these snapshots into actual notifications)."""
 import shutil
+import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.alias_deployment import AliasDeployment
@@ -358,7 +359,7 @@ async def check_carp_auto_revert_failed(db: AsyncSession) -> dict[str, dict]:
     return problems
 
 
-# A failed scheduled run never turns "fixed" by itself, so it is reported as an event:
+# A failed (or skipped: its creator lost the right) scheduled run never turns "fixed" by itself, so it is reported as an event:
 # open for this long after its planned time, then closed without a "resolved" message
 # (see notification_service._NO_RESOLVED_NOTICE).
 SCHEDULED_FAILURE_WINDOW = timedelta(days=3)
@@ -368,7 +369,7 @@ async def check_scheduled_maintenance_failed(db: AsyncSession) -> dict[str, dict
     since = datetime.now(timezone.utc) - SCHEDULED_FAILURE_WINDOW
     result = await db.execute(
         select(ScheduledMaintenance).where(
-            ScheduledMaintenance.status == "failed", ScheduledMaintenance.run_at >= since
+            ScheduledMaintenance.status.in_(("failed", "skipped")), ScheduledMaintenance.run_at >= since
         )
     )
     problems: dict[str, dict] = {}
@@ -479,6 +480,114 @@ async def check_rollout_start_failed(db: AsyncSession) -> dict[str, dict]:
     return problems
 
 
+# ── Four-eyes approval (R18, 1.43) ──────────────────────────────────────────
+
+# Only the tables are read here (approval_requests/items/settings, audit_events), never the approval service: the check must keep
+# working whatever happens to the code that decides or executes a request. Nothing of the stored call (path, query, body, preview)
+# goes into a message: object kind, name, firewalls, who asked, the comment of the person.
+APPROVAL_COMMENT_LIMIT = 200
+APPROVALS_DISABLED_WINDOW = timedelta(days=3)
+
+
+def clean_comment(text: str | None) -> str | None:
+    """A comment as plain text for a message: no control characters, one line, at most 200 characters."""
+    flat = " ".join("".join(ch if ch.isprintable() else " " for ch in (text or "")).split())
+    if not flat:
+        return None
+    return flat if len(flat) <= APPROVAL_COMMENT_LIMIT else flat[: APPROVAL_COMMENT_LIMIT - 1] + "…"
+
+
+async def _approval_duty_on(db: AsyncSession) -> bool:
+    from app.models.approval import ApprovalSettings
+    row = await db.get(ApprovalSettings, 1)
+    return row is not None and row.mode != "off"
+
+
+async def _approval_context(db: AsyncSession, request, names: dict) -> dict:
+    from app.models.approval import ApprovalItem
+    items = list((await db.scalars(select(ApprovalItem).where(ApprovalItem.request_id == request.id)
+                                   .order_by(ApprovalItem.position))).all())
+    params = (request.summary or {}).get("params") or {}
+    first = items[0] if items else None
+    firewalls = sorted({names[h] for h in (request.host_ids or []) if h in names})
+    return {
+        "request_id": str(request.id),
+        "object_kind": first.object_kind if first else None,
+        "object_name": str(params.get("name"))[:120] if params.get("name") else None,
+        "action": first.action if first else None,
+        "objects": len(items) if len(items) > 1 else None,
+        "firewalls": firewalls,
+        "requested_by": request.requested_by_name,
+        "comment": clean_comment(request.comment),
+        "expires_at": request.expires_at.isoformat(timespec="seconds") if request.expires_at else None,
+        "status": request.status,
+    }
+
+
+async def check_approval_pending(db: AsyncSession) -> dict[str, dict]:
+    """One problem per request that waits for a decision ("open", or "approved" for the few seconds of its execution), keyed by the
+    request id. While the duty is off nothing is reported (an old row left behind must not raise an alert). Closing a request resolves
+    the problem; the outcome is added by ``annotate_approval_outcomes`` so that the message says what became of it."""
+    from app.models.approval import ApprovalRequest
+    if not await _approval_duty_on(db):
+        return {}
+    rows = list((await db.scalars(select(ApprovalRequest).where(ApprovalRequest.status.in_(("open", "approved")))
+                                  .order_by(ApprovalRequest.requested_at))).all())
+    if not rows:
+        return {}
+    names = {str(h.id): h.name for h in (await db.scalars(select(OpnsenseHost))).all()}
+    return {str(row.id): await _approval_context(db, row, names) for row in rows}
+
+
+async def annotate_approval_outcomes(db: AsyncSession, resolved) -> None:
+    """Called for the ``approval_pending`` problems that just closed: writes what became of the request into the problem
+    (``outcome``, who decided, their comment), which is what the "resolved" message says instead of "resolved"."""
+    from app.models.approval import END_STATUSES, ApprovalRequest
+    for problem in resolved:
+        try:
+            request = await db.get(ApprovalRequest, uuid.UUID(problem.dedup_key))
+        except ValueError:
+            request = None
+        outcome = request.status if request is not None and request.status in END_STATUSES else "closed"
+        extra = {"outcome": outcome, "status": outcome}
+        if request is not None and outcome in END_STATUSES:
+            extra["decided_by"] = request.decided_by_name
+            extra["decision_comment"] = clean_comment(request.decision_comment)
+            extra["close_reason"] = request.close_reason
+            if request.decided_at:
+                extra["decided_at"] = request.decided_at.isoformat(timespec="seconds")
+        problem.context = {**problem.context, **{k: v for k, v in extra.items() if v is not None}}
+
+
+async def check_approvals_disabled(db: AsyncSession) -> dict[str, dict]:
+    """Event: somebody switched the approval duty off or made it weaker (the audit entry ``approval_settings``/``edit`` with a non-empty
+    ``details.weakened``: switched_off, mode_lowered, hosts_removed, non_approvers, self_approval; entries from before that list existed
+    count when ``changes.mode.new == "off"``). Reported for 3 days after the entry and then closed without a "resolved" message
+    (notification_service._NO_RESOLVED_NOTICE). Not behind the switch of the approval messages: whoever can mute those must not be
+    able to weaken the duty unseen (F2)."""
+    from app.models.audit import AuditEvent
+    since = datetime.now(timezone.utc) - APPROVALS_DISABLED_WINDOW
+    rows = (await db.scalars(select(AuditEvent).where(
+        AuditEvent.kind == "approval_settings", AuditEvent.action == "edit", AuditEvent.created_at >= since,
+    ).order_by(AuditEvent.created_at))).all()
+    problems: dict[str, dict] = {}
+    for event in rows:
+        details = event.details or {}
+        mode = (details.get("changes") or {}).get("mode") or {}
+        weakened = list(details.get("weakened") or ([] if "weakened" in details else (["switched_off"] if mode.get("new") == "off" else [])))
+        if not weakened:
+            continue
+        problems[str(event.id)] = {
+            "changed_by": event.actor,
+            "at": event.created_at.isoformat(timespec="seconds"),
+            "previous_mode": mode.get("old"),
+            "withdrawn": len(details.get("withdrawn") or []) or None,
+            "weakened": weakened,
+            "switched_off": "switched_off" in weakened,
+        }
+    return problems
+
+
 def server_disk_usage() -> tuple[float, int, int] | None:
     """(used %, used bytes, total bytes) of the file system that holds OPNexus' Docker volumes, measured on the
     firewall-backup volume the backend mounts (in a standard installation the database lives on the same disk)."""
@@ -510,3 +619,89 @@ async def check_server_disk(db: AsyncSession) -> dict[str, dict]:
         "hinweis": "Platz schaffen (z. B. alte Images mit 'docker image prune', Log-Obergrenze unter Einstellungen › Logs senken) "
                    "oder die Platte vergrößern. Läuft sie voll, bleibt die Datenbank stehen.",
     }}
+
+
+# ── Rule lifecycle (R22, docs/DESIGN-CAPACITY-LIFECYCLE.md B6) ───────────────────────────────────────────────────────────────────────
+# Three problem types, all behind notification_settings.rule_lifecycle_enabled and all empty while the feature itself (governance) is off.
+# Only the tables are read; what goes into a context is the rule's description, owner and ticket (text that people typed: cleaned to one
+# plain line), the dates, the state and the reason CODE - the message is rendered from codes (notification_i18n.render_lifecycle).
+RULE_LIFECYCLE_LIST_LIMIT = 10
+TRANSIENT_ALERT_AFTER = timedelta(hours=1)     # a skip for a reason that is normal for a while (maintenance, reboot) alarms after this long
+
+
+def _plain(text: str | None, limit: int = 80) -> str | None:
+    flat = " ".join("".join(ch if ch.isprintable() else " " for ch in (text or "")).split())
+    if not flat:
+        return None
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
+
+
+async def _lifecycle_on(db: AsyncSession) -> bool:
+    from app.services import rule_lifecycle_store
+    return await rule_lifecycle_store.is_enabled(db)
+
+
+async def check_rule_review_due(db: AsyncSession) -> dict[str, dict]:
+    """ONE problem for all rules whose review date is today or past (many fall due on the same day: an import, a key date): the number
+    and the first ten. It closes when no rule is due any more."""
+    from app.models.rule import FirewallRule
+    from app.models.rule_lifecycle import RuleLifecycle
+    from app.services import rule_lifecycle_store
+    if not await _lifecycle_on(db):
+        return {}
+    rows = (await db.execute(
+        select(FirewallRule.description, RuleLifecycle.owner, RuleLifecycle.review_on)
+        .join(RuleLifecycle, RuleLifecycle.rule_id == FirewallRule.id)
+        .where(RuleLifecycle.review_on.isnot(None), RuleLifecycle.review_on <= rule_lifecycle_store.today())
+        .order_by(RuleLifecycle.review_on, FirewallRule.description))).all()
+    if not rows:
+        return {}
+    shown = [{"name": _plain(r.description), "owner": _plain(r.owner, 60), "review_on": r.review_on.isoformat()} for r in rows[:RULE_LIFECYCLE_LIST_LIMIT]]
+    return {"review": {"count": len(rows), "rules": shown, "more": len(rows) - len(shown) or None}}
+
+
+async def check_rule_expiring(db: AsyncSession) -> dict[str, dict]:
+    """One problem per rule whose expiry is within the warning days (or already past and not dealt with). It closes when the expiry was
+    carried out (``done``), moved out of the window or removed. A rule whose expiry did NOT go through is a ``rule_expiry_problem`` instead.
+    An expiry that is only a reminder (no automatic switch-off) stays open after its date until somebody moves or removes it."""
+    from app.models.rule import FirewallRule
+    from app.models.rule_lifecycle import PROBLEM_STATES, RuleLifecycle
+    from app.services import rule_lifecycle_store
+    if not await _lifecycle_on(db):
+        return {}
+    gov = await rule_lifecycle_store.governance(db)
+    now = datetime.now(timezone.utc)
+    rows = (await db.execute(
+        select(RuleLifecycle, FirewallRule.description).join(FirewallRule, FirewallRule.id == RuleLifecycle.rule_id)
+        .where(RuleLifecycle.expires_at.isnot(None), RuleLifecycle.expires_at <= now + timedelta(days=gov.rule_expiry_warn_days),
+               RuleLifecycle.expiry_state.not_in(("done", *PROBLEM_STATES))))).all()
+    return {str(row.rule_id): {
+        "rule_id": str(row.rule_id), "name": _plain(description), "expires_at": row.expires_at.isoformat(timespec="seconds"),
+        "auto_disable": bool(row.auto_disable), "expired": row.expires_at <= now, "owner": _plain(row.owner, 60), "ticket": _plain(row.ticket, 60)}
+        for row, description in rows}
+
+
+async def check_rule_expiry_problem(db: AsyncSession) -> dict[str, dict]:
+    """One problem per rule whose automatic switch-off was skipped, failed or was missed (the state machine of the expiry job) - and per rule
+    that was switched off but is still active on a firewall that is disabled in OPNexus (``done`` with the reason ``disabled_host``)."""
+    from app.models.rule import FirewallRule
+    from app.models.rule_lifecycle import PROBLEM_STATES, TRANSIENT_REASONS, RuleLifecycle
+    if not await _lifecycle_on(db):
+        return {}
+    now = datetime.now(timezone.utc)
+    rows = (await db.execute(
+        select(RuleLifecycle, FirewallRule.description).join(FirewallRule, FirewallRule.id == RuleLifecycle.rule_id)
+        .where(or_(RuleLifecycle.expiry_state.in_(PROBLEM_STATES),
+                   and_(RuleLifecycle.expiry_state == "done", RuleLifecycle.expiry_detail["code"].as_string() == "disabled_host"))))).all()
+    problems: dict[str, dict] = {}
+    for row, description in rows:
+        detail = row.expiry_detail or {}
+        code = detail.get("code") if isinstance(detail, dict) else None
+        if row.expiry_state == "skipped" and code in TRANSIENT_REASONS and now - (row.expiry_since or row.expires_at or now) < TRANSIENT_ALERT_AFTER:
+            continue
+        hosts = [str(h)[:80] for h in (detail.get("hosts") or [])[:8]] if isinstance(detail, dict) and isinstance(detail.get("hosts"), list) else []
+        problems[str(row.rule_id)] = {
+            "rule_id": str(row.rule_id), "name": _plain(description), "state": row.expiry_state, "reason": code, "hosts": hosts or None,
+            "expires_at": row.expires_at.isoformat(timespec="seconds") if row.expires_at else None, "attempts": row.expiry_attempts or None,
+            "gave_up": True if isinstance(detail, dict) and detail.get("gave_up") else None, "owner": _plain(row.owner, 60)}
+    return problems

@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 from app.errors import ErrorCode, api_error
 from app.services import vpn_management_guard
 from app.database import get_db
+from app.services import approval_gate
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, IpsecTunnelRevision
 from app.models.ipsec_tunnel import IpsecTunnel
@@ -170,6 +171,7 @@ async def list_revisions(tunnel_id: uuid.UUID, db: AsyncSession = Depends(get_db
 async def deploy(tunnel_id: uuid.UUID, approval: IpsecDeployApproval, db: AsyncSession = Depends(get_db)):
     tunnel = await _load_tunnel(db, tunnel_id)
     plan = preview(tunnel)
+    await approval_gate.enforce("ipsec.deploy", db, tunnel)
     if approval.preview_token != plan["token"]:
         raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
     if not tunnel.pre_shared_key_set:
@@ -188,6 +190,7 @@ async def deploy(tunnel_id: uuid.UUID, approval: IpsecDeployApproval, db: AsyncS
 @router.delete("/{tunnel_id}", status_code=204)
 async def delete_tunnel(tunnel_id: uuid.UUID, acknowledge_management_risk: bool = False, db: AsyncSession = Depends(get_db)):
     tunnel = await _load_tunnel(db, tunnel_id)
+    await approval_gate.enforce("ipsec.delete", db, tunnel)
     await vpn_management_guard.refuse_unless_acknowledged(db, "ipsec", tunnel, [d.host for d in tunnel.deployments if d.host is not None], acknowledge_management_risk)
     try:
         await undeploy_tunnel(db, tunnel)
@@ -212,6 +215,7 @@ async def remove_previous_target(tunnel_id: uuid.UUID, host_id: uuid.UUID, appro
         raise api_error(409, ErrorCode.NUR_FRUEHERE_AKTIVE_ZIELE_KOENNEN_BEREINIGT_WERDEN)
     async with resource_lease("ipsec", tunnel.id):
         deployment = next(d for d in tunnel.deployments if d.host_id == host_id)
+        await approval_gate.enforce("ipsec.remove", db, tunnel, host=deployment.host)
         from app.services.host_maintenance_service import ensure_no_open_cleanup
         await ensure_no_open_cleanup(db, [deployment.host])  # a rule cleanup (1.31) owns the firewall: no other writes
         await vpn_management_guard.refuse_unless_acknowledged(db, "ipsec", tunnel, [deployment.host], approval.acknowledge_management_risk)

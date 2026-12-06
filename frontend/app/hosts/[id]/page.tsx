@@ -6,6 +6,7 @@ import { ScrollCard } from "@/components/ui/ScrollCard";
 import { HostMaintenance } from "@/components/HostMaintenance";
 import { HostResourceUsage } from "@/components/HostResourceUsage";
 import { HostGateways } from "@/components/GatewayStatus";
+import { HostCapacity } from "@/components/HostCapacity";
 import { HostServices } from "@/components/HostServices";
 import { RestoreWizard } from "@/components/RestoreWizard";
 import { Button } from "@/components/ui/Button";
@@ -17,6 +18,7 @@ import { api, AliasOption, Host, HostBackup, LiveRule, PolicyAlias, RestoreOpera
 import { ArrowLeft, Download, ExternalLink, GitCompare, RotateCcw, ShieldCheck, ShieldOff } from "lucide-react";
 import { OpenFirewallUi } from "@/components/OpenFirewallUi";
 import { HostVariables } from "@/components/HostVariables";
+import { BlueprintRunHint } from "@/components/BlueprintHostBits";
 import { BackupDiffModal } from "@/components/BackupDiffModal";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -144,9 +146,13 @@ export default function HostDetailPage() {
             <OpenFirewallUi host={host} />
           </div>
 
+          <BlueprintRunHint hostId={host.id} />
+
           <HostResourceUsage host={host} />
 
           <HostGateways host={host} />
+
+          <HostCapacity host={host} />
 
           <HostMaintenance host={host} />
 

@@ -7,6 +7,9 @@ from app.main import app
 from tests.access import is_rollout, operator_denies
 
 OPERATOR_ALLOWED_WRITES = {
+    # Asking for an approval and withdrawing the own request changes nothing on a firewall (approving does: approvals.decide)
+    ("POST", "/api/approvals"),
+    ("POST", "/api/approvals/x/withdraw"),
     # Drafts: creating and editing objects, which only becomes a change on a firewall by /deploy or /push
     ("POST", "/api/acme/accounts"),
     ("PUT", "/api/acme/accounts/x"),
@@ -14,6 +17,9 @@ OPERATOR_ALLOWED_WRITES = {
     ("PUT", "/api/acme/certificates/x"),
     ("POST", "/api/aliases"),
     ("PUT", "/api/aliases/x"),
+    ("POST", "/api/blueprints"),
+    ("PUT", "/api/blueprints/x"),
+    ("POST", "/api/blueprint-runs"),  # opens a run of a new firewall's set-up: a draft until start (policy.deploy)
     ("POST", "/api/certificates/managed"),
     ("PUT", "/api/certificates/managed/x"),
     ("POST", "/api/groups"),
@@ -37,6 +43,10 @@ OPERATOR_ALLOWED_WRITES = {
     ("PUT", "/api/rollouts/plans/x"),
     ("POST", "/api/rules"),
     ("PUT", "/api/rules/x"),
+    # Rule lifecycle (R22): owner, ticket, review date and "reviewed" are OPNexus's own data; only the expiry (policy.deploy) is a rollout
+    ("PUT", "/api/rules/x/lifecycle"),
+    ("POST", "/api/rules/x/lifecycle/clear"),
+    ("POST", "/api/rules/x/lifecycle/recertify"),
     ("POST", "/api/wireguard/tunnels"),
     ("PUT", "/api/wireguard/tunnels/x"),
     # Adopting hand-made firewall objects: database only, nothing is written to a firewall
@@ -51,6 +61,7 @@ OPERATOR_ALLOWED_WRITES = {
     ("POST", "/api/rules/adopt"),
     # Confirming or cancelling an open operation ("I still have access", cancel a preview, acknowledge)
     ("POST", "/api/aliases/x/confirm"),
+    ("POST", "/api/blueprint-runs/x/confirm"),
     ("POST", "/api/hosts/x/maintenance/x/acknowledge"),
     ("POST", "/api/hosts/x/maintenance/x/cancel"),
     ("POST", "/api/hosts/x/restore/x/cancel"),
@@ -88,6 +99,7 @@ OPERATOR_ALLOWED_WRITES = {
     # Read-only POSTs: previews, checks and diagnostics that change nothing on a firewall
     ("POST", "/api/compliance/check"),
     ("POST", "/api/config/import/plan"),
+    ("POST", "/api/blueprint-runs/x/preview"),
     ("POST", "/api/groups/x/preview"),
     ("POST", "/api/hosts/x/compliance/check"),
     ("POST", "/api/hosts/x/diagnostics/dns"),
@@ -103,6 +115,7 @@ OPERATOR_ALLOWED_WRITES = {
     ("POST", "/api/mcp"),
     ("POST", "/api/rollouts/plans/x/preview"),
     # Deleting a draft-only object that is never deployed itself (groups, hierarchy groups, rollout plans)
+    ("DELETE", "/api/blueprints/x"),
     ("DELETE", "/api/groups/x"),
     ("DELETE", "/api/policy-hierarchy/groups/x"),
     ("DELETE", "/api/rollouts/plans/x"),

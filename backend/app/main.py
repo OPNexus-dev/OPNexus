@@ -21,6 +21,8 @@ from app.database import SessionLocal
 from app.db_url import explain_database_error
 from app import migrate
 from app.routers import roles as roles_router
+from app.routers import approval_settings as approval_settings_router
+from app.routers import approvals as approvals_router
 from app.routers import auth, hosts, logs, rules, groups, aliases, port_forward, search as search_router, users as users_router, tokens as tokens_router, metrics as metrics_router, mcp as mcp_router, compliance as compliance_router, audit_export as audit_export_router, backups as backups_router, oidc as oidc_router, governance as governance_router, overlay as overlay_router, variables as variables_router
 from app.routers import one_to_one
 from app.services.one_to_one_deploy_service import sweep_expired_one_to_one_deployments
@@ -52,14 +54,18 @@ from app.routers import dashboard as dashboard_router
 from app.routers import cluster as cluster_router
 from app.routers import services as services_router
 from app.routers import gateways as gateways_router
+from app.routers import capacity as capacity_router
 from app.routers import resource_samples as resource_samples_router
 from app.services import resource_monitor_service
 from app.routers import scheduled_maintenance as scheduled_maintenance_router
 from app.routers import maintenance_windows as maintenance_windows_router
+from app.routers import blueprint_runs as blueprint_runs_router
+from app.routers import blueprints as blueprints_router
 from app.routers import rollouts as rollouts_router
 from app.routers import rule_analysis as rule_analysis_router
 from app.routers import rule_cleanup as rule_cleanup_router
 from app.routers import rule_order as rule_order_router
+from app.routers import rule_lifecycle as rule_lifecycle_router
 from app.routers import config_code as config_code_router
 from app.routers import gui_access as gui_access_router
 from app.services import scheduled_maintenance_service
@@ -71,7 +77,9 @@ from app.services import backup_schedule_service
 from app.services import carp_event_service, carp_maintenance_window_service
 from app.services import rule_history_service
 from app.services import rule_cleanup_service
+from app.services import rule_lifecycle_service
 from app.services import rule_order_service
+from app.services import approval_service
 from app.services import heartbeat_service
 from app import leader
 
@@ -169,6 +177,13 @@ async def _deploy_revert_sweep_loop():
                 logger.info("Rule order: %d unconfirmed move(s) rolled back automatically", len(reverted))
         except Exception:
             logger.exception("Rule-order revert sweep failed")
+        try:
+            async with SessionLocal() as db:
+                swept = await approval_service.sweep(db)
+            if any(swept.values()):
+                logger.info("Approval requests swept: %s", swept)
+        except Exception:
+            logger.exception("Approval sweep failed")
         await asyncio.sleep(_SWEEP_INTERVAL_SECONDS)
 
 
@@ -385,6 +400,26 @@ async def _rule_observe_loop():
         await asyncio.sleep(max(runtime_settings.value("rule_observe_interval_seconds"), settings.rule_observe_min_interval_seconds))
 
 
+_RULE_LIFECYCLE_POLL_SECONDS = 60
+
+
+async def _rule_lifecycle_loop():
+    """Tenth background loop: carries out the automatic expiry of rules (R22, services/rule_lifecycle_service.py). Runs only on the leader
+    (leader gate "rule-lifecycle"), so in a high-availability pair only on the active node; after a takeover the new leader continues from
+    the state stored in the database. Cheap while the feature is off (one settings read). It has a loop of its own because one attempt
+    waits for the firewall to reload before it confirms, which must not hold up the maintenance loop."""
+    while True:
+        await leader.checkpoint()
+        try:
+            async with SessionLocal() as db:
+                result = await rule_lifecycle_service.run_due(db)
+            if result:
+                logger.info("Rule expiry: %s", result)
+        except Exception:
+            logger.exception("Rule expiry failed")
+        await asyncio.sleep(_RULE_LIFECYCLE_POLL_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     conflicts = settings.gui_origin_conflicts()
@@ -428,6 +463,7 @@ async def lifespan(app: FastAPI):
         "audit-export": _audit_export_poll_loop,
         "backups": _backup_poll_loop,
         "rule-observe": _rule_observe_loop,
+        "rule-lifecycle": _rule_lifecycle_loop,
     })
     gate_task = asyncio.create_task(leader.gate.run(), name="leader-gate")
     settings_task = asyncio.create_task(runtime_settings.refresh_loop(), name="runtime-settings")
@@ -537,6 +573,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(hosts.router, prefix="/api")
+app.include_router(rule_lifecycle_router.router, prefix="/api")   # before rules: /rules/lifecycle is no rule id
 app.include_router(rules.router, prefix="/api")
 app.include_router(rule_order_router.router, prefix="/api")
 app.include_router(search_router.router, prefix="/api")
@@ -550,6 +587,8 @@ app.include_router(audit_export_router.router, prefix="/api")
 app.include_router(backups_router.router, prefix="/api")
 app.include_router(oidc_router.router, prefix="/api")
 app.include_router(governance_router.router, prefix="/api")
+app.include_router(approval_settings_router.router, prefix="/api")
+app.include_router(approvals_router.router, prefix="/api")
 app.include_router(overlay_router.router, prefix="/api")
 app.include_router(variables_router.router, prefix="/api")
 app.include_router(variables_router.roles_router, prefix="/api")
@@ -613,6 +652,7 @@ app.include_router(dashboard_router.router, prefix="/api")
 app.include_router(cluster_router.router, prefix="/api")
 app.include_router(services_router.router, prefix="/api")
 app.include_router(gateways_router.router, prefix="/api")
+app.include_router(capacity_router.router, prefix="/api")
 app.include_router(network_router.router, prefix="/api")
 app.include_router(snapshots_router.router, prefix="/api")
 app.include_router(network_drift_router.router, prefix="/api")
@@ -621,6 +661,8 @@ app.include_router(resource_samples_router.router, prefix="/api")
 app.include_router(scheduled_maintenance_router.router, prefix="/api")
 app.include_router(maintenance_windows_router.router, prefix="/api")
 app.include_router(rollouts_router.router, prefix="/api")
+app.include_router(blueprints_router.router, prefix="/api")
+app.include_router(blueprint_runs_router.router, prefix="/api")
 app.include_router(rule_analysis_router.router, prefix="/api")
 app.include_router(rule_cleanup_router.router, prefix="/api")
 app.include_router(config_code_router.router, prefix="/api")

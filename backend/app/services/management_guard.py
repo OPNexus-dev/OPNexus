@@ -76,18 +76,25 @@ def combine(results: list[dict]) -> dict:
 # ── Refusing, and remembering an acknowledgement (R12, R12b-2) ───────────────────────────────────────────────
 
 ACK_KEY = "management_ack"      # key in the audit context: picked up by the deployment audit entries and by the request entry
+REFUSED_KEY = "management_refused"      # key in the audit context: the findings the last refusal was about (a blueprint run compares them with what it acknowledged)
 _FINDING_FIELDS = ("who", "port", "interface", "verdict", "reason")   # not "network": the audit log is readable with audit.read, management sources are admin-only
 
 
-def risky_hosts(guard: dict, *, strict: bool = False) -> list[dict]:
-    """The hosts the answer is about: those with a sure finding; ``strict`` (VPN: there is no way back) also those that are only doubtful."""
-    return [h for h in guard.get("hosts", []) if (h["risk"] != "none" if strict else h["risk"] == "blocks")]
+def risky_hosts(guard: dict, *, strict: bool = False, unavailable_is_risky: bool = False) -> list[dict]:
+    """The hosts the answer is about: those with a sure finding; ``strict`` (VPN: there is no way back; the rule expiry job: no person is
+    there to look) also those that are only doubtful. ``unavailable_is_risky`` (only the rule expiry job) also counts a host that could not
+    be read at all (``unavailable``): the normal check, VPN included, lets such a host pass because a person is there to decide."""
+    def risky(host: dict) -> bool:
+        if unavailable_is_risky and host.get("status") == "unavailable":
+            return True
+        return host["risk"] != "none" if strict else host["risk"] == "blocks"
+    return [h for h in guard.get("hosts", []) if risky(h)]
 
 
-def acknowledged_findings(guard: dict, *, strict: bool = False) -> list[dict]:
+def acknowledged_findings(guard: dict, *, strict: bool = False, unavailable_is_risky: bool = False) -> list[dict]:
     """What a person acknowledged: the findings that made the check refuse, per host (only the facts, never an address or a network)."""
     out = []
-    for host in risky_hosts(guard, strict=strict):
+    for host in risky_hosts(guard, strict=strict, unavailable_is_risky=unavailable_is_risky):
         for finding in host.get("findings", []):
             if strict or finding.get("sure"):
                 out.append({"host": host["host_name"], **{k: finding[k] for k in _FINDING_FIELDS if finding.get(k) is not None}})
@@ -101,27 +108,30 @@ def clear_ack() -> None:
         ctx.pop(ACK_KEY, None)
 
 
-def enforce(guard: dict, acknowledged: bool, *, strict: bool = False) -> list[dict]:
+def enforce(guard: dict, acknowledged: bool, *, strict: bool = False, unavailable_is_risky: bool = False) -> list[dict]:
     """Refuse (409 MANAGEMENT_PATH_AT_RISK) unless acknowledged. A sure finding that is acknowledged goes into the audit context
     (``details.management_ack`` of the entries this request writes); no finding, no key. Returns the acknowledged findings."""
-    risky = risky_hosts(guard, strict=strict)
+    risky = risky_hosts(guard, strict=strict, unavailable_is_risky=unavailable_is_risky)
     if risky and not acknowledged:
+        ctx = audit_service.context.get()
+        if ctx is not None:
+            ctx[REFUSED_KEY] = acknowledged_findings(guard, strict=strict, unavailable_is_risky=unavailable_is_risky)
         raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=", ".join(h["host_name"] for h in risky))
     clear_ack()
-    findings = acknowledged_findings(guard, strict=strict) if risky else []
+    findings = acknowledged_findings(guard, strict=strict, unavailable_is_risky=unavailable_is_risky) if risky else []
     ctx = audit_service.context.get()
     if findings and ctx is not None:
         ctx[ACK_KEY] = findings
     return findings
 
 
-async def checked(check: Callable[[], Awaitable[dict]], acknowledged: bool, *, strict: bool = False) -> list[dict]:
+async def checked(check: Callable[[], Awaitable[dict]], acknowledged: bool, *, strict: bool = False, unavailable_is_risky: bool = False) -> list[dict]:
     """Ask ``check`` (an awaitable returning the combined answer) and ``enforce`` it. Also with the acknowledgement already given
     the question is asked (to see whether it WOULD have refused: that is what the audit entry records), but then the check must never
     be the reason a write fails: whatever goes wrong in it, the person had said yes."""
     try:
         guard = await check()
-        return enforce(guard, acknowledged, strict=strict)
+        return enforce(guard, acknowledged, strict=strict, unavailable_is_risky=unavailable_is_risky)
     except Exception:  # noqa: BLE001 - enforce() raises its refusal only without the acknowledgement; there it must pass on
         if not acknowledged:
             raise
@@ -244,3 +254,35 @@ async def assess(db: AsyncSession, host: OpnsenseHost, build: Callable[[ctx_mod.
         result["findings"].append({"who": "opnexus", "reason": "own_address_unknown"})
     result["findings"] = result["findings"][:8]
     return result
+
+
+async def carrying_rules(db: AsyncSession, host: OpnsenseHost, *, fresh: bool = False) -> list[dict]:
+    """Which rules let the management traffic in today (read only): for the packets OPNexus and the management sources send to the
+    firewall's management ports, the rule that decides a "pass" (the anti-lockout rule on a fresh LAN, the access rule an admin made by
+    hand on the WAN). The set-up preview shows them next to the finding, so a person sees what the way in stands on. A firewall that
+    cannot be read gives an empty list; never an error."""
+    found: dict[str, dict] = {}
+    try:
+        ctx = await ctx_mod.load_context(host, use_cache=not fresh)
+        sources, _ = await _sources(db, host)
+        from app.services.rule_cleanup_service import _limits
+        targets, ports = _ports(host, ctx, (await _limits(db)).ports)
+        rules, _ = normalize(ctx)
+        for who, src in sources:
+            for dst in (d for d in targets if d.version == src.version):
+                for port in ports:
+                    q = Query(src=src, dst=dst, proto="6", proto_label="tcp", dport=port, direction="in", egress="none")
+                    for iface in _interfaces(src, ctx):
+                        leg = eval_leg(rules, q, ctx, "in", iface)
+                        if leg.action == "pass" and leg.decisive is not None:
+                            entry = found.setdefault(leg.decisive.uuid, {
+                                "uuid": leg.decisive.uuid, "description": leg.decisive.description, "automatic": bool(leg.decisive.automatic),
+                                "who": [], "interfaces": []})
+                            if who not in entry["who"]:
+                                entry["who"].append(who)
+                            if iface not in entry["interfaces"]:
+                                entry["interfaces"].append(iface)
+    except Exception as exc:  # noqa: BLE001 - an explanation must never fail the preview
+        logger.info("Carrying rules of %s not readable: %s", host.name, exc)
+        return []
+    return list(found.values())[:8]

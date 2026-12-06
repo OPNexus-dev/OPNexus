@@ -2,12 +2,14 @@
 
 import { Badge, badgeToneClasses } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { FieldGroup, Input } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { api, UpdateCheckSettings, UpdaterStatus } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
+import { useEditConflict } from "@/lib/editConflict";
 import { useCan } from "@/lib/usePermissions";
 import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import clsx from "clsx";
@@ -23,6 +25,7 @@ function FeedSettings({ onSaved }: { onSaved: () => void }) {
   const [feed, setFeed] = useState<UpdateCheckSettings | null>(null);
   const [url, setUrl] = useState("");
   const [saving, setSaving] = useState(false);
+  const { conflict, capture, clear } = useEditConflict();
 
   useEffect(() => {
     api.updateCheck().then((next) => {
@@ -36,13 +39,14 @@ function FeedSettings({ onSaved }: { onSaved: () => void }) {
   async function save(body: { enabled?: boolean; feed_url?: string }) {
     setSaving(true);
     try {
-      const next = await api.updateUpdateCheck(body);
+      const next = await api.updateUpdateCheck({ ...body, ...(feed?.version ? { expected_version: feed.version } : {}) });
+      clear();
       setFeed(next);
       setUrl(next.feed_url);
       toast.show(t("settings.update.feedSaved"), "success");
       onSaved();
     } catch (e) {
-      toast.show(errorMessage(e, "common.requestFailed"), "danger");
+      if (!capture(e)) toast.show(errorMessage(e, "common.requestFailed"), "danger");
     } finally {
       setSaving(false);
     }
@@ -78,6 +82,7 @@ function FeedSettings({ onSaved }: { onSaved: () => void }) {
               </Button>
             </div>
           </FieldGroup>
+          {conflict && <ConflictNotice conflict={conflict} onReload={async () => { const next = await api.updateCheck(); clear(); setFeed(next); setUrl(next.feed_url); }} />}
         </>
       )}
     </div>

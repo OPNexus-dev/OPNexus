@@ -2,12 +2,15 @@
 
 import { useLanguage } from "@/components/LanguageProvider";
 import { Button } from "@/components/ui/Button";
+import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { Input } from "@/components/ui/Field";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { useToast } from "@/components/ui/Toast";
 import { api, GovernanceSettings } from "@/lib/api";
 import { parsePorts, parseSources } from "@/lib/cleanup";
+import { useEditConflict } from "@/lib/editConflict";
 import { useCan } from "@/lib/usePermissions";
+import { announceVersion, useVersionSync } from "@/lib/versionSync";
 import clsx from "clsx";
 import { useEffect, useId, useState } from "react";
 
@@ -29,12 +32,16 @@ export function CleanupSettings({ compact = false, onSaved }: { compact?: boolea
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const { conflict, capture, clear } = useEditConflict();
+  // The duty switches (Settings > Access) write the same governance object: follow their version, or this save would be refused after they saved.
+  useVersionSync("governance", settings?.version, (version) => setSettings((s) => (s ? { ...s, version } : s)));
   const sourcesId = useId();
   const portsId = useId();
   const portsErrorId = useId();
   const errorId = useId();
 
   function apply(data: GovernanceSettings) {
+    clear();
     setSettings(data);
     setSources(data.cleanup_management_sources.join("\n"));
     setMaxRules(String(data.cleanup_max_rules));
@@ -80,12 +87,14 @@ export function CleanupSettings({ compact = false, onSaved }: { compact?: boolea
       const saved = await api.updateCleanupSettings({
         cleanup_management_sources: parsed.entries,
         ...(compact ? {} : { cleanup_max_rules: maxValue, cleanup_delete_min_days: daysValue, cleanup_management_ports: parsedPorts.ports }),
+        ...(settings?.version ? { expected_version: settings.version } : {}),
       });
+      announceVersion("governance", settings?.version, saved.version);
       apply(saved);
       toast.show(t("cleanup.settings.saved"), "success");
       onSaved?.(saved);
     } catch (e) {
-      setError(errorMessage(e, "common.saveFailed"));
+      if (!capture(e)) setError(errorMessage(e, "common.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -159,6 +168,7 @@ export function CleanupSettings({ compact = false, onSaved }: { compact?: boolea
         </div>
       )}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {conflict && <ConflictNotice conflict={conflict} onReload={async () => { setError(""); apply(await api.getGovernance()); }} />}
       <Button type="submit" loading={busy} disabled={!dirty || (touched && invalid)}>{t("common.save")}</Button>
     </form>
   );

@@ -1,11 +1,13 @@
 "use client";
 
 import { Button } from "@/components/ui/Button";
+import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { Input, Select } from "@/components/ui/Field";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { useToast } from "@/components/ui/Toast";
 import { api, AuditExportSettings } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
+import { useEditConflict } from "@/lib/editConflict";
 import { useDirty } from "@/lib/useDirty";
 import { useEffect, useState } from "react";
 
@@ -17,6 +19,7 @@ export function AuditExportSection() {
   const [hidden, setHidden] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { conflict, capture, clear } = useEditConflict();
   const [syslogEnabled, setSyslogEnabled] = useState(false);
   const [syslogHost, setSyslogHost] = useState("");
   const [syslogPort, setSyslogPort] = useState(514);
@@ -29,6 +32,7 @@ export function AuditExportSection() {
   const dirty = useDirty({ syslogEnabled, syslogHost, syslogPort, syslogProtocol, webhookEnabled, webhookUrl, secret, clearSecret }, cfg);
 
   function apply(data: AuditExportSettings) {
+    clear();
     setCfg(data);
     setSyslogEnabled(data.syslog_enabled);
     setSyslogHost(data.syslog_host ?? "");
@@ -60,11 +64,12 @@ export function AuditExportSection() {
           webhook_enabled: webhookEnabled,
           webhook_url: webhookUrl,
           ...(clearSecret ? { clear_webhook_signing_secret: true } : secret ? { webhook_signing_secret: secret } : {}),
+          ...(cfg?.version ? { expected_version: cfg.version } : {}),
         }),
       );
       toast.show(t("auditExport.saved"), "success");
     } catch (err) {
-      setError(errorMessage(err, "common.saveFailed"));
+      if (!capture(err)) setError(errorMessage(err, "common.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -154,6 +159,7 @@ export function AuditExportSection() {
           <p className="text-sm text-slate-500">{t("auditExport.lastSuccess", { when: new Date(cfg.last_success_at).toLocaleString(locale) })}</p>
         )}
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+        {conflict && <ConflictNotice conflict={conflict} onReload={async () => { setError(""); apply(await api.getAuditExport()); }} />}
         <div className="flex gap-2">
           <Button type="submit" disabled={busy || !cfg || !dirty} loading={busy}>{t("common.save")}</Button>
           <Button type="button" variant="ghost" disabled={busy || !cfg || !(cfg.syslog_enabled || cfg.webhook_enabled)} onClick={test}>

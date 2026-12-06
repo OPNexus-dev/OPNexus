@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { FieldGroup, Input, Select } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
+import { useApproval } from "@/components/ApprovalRequestDialog";
 import {
   api,
   NetworkAction,
@@ -252,6 +253,9 @@ function isVisible(f: FieldDef, values: Record<string, string>): boolean {
 export function NetworkChangeModal({ hostId, hostName, kind, action, uuid, preset, peers, onTransfer, onClose, onDone }: Props) {
   const { t, errorMessage } = useLanguage();
   const toast = useToast();
+  const approval = useApproval();
+  // While the request dialog is open this one must not close with it (Escape reaches both).
+  const [asking, setAsking] = useState(false);
   const [step, setStep] = useState<Step>(action === "del" ? "review" : "form");
   const [template, setTemplate] = useState<NetworkTemplate | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -321,7 +325,11 @@ export function NetworkChangeModal({ hostId, hostName, kind, action, uuid, prese
     try {
       const fields = action === "del" ? {} : changedFields();
       setSent(fields);
-      const res = await api.executeNetworkChange(hostId, { kind, action, uuid, fields }, plan.token, acknowledged);
+      setAsking(true);
+      // The request keeps the call (a password, if the change has one, goes to the server's secret store, not into this dialog).
+      const out = await approval.guard(() => api.executeNetworkChange(hostId, { kind, action, uuid, fields }, plan.token, acknowledged));
+      if (out.pending) return;
+      const res = out.value;
       setResult(res);
       setStep("done");
       toast.show(t("network.change.applied"), "success");
@@ -330,6 +338,7 @@ export function NetworkChangeModal({ hostId, hostName, kind, action, uuid, prese
       setError(errorMessage(e, "network.change.applyFailed"));
     } finally {
       setBusy(false);
+      setAsking(false);
     }
   }
 
@@ -341,7 +350,7 @@ export function NetworkChangeModal({ hostId, hostName, kind, action, uuid, prese
   const canApply = !!plan && plan.can_execute && !busy && (!needsTypedHost || (acknowledged && typedHost === hostName));
 
   return (
-    <Modal title={t(`network.change.title.${action}`, { kind: t(`network.kinds.${kind}`) })} onClose={onClose}>
+    <Modal title={t(`network.change.title.${action}`, { kind: t(`network.kinds.${kind}`) })} onClose={() => { if (!asking) onClose(); }}>
       <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
 
@@ -372,7 +381,7 @@ export function NetworkChangeModal({ hostId, hostName, kind, action, uuid, prese
                           checked={values[f.name] === "1"}
                           onChange={(e) => setValues({ ...values, [f.name]: e.target.checked ? "1" : "0" })}
                         />
-                        {t(`network.field.${f.name}Hint`)}
+                        {f.name === "enabled" && kind !== "route" ? t("network.field.enabledGeneric") : t(`network.field.${f.name}Hint`)}
                       </label>
                     ) : (
                       <Input
@@ -452,7 +461,7 @@ export function NetworkChangeModal({ hostId, hostName, kind, action, uuid, prese
             <div className="flex justify-end gap-2">
               {action !== "del" && <Button type="button" variant="ghost" onClick={() => setStep("form")}>{t("network.change.back")}</Button>}
               <Button type="button" variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>
-              <Button type="button" onClick={apply} disabled={!canApply} loading={busy}>{t("network.change.apply")}</Button>
+              <Button type="button" onClick={apply} disabled={!canApply} loading={busy}>{approval.requires([hostId]) ? t("approvals.requestButton") : t("network.change.apply")}</Button>
             </div>
           </div>
         )}

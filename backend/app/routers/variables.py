@@ -97,7 +97,8 @@ async def read(host_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 async def replace(host_id: uuid.UUID, payload: VariablesUpdate, db: AsyncSession = Depends(get_db)):
     """Replace this host's variables with exactly the given set."""
     host = await _host(db, host_id)
-    edit_version.ensure_current(payload.expected_version, edit_version.version_of(values=variables_service.host_values(host)))
+    await edit_version.check(db, payload.expected_version, edit_version.version_of(values=variables_service.host_values(host)), "host", str(host.id),
+                             actions=("variables",), named=False)
     for name, value in payload.variables.items():
         if not variables_service.NAME_RE.fullmatch(name):
             raise api_error(422, ErrorCode.VARIABLE_INVALID, reason=f"Name „{name}“: Großbuchstaben, Ziffern und _, beginnend mit einem Buchstaben")

@@ -17,6 +17,7 @@ class AuditExportRead(BaseModel):
     last_success_at: datetime | None
     last_error: str | None
     last_error_at: datetime | None
+    version: str = ""      # R23: send it back as ``expected_version``; filled by the router
 
 
 class AuditExportUpdate(BaseModel):
@@ -30,3 +31,4 @@ class AuditExportUpdate(BaseModel):
     webhook_url: str | None = Field(default=None, max_length=500)
     webhook_signing_secret: str | None = Field(default=None, min_length=1)
     clear_webhook_signing_secret: bool = False
+    expected_version: str | None = Field(default=None, max_length=32)   # R23: the ``version`` of the settings this editor was filled from

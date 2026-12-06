@@ -11,7 +11,7 @@ from app.database import get_db
 from app.models.host import OpnsenseHost
 from app.models.log_entry import FirewallLogEntry
 from app.schemas.logs import LogEntryRead, LogFilterOptions, LogSearchResult, LogSettingsRead, LogSettingsUpdate, LogStatCount, LogStats
-from app.services import log_ingest_service, log_rule_service, log_settings_service
+from app.services import edit_version, log_ingest_service, log_rule_service, log_settings_service
 
 router = APIRouter(prefix="/logs", tags=["logs"])
 
@@ -20,7 +20,8 @@ async def _settings_with_usage(db: AsyncSession, row) -> LogSettingsRead:
     usage = await log_ingest_service.storage_usage(db)
     data = LogSettingsRead.model_validate(row)
     oldest = await db.scalar(select(func.min(FirewallLogEntry.timestamp)))
-    return data.model_copy(update={"used_bytes": usage["used_bytes"], "entries": usage["entries"], "oldest_at": oldest})
+    return data.model_copy(update={"used_bytes": usage["used_bytes"], "entries": usage["entries"], "oldest_at": oldest,
+                                   "version": log_settings_service.version_of(row)})
 
 
 @router.get("/settings", response_model=LogSettingsRead)
@@ -30,6 +31,8 @@ async def read_log_settings(db: AsyncSession = Depends(get_db)):
 
 @router.put("/settings", response_model=LogSettingsRead)
 async def update_log_settings(payload: LogSettingsUpdate, db: AsyncSession = Depends(get_db)):
+    row = await log_settings_service.get_settings(db)
+    await edit_version.check(db, payload.expected_version, log_settings_service.version_of(row))    # no audit entry for these settings: no name to give
     return await _settings_with_usage(db, await log_settings_service.update_settings(db, payload))
 
 # Aggregated over the same filter set as /logs itself (host/cluster/time

@@ -45,6 +45,8 @@ Das sind die Rechte, mit denen die Überwachung und die Alarme laufen.
 | Aliase **lesen** | Firewall: Aliases **oder** Firewall: Alias: Edit | `page-firewall-aliases` / `page-firewall-alias-edit` |
 | Aliase anlegen, ändern, löschen, anwenden | Firewall: Alias: Edit | `page-firewall-alias-edit` |
 | Verwendung eines Alias suchen | Diagnostics: PF Table IP addresses | `page-diagnostics-tables` |
+| Kapazitätsprüfung beim Alias-Ausrollen und Karte „Kapazität“ (seit 1.43): Tabellengrenze und belegte Einträge | Firewall: Aliases **oder** Firewall: Alias: Edit | `page-firewall-aliases` / `page-firewall-alias-edit` |
+| Kapazitätsprüfung: Zustände aktuell und Grenze | Lobby: Dashboard | `page-system-login-logout` |
 | Schnittstellen-Gruppen lesen | Firewall: Groups | `page-interfaces-groups-edit` |
 | Port-Forwarding (Destination NAT) | Firewall: NAT: Destination NAT | `page-firewall-nat-portforward-edit` |
 | 1:1-NAT | Firewall: NAT: 1:1 | `page-firewall-nat-1-1-edit` |
@@ -52,6 +54,10 @@ Das sind die Rechte, mit denen die Überwachung und die Alarme laufen.
 
 Das getrennte Recht „Firewall: Rules“ (ohne „[new]“) deckt die Regel-Endpunkte **nicht** ab, nur die Regel-Zähler und die
 Kategorien. Ohne die zwei Rechte zur Regel-Nutzung fehlen Treffer-Verlauf und Regel-Analyse, der Rest läuft.
+
+Die Kapazitätsprüfung braucht kein neues Recht. Fehlt das Recht für die Tabellengrenze, wird die Prüfung als „nicht prüfbar“ gezeigt und blockiert
+nie; fehlt nur das Dashboard-Recht, fehlen allein die Zustände (sie ändern das Urteil nie). Die Rechte **in OPNexus** (zum Beispiel
+`approvals.*`, `policy.recertify`) stehen nicht hier, sondern in der Rollentabelle des Handbuchs.
 
 ### Netzwerk (Schnittstellen, Routing, DNS, DHCP)
 

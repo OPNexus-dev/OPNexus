@@ -28,7 +28,7 @@ from app import permissions
 from app.models.oidc import OidcLoginState, OidcSettings
 from app.models.role import OidcRoleMapping, Role
 from app.models.user import AdminUser
-from app.services import notification_secret_store, url_guard
+from app.services import edit_version, notification_secret_store, url_guard
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,15 @@ async def get_settings(db: AsyncSession) -> OidcSettings:
     rows = (await db.scalars(select(OidcRoleMapping).order_by(OidcRoleMapping.position, OidcRoleMapping.id))).all()
     row.role_mappings = [(m.group, m.role_key) for m in rows]       # not a column: the group -> role rows, first match wins
     return row
+
+
+def version_of(cfg: OidcSettings) -> str:
+    """What the SSO form edits: the settings, the group -> role rows (own table, so no ``updated_at`` moves when they change)
+    and the client secret as a hash."""
+    return edit_version.version_of(
+        enabled=cfg.enabled, display_name=cfg.display_name, issuer=cfg.issuer, client_id=cfg.client_id, scopes=cfg.scopes,
+        groups_claim=cfg.groups_claim, groups=[cfg.admin_group, cfg.operator_group, cfg.read_only_group],
+        role_mappings=[list(pair) for pair in (getattr(cfg, "role_mappings", None) or [])], secret=edit_version.secret_mark(SECRET_NAME))
 
 
 def mappings(cfg: OidcSettings) -> list[tuple[str, str]]:

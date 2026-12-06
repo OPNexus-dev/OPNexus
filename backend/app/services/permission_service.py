@@ -15,6 +15,8 @@ from app import permissions
 from app.errors import ErrorCode, api_error
 from app.models.role import OidcRoleMapping, Role
 from app.models.user import AdminUser
+from app.schemas.role import role_version
+from app.services import edit_version
 
 KEY_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$")
 MAX_NAME = 80
@@ -93,13 +95,16 @@ async def create_role(db: AsyncSession, *, key: str, name: str, description: str
     return row
 
 
-async def update_role(db: AsyncSession, key: str, *, name: str, description: str, requested: list[str], held: frozenset[str], actor: str) -> tuple[Role, list[str]]:
+async def update_role(db: AsyncSession, key: str, *, name: str, description: str, requested: list[str], held: frozenset[str], actor: str,
+                      expected_version: str | None = None) -> tuple[Role, list[str]]:
     """Returns the role and the permissions it held before (for the audit entry)."""
     if key in permissions.BUILTIN_ROLES:
         raise api_error(409, ErrorCode.ROLE_BUILTIN)
     row = await db.get(Role, key)
     if row is None:
         raise api_error(404, ErrorCode.ROLE_NOT_FOUND)
+    await edit_version.check(db, expected_version, role_version(row.name, row.description, sorted(set(row.permissions or ()) & permissions.ALL)),
+                             "role", row.key, by=row.updated_by, at=row.updated_at)
     name, description = _check_text(name, description)
     before = sorted(set(row.permissions or ()) & permissions.ALL)
     _check_permissions(before, held)    # a role that holds more than the editor is not theirs to change (or to strip down)

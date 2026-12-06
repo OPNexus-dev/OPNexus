@@ -51,6 +51,11 @@ _LABELS = {
     "ha_sync_stale": "Hochverfügbarkeit: Geheimnis-Abgleich veraltet",
     "ha_split_brain": "Hochverfügbarkeit: zwei Primäre (Split-Brain)",
     "ha_agent_down": "Hochverfügbarkeit: Agent antwortet nicht",
+    "approval_pending": "Freigabe-Antrag",
+    "approvals_disabled": "Freigabepflicht ausgeschaltet",
+    "rule_review_due": "Regel-Prüfung fällig",
+    "rule_expiring": "Regel läuft ab",
+    "rule_expiry_problem": "Regel-Ablauf nicht ausgeführt",
     "test": "Testbenachrichtigung",
 }
 
@@ -61,6 +66,10 @@ def render_message(problem: NotificationProblem, transition: str, language: str 
     ``language``: "de" (the source texts) or "en"; None = the language of the running delivery
     (notification_i18n.current(), set once per check cycle from the notification settings)."""
     language = language or notification_i18n.current()
+    if problem.problem_type in notification_i18n.APPROVAL_TYPES:
+        return notification_i18n.render_approval(problem, transition, language)
+    if problem.problem_type in notification_i18n.LIFECYCLE_TYPES:
+        return notification_i18n.render_lifecycle(problem, transition, language)
     label = notification_i18n.label(problem.problem_type, language, _LABELS)
     if transition == "resolved":
         suffix = notification_i18n.RESOLVED_EN if language == "en" else "behoben"

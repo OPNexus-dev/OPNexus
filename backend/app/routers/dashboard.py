@@ -20,7 +20,7 @@ a documented v1 gap, not an oversight.
 """
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -189,20 +189,45 @@ async def _carp_auto_revert_actions(db: AsyncSession) -> list[PendingAction]:
     return actions
 
 
-async def collect_pending_actions(db: AsyncSession) -> list[PendingAction]:
-    """Everything that needs a human, newest first (shared with the metrics endpoint)."""
+# Which read permission each kind of open action needs: the one the page of that object needs (R29 custom roles; the dashboard route
+# itself needs only hosts.read). A new kind must be listed here (the lookup fails loudly, test_dashboard_permissions).
+KIND_PERMISSION = {
+    "rule": "policy.read", "port_forward": "policy.read", "one_to_one": "policy.read", "outbound_nat": "policy.read",
+    "policy_hierarchy": "policy.read", "alias": "policy.read",
+    "ipsec": "vpn.read", "openvpn": "vpn.read", "wireguard": "vpn.read",
+    "host_operation": "maintenance.read", "carp_auto_revert": "maintenance.read",
+}
+
+
+async def collect_pending_actions(db: AsyncSession, held: frozenset[str] | None = None) -> list[PendingAction]:
+    """Everything that needs a human, newest first (shared with the metrics endpoint). ``held`` = the permissions of the
+    account that asks: only the kinds it may read are collected (None = all kinds: the metrics endpoint has its own permission)."""
+    def wanted(kind: str) -> bool:
+        return held is None or KIND_PERMISSION[kind] in held
+
     pending_actions: list[PendingAction] = []
-    pending_actions += await _rule_actions(db)
-    pending_actions += await _nat_actions(db, PortForwardDeployment, PortForwardRule, "port_forward_id", "port_forward", "port-forward")
-    pending_actions += await _nat_actions(db, OneToOneDeployment, OneToOneRule, "one_to_one_id", "one_to_one", "one-to-one")
-    pending_actions += await _nat_actions(db, OutboundNatDeployment, OutboundNatRule, "outbound_nat_id", "outbound_nat", "outbound-nat")
-    pending_actions += await _policy_hierarchy_actions(db)
-    pending_actions += await _simple_actions(db, AliasDeployment, FirewallAlias, "alias_id", FirewallAlias.name, "alias", "/aliases?alias={}")
-    pending_actions += await _simple_actions(db, IpsecTunnelDeployment, IpsecTunnel, "tunnel_id", IpsecTunnel.description, "ipsec", "/ipsec?tunnel={}")
-    pending_actions += await _simple_actions(db, OpenVpnInstanceDeployment, OpenVpnInstance, "instance_id", OpenVpnInstance.description, "openvpn", "/openvpn?instance={}")
-    pending_actions += await _simple_actions(db, WireguardTunnelDeployment, WireguardTunnel, "tunnel_id", WireguardTunnel.server_name, "wireguard", "/wireguard?tunnel={}")
-    pending_actions += await _stuck_host_operations(db)
-    pending_actions += await _carp_auto_revert_actions(db)
+    if wanted("rule"):
+        pending_actions += await _rule_actions(db)
+    if wanted("port_forward"):
+        pending_actions += await _nat_actions(db, PortForwardDeployment, PortForwardRule, "port_forward_id", "port_forward", "port-forward")
+    if wanted("one_to_one"):
+        pending_actions += await _nat_actions(db, OneToOneDeployment, OneToOneRule, "one_to_one_id", "one_to_one", "one-to-one")
+    if wanted("outbound_nat"):
+        pending_actions += await _nat_actions(db, OutboundNatDeployment, OutboundNatRule, "outbound_nat_id", "outbound_nat", "outbound-nat")
+    if wanted("policy_hierarchy"):
+        pending_actions += await _policy_hierarchy_actions(db)
+    if wanted("alias"):
+        pending_actions += await _simple_actions(db, AliasDeployment, FirewallAlias, "alias_id", FirewallAlias.name, "alias", "/aliases?alias={}")
+    if wanted("ipsec"):
+        pending_actions += await _simple_actions(db, IpsecTunnelDeployment, IpsecTunnel, "tunnel_id", IpsecTunnel.description, "ipsec", "/ipsec?tunnel={}")
+    if wanted("openvpn"):
+        pending_actions += await _simple_actions(db, OpenVpnInstanceDeployment, OpenVpnInstance, "instance_id", OpenVpnInstance.description, "openvpn", "/openvpn?instance={}")
+    if wanted("wireguard"):
+        pending_actions += await _simple_actions(db, WireguardTunnelDeployment, WireguardTunnel, "tunnel_id", WireguardTunnel.server_name, "wireguard", "/wireguard?tunnel={}")
+    if wanted("host_operation"):
+        pending_actions += await _stuck_host_operations(db)
+    if wanted("carp_auto_revert"):
+        pending_actions += await _carp_auto_revert_actions(db)
     pending_actions.sort(key=lambda item: item.created_at, reverse=True)
     return pending_actions
 
@@ -234,7 +259,7 @@ async def _sample_readings_by_host(db: AsyncSession, hosts, muted: set[str]) -> 
 
 
 @router.get("", response_model=DashboardSummary)
-async def summary(db: AsyncSession = Depends(get_db)):
+async def summary(request: Request, db: AsyncSession = Depends(get_db)):
     hosts = (await db.scalars(select(OpnsenseHost).order_by(OpnsenseHost.name))).all()
     statuses = await get_statuses(hosts)
     muted = set((await notification_settings_service.get_settings(db)).gateway_alert_muted or [])
@@ -248,9 +273,11 @@ async def summary(db: AsyncSession = Depends(get_db)):
         for host in hosts
     ]
 
-    pending_actions = await collect_pending_actions(db)
+    held = getattr(request.state, "permissions", frozenset())
+    pending_actions = await collect_pending_actions(db, held)
 
-    activity_rows = (
+    # The audit trail names who did what to which object: only for an account that may read it (audit.read).
+    activity_rows = [] if "audit.read" not in held else (
         await db.scalars(select(AuditEvent).order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(15))
     ).all()
     recent_activity = [

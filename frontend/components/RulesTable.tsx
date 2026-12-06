@@ -2,7 +2,9 @@
 
 import { Host, Rule, RuleUsage } from "@/lib/api";
 import { ActionBadge, DeploymentIcon } from "@/components/RuleBits";
+import { LifecycleBadges } from "@/components/RuleLifecycleBits";
 import { WorkflowBadge } from "@/components/WorkflowBadge";
+import { ApprovalBadge } from "@/components/ApprovalRequestDialog";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Column, DataTable, Sort } from "@/components/ui/DataTable";
@@ -10,10 +12,19 @@ import { Tooltip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
 import clsx from "clsx";
 import { CURSOR_CLASS } from "@/lib/ruleShortcuts";
-import { Copy, History, Pencil, Rocket, ShieldCheck, Trash2 } from "lucide-react";
+import type { LifecycleConfig } from "@/lib/ruleLifecycle";
+import { CalendarCheck, CalendarClock, Copy, History, Pencil, Rocket, ShieldCheck, Trash2 } from "lucide-react";
 
 export type SortKey = "description" | "action" | "source" | "destination" | "state" | "lastHit";
 export interface SortState { key: SortKey; dir: "asc" | "desc" }
+
+/** The rule lifecycle (R22) in the list: given only while the feature is on, so without it the list is exactly the old one. */
+export interface LifecycleListProps {
+  config: LifecycleConfig;
+  canRecertify: boolean;
+  onOpen: (rule: Rule) => void;
+  onRecertify: (rule: Rule) => void;
+}
 
 const endpoint = (net: string, port: string | null) => (port ? `${net}:${port}` : net);
 
@@ -21,13 +32,14 @@ const endpoint = (net: string, port: string | null) => (port ? `${net}:${port}` 
  * The compact list of the rules page: one row per rule on a desktop and tablet, one card per rule on a phone (DataTable), with when it last matched
  * something. Sorting is done by the page (`sort` is controlled), so the order also applies to the cards view and the bulk selection.
  */
-export function RulesTable({ rules, hostsById, usage, selected, onSelectionChange, sort, onSortChange, secondsLeft, confirmingId, readOnly, cursorId,
+export function RulesTable({ rules, hostsById, usage, selected, onSelectionChange, sort, onSortChange, secondsLeft, confirmingId, readOnly, cursorId, lifecycle,
   onEdit, onPreview, onHistory, onDuplicate, onDelete, onConfirm }: {
   rules: Rule[]; hostsById: Map<string, Host>; usage: Map<string, RuleUsage>; selected: Set<string>;
   onSelectionChange: (next: Set<string>) => void; sort: SortState; onSortChange: (sort: SortState | null) => void;
   secondsLeft: (deadline: string) => number; confirmingId: string | null; readOnly: boolean;
   /** The row the keyboard cursor stands on (j/k), if any. */
   cursorId?: string | null;
+  lifecycle?: LifecycleListProps | null;
   onEdit: (rule: Rule) => void; onPreview: (rule: Rule) => void; onHistory: (rule: Rule) => void; onDuplicate: (rule: Rule) => void;
   onDelete: (id: string) => void; onConfirm: (id: string) => void;
 }) {
@@ -74,6 +86,7 @@ export function RulesTable({ rules, hostsById, usage, selected, onSelectionChang
               {rule.interface} · {rule.direction === "in" ? t("rules.dirIn") : t("rules.dirOut")} · {rule.protocol} · {t("rules.table.col.targets")} {rule.workflow_counts.active_targets}/{rule.workflow_counts.targets}
               {!rule.enabled ? t("rules.disabledSuffix") : ""}
             </span>
+            {lifecycle && <LifecycleBadges lifecycle={rule.lifecycle} config={lifecycle.config} />}
           </>
         );
       },
@@ -87,6 +100,7 @@ export function RulesTable({ rules, hostsById, usage, selected, onSelectionChang
         return (
           <div className="flex flex-wrap items-center gap-1.5 [&_span]:whitespace-nowrap">
             <WorkflowBadge state={rule.workflow_state} />
+            <ApprovalBadge kind="rule" id={rule.id} />
             {rule.deployments.map((d) => (
               <Tooltip key={d.host_id} content={`${d.host_name}${d.status === "pending" && d.revert_deadline ? ` ${t("rules.expiresIn", { seconds: secondsLeft(d.revert_deadline) })}` : ""}`}>
                 <span><DeploymentIcon status={d.status} /></span>
@@ -130,6 +144,11 @@ export function RulesTable({ rules, hostsById, usage, selected, onSelectionChang
           { key: "deploy", label: t("rules.reviewPush"), icon: Rocket, onSelect: () => onPreview(rule), disabled: readOnly },
           { key: "history", label: t("rules.historyTitle"), icon: History, onSelect: () => onHistory(rule) },
           { key: "duplicate", label: t("rules.duplicateTitle"), icon: Copy, onSelect: () => onDuplicate(rule), disabled: readOnly },
+          ...(lifecycle ? [
+            // Also while a change waits for confirmation: the lifecycle has its own version mark and does not touch the draft.
+            { key: "lifecycle", label: t("ruleLifecycle.rowAction.open"), icon: CalendarClock, onSelect: () => lifecycle.onOpen(rule) },
+            { key: "recertify", label: t("ruleLifecycle.rowAction.recertify"), icon: CalendarCheck, onSelect: () => lifecycle.onRecertify(rule), disabled: !lifecycle.canRecertify },
+          ] : []),
           { key: "delete", label: t("rules.delete"), icon: Trash2, tone: "danger", onSelect: () => onDelete(rule.id), disabled: readOnly },
         ];
       }}

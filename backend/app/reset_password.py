@@ -24,7 +24,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.database import SessionLocal
 from app.models.user import AdminUser
-from app.services import api_token_service, auth_service
+from app.services import api_token_service, approval_service, auth_service
 
 
 async def main(username: str | None) -> int:
@@ -48,6 +48,7 @@ async def main(username: str | None) -> int:
         password = secrets.token_urlsafe(18)
         user.password_hash = await auth_service.hash_password_async(password)
         await auth_service.revoke_sessions(db, user.id, commit=False)
+        await approval_service.withdraw_for_account(db, user.id, "account_reset")
         await api_token_service.revoke_all(db, user.id, commit=False)
         await db.commit()
         name = user.username

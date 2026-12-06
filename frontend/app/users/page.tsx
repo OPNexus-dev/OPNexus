@@ -1,6 +1,8 @@
 "use client";
 
 import { useChanged } from "@/lib/useDirty";
+import { useEditConflict } from "@/lib/editConflict";
+import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
@@ -43,6 +45,7 @@ export default function UsersPage() {
   const [error, setError] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<User | null>(null);
+  const [editRound, setEditRound] = useState(0);   // bumped by "reload" after a conflict: the dialog starts over from the current account
 
   async function load() {
     try {
@@ -59,6 +62,16 @@ export default function UsersPage() {
   useEffect(() => {
     load();
   }, []);
+
+  /** After a conflict: the account as it is now (the dialog then reopens filled from it). */
+  async function reloadEditing(id: string) {
+    const list = await api.listUsers();
+    setUsers(list);
+    const fresh = list.find((u) => u.id === id);
+    if (!fresh) throw new Error(t("editConflict.gone"));
+    setEditing(fresh);
+    setEditRound((n) => n + 1);
+  }
 
   async function handleReset2fa(user: User) {
     if (!(await confirmAction(t("twofa.resetConfirm", { name: user.username }), { danger: true }))) return;
@@ -147,8 +160,10 @@ export default function UsersPage() {
 
       {editing && (
         <EditUserModal
+          key={`${editing.id}:${editRound}`}
           user={editing}
           roles={roles}
+          onReload={() => reloadEditing(editing.id)}
           onClose={() => setEditing(null)}
           onSaved={async () => {
             setEditing(null);
@@ -212,12 +227,13 @@ function CreateUserModal({ roles, onClose, onCreated }: { roles: RoleInfo[]; onC
   );
 }
 
-function EditUserModal({ user, roles, onClose, onSaved }: { user: User; roles: RoleInfo[]; onClose: () => void; onSaved: () => void }) {
+function EditUserModal({ user, roles, onClose, onSaved, onReload }: { user: User; roles: RoleInfo[]; onClose: () => void; onSaved: () => void; onReload: () => Promise<void> }) {
   const { t, errorMessage } = useLanguage();
   const [role, setRole] = useState<UserRole>(user.role);
   const [newPassword, setNewPassword] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { conflict, capture } = useEditConflict();
   const changed = useChanged({ role, newPassword });
 
   async function handleSubmit(e: React.FormEvent) {
@@ -226,14 +242,14 @@ function EditUserModal({ user, roles, onClose, onSaved }: { user: User; roles: R
     setError(null);
     try {
       if (role !== user.role) {
-        await api.updateUserRole(user.id, role);
+        await api.updateUserRole(user.id, role, user.version);
       }
       if (newPassword) {
         await api.resetUserPassword(user.id, newPassword);
       }
       onSaved();
     } catch (err) {
-      setError(errorMessage(err, "common.saveFailed"));
+      if (!capture(err)) setError(errorMessage(err, "common.saveFailed"));
     } finally {
       setSaving(false);
     }
@@ -258,6 +274,7 @@ function EditUserModal({ user, roles, onClose, onSaved }: { user: User; roles: R
           />
         </FieldGroup>
         {error && <p className="text-sm text-red-600">{error}</p>}
+        {conflict && <ConflictNotice conflict={conflict} onReload={onReload} />}
         <div className="flex justify-end gap-2 pt-2">
           <Button type="button" variant="ghost" onClick={onClose}>
             {t("common.cancel")}

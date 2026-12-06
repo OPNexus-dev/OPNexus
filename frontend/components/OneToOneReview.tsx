@@ -1,6 +1,7 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
+import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { withManagementAck } from "@/lib/managementAck";
 import { ManagementGuardHint, ManagementGuardState, NO_GUARD, guardAcknowledged, guardPending } from "@/components/ManagementGuardHint";
 import { api, OneToOne, OneToOneCreate, NatPreview, OneToOneRevision } from "@/lib/api";
@@ -32,6 +33,8 @@ export function OneToOneReview({ rule, mode, onClose, onDeployed, onRestore, onC
   const toast = useToast();
   const { t, ts, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
+  const approval = useApproval();
+  const needsApproval = approval.requires(plan?.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id));
   const fieldLabel = (field: string) => (`fields.${field}` !== t(`fields.${field}`) ? t(`fields.${field}`) : field);
   useEffect(() => {
     let active = true;
@@ -51,7 +54,9 @@ export function OneToOneReview({ rule, mode, onClose, onDeployed, onRestore, onC
     setBusy(true); setError(null);
     try {
       // A destination NAT is applied before the filter rules: one for the firewall's own address takes the management traffic away (R12).
-      const done = await withManagementAck((ack) => api.deployOneToOne(rule.id, plan.token, ack || guardAcknowledged(guard)), (hosts) => confirmAction(t("rules.management.askAnywayNat", { hosts }), { danger: true }));
+      const out = await approval.guard(() => withManagementAck((ack) => api.deployOneToOne(rule.id, plan.token, ack || guardAcknowledged(guard)), (hosts) => confirmAction(t("rules.management.askAnywayNat", { hosts }), { danger: true })));
+      if (out.pending) return;
+      const done = out.value;
       if (done.declined) return;
       toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed();
     }
@@ -66,7 +71,7 @@ export function OneToOneReview({ rule, mode, onClose, onDeployed, onRestore, onC
     if (!(await confirmAction(question))) return;
     setBusy(true); setError(null); setNotice(null);
     try {
-      if (action === "remove") await api.removeOneToOnePreviousTarget(rule.id, host.host_id, plan.token);
+      if (action === "remove") { const out = await approval.guard(() => api.removeOneToOnePreviousTarget(rule.id, host.host_id, plan.token)); if (out.pending) return; }
       else await api.retryOneToOneRollback(rule.id, host.host_id, plan.token);
       setNotice(action === "remove" ? t("review.rule.removed", { host: host.host_name }) : t("review.rollbackDone", { host: host.host_name }));
     } catch (e) { setError(errorMessage(e, "review.actionFailed")); }
@@ -74,6 +79,7 @@ export function OneToOneReview({ rule, mode, onClose, onDeployed, onRestore, onC
   }
   return <Modal title={mode === "preview" ? t("review.previewTitle") : t("review.rule.historyTitle")} onClose={() => { if (!busy) onClose(); }}>
     <p className="mb-4 font-medium text-slate-700">{rule.description}</p>
+    <ApprovalBadge kind="one_to_one" id={rule.id} hint className="-mt-2 mb-4" />
     {loading && <Loading className="py-4">{t("common.loading")}</Loading>}
     {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
     {notice && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
@@ -94,7 +100,7 @@ export function OneToOneReview({ rule, mode, onClose, onDeployed, onRestore, onC
       </div>)}
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
       {plan.can_deploy && <ManagementGuardHint kind="nat" check={() => api.oneToOneManagementCheck(rule.id)} checkKey={`${rule.id}:${plan.token}`} onChange={onGuard} />}
-      {plan.can_deploy && <div className="space-y-2"><Button disabled={busy || loading || guardPending(guard)} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
+      {plan.can_deploy && <div className="space-y-2"><Button disabled={busy || loading || guardPending(guard)} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : "review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
     </div>}
     {mode === "history" && !loading && <div className="space-y-3">
       <p className="flex items-center gap-1.5 text-sm font-medium text-slate-700">{t("review.historyTitle")}<InfoTip text={t("review.historyHintGroups")} /></p>

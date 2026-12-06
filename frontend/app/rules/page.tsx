@@ -2,6 +2,7 @@
 
 import { useDirty } from "@/lib/useDirty";
 import { useConfirm } from "@/components/ui/Confirm";
+import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { protocolSelect } from "@/lib/protocols";
 import { Tooltip, InfoTip } from "@/components/ui/Tooltip";
 import Link from "next/link";
@@ -11,6 +12,9 @@ import { RuleReview } from "@/components/RuleReview";
 import { ActionBadge, DeploymentIcon } from "@/components/RuleBits";
 import { RulesTable, SortState } from "@/components/RulesTable";
 import { BulkDeployModal } from "@/components/BulkDeployModal";
+import { LifecycleBadges } from "@/components/RuleLifecycleBits";
+import { LifecycleEditorSection, RuleLifecycleDialog } from "@/components/RuleLifecyclePanel";
+import { RuleLifecycleReport } from "@/components/RuleLifecycleReport";
 
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -29,6 +33,8 @@ import { LiveRulesDrift } from "@/components/LiveRulesDrift";
 import { AdoptRulesModal } from "@/components/AdoptRulesModal";
 import { HostLocalRules } from "@/components/HostLocalRules";
 import { useReadOnlyFor } from "@/lib/useReadOnly";
+import { useCan } from "@/lib/usePermissions";
+import { draftIsEmpty, EMPTY_DRAFT, LifecycleDraft, matchesLifecycleFilter, runRecertify, saveLifecycleDraft, useRuleLifecycle, withoutLifecycle } from "@/lib/ruleLifecycle";
 import { confirmWithFinding, withManagementAck } from "@/lib/managementAck";
 import { CURSOR_CLASS, moveCursor, SHORTCUTS, useRuleShortcuts, type ShortcutAction } from "@/lib/ruleShortcuts";
 import { copyDescription, isRuleLocked, ruleToCreate, runPerRule, type BulkOutcome } from "@/lib/ruleBulk";
@@ -46,9 +52,12 @@ import {
   RuleAction,
   RuleCreate,
   RuleDirection,
+  RuleLifecycle,
+  LifecycleFilter,
 } from "@/lib/api";
 import { useInterfaceRoleOptions } from "@/lib/useInterfaceRoleOptions";
 import {
+  CalendarCheck,
   Download,
   Keyboard,
   Power,
@@ -56,6 +65,7 @@ import {
   Pencil,
   History,
   Copy,
+  CalendarClock,
   Rocket,
   Shield,
   ShieldCheck,
@@ -139,6 +149,7 @@ function RulesContent() {
   const toast = useToast();
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
+  const approval = useApproval();
   const router = useRouter();
   const params = useSearchParams();
   const groupFilter = params.get("group") ?? "";
@@ -178,7 +189,17 @@ function RulesContent() {
   const [showKeys, setShowKeys] = useState(false);
   const [bulkWorking, setBulkWorking] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const [activeTab, setActiveTab] = useState<"managed" | "live">("managed");
+  const [activeTab, setActiveTab] = useState<"managed" | "live" | "lifecycle">("managed");
+  // R22: the rule lifecycle. `lifecycleCfg` is null while the feature is off (the default): then none of the pieces below exists.
+  const lifecycleCfg = useRuleLifecycle();
+  const mayRecertify = useCan("policy.recertify");
+  const canWrite = useCan("policy.write");
+  const canDeploy = useCan("policy.deploy");
+  const tab = activeTab === "lifecycle" && !lifecycleCfg ? "managed" : activeTab;
+  const [lifecycleFilter, setLifecycleFilter] = useState<LifecycleFilter | "">("");
+  const [lifecycleRule, setLifecycleRule] = useState<Rule | null>(null);
+  const [newLifecycle, setNewLifecycle] = useState<LifecycleDraft>(EMPTY_DRAFT);
+  const [lifecycleSeed, setLifecycleSeed] = useState<LifecycleDraft | null>(null);
   const [interfaceOptions, setInterfaceOptions] = useState<InterfaceOption[]>([]);
   const roleOptions = useInterfaceRoleOptions();
   const [interfacesError, setInterfacesError] = useState<string | null>(null);
@@ -188,7 +209,8 @@ function RulesContent() {
   const [protocolOptions, setProtocolOptions] = useState<InterfaceOption[]>([]);
 
   useEffect(() => {
-    setActiveTab(params.get("tab") === "live" ? "live" : "managed");
+    const wanted = params.get("tab");
+    setActiveTab(wanted === "live" ? "live" : wanted === "lifecycle" ? "lifecycle" : "managed");
   }, [params]);
 
   function setGroupFilter(id: string) {
@@ -360,7 +382,22 @@ function RulesContent() {
     setFormError(null);
     try {
       if (editing) await api.updateRule(editing.id, form, editing.updated_at);
-      else await api.createRule(form);
+      else {
+        const created = await api.createRule(form);
+        if (lifecycleCfg && !draftIsEmpty(newLifecycle)) {
+          // Two requests (B9): the rule first, then its lifecycle. When the second one fails the rule stays; the editor goes on with the created rule and says so.
+          let stored: RuleLifecycle | null = null;
+          try {
+            await saveLifecycleDraft(created.id, newLifecycle, null, { write: canWrite, deploy: canDeploy }, (lc) => { stored = lc; });
+          } catch (lifecycleError) {
+            await load();
+            setLifecycleSeed(newLifecycle);
+            setEditing({ ...created, lifecycle: stored });
+            setFormError(t("ruleLifecycle.editor.createdButFailed", { reason: errorMessage(lifecycleError, "ruleLifecycle.saveFailed") }));
+            return;
+          }
+        }
+      }
       setShowModal(false);
       setForm(emptyForm);
       await load();
@@ -373,8 +410,11 @@ function RulesContent() {
 
   function openEditor(rule: Rule | null, copy = false, restored?: RuleCreate) {
     setEditing(copy ? null : rule);
+    setNewLifecycle(EMPTY_DRAFT);       // a copy does not take over owner, ticket or expiry (B3)
+    setLifecycleSeed(null);
     setSession({ restored: !!restored });
-    const candidate = restored ?? (rule ? { ...rule, description: copy ? `${rule.description.slice(0, 247)}${t("rules.copySuffix")}` : rule.description } : { ...emptyForm, target_group_ids: groupFilter && groups.some(g => g.id === groupFilter) ? [groupFilter] : [] });
+    // The lifecycle is only ever written through its own routes: it never travels with the rule's draft.
+    const candidate = restored ?? (rule ? { ...withoutLifecycle(rule), description: copy ? `${rule.description.slice(0, 247)}${t("rules.copySuffix")}` : rule.description } : { ...emptyForm, target_group_ids: groupFilter && groups.some(g => g.id === groupFilter) ? [groupFilter] : [] });
     const available = restored ? {
       ...candidate,
       target_host_ids: candidate.target_host_ids.filter(id => hosts.some(h => h.id === id)),
@@ -438,7 +478,9 @@ function RulesContent() {
     const ask = await confirmWithFinding({ check: () => api.ruleManagementCheck(id, "delete"), plain: t("rules.deleteConfirm"), risky: (hosts) => t("rules.management.askRemoval", { hosts }), confirm: confirmAction, strict: true, danger: true });
     if (!ask.proceed) return;
     try {
-      const done = await withManagementAck((ack) => api.deleteRule(id, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+      const out = await approval.guard(() => withManagementAck((ack) => api.deleteRule(id, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true })));
+      if (out.pending) return;
+      const done = out.value;
       if (done.declined) return;
       await load(); toast.show(description ? t("rules.deletedNamed", { name: description }) : t("rules.deleted"), "success");
     }
@@ -490,6 +532,9 @@ function RulesContent() {
   const usageById = new Map(usageList.map((u) => [u.rule_id, u]));
   const stateOf = (rule: Rule) => usageById.get(rule.id)?.state ?? "unknown";
   const filteredByUsage = usageFilter ? visibleRules.filter((rule) => stateOf(rule) === usageFilter) : visibleRules;
+  // R22: the chips "review due" / "expires soon" / "problem" narrow the list like a filter would (the fourth filter does not fit the bar, B9).
+  const filteredRules = lifecycleCfg && lifecycleFilter ? filteredByUsage.filter((rule) => matchesLifecycleFilter(rule.lifecycle, lifecycleFilter, lifecycleCfg)) : filteredByUsage;
+  const lifecycleCount = (f: LifecycleFilter) => (lifecycleCfg ? groupRules.filter((rule) => matchesLifecycleFilter(rule.lifecycle, f, lifecycleCfg)).length : 0);
   const sortValue = (rule: Rule): string | number => {
     switch (sort.key) {
       case "action": return rule.action;
@@ -501,12 +546,12 @@ function RulesContent() {
     }
   };
   const shownRules = effectiveView === "table"
-    ? [...filteredByUsage].sort((a, b) => {
+    ? [...filteredRules].sort((a, b) => {
         const x = sortValue(a), y = sortValue(b);
         const order = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
         return sort.dir === "asc" ? order : -order;
       })
-    : filteredByUsage;
+    : filteredRules;
   // Only what is on screen can be selected for a bulk deploy: nothing hidden by a filter is deployed by accident.
   const selectedRules = shownRules.filter((rule) => selected.has(rule.id));
   const allShownSelected = shownRules.length > 0 && selectedRules.length === shownRules.length;
@@ -546,7 +591,7 @@ function RulesContent() {
       case "toggle": if (write) void setEnabledOf(cursorRule, !cursorRule.enabled); break;
     }
   }
-  useRuleShortcuts(handleShortcut, cursorRule !== null, activeTab === "managed");
+  useRuleShortcuts(handleShortcut, cursorRule !== null, tab === "managed");
 
   function reportBulk(outcome: BulkOutcome, doneKey: string) {
     const names = (list: Rule[]) => list.slice(0, 5).map((r) => r.description).join(", ") + (list.length > 5 ? " …" : "");
@@ -578,12 +623,26 @@ function RulesContent() {
     } finally { setBulkWorking(false); }
   }
 
+  // "Mark as reviewed" (R22): one call per rule, with the same question as for a single rule.
+  async function recertifyRules(list: Rule[]) {
+    if (!lifecycleCfg || list.length === 0) return;
+    const days = lifecycleCfg.reviewIntervalDays;
+    if (!(await confirmAction(list.length === 1 ? t("ruleLifecycle.recertifyConfirm", { name: list[0].description, days }) : t("ruleLifecycle.bulk.confirm", { count: list.length, days }), { confirmLabel: t("ruleLifecycle.recertify") }))) return;
+    setBulkWorking(true); setError(null);
+    try {
+      const outcome = await runRecertify(list, (r) => api.recertifyRule(r.id));
+      await load();
+      if (outcome.done.length > 0) toast.show(t("ruleLifecycle.bulk.done", { count: outcome.done.length }), "success");
+      if (outcome.failed.length > 0) setError(t("ruleLifecycle.bulk.failedSome", { count: outcome.failed.length, names: outcome.failed.slice(0, 5).map((f) => f.item.description).join(", "), reason: errorMessage(outcome.failed[0].error, "ruleLifecycle.recertifyFailed") }));
+    } finally { setBulkWorking(false); }
+  }
+
   return (
     <div>
       <PageHeader
         title={selectedGroup ? t("rules.groupTitle", { name: selectedGroup.name }) : t("rules.title")}
         info={t("rules.subtitle")}
-        actions={activeTab === "managed" ? (
+        actions={tab === "managed" ? (
           <>
             <Button variant="outline" onClick={() => setShowAdopt(true)} disabled={readOnly}>
               <Download size={16} />
@@ -600,15 +659,18 @@ function RulesContent() {
             items={[
               { key: "managed", label: t("rules.managed") },
               { key: "live", label: t("rules.live") },
+              ...(lifecycleCfg ? [{ key: "lifecycle", label: t("ruleLifecycle.tab") }] : []),
             ]}
-            active={activeTab}
+            active={tab}
             onChange={(key) => setActiveTab(key as "managed" | "live")}
           />
         }
       />
 
-      {activeTab === "live" ? (
+      {tab === "live" ? (
         <LiveRulesDrift onEditRule={editRuleById} onRulesChanged={async () => { await load(); }} />
+      ) : tab === "lifecycle" && lifecycleCfg ? (
+        <RuleLifecycleReport config={lifecycleCfg} onChanged={load} />
       ) : (
         <>
       {error && <div className="mb-4"><p role="alert" className="text-sm text-red-600">{error}</p><Button variant="ghost" onClick={load}>{t("rules.retry")}</Button></div>}
@@ -621,7 +683,7 @@ function RulesContent() {
           { key: "state", label: t("rules.stateFilter"), value: stateFilter, onChange: setStateFilter, allLabel: t("rules.allStates"), options: workflowStates.map((value) => ({ value, label: t(`workflow.${value}`) })) },
           { key: "usage", label: t("rules.usage.filter"), value: usageFilter, onChange: setUsageFilter, allLabel: t("rules.usage.all"), options: ["used", "unused", "collecting", "unknown"].map((value) => ({ value, label: t(`rules.usage.${value}`) })) },
         ]}
-        onReset={() => { setSearch(""); setStateFilter(""); setUsageFilter(""); setGroupFilter(selectedGroup ? groupFilter : ""); }}
+        onReset={() => { setSearch(""); setStateFilter(""); setUsageFilter(""); setLifecycleFilter(""); setGroupFilter(selectedGroup ? groupFilter : ""); }}
         segment={!phoneScreen && shownRules.length > 0 ? (
           <SegmentedControl
             label={t("rules.view.label")}
@@ -635,6 +697,10 @@ function RulesContent() {
             <StatChip tone="warning" count={groupRules.filter((r) => r.workflow_state === "draft").length} label={t("rules.chip.draft")} />
             <StatChip tone="info" count={groupRules.filter((r) => ["attention", "cleanup", "pending"].includes(r.workflow_state)).length} label={t("rules.chip.review")} />
             <StatChip tone="success" count={groupRules.filter((r) => r.workflow_state === "synced").length} label={t("rules.chip.synced")} />
+            {lifecycleCfg && (["review_due", "expiring", "problem"] as const).map((f) => (
+              <StatChip key={f} tone={f === "problem" ? "danger" : f === "expiring" ? "info" : "warning"} count={lifecycleCount(f)} label={t(`ruleLifecycle.chip.${f}`)}
+                onClick={() => setLifecycleFilter((current) => (current === f ? "" : f))} active={lifecycleFilter === f} />
+            ))}
             {!phoneScreen && <Button variant="ghost" aria-keyshortcuts="?" onClick={() => setShowKeys(true)}><Keyboard size={14} />{t("rules.keys.open")}</Button>}
           </>
         ) : undefined}
@@ -655,6 +721,7 @@ function RulesContent() {
             <Button variant="outline" disabled={bulkWorking} onClick={() => bulkSetEnabled(false)}><Power size={14} />{t("rules.bulk.disable")}</Button>
             <Button variant="outline" disabled={bulkWorking} onClick={() => bulkSetEnabled(true)}>{t("rules.bulk.enable")}</Button>
             <Button variant="outline" disabled={bulkWorking} onClick={bulkClone}><Copy size={14} />{t("rules.bulk.clone", { count: selectedRules.length })}</Button>
+            {lifecycleCfg && mayRecertify && <Button variant="outline" disabled={bulkWorking} onClick={() => recertifyRules(selectedRules)}><CalendarCheck size={14} />{t("ruleLifecycle.bulk.recertify", { count: selectedRules.length })}</Button>}
             <Button variant="ghost" onClick={() => setSelected(new Set())}>{t("rules.bulk.clear")}</Button>
             {selectedRules.length > BULK_RULE_LIMIT && <span className="text-xs text-red-600">{t("rules.bulk.limit", { max: BULK_RULE_LIMIT })}</span>}
           </>}
@@ -673,7 +740,7 @@ function RulesContent() {
             title={groupFilter && !selectedGroup ? t("rules.groupGone") : groupRules.length === 0 ? (selectedGroup ? t("rules.groupEmpty") : t("rules.none")) : t("rules.noMatch")}
             action={groupRules.length === 0 && (!groupFilter || selectedGroup)
               ? <Button disabled={readOnly} onClick={() => openEditor(null)}>{selectedGroup ? t("rules.createFirstForGroup") : t("rules.createFirst")}</Button>
-              : <Button variant="ghost" onClick={() => { setSearch(""); setStateFilter(""); setUsageFilter(""); setGroupFilter(selectedGroup ? groupFilter : ""); }}>{t("rules.resetSelection")}</Button>}
+              : <Button variant="ghost" onClick={() => { setSearch(""); setStateFilter(""); setUsageFilter(""); setLifecycleFilter(""); setGroupFilter(selectedGroup ? groupFilter : ""); }}>{t("rules.resetSelection")}</Button>}
           />
         )}
         {effectiveView === "table" && shownRules.length > 0 && (
@@ -683,6 +750,7 @@ function RulesContent() {
             onSelectionChange={(next) => setSelected(next)}
             sort={sort} onSortChange={(next) => setSort(next ? (next as SortState) : { key: "description", dir: "asc" })}
             secondsLeft={secondsLeft} confirmingId={confirmingId} readOnly={readOnly} cursorId={cursorId}
+            lifecycle={lifecycleCfg ? { config: lifecycleCfg, canRecertify: mayRecertify, onOpen: (rule) => setLifecycleRule(rule), onRecertify: (rule) => recertifyRules([rule]) } : null}
             onEdit={(rule) => openEditor(rule)} onPreview={(rule) => setReview({ rule, mode: "preview" })} onHistory={(rule) => setReview({ rule, mode: "history" })}
             onDuplicate={(rule) => openEditor(rule, true)} onDelete={handleDelete} onConfirm={handleConfirm}
           />
@@ -701,7 +769,9 @@ function RulesContent() {
                     <h2 className="font-medium text-slate-900">{rule.description}</h2>
                     <ActionBadge action={rule.action} />
                     <WorkflowBadge state={rule.workflow_state} />
+                    <ApprovalBadge kind="rule" id={rule.id} />
                   </div>
+                  {lifecycleCfg && <LifecycleBadges lifecycle={rule.lifecycle} config={lifecycleCfg} />}
                   <p className="mt-1 text-sm text-slate-500">
                     {rule.interface} · {rule.direction === "in" ? t("rules.dirIn") : t("rules.dirOut")} · {rule.protocol} ·{" "}
                     {rule.source_net}
@@ -724,6 +794,7 @@ function RulesContent() {
                   <Button onClick={() => setReview({ rule, mode: "preview" })}><Rocket size={14} />{t("rules.reviewPush")}</Button>
                   <Tooltip content={t("rules.historyTitle")}><Button variant="ghost" onClick={() => setReview({ rule, mode: "history" })} aria-label={t("rules.historyTitle")}><History size={14} /></Button></Tooltip>
                   <Tooltip content={t("rules.duplicateTitle")}><Button variant="ghost" onClick={() => openEditor(rule, true)} aria-label={t("rules.duplicateTitle")}><Copy size={14} /></Button></Tooltip>
+                  {lifecycleCfg && <Tooltip content={t("ruleLifecycle.rowAction.open")}><Button variant="ghost" onClick={() => setLifecycleRule(rule)} aria-label={t("ruleLifecycle.rowAction.open")}><CalendarClock size={14} /></Button></Tooltip>}
                   <Button variant="dangerSubtle" onClick={() => handleDelete(rule.id)}>
                     <Trash2 size={14} />
                     {t("rules.delete")}
@@ -774,6 +845,7 @@ function RulesContent() {
           <p className="mt-3 text-xs text-slate-500">{t("rules.keys.writeNote")}{readOnly && ` ${t("rules.keys.readOnly")}`}</p>
         </Modal>
       )}
+      {lifecycleCfg && lifecycleRule && <RuleLifecycleDialog rule={lifecycleRule} initial={lifecycleRule.lifecycle ?? null} config={lifecycleCfg} onClose={() => setLifecycleRule(null)} onChanged={load} />}
       {showBulk && <BulkDeployModal rules={selectedRules} onClose={() => setShowBulk(false)} onDone={() => { setSelected(new Set()); load(); }} />}
       {review && <RuleReview rule={review.rule} mode={review.mode} onClose={() => setReview(null)} onDeployed={() => { setReview(null); load(); }} onChanged={load} onRestore={snapshot => openEditor(review.rule, false, snapshot)} />}
       {showModal && (
@@ -891,6 +963,13 @@ function RulesContent() {
                   <p className="text-xs text-amber-700" role="note">{t("rules.placementBlockEnd")}</p>
                 )}
               </div>
+            )}
+
+            {lifecycleCfg && (
+              <LifecycleEditorSection
+                rule={editing} config={lifecycleCfg} draft={newLifecycle} onDraftChange={setNewLifecycle} seed={lifecycleSeed} action={form.action}
+                can={{ write: canWrite, deploy: canDeploy }} onChanged={load}
+              />
             )}
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

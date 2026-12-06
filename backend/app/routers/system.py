@@ -8,7 +8,7 @@ from app.database import get_db
 from app.errors import ErrorCode, api_error
 from app.models.user import AdminUser
 from app.routers.auth import current_user
-from app.services import audit_service, ha_service, rollout_engine
+from app.services import audit_service, edit_version, ha_service, rollout_engine
 from app.services import update_check_service, updater_client
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -32,11 +32,17 @@ class UpdateCheckRead(BaseModel):
     enabled: bool
     feed_url: str
     managed_by_server: bool
+    version: str      # R23: send it back as ``expected_version``
 
 
 class UpdateCheckUpdate(BaseModel):
     enabled: bool | None = None
     feed_url: str | None = Field(default=None, max_length=500)
+    expected_version: str | None = Field(default=None, max_length=32)   # R23: the ``version`` of the settings this editor was filled from
+
+
+def _update_check_version(row) -> str:
+    return edit_version.version_of(enabled=row.enabled, feed_url=row.feed_url)
 
 
 async def _update_check_settings(db: AsyncSession) -> UpdateCheckRead:
@@ -45,7 +51,7 @@ async def _update_check_settings(db: AsyncSession) -> UpdateCheckRead:
     return UpdateCheckRead(
         enabled=True if managed else row.enabled,
         feed_url=settings.update_check_url.strip() if managed else row.feed_url,
-        managed_by_server=managed,
+        managed_by_server=managed, version=_update_check_version(row),
     )
 
 
@@ -61,6 +67,7 @@ async def update_update_check(payload: UpdateCheckUpdate, db: AsyncSession = Dep
     if update_check_service.managed_by_server():
         raise api_error(409, ErrorCode.UPDATE_CHECK_MANAGED_BY_SERVER)
     row = await update_check_service.get_settings(db)
+    await edit_version.check(db, payload.expected_version, _update_check_version(row), "system", "update-check")
     if payload.feed_url is not None:
         url = payload.feed_url.strip()
         if not update_check_service.valid_feed_url(url):

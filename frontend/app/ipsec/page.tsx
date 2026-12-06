@@ -3,6 +3,7 @@
 import { useDirty } from "@/lib/useDirty";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
+import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { confirmWithFinding, withManagementAck } from "@/lib/managementAck";
 import { Tooltip, InfoTip } from "@/components/ui/Tooltip";
 import { WorkflowBadge } from "@/components/WorkflowBadge";
@@ -60,6 +61,7 @@ export default function IpsecPage() {
 function IpsecContent() {
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
+  const approval = useApproval();
   const readOnly = useReadOnlyFor("vpn.write");
   const router = useRouter();
   const params = useSearchParams();
@@ -134,7 +136,9 @@ function IpsecContent() {
     if (!ask.proceed) return;
     const name = tunnels?.find((tn) => tn.id === id)?.description ?? t("ipsec.tunnelFallback");
     try {
-      const done = await withManagementAck((ack) => api.deleteIpsecTunnel(id, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      const out = await approval.guard(() => withManagementAck((ack) => api.deleteIpsecTunnel(id, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true })));
+      if (out.pending) return;
+      const done = out.value;
       if (done.declined) return;
       toast.show(t("ipsec.deleted", { name }), "success"); await load();
     }
@@ -178,6 +182,7 @@ function IpsecContent() {
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="font-medium text-slate-900">{tunnel.description}</h2>
                   <WorkflowBadge state={tunnel.workflow_state} />
+                  <ApprovalBadge kind="ipsec" id={tunnel.id} />
                   {!tunnel.pre_shared_key_set && (
                     <Badge tone="warning">
                       <KeyRound size={12} />{t("ipsec.noPsk")}

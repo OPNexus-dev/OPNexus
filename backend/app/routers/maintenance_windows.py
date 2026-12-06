@@ -173,7 +173,7 @@ async def update_window(window_id: uuid.UUID, payload: WindowIn, db: AsyncSessio
     automatic start stops until the plan is activated again (see rollout_service.fingerprint)."""
     await policy_lock(db)
     window = await _window_or_404(db, window_id)
-    edit_version.ensure_current(payload.expected_version, window_version(window))
+    await edit_version.check(db, payload.expected_version, window_version(window), "maintenance_window", str(window.id), named=False)
     values = _validated(payload)
     if await _name_taken(db, values["name"], window.id):
         raise api_error(409, ErrorCode.WINDOW_NAME_TAKEN)

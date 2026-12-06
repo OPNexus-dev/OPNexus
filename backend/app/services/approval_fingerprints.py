@@ -1,0 +1,130 @@
+"""The fingerprint that binds an approval to what was approved (DESIGN-APPROVAL 5.3).
+
+``sha256(route key | object | firewall | basis | extra)``: the basis is the existing preview token of the object (it covers the draft,
+the targets, variables, firewall addresses and the deployment states), the extra is what the token does not see:
+
+* rules, aliases, NAT, hierarchy rules: the desired order of the hierarchy rules on every affected firewall that has a hierarchy
+  group. Every alias, NAT and hierarchy deploy also re-establishes that order (reassert_after_managed_change), so an unapproved
+  change to the order draft would otherwise ride along with an approved deploy (finding L2).
+* VPN: the preview token only (it already carries the secrets as hashes and a change marker of the key files).
+* network changes: the token of network_change_service.preview, which reads the firewall live (secrets hashed).
+* "enforce the order again", "move a rule": the desired order per firewall and interface, resp. the live order of the firewall.
+* certificates, ACME account and request: the editable fields, updated_at, the firewall-side uuid and state, the firewall's address
+  and a hash of the stored key material.
+
+Computed when a request is made, again when somebody decides, again by the gate inside the endpoint under the lock, and by the sweeper.
+Reading the firewall (network, order) can fail: that is an answer of the firewall, not a reason to wave the change through.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.errors import ErrorCode, api_error
+from app.models.host import OpnsenseHost
+from app.services import approval_registry as registry
+from app.services.opnsense_client import OpnsenseAPIError
+
+# What a certificate, ACME account or ACME request is bound on (editable fields and the state the call acts on).
+CERT_FIELDS: dict[str, tuple[str, ...]] = {
+    "certificate": ("host_id", "action", "description", "commonname", "country", "state", "city", "organization", "email", "key_type", "digest",
+                    "cert_type", "lifetime", "caref", "csr_payload", "crt_payload", "private_key_set", "opnsense_uuid", "status", "updated_at"),
+    "acme_account": ("host_id", "name", "description", "email", "ca", "custom_ca", "eab_kid", "eab_hmac_set", "enabled", "opnsense_uuid", "status",
+                     "register_status", "updated_at"),
+    "acme_request": ("host_id", "name", "alt_names", "account_id", "validation_ref", "key_length", "ocsp", "auto_renewal", "renew_interval", "enabled",
+                     "opnsense_uuid", "status", "sign_status", "updated_at"),
+}
+
+
+def digest(*parts: Any) -> str:
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()
+
+
+def _sha(text: str | None) -> str | None:
+    return None if text is None else hashlib.sha256(text.encode()).hexdigest()
+
+
+def _payload_dict(payload: Any) -> dict:
+    if payload is None:
+        return {}
+    return payload if isinstance(payload, dict) else payload.model_dump()
+
+
+def _host_state(host: OpnsenseHost | None) -> list | None:
+    return None if host is None else [str(host.id), host.base_url, bool(host.enabled), bool(host.verify_tls)]
+
+
+async def hierarchy_order(db: AsyncSession, hosts) -> dict[str, dict]:
+    """The desired order of the hierarchy rules (their firewall uuids) per affected firewall and interface. Database only."""
+    from app.services import policy_hierarchy_deploy_service as svc
+    from app.services import variables_service
+    from app.services.policy_hierarchy_service import ancestor_chain
+    wanted = [h for h in hosts if getattr(h, "policy_hierarchy_group_id", None) is not None]
+    if not wanted:
+        return {}
+    groups, rules = await svc._load_all_groups(db), await svc._load_all_rules(db)
+    out: dict[str, dict] = {}
+    for host in sorted(wanted, key=lambda h: str(h.id)):
+        chain = {g.id for g in ancestor_chain(host, groups)}
+        interfaces = {variables_service.interface_for(r.interface, host) for r in rules if r.hierarchy_group_id in chain} - {None}
+        out[str(host.id)] = {iface: await svc.desired_order(db, host, iface) for iface in sorted(interfaces)}
+    return out
+
+
+def _cert_state(route: registry.Route, obj, host: OpnsenseHost | None) -> dict:
+    fields = {}
+    for name in CERT_FIELDS[route.kind]:
+        value = getattr(obj, name)
+        fields[name] = _sha(value) if name in ("csr_payload", "crt_payload") and value else value
+    secret = None
+    if route.kind == "certificate":
+        from app.services import cert_key_store
+        secret = cert_key_store.read_secret(obj.id)
+    elif route.kind == "acme_account":
+        from app.services import acme_secret_store
+        secret = acme_secret_store.read_secret(obj.id)
+    return {"fields": fields, "host": _host_state(host), "secret": _sha(secret)}
+
+
+async def compute(route: registry.Route, db: AsyncSession, obj, *, host: OpnsenseHost | None = None, payload: Any = None) -> str:
+    """The fingerprint of one call (one object of a bulk call: use the route's ``item_route``). ``obj`` is the loaded object (the
+    firewall itself for network and order), ``host`` the firewall named in the path of a remove, ``payload`` the body (network, order)."""
+    if route.bulk:
+        raise ValueError("a bulk route has one fingerprint per item: use route.item_route")
+    ident = [route.key, registry.object_id(route, obj), str(registry.item_host_id(route, obj, host) or "")]
+    kind = route.kind
+
+    if kind in registry.POLICY_KINDS:
+        basis = (await registry.preview_of(route, db, obj))["token"]
+        hosts = await registry.affected_hosts(route, db, obj, host=host)
+        return digest(ident, basis, await hierarchy_order(db, hosts))
+
+    if kind in registry.CERT_KINDS:
+        return digest(ident, _cert_state(route, obj, await db.get(OpnsenseHost, obj.host_id)))
+
+    if kind == "network":
+        body = _payload_dict(payload)
+        try:
+            basis = (await registry.preview_of(route, db, obj, payload=body))["token"]
+        except OpnsenseAPIError as exc:
+            raise api_error(502, ErrorCode.HOST_REQUEST_FAILED, host=obj.name) from exc
+        return digest(ident, basis, _host_state(obj))
+
+    if kind == "rule_order":
+        from app.services import rule_order_service
+        body = _payload_dict(payload)
+        try:
+            rows = sorted(await rule_order_service.live_rows(obj), key=rule_order_service.order_of)
+        except OpnsenseAPIError as exc:
+            raise api_error(502, ErrorCode.ORDER_HOST_UNREACHABLE, host=obj.name, reason=str(exc)[:200]) from exc
+        return digest(ident, _host_state(obj), body.get("rule_uuid"), body.get("before_uuid"), [r["uuid"] for r in rows])
+
+    if kind == "hierarchy_group":
+        from app.services.policy_hierarchy_deploy_service import reassert_targets
+        targets = await reassert_targets(db, obj)
+        return digest(ident, [(_host_state(h), interfaces) for h, interfaces in targets], await hierarchy_order(db, [h for h, _ in targets]))
+
+    raise ValueError(f"no fingerprint for {kind}")

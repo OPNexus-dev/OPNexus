@@ -31,7 +31,8 @@ SKIP_TARGETS = re.compile(r"(_DE|_LABELS|LABELS_DE)$")
 # Not prose for a person: protocol text, API field help written in English on purpose.
 SKIP_TEXTS = {"CONNECT {}:{} HTTP/1.1\r\nHost: {}:{}\r\n\r\n",
               "alter Primaer ist aus",   # the typed confirmation sentence (the English one is next to it), not shown via the table
-              "Verbindung zu"}           # matched against the text of an error to classify it, never shown
+              "Verbindung zu",           # matched against the text of an error to classify it, never shown
+              "cli (Host-Konsole)"}      # audit actor of the config-as-code CLI: an identifier like a user name, stored in existing audit entries
 
 
 def _words(node, out):

@@ -20,6 +20,7 @@ from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, rule_groups, alias_groups
 from app.models.rule import FirewallRule
 from app.models.alias import FirewallAlias
+from app.services import edit_version
 from app.services.policy_service import policy_lock, effective_hosts
 
 router = APIRouter(prefix="/groups", tags=["device-groups"])
@@ -40,11 +41,17 @@ class GroupWrite(BaseModel):
 
 class GroupUpdate(GroupWrite):
     preview_token: str | None = Field(default=None, min_length=64, max_length=64)
+    expected_version: str | None = Field(default=None, max_length=32)   # R23: the fingerprint of the group this editor was filled from
+
+
+def version(group) -> str:
+    """What can be edited: the name, the description and the members (a member change does not touch any ``updated_at``)."""
+    return edit_version.version_of(name=group.name, description=group.description, hosts=sorted(str(h.id) for h in group.hosts))
 
 
 def read(group):
     return {"id": group.id, "name": group.name, "description": group.description,
-            "host_ids": [h.id for h in group.hosts]}
+            "host_ids": [h.id for h in group.hosts], "version": version(group)}
 
 
 @router.get("")
@@ -80,6 +87,7 @@ async def update_group(group_id: uuid.UUID, payload: GroupUpdate, db: AsyncSessi
     group = await db.get(DeviceGroup, group_id, options=[selectinload(DeviceGroup.hosts)])
     if not group:
         raise api_error(404, ErrorCode.GRUPPE_NICHT_GEFUNDEN)
+    await edit_version.check(db, payload.expected_version, version(group), "group", str(group.id))
     impact = await group_impact(db, group, payload)
     if payload.preview_token and payload.preview_token != impact["token"]:
         raise api_error(409, ErrorCode.GRUPPENMITGLIEDER_ODER_REGELN_WURDEN_GEAENDERT_AUSWIRKUNGEN_ERNEUT_PRUEFEN)
@@ -105,6 +113,8 @@ async def delete_group(group_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     for assignment in (ipsec_tunnel_groups, openvpn_instance_groups, wireguard_tunnel_groups):
         if await db.scalar(select(assignment.c.group_id).where(assignment.c.group_id == group_id).limit(1)):
             raise api_error(409, ErrorCode.GRUPPE_WIRD_NOCH_VON_VPN_VERWENDET)
+    from app.services.blueprint_service import ensure_device_group_free
+    await ensure_device_group_free(db, group_id)
     from app.models.rollout import rollout_wave_groups
     if await db.scalar(select(rollout_wave_groups.c.group_id).where(rollout_wave_groups.c.group_id == group_id).limit(1)):
         raise api_error(409, ErrorCode.ROLLOUT_GROUP_IN_USE)

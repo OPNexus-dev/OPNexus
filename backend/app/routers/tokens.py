@@ -17,7 +17,7 @@ from app.models.api_token import ApiToken
 from app.models.user import AdminUser
 from app.routers.auth import _account_failure, _account_success, _check_account_budget, current_user
 from app.schemas.api_token import ApiTokenCreate, ApiTokenCreated, ApiTokenRead, TokenScope
-from app.services import api_token_service, auth_service, permission_service
+from app.services import api_token_service, approval_service, auth_service, permission_service
 
 router = APIRouter(prefix="/tokens", tags=["tokens"])
 
@@ -64,5 +64,6 @@ async def revoke_token(
     token = await db.get(ApiToken, token_id)
     if token is None or (token.user_id != user.id and not permissions.has(request, "tokens.manage")):
         raise api_error(404, ErrorCode.API_TOKEN_NOT_FOUND)
+    await approval_service.withdraw_for_tokens(db, [token.id])   # what was asked for with this token is withdrawn (R18, 7.3)
     await db.delete(token)
     await db.commit()

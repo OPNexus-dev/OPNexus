@@ -46,7 +46,7 @@ CATALOGUE: tuple[Permission, ...] = (
     # firewalls
     _p("hosts.read", "read"), _p("hosts.prepare", "prepare"), _p("hosts.operate", "deploy"), _p("hosts.manage", "admin"), _p("hosts.gui", "admin"),
     # rules, aliases, NAT, hierarchy, groups, order, analysis
-    _p("policy.read", "read"), _p("policy.write", "prepare"), _p("policy.deploy", "deploy"), _p("policy.cleanup", "admin"),
+    _p("policy.read", "read"), _p("policy.write", "prepare"), _p("policy.deploy", "deploy"), _p("policy.cleanup", "admin"), _p("policy.recertify", "prepare"),
     _p("vpn.read", "read"), _p("vpn.write", "prepare"), _p("vpn.deploy", "deploy"),
     _p("certificates.read", "read"), _p("certificates.write", "prepare"), _p("certificates.deploy", "deploy"),
     _p("maintenance.read", "read"), _p("maintenance.plan", "prepare"), _p("maintenance.execute", "deploy"),
@@ -62,14 +62,17 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("ha.status", "read", admin_only=True), _p("ha.manage", "admin"),
     _p("settings.read", "read"), _p("settings.view", "read", secret=True, admin_only=True), _p("settings.write", "admin"),
     _p("users.read", "read"), _p("users.manage", "admin"), _p("tokens.manage", "admin"), _p("roles.manage", "admin"),
+    # four-eyes approval of changes to a firewall (R18)
+    _p("approvals.read", "read"), _p("approvals.request", "prepare"), _p("approvals.decide", "admin"),
 )
 BY_NAME: dict[str, Permission] = {p.name: p for p in CATALOGUE}
 ALL: frozenset[str] = frozenset(BY_NAME)
 
 BUILTIN_ROLES = ("admin", "operator", "read_only")
 
-# Permissions no route row names, because a router checks them for what it shows (see has()).
-CHECKED_IN_CODE = frozenset({"tokens.manage"})
+# Permissions no route row names, because a router checks them for what it shows (see has()). The approvals ones are checked by the
+# approval gate and service (who may ask for / decide a request and what the caller of a deploy may do without one).
+CHECKED_IN_CODE = frozenset({"tokens.manage", "approvals.request", "approvals.decide"})
 
 
 def _names(tiers: Iterable[str], *, secret: bool | None = None, admin_only: bool | None = None) -> frozenset[str]:

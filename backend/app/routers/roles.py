@@ -16,10 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import permissions
 from app.database import get_db
+from app.errors import ErrorCode, api_error
 from app.models.user import AdminUser
 from app.routers.auth import current_user
 from app.schemas.role import PermissionRead, RoleCreate, RoleRead, RoleUpdate
-from app.services import audit_service, permission_service
+from app.services import approval_policy, audit_service, permission_service
 
 router = APIRouter(tags=["roles"])
 
@@ -48,6 +49,7 @@ async def _read(db: AsyncSession, key: str) -> dict:
 
 @router.post("/roles", response_model=RoleRead, status_code=201)
 async def create_role(payload: RoleCreate, request: Request, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
+    await approval_policy.ensure_session_for_approver_grant(db, request, payload.permissions)
     key = payload.key if payload.key is not None else _slug(payload.name)
     row = await permission_service.create_role(db, key=key, name=payload.name, description=payload.description,
                                                requested=payload.permissions, held=_held(request), actor=user.username)
@@ -59,8 +61,15 @@ async def create_role(payload: RoleCreate, request: Request, db: AsyncSession = 
 
 @router.put("/roles/{role_key}", response_model=RoleRead)
 async def update_role(role_key: str, payload: RoleUpdate, request: Request, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
+    if role_key in permissions.BUILTIN_ROLES:      # before the token check: a built-in role is nobody's to edit, whoever asks
+        raise api_error(409, ErrorCode.ROLE_BUILTIN)
+    given = set(payload.permissions) - await permission_service.role_permissions(db, role_key)    # only what the role does not hold yet
+    await approval_policy.ensure_session_for_approver_grant(db, request, given)
+    # Taking the right away from a role is as much a change of who can decide as giving it (a token must not make itself the only approver)
+    await approval_policy.ensure_session_for_approver_grant(db, request, await permission_service.role_permissions(db, role_key) - set(payload.permissions))
     row, before = await permission_service.update_role(db, role_key, name=payload.name, description=payload.description,
-                                                       requested=payload.permissions, held=_held(request), actor=user.username)
+                                                       requested=payload.permissions, held=_held(request), actor=user.username,
+                                                       expected_version=payload.expected_version)
     await db.commit()
     await audit_service.persist(kind="role", action="edit", status="success", entity_id=row.key, entity_name=row.name,
                                 details={"permissions_before": before, "permissions": row.permissions})

@@ -132,6 +132,7 @@ async def _reset_row(client):
 async def test_check_is_off_by_default_and_can_be_switched_on_in_the_ui(client, respx_mock, _env_unset):
     await _reset_row(client)
     body = (await client.get("/api/system/update-check")).json()
+    body.pop("version")      # R23: the edit fingerprint, tested in test_edit_version_rest_settings.py
     assert body == {"enabled": False, "feed_url": "https://updates.opnexus.dev/latest.json", "managed_by_server": False}
     assert (await client.get("/api/system/version-check")).json()["enabled"] is False
     assert len(respx_mock.calls) == 0
@@ -169,6 +170,7 @@ async def test_invalid_feed_urls_are_rejected(client, _env_unset, url):
 async def test_env_setting_wins_and_locks_the_ui(client, respx_mock):
     # the autouse fixture sets UPDATE_CHECK_URL = FEED, i.e. the server decides
     body = (await client.get("/api/system/update-check")).json()
+    body.pop("version")      # R23: the edit fingerprint, tested in test_edit_version_rest_settings.py
     assert body == {"enabled": True, "feed_url": FEED, "managed_by_server": True}
     resp = await client.put("/api/system/update-check", json={"enabled": False})
     assert resp.status_code == 409 and resp.json()["detail"]["code"] == "UPDATE_CHECK_MANAGED_BY_SERVER"

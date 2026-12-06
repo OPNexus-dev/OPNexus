@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { FieldGroup, Input } from "@/components/ui/Field";
 import { StatusDot } from "@/components/ui/StatusDot";
+import { Stepper } from "@/components/ui/Stepper";
 import { useToast } from "@/components/ui/Toast";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { api, AppSettings, Host } from "@/lib/api";
@@ -22,41 +23,6 @@ type Step = (typeof STEPS)[number];
 
 const emptyHostForm = { name: "", base_url: "", api_key: "", api_secret: "", cluster_name: "" };
 const noPin: TlsPinValue = { pem: null, insecure: false, clear: false };
-
-function Stepper({ step, onGo }: { step: number; onGo: (index: number) => void }) {
-  const { t } = useLanguage();
-  return (
-    <nav aria-label={t("setup.stepsLabel")}>
-      <ol className="flex flex-wrap gap-2">
-        {STEPS.map((key, index) => {
-          const current = index === step;
-          const done = index < step;
-          return (
-            <li key={key}>
-              <button
-                type="button"
-                aria-current={current ? "step" : undefined}
-                onClick={() => onGo(index)}
-                className={clsx(
-                  "inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500",
-                  current ? "border-brand-500 bg-brand-500 text-white" : done ? "border-slate-300 text-slate-700 hover:bg-slate-100" : "border-slate-200 text-slate-500 hover:bg-slate-100"
-                )}
-              >
-                <span
-                  aria-hidden="true"
-                  className={clsx("flex h-5 w-5 items-center justify-center rounded-full text-xs", current ? "bg-white/25" : done ? "bg-emerald-100 text-emerald-700" : "bg-slate-100")}
-                >
-                  {done ? <Check size={12} /> : index + 1}
-                </span>
-                {t(`setup.steps.${key}`)}
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-    </nav>
-  );
-}
 
 function WelcomeStep({ settings, onSettings }: { settings: AppSettings | null; onSettings: (s: AppSettings) => void }) {
   const { t, errorMessage, language, setLanguage } = useLanguage();
@@ -426,7 +392,7 @@ export function SetupWizard() {
         </Button>
       </div>
 
-      <Stepper step={index} onGo={setIndex} />
+      <Stepper steps={STEPS.map((key) => ({ key, label: t(`setup.steps.${key}`) }))} step={index} onGo={setIndex} label={t("setup.stepsLabel")} />
 
       <Card className="space-y-5 p-5 sm:p-6">
         <div>

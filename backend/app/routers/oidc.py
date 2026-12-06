@@ -18,7 +18,7 @@ from app.routers.auth import _set_session_cookie, client_ip, current_user
 from app.config import settings
 from app.schemas.oidc import OidcSettingsRead, OidcSettingsUpdate, RoleMapping
 from app.security_middleware import _origin_allowed
-from app.services import auth_service, notification_secret_store, oidc_service, permission_service
+from app.services import approval_policy, auth_service, edit_version, notification_secret_store, oidc_service, permission_service
 
 logger = logging.getLogger(__name__)
 
@@ -127,12 +127,17 @@ async def callback(request: Request, code: str = "", state: str = "", error: str
 
 @router.get("/settings/oidc", response_model=OidcSettingsRead)
 async def read(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    return await oidc_service.get_settings(db)
+    return _with_version(await oidc_service.get_settings(db))
+
+
+def _with_version(cfg) -> OidcSettingsRead:
+    return OidcSettingsRead.model_validate(cfg).model_copy(update={"version": oidc_service.version_of(cfg)})
 
 
 @router.put("/settings/oidc", response_model=OidcSettingsRead)
 async def update(payload: OidcSettingsUpdate, request: Request, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
     cfg = await oidc_service.get_settings(db)
+    await edit_version.check(db, payload.expected_version, oidc_service.version_of(cfg), "settings", "oidc")
     for field in ("enabled", "display_name", "issuer", "client_id", "scopes", "groups_claim"):
         value = getattr(payload, field)
         if value is not None:
@@ -147,6 +152,9 @@ async def update(payload: OidcSettingsUpdate, request: Request, db: AsyncSession
     # the provider (issuer, client, claim) decides who arrives with which group, so the whole list must be theirs to give.
     for role in dict.fromkeys(row.role for row in rows) if rows is not None else dict.fromkeys(r for _, r in oidc_service.mappings(cfg)):
         await permission_service.ensure_role_assignable(db, role, held)
+        # SSO accounts get their role from the group at EVERY login: while the duty is on, a token may not leave a group that leads to an
+        # approver role in place under another provider, or add one (R18: that would be its own second pair of eyes).
+        await approval_policy.ensure_session_for_approver_grant(db, request, await permission_service.role_permissions(db, role))
     if rows is not None:
         await db.execute(delete(OidcRoleMapping))
         db.add_all([OidcRoleMapping(position=i, group=row.group.strip(), role_key=row.role) for i, row in enumerate(rows, 1) if row.group.strip()])
@@ -163,7 +171,7 @@ async def update(payload: OidcSettingsUpdate, request: Request, db: AsyncSession
         cfg.client_secret_set = True
     await db.commit()
     oidc_service.clear_caches()
-    return await oidc_service.get_settings(db)
+    return _with_version(await oidc_service.get_settings(db))
 
 
 @router.post("/settings/oidc/test")

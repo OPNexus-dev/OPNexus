@@ -7,15 +7,16 @@ from sqlalchemy.orm import selectinload
 
 from app.errors import ErrorCode, api_error
 from app.database import get_db
+from app.services import approval_gate
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, AliasRevision
 from app.services.policy_service import effective_hosts, policy_lock, ensure_editable
-from app.services import alias_usage_service, management_guard, rule_management_guard_service
+from app.services import alias_usage_service, capacity_check, checked_deploy, rule_management_guard_service
 from app.services.alias_policy_service import ALIAS_FIELDS, snapshot, revision, preview, workflow
 from app.models.alias import FirewallAlias
 from app.models.alias_deployment import AliasDeployment
 from app.schemas.alias import DeploymentResult, AliasCreate, AliasRead, AliasEdit, DeployApproval
-from app.services.alias_deploy_service import AliasUsedOnFirewall, confirm_alias, deploy_alias, undeploy_alias, revert_alias_deployment
+from app.services.alias_deploy_service import AliasUsedOnFirewall, confirm_alias, undeploy_alias, revert_alias_deployment
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services.policy_hierarchy_target_service import hydrate_hierarchy_targets, validate_hierarchy_group
 from app.routers.adopt_routes import add_adopt_routes
@@ -23,21 +24,8 @@ from app.routers.adopt_routes import add_adopt_routes
 router = APIRouter(prefix="/aliases", tags=["aliases"])
 
 
-def _load_options():
-    return [
-        selectinload(FirewallAlias.targets),
-        selectinload(FirewallAlias.groups).selectinload(DeviceGroup.hosts),
-        selectinload(FirewallAlias.deployments).selectinload(AliasDeployment.host),
-    ]
-
-
-async def _load_alias(db: AsyncSession, alias_id: uuid.UUID) -> FirewallAlias:
-    await policy_lock(db)
-    alias = await db.get(FirewallAlias, alias_id, options=_load_options())
-    if not alias:
-        raise api_error(404, ErrorCode.ALIAS_NICHT_GEFUNDEN)
-    await hydrate_hierarchy_targets(db, [alias])
-    return alias
+_load_options = checked_deploy.alias_load_options     # the loading lives with the checked deploy (services/checked_deploy.py)
+_load_alias = checked_deploy.load_alias
 
 
 def _to_read(alias: FirewallAlias, hosts: list[OpnsenseHost], deployments: list[AliasDeployment]) -> AliasRead:
@@ -120,24 +108,11 @@ async def create_alias(payload: AliasCreate, db: AsyncSession = Depends(get_db))
 
 @router.post("/{alias_id}/deploy", response_model=AliasRead)
 async def deploy(alias_id: uuid.UUID, approval: DeployApproval | None = Body(default=None), db: AsyncSession = Depends(get_db)):
-    alias = await _load_alias(db, alias_id)
-    plan = preview(alias)
-    if approval and approval.preview_token != plan["token"]:
-        raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
-    if any(d.status in ("pending", "revert_failed") for d in alias.deployments):
-        raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN)
-    hosts = [h for h in effective_hosts(alias) if h.enabled]
-    if not hosts:
-        raise api_error(400, ErrorCode.ALIAS_HAT_KEINE_ZIEL_HOSTS)
-    # A rule that names this alias may let the management traffic through only because of what the alias holds (R12). Read again.
-    # An acknowledged sure finding goes into the audit entries of this deploy (R12b-2).
-    await management_guard.checked(lambda: rule_management_guard_service.check_alias(db, alias, hosts, fresh=True),
-                                   bool(approval and approval.acknowledge_management_risk))
-    await deploy_alias(db, alias, hosts)
-    await db.refresh(alias, attribute_names=["deployments"])
-    for d in alias.deployments:
-        await db.refresh(d, attribute_names=["host"])
-    return _to_read(alias, hosts, alias.deployments)
+    async def gate(alias: FirewallAlias) -> None:
+        await approval_gate.enforce("aliases.deploy", db, alias)
+    done = await checked_deploy.deploy_checked(db, checked_deploy.ALIAS, alias_id, preview_token=approval.preview_token if approval else None,
+                                               acknowledge=bool(approval and approval.acknowledge_management_risk), gate=gate)
+    return _to_read(done.entity, done.hosts, done.entity.deployments)
 
 
 @router.get("/{alias_id}/management-check")
@@ -147,6 +122,15 @@ async def alias_management_check(alias_id: uuid.UUID, db: AsyncSession = Depends
     alias = await _load_alias(db, alias_id)
     hosts = [h for h in effective_hosts(alias) if h.enabled]
     return await rule_management_guard_service.check_alias(db, alias, hosts)
+
+
+@router.get("/{alias_id}/capacity-check")
+async def alias_capacity_check(alias_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Read-only hint next to the preview (R19): would the tables of the target firewalls still hold this alias? Reads the firewalls
+    (a copy of the last minute is fine here), writes nothing."""
+    alias = await _load_alias(db, alias_id)
+    hosts = [h for h in effective_hosts(alias) if h.enabled]
+    return await capacity_check.check_alias(db, alias, hosts)
 
 
 @router.post("/{alias_id}/confirm", response_model=AliasRead)
@@ -159,6 +143,7 @@ async def confirm(alias_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 @router.delete("/{alias_id}", status_code=204)
 async def delete_alias(alias_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     alias = await _load_alias(db, alias_id)
+    await approval_gate.enforce("aliases.delete", db, alias)
     if any(d.status in ("pending", "revert_failed") for d in alias.deployments):
         raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_KLAEREN)
     used = await alias_usage_service.usage(db, alias)
@@ -233,6 +218,7 @@ async def remove_previous_target(alias_id: uuid.UUID, host_id: uuid.UUID, approv
     if not entry["can_remove"]:
         raise api_error(409, ErrorCode.NUR_FRUEHERE_AKTIVE_ZIELE_OHNE_OFFENEN_ROLLBACK_KOENNEN_06DE0ADB)
     deployment = next(d for d in alias.deployments if d.host_id == host_id)
+    await approval_gate.enforce("aliases.remove", db, alias, host=deployment.host)
     from app.services.host_maintenance_service import ensure_no_open_cleanup
     await ensure_no_open_cleanup(db, [deployment.host])  # a rule cleanup (1.31) owns the firewall: no other writes
     from app.services import opnsense_client

@@ -27,6 +27,7 @@ class OidcSettingsRead(BaseModel):
     admin_group: str | None
     operator_group: str | None
     read_only_group: str | None
+    version: str = ""      # R23: send it back as ``expected_version``; filled by the router
 
 
 class OidcSettingsUpdate(BaseModel):
@@ -44,6 +45,7 @@ class OidcSettingsUpdate(BaseModel):
     operator_group: str | None = Field(default=None, max_length=255)
     read_only_group: str | None = Field(default=None, max_length=255)
     role_mappings: list[RoleMapping] | None = Field(default=None, max_length=50)
+    expected_version: str | None = Field(default=None, max_length=32)   # R23: the ``version`` of the settings this editor was filled from
 
     @field_validator("issuer")
     @classmethod

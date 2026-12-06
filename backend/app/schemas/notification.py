@@ -19,6 +19,8 @@ ProblemType = Literal[
     "gateway_down", "resource_threshold", "service_down", "api_rights_missing", "server_disk",
     "rollout_paused", "rollout_start_failed",
     "ha_standby_down", "ha_replication_lag", "ha_slot_retention", "ha_sync_stale", "ha_split_brain", "ha_agent_down",
+    "approval_pending", "approvals_disabled",
+    "rule_review_due", "rule_expiring", "rule_expiry_problem",
 ]
 ChannelType = Literal["ntfy", "gotify", "telegram", "teams", "matrix"]
 
@@ -59,6 +61,8 @@ class NotificationSettingsRead(BaseModel):
     api_rights_enabled: bool = True
     server_disk_enabled: bool = True
     server_disk_threshold_pct: int = 90
+    rule_lifecycle_enabled: bool = True     # R22: review due / expiry alerts; only acts while the rule lifecycle itself is on
+    approval_requests_enabled: bool = True  # R18: new / finished approval requests and "approval duty switched off"; only acts while the duty is on
     gateway_alert_muted: list[str] = Field(default_factory=list)
     gateway_loss_threshold_pct: int = 20
     gateway_delay_threshold_ms: int = 500
@@ -75,6 +79,7 @@ class NotificationSettingsRead(BaseModel):
 
     poll_interval_seconds: int
     updated_at: datetime
+    version: str = ""      # R23: send it back as ``expected_version``; filled by the router (it includes hashes of the two secrets)
 
     @field_validator("language", mode="before")
     @classmethod
@@ -128,6 +133,8 @@ class NotificationSettingsUpdate(BaseModel):
     ha_alerts_enabled: bool | None = None
     api_rights_enabled: bool | None = None
     server_disk_enabled: bool | None = None
+    rule_lifecycle_enabled: bool | None = None
+    approval_requests_enabled: bool | None = None
     server_disk_threshold_pct: int | None = Field(default=None, ge=50, le=99)
     # 0 switches that single threshold off.
     gateway_loss_threshold_pct: int | None = Field(default=None, ge=0, le=100)
@@ -140,6 +147,7 @@ class NotificationSettingsUpdate(BaseModel):
     resource_confirm_samples: int | None = Field(default=None, ge=1, le=60)
     service_watchlist: list[str] | None = Field(default=None, max_length=100)
     language: Literal["auto", "de", "en"] | None = None
+    expected_version: str | None = Field(default=None, max_length=32)   # R23: the ``version`` of the settings this editor was filled from
 
     @field_validator("service_watchlist")
     @classmethod

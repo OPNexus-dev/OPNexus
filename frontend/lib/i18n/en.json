@@ -297,7 +297,8 @@
         "minutes": "minutes",
         "hours": "hours",
         "days": "days",
-        "count": "count"
+        "count": "count",
+        "percent": "percent"
       },
       "field": {
         "session_lifetime_days": {
@@ -331,6 +332,10 @@
         "migration_backup_keep": {
           "label": "Backups kept before updates",
           "hint": "How many automatic database backups taken before schema changes are kept."
+        },
+        "capacity_warn_percent": {
+          "label": "Warn when tables fill up",
+          "hint": "From this share of a firewall's table-entry limit on, the alias preview shows how full the tables get. A hint only; a rollout is refused only when the firewall surely could not load it."
         },
         "resource_poll_interval_seconds": {
           "label": "Resource sampling interval",
@@ -512,6 +517,8 @@
       "hostsystem": "Host system"
     },
     "items": {
+      "approvals": "Approvals",
+      "blueprints": "Blueprints",
       "dashboard": "Dashboard",
       "hosts": "Hosts",
       "cluster": "Cluster",
@@ -677,6 +684,169 @@
     "deleteTypeName": "To confirm, type the host name: {name}",
     "deleteTypeNameAria": "Type the host name to confirm"
   },
+  "ruleLifecycle": {
+    "tab": "Lifecycle",
+    "dialogTitle": "Lifecycle: {name}",
+    "save": "Save lifecycle",
+    "saved": "Lifecycle saved.",
+    "saveFailed": "The lifecycle could not be saved.",
+    "loadFailed": "The lifecycle could not be loaded.",
+    "clear": "Remove all",
+    "clearConfirm": "Remove owner, ticket, review date and expiry of \"{name}\"? The rule itself stays as it is.",
+    "cleared": "Lifecycle removed.",
+    "clearFailed": "The lifecycle could not be removed.",
+    "recertify": "Mark as reviewed",
+    "recertified": "Marked as reviewed. The next review is due in {days} days.",
+    "recertifyFailed": "The rule could not be marked as reviewed.",
+    "recertifyConfirm": "Mark \"{name}\" as reviewed (still needed)? The next review is then due in {days} days.",
+    "recertifyComment": "Comment (optional)",
+    "retry": "Try again",
+    "retried": "The expiry is due again and is picked up with the next run.",
+    "retryFailed": "The expiry could not be scheduled again.",
+    "lastReviewed": "Last reviewed {at} by {by}.",
+    "neverReviewed": "Not reviewed yet.",
+    "lastChange": "Last change by {by}, {at}.",
+    "expiryState": "Automatic expiry:",
+    "field": {
+      "owner": "Owner",
+      "ownerHint": "A person or a team. Free text: owners are often not OPNexus accounts.",
+      "ticket": "Ticket",
+      "reviewOn": "Review by",
+      "reviewOnHint": "Until when somebody has to confirm that the rule is still needed. \"Mark as reviewed\" moves the date by the review interval of the settings.",
+      "expiresAt": "Expires",
+      "expiresHint": "Date and time in your local time. Without the switch below the expiry is only a reminder in the report and the notifications.",
+      "autoDisable": "Switch the rule off automatically at expiry",
+      "autoDisableHint": "OPNexus then switches the rule off on the firewalls through the normal rollout, with all the usual checks. If a check finds a problem, nothing is written and an alert is raised.",
+      "blockWarning": "At expiry this block is lifted: the traffic it stops will pass again.",
+      "needsDeploy": "Setting or changing an expiry needs the right to roll out rules.",
+      "expiryRunning": "The expiry is being carried out right now."
+    },
+    "invalid": {
+      "needsDate": "The automatic switch-off needs an expiry date.",
+      "expiryPast": "The expiry must be at least 5 minutes in the future.",
+      "reviewPast": "The review date must not be in the past.",
+      "expiryInvalid": "The expiry is not a valid date and time."
+    },
+    "badge": {
+      "overdue": "Review overdue ({date})",
+      "due": "Review due {date}",
+      "overdueTip": "The review date has passed. Check that the rule is still needed and mark it as reviewed.",
+      "dueTip": "The review date is near. Check that the rule is still needed and mark it as reviewed.",
+      "expires": "Expires {date}",
+      "expiresOff": "Switches off {date}",
+      "expired": "Expired {date}",
+      "expiry": {
+        "skipped": "Expiry skipped",
+        "failed": "Expiry failed",
+        "missed": "Expiry missed",
+        "done": "Switched off at expiry",
+        "running": "Switching off ..."
+      },
+      "problemTip": "The rule was not switched off automatically. Open the lifecycle for the reason."
+    },
+    "state": {
+      "none": "No automatic expiry",
+      "scheduled": "Scheduled",
+      "running": "Running",
+      "verifying": "Checking",
+      "done": "Done",
+      "skipped": "Skipped",
+      "failed": "Failed",
+      "missed": "Missed"
+    },
+    "reason": {
+      "already_disabled": "The rule was already switched off everywhere.",
+      "never_deployed": "The rule was never rolled out; only the draft was switched off.",
+      "open_deployment": "A change of this rule is still waiting for confirmation or for a rollback.",
+      "draft_differs": "The draft differs from what is on the firewalls: an unreviewed change would have been rolled out with it.",
+      "retained_target": "The rule is still active on a firewall that is no longer a target.",
+      "missing_variable": "A variable of the rule has no value on a firewall.",
+      "maintenance": "A maintenance operation is running.",
+      "cleanup": "A rule cleanup is open.",
+      "unreachable": "A firewall could not be reached or checked.",
+      "management_path": "Switching the rule off could cut the way OPNexus or an administrator reaches the firewall.",
+      "inconsistent": "Interface or alias differ between the firewalls.",
+      "write_failed": "Switching the rule off on a firewall failed. There is no new attempt on its own; whatever is still open is taken back automatically.",
+      "verify_failed": "The check after switching off was not clean, so the change was not confirmed and is taken back.",
+      "interrupted": "The run was interrupted (OPNexus was stopped or switched over) and could not be finished safely.",
+      "missed": "The expiry lay too far back (the rule lifecycle was switched off or OPNexus was not running); it is not made up for.",
+      "disabled_host": "The rule is still active on a disabled firewall.",
+      "other": "Reason: {code}",
+      "hosts": "({hosts})"
+    },
+    "chip": {
+      "review_due": "Review due",
+      "expiring": "Expires soon",
+      "problem": "Expiry problem"
+    },
+    "rowAction": {
+      "open": "Lifecycle ...",
+      "recertify": "Mark as reviewed"
+    },
+    "bulk": {
+      "recertify": "Mark {count} as reviewed",
+      "confirm": "Mark {count} rules as reviewed (still needed)? The next review is then due in {days} days.",
+      "done": "{count} rules marked as reviewed.",
+      "failedSome": "{count} rules could not be marked as reviewed ({names}): {reason}"
+    },
+    "editor": {
+      "title": "Lifecycle (owner, ticket, review, expiry)",
+      "newNote": "Saved right after the rule has been created.",
+      "createdButFailed": "The rule was created, but its lifecycle could not be saved ({reason}). Correct it below and save the lifecycle."
+    },
+    "report": {
+      "title": "Rule lifecycle",
+      "intro": "Every central rule with its owner, review date and expiry. Review what is due, mark rules as reviewed and export the list for an audit.",
+      "searchPlaceholder": "Search rule, owner or ticket",
+      "searchLabel": "Search the lifecycle report",
+      "filterLabel": "Show",
+      "filter": {
+        "all": "All rules",
+        "review_due": "Review due",
+        "review_overdue": "Review overdue",
+        "expiring": "Expires soon",
+        "expired": "Expired",
+        "problem": "Expiry problem",
+        "no_owner": "Without owner"
+      },
+      "csv": "CSV",
+      "csvFailed": "The CSV file could not be created.",
+      "loadFailed": "The report could not be loaded.",
+      "none": "There are no central rules yet.",
+      "noMatch": "No rule matches.",
+      "automatic": "switches off",
+      "reminder": "reminder only",
+      "review": {
+        "due": "due",
+        "overdue": "overdue"
+      },
+      "col": {
+        "rule": "Rule",
+        "owner": "Owner",
+        "ticket": "Ticket",
+        "reviewOn": "Review by",
+        "reviewed": "Last reviewed",
+        "expires": "Expires",
+        "state": "Expiry"
+      }
+    },
+    "settings": {
+      "title": "Rule lifecycle",
+      "intro": "Owner, ticket, review date and expiry per rule, a report \"review due\", reminders and, on request, the automatic switch-off of temporary rules.",
+      "enable": "Switch on the rule lifecycle",
+      "enableHint": "Off by default; while off, nothing of it is visible. An expiry that passes while it is off is not carried out afterwards.",
+      "interval": "Review interval (days)",
+      "intervalHint": "\"Mark as reviewed\" sets the next review date this many days ahead.",
+      "reviewWarn": "Warn before review (days)",
+      "reviewWarnHint": "A review counts as due this many days before its date.",
+      "expiryWarn": "Warn before expiry (days)",
+      "expiryWarnHint": "A rule is shown as expiring soon, and a notification is sent, this many days before its expiry.",
+      "range": "{min} to {max}",
+      "saved": "Rule lifecycle settings saved.",
+      "loadFailed": "The rule lifecycle settings could not be loaded.",
+      "notifyEvent": "Rule reviews due and rule expiry problems"
+    }
+  },
   "rules": {
     "chip": {
       "draft": "with pending changes",
@@ -766,6 +936,9 @@
       "acknowledgeRemoval": "I understand this cannot be put back from OPNexus and the firewall might have to be reset by hand, and I want to remove it anyway.",
       "acknowledgeMove": "I understand the firewall would then have to be reset by hand, and I want to move it anyway.",
       "acknowledgeReassert": "I understand the firewall would then have to be reset by hand, and I want to move the rules anyway.",
+      "blocksBlueprint": "Warning: after this set-up nothing on {host} would let access {who} through to the firewall any more (checked for all stages together). The automatic revert runs in OPNexus and could then no longer step in; the way back would be the console or the backup.",
+      "unknownBlueprint": "Whether the finished set-up blocks the way into the firewall could not be checked completely (an address or alias cannot be resolved). If something goes wrong, the automatic revert cannot step in.",
+      "acknowledgeBlueprint": "I understand the way into the firewall may be lost, that the way back is then the console or the backup, and I want to roll out anyway.",
       "askRemoval": "On {hosts} taking this away may block access from OPNexus or a management source to the firewall (or that could not be ruled out). What is taken off a firewall cannot be put back from OPNexus automatically. Do it anyway?"
     },
     "overlap": {
@@ -1174,6 +1347,708 @@
       }
     }
   },
+  "editConflict": {
+    "title": "Changed in the meantime",
+    "by": "{by} saved this at {at}, after you opened it.",
+    "byOnly": "{by} saved this after you opened it.",
+    "unknown": "Someone else saved this after you opened it.",
+    "keep": "Your input is still here. Reload to fetch the current values; they replace what you typed.",
+    "gone": "This entry no longer exists. Close this dialog.",
+    "reload": "Reload"
+  },
+  "approvals": {
+    "requestButton": "Request approval",
+    "requesting": "Requesting…",
+    "request": {
+      "title": "Request approval",
+      "intro": "This change affects {hosts}. It is rolled out only after a second person has approved it.",
+      "introNoHosts": "This change needs a second person's approval before it is rolled out.",
+      "who": "Anyone who holds the approval right (administrators by default) can approve or reject the request. If nobody decides in time, it expires.",
+      "guardNote": "If the change could cut off OPNexus or a management path, the approver sees the finding and confirms it.",
+      "cannot": "Your role may not file approval requests for this change. Ask someone who may, or have your role extended.",
+      "commentLabel": "Comment for the approver",
+      "commentRequired": "required",
+      "commentOptional": "optional",
+      "commentPlaceholder": "Why is this change needed?",
+      "commentNeeded": "A comment is required.",
+      "shortcut": "Ctrl+Enter sends the request",
+      "submit": "Request approval",
+      "failed": "The request could not be filed.",
+      "doneTitle": "Request filed",
+      "done": "Your request is waiting for a decision. Nothing has been changed on the firewall yet.",
+      "expires": "It expires on {date}.",
+      "view": "Open the request",
+      "openExisting": "Open the existing request"
+    },
+    "badge": {
+      "open": "Request open",
+      "title": "A request for this change is waiting for a decision.",
+      "editHint": "Editing the draft makes the open request outdated."
+    },
+    "closeReason": {
+      "by_requester": "by the requester",
+      "requester_changed": "the requester's account changed",
+      "account_reset": "the requester's password or 2FA was reset",
+      "token_revoked": "the API token was revoked",
+      "approvals_disabled": "the approval duty was switched off",
+      "outcome_unknown": "outcome unclear, check the state on the firewall"
+    },
+    "decide": {
+      "button": "Approve and roll out",
+      "title": "Approve and roll out",
+      "submit": "Approve and roll out now",
+      "intro": "Approving rolls this change out at once, with your session. You approve exactly what is shown on the page; the usual protections (maintenance lock, confirmation window, automatic revert) apply.",
+      "hosts": "Firewalls: {hosts}",
+      "by": "requested by {name}",
+      "staleNote": "The request is outdated and cannot be approved any more.",
+      "hierarchy": "This roll-out also enforces the order of the hierarchy rules:",
+      "hierarchyHost": "{host}: interfaces {interfaces}",
+      "vpnWarning": "No automatic rollback: if this firewall can only be reached through the VPN tunnel being changed, OPNexus cannot restore the connection after an error.",
+      "commentLabel": "Comment on the approval",
+      "commentPlaceholder": "Optional note for the record",
+      "shortcut": "Ctrl+Enter in the comment field sends",
+      "askAnyway": "This change could cut OPNexus or a management path off {hosts}. Approve and roll it out anyway?",
+      "failed": "The request could not be approved.",
+      "cannot": {
+        "own_request": "This is your own request. A second person has to approve it (self-approval is only possible with a single approver, if enabled in the settings).",
+        "permission": "Right missing: {permission}",
+        "not_open": "The request is no longer open.",
+        "expired": "The request has expired.",
+        "stale": "The request is outdated.",
+        "requester_invalid": "The requester's account no longer allows this request.",
+        "unknown": "This request cannot be approved right now."
+      }
+    },
+    "detail": {
+      "back": "Back to the approvals",
+      "notFound": "This request does not exist",
+      "notFoundHint": "It may have been removed, or you may not be allowed to see it.",
+      "loadFailed": "The request could not be loaded.",
+      "stale": "This request is outdated: the draft, its targets or the state on the firewall changed after it was filed. It can no longer be approved; a new request is needed. The picture below is the one from the time of the request.",
+      "liveFailed": "The current state could not be compared: ",
+      "requester": "Requested by",
+      "requestedAt": "Requested",
+      "expires": "Expires",
+      "hosts": "Firewalls",
+      "comment": "Comment of the requester",
+      "noComment": "No comment.",
+      "viaToken": "API token",
+      "openObject": "Open the object",
+      "changes": "What will be rolled out",
+      "changesLive": "The state of the firewalls right now; approving rolls out exactly this.",
+      "changesFiled": "The picture taken when the request was filed.",
+      "changesStale": "The picture from the time of the request (it is no longer current)."
+    },
+    "diff": {
+      "title": "What will be rolled out",
+      "field": "Field",
+      "before": "Before",
+      "after": "After",
+      "noChanges": "No field changes in this step.",
+      "nothing": "The request carries no change that could be shown."
+    },
+    "duration": {
+      "lessThanMinute": "less than a minute",
+      "minutes": "{minutes} min",
+      "hoursMinutes": "{hours} h {minutes} min",
+      "daysHours": "{days} d {hours} h"
+    },
+    "expires": {
+      "in": "in {time}",
+      "passed": "expired"
+    },
+    "history": {
+      "title": "History",
+      "requested": "Requested by {name}",
+      "approved": "Approved by {name}",
+      "rejected": "Rejected by {name}",
+      "self": "(self-approval)",
+      "executed": "Rolled out",
+      "failed": "The roll-out failed",
+      "withdrawn": "Withdrawn",
+      "expired": "Expired",
+      "stale": "Became outdated"
+    },
+    "info": "Changes that need a second person's approval before they are rolled out (four eyes). Approving rolls the change out at once.",
+    "keys": {
+      "button": "Keyboard shortcuts",
+      "title": "Keyboard shortcuts: approvals",
+      "intro": "These keys move through the list. They never change anything.",
+      "next": "Next request",
+      "prev": "Previous request",
+      "search": "Search",
+      "open": "Open the request",
+      "help": "Show this help",
+      "note": "Deciding is only possible on the page of a request, in its dialog."
+    },
+    "list": {
+      "loadFailed": "The requests could not be loaded.",
+      "forbidden": "You may not look at approvals",
+      "forbiddenHint": "Ask an administrator for the right to read approvals.",
+      "dutyOff": "The approval duty is switched off. Earlier requests are listed here for reference.",
+      "counters": "Counters",
+      "chip": {
+        "open": "open",
+        "waiting": "waiting for me",
+        "stale": "outdated",
+        "expired": "expired in 7 days"
+      },
+      "search": "Search requests",
+      "searchPlaceholder": "Change, firewall, person or comment",
+      "allStates": "All states",
+      "viewLabel": "Which requests",
+      "view": {
+        "waiting": "Waiting for me",
+        "mine": "Mine",
+        "all": "All"
+      },
+      "tableLabel": "Approval requests",
+      "col": {
+        "change": "Change",
+        "status": "Status",
+        "hosts": "Firewalls",
+        "requester": "Requested by",
+        "requested": "Requested",
+        "expires": "Expires",
+        "comment": "Comment"
+      },
+      "objectLink": "Object",
+      "selfApproved": "self-approved",
+      "review": "Review",
+      "withdraw": "Withdraw",
+      "reject": "Reject",
+      "withdrawConfirm": "Withdraw the request “{name}”? It can no longer be approved afterwards.",
+      "withdrawn": "Request withdrawn.",
+      "withdrawFailed": "The request could not be withdrawn.",
+      "noMatch": "No request matches the filter.",
+      "empty": {
+        "waiting": "Nothing is waiting for your decision",
+        "mine": "You have not filed any request",
+        "all": "There are no requests yet"
+      },
+      "emptyHint": "A request appears here when a rollout needs a second person's approval."
+    },
+    "reject": {
+      "button": "Reject",
+      "title": "Reject the request",
+      "submit": "Reject the request",
+      "intro": "Nothing is rolled out. The requester sees your comment.",
+      "commentLabel": "Reason",
+      "commentPlaceholder": "Why is the request rejected?",
+      "commentNeeded": "A reason is required.",
+      "failed": "The request could not be rejected."
+    },
+    "result": {
+      "title": "Result of the roll-out",
+      "executed": "Approved and rolled out.",
+      "failed": "The roll-out failed.",
+      "failedNoCode": "Check the state on the firewall.",
+      "windowOpen": "The confirmation window is running. Without a confirmation the change is reverted automatically.",
+      "confirmNow": "Confirm now",
+      "confirmElsewhere": "Confirm it on the page of the object before the window ends.",
+      "confirmFailed": "The confirmation failed.",
+      "confirmed": "Confirmed",
+      "revertIn": "reverts in {time}",
+      "status": {
+        "success": "Done",
+        "pending": "Waiting for confirmation",
+        "error": "Error",
+        "failed": "Failed",
+        "skipped": "Skipped"
+      }
+    },
+    "settings": {
+      "title": "Approvals (four eyes)",
+      "intro": "When the duty is on, a rollout is not carried out directly: it is filed as a request, and another person with the approval right approves it. Approving rolls the change out at once.",
+      "loadFailed": "The approval settings could not be loaded.",
+      "saved": "Approval settings saved.",
+      "offConfirm": "Switching the duty off withdraws every open request. Switch it off?",
+      "modeLabel": "Approval duty",
+      "mode": {
+        "off": "Off",
+        "all": "All firewalls",
+        "selected": "Selected firewalls"
+      },
+      "modeHint": {
+        "off": "Rollouts are carried out directly, as always.",
+        "all": "Every rollout to any firewall needs an approval.",
+        "selected": "Only rollouts that touch one of the chosen firewalls (or their cluster partner) need an approval."
+      },
+      "hosts": "Firewalls under the duty",
+      "hostFilter": "Filter firewalls",
+      "noHosts": "No firewalls found.",
+      "partner": "cluster partner of {cluster}, included automatically",
+      "noneSelected": "No firewall is selected: nothing needs an approval yet.",
+      "selectedCount": "{count} selected",
+      "appliesToLabel": "Applies to",
+      "appliesTo": {
+        "everyone": "All accounts",
+        "non_approvers": "Only accounts without the approval right"
+      },
+      "appliesToHint": {
+        "everyone": "True four eyes: administrators file requests too.",
+        "non_approvers": "Whoever may approve rolls out directly; everybody else files a request."
+      },
+      "selfApproval": "Allow self-approval while there is only one approver",
+      "selfApprovalHint": "Only works while exactly one account holds the approval right. As soon as there is a second one, the ban applies again.",
+      "approvers": "Approver accounts: {count}",
+      "selfApprovalInactive": "Self-approval is not in effect at the moment.",
+      "expiry": "A request expires after (hours)",
+      "expiryHint": "Between {min} and {max} hours.",
+      "lastChange": "Last changed by {by} on {at}.",
+      "notifyEvent": "New approval requests and their outcome"
+    },
+    "status": {
+      "open": "Open",
+      "approved": "Approved",
+      "executed": "Rolled out",
+      "failed": "Failed",
+      "rejected": "Rejected",
+      "withdrawn": "Withdrawn",
+      "expired": "Expired",
+      "stale": "Outdated"
+    },
+    "summary": {
+      "rules": {
+        "deploy": "Roll out rule “{name}”",
+        "delete": "Delete rule “{name}”",
+        "remove": "Remove rule “{name}” from {host}",
+        "bulk_deploy": "Roll out {count} rules (starting with “{name}”)"
+      },
+      "aliases": {
+        "deploy": "Roll out alias “{name}”",
+        "delete": "Delete alias “{name}”",
+        "remove": "Remove alias “{name}” from {host}"
+      },
+      "port_forward": {
+        "deploy": "Roll out port forward rule “{name}”",
+        "delete": "Delete port forward rule “{name}”",
+        "remove": "Remove port forward rule “{name}” from {host}"
+      },
+      "one_to_one": {
+        "deploy": "Roll out 1:1 NAT rule “{name}”",
+        "delete": "Delete 1:1 NAT rule “{name}”",
+        "remove": "Remove 1:1 NAT rule “{name}” from {host}"
+      },
+      "outbound_nat": {
+        "deploy": "Roll out outbound NAT rule “{name}”",
+        "delete": "Delete outbound NAT rule “{name}”",
+        "remove": "Remove outbound NAT rule “{name}” from {host}"
+      },
+      "hierarchy": {
+        "deploy": "Roll out hierarchy rule “{name}”",
+        "delete": "Delete hierarchy rule “{name}”",
+        "remove": "Remove hierarchy rule “{name}” from {host}",
+        "reassert": "Enforce the order of the hierarchy rules of group “{name}”"
+      },
+      "ipsec": {
+        "deploy": "Roll out IPsec tunnel “{name}”",
+        "delete": "Delete IPsec tunnel “{name}”",
+        "remove": "Remove IPsec tunnel “{name}” from {host}"
+      },
+      "openvpn": {
+        "deploy": "Roll out OpenVPN instance “{name}”",
+        "delete": "Delete OpenVPN instance “{name}”",
+        "remove": "Remove OpenVPN instance “{name}” from {host}"
+      },
+      "wireguard": {
+        "deploy": "Roll out WireGuard tunnel “{name}”",
+        "delete": "Delete WireGuard tunnel “{name}”",
+        "remove": "Remove WireGuard tunnel “{name}” from {host}"
+      },
+      "order": {
+        "move": "Move a rule on {name}"
+      },
+      "certificates": {
+        "push": "Push certificate “{name}”",
+        "delete": "Delete certificate “{name}”"
+      },
+      "acme_accounts": {
+        "push": "Push ACME account “{name}”",
+        "register": "Register ACME account “{name}”",
+        "delete": "Delete ACME account “{name}”"
+      },
+      "acme_requests": {
+        "push": "Push certificate request “{name}”",
+        "sign": "Sign certificate request “{name}”",
+        "delete": "Delete certificate request “{name}”"
+      },
+      "network": {
+        "execute": "Network change on {name} ({object}, {change})"
+      },
+      "generic": "Change ({route})"
+    },
+    "title": "Approvals"
+  },
+  "blueprints": {
+    "setup": "Set up a firewall",
+    "new": "New blueprint",
+    "edit": "Edit",
+    "hostAction": "From blueprint",
+    "info": "A blueprint says what a new firewall of one kind gets: device groups, an optional hierarchy group, and notes for the values it needs. \"Set up a firewall\" brings a new firewall to that state, stage by stage, with a confirmation after each section.",
+    "noRight": "Your role may not do this.",
+    "forbidden": "Not allowed",
+    "forbiddenHint": "Your role may not read blueprints.",
+    "switchedOff": "Blueprints are switched off: the menu entry and the host action are hidden. This page still works when opened by its address.",
+    "switchedOffLink": "Switch them on in the settings",
+    "settings": {
+      "enable": "Blueprints: set up a new firewall from a blueprint",
+      "help": "Shows the page Blueprints in the menu and the action \"From blueprint\" on the hosts page. Off by default; nothing else changes. The API answers either way."
+    },
+    "palette": {
+      "setup": "Set up a firewall from a blueprint"
+    },
+    "col": {
+      "name": "Name",
+      "groups": "Device groups",
+      "hierarchy": "Hierarchy group",
+      "description": "Description",
+      "updated": "Changed"
+    },
+    "list": {
+      "tableLabel": "Blueprints",
+      "loadFailed": "The blueprints could not be loaded.",
+      "empty": "No blueprints yet",
+      "emptyHint": "A blueprint collects device groups (and one hierarchy group) for a new firewall.",
+      "deleteConfirm": "Delete the blueprint “{name}”? The groups and objects stay as they are.",
+      "deleted": "Blueprint “{name}” deleted.",
+      "openRuns": "Open set-ups",
+      "stale": "older than {days} days"
+    },
+    "openRun": {
+      "badge": "Set-up open",
+      "title": "Set-up from blueprint “{blueprint}” is open",
+      "hint": "The set-up from blueprint “{blueprint}” is not finished.",
+      "continue": "Continue"
+    },
+    "editor": {
+      "back": "Back to blueprints",
+      "titleNew": "New blueprint",
+      "loadFailed": "The blueprint could not be loaded.",
+      "info": "The variables and interface roles below are read from the objects of the selected groups; you only add notes. A note's example is shown as grey text in the field, never as a value.",
+      "name": "Name",
+      "namePlaceholder": "e.g. Branch office",
+      "description": "Description",
+      "hierarchy": "Hierarchy group",
+      "hierarchyHint": "At most one: the new firewall joins this group, so the hierarchy rules of the group and its parents apply.",
+      "none": "None",
+      "groups": "Device groups",
+      "groupsHint": "The new firewall becomes a member of these groups when the set-up starts; everything that targets them is rolled out to it.",
+      "noGroups": "There are no device groups yet.",
+      "options": "Options",
+      "reference": "Reference firewall",
+      "referenceHint": "The order of its rules is followed on the new firewall. By default the first group member that has all of them.",
+      "referenceAuto": "Automatic",
+      "probes": "Checks at the end",
+      "probesHint": "Reachability checks run from the new firewall once everything is rolled out (at most 10).",
+      "probeType": "Type",
+      "probeTarget": "Target",
+      "probePort": "Port",
+      "probeAdd": "Add a check",
+      "probeRemove": "Remove this check",
+      "schemaTitle": "Variables and interface roles",
+      "schemaIntro": "What a new firewall needs a value for. Read from the objects; changing the groups changes this list.",
+      "schemaAfterSave": "Save the blueprint first: the list is read from the objects of the saved groups.",
+      "schemaStale": "The list shows the saved groups. Save to read it again.",
+      "objectsLine": "The blueprint reaches {list}.",
+      "noObjects": "The blueprint reaches no objects yet.",
+      "noVariables": "No variables or roles are used.",
+      "role": "Interface role",
+      "variable": "Variable",
+      "usedBy": "Used by {n}: {list}",
+      "label": "Label",
+      "kind": "Kind of value",
+      "kindAny": "Any",
+      "help": "Help text",
+      "example": "Example (placeholder only)",
+      "exampleHint": "Shown as grey text in the empty field. It is never filled in as a value.",
+      "roleRequired": "Required",
+      "roleRequiredHint": "Without it the set-up does not start. A role that is not required may be left out: the objects that use it are skipped.",
+      "unusedTitle": "Notes for names no object uses any more",
+      "unused": "not used any more",
+      "removeNote": "Remove the note for {name}",
+      "removeNoteShort": "Remove",
+      "created": "Blueprint “{name}” created.",
+      "saved": "Blueprint saved."
+    },
+    "kind": {
+      "network": "Network",
+      "address": "Address",
+      "port": "Port or port range",
+      "text": "Text",
+      "interface": "Interface"
+    },
+    "kinds": {
+      "rule": "Rules",
+      "policy_hierarchy_rule": "Hierarchy rules",
+      "alias": "Aliases",
+      "port_forward": "Port forwards",
+      "one_to_one": "1:1 NAT",
+      "outbound_nat": "Outbound NAT",
+      "ipsec_tunnel": "IPsec",
+      "openvpn_instance": "OpenVPN",
+      "wireguard_tunnel": "WireGuard"
+    },
+    "steps": {
+      "firewall": "Firewall",
+      "blueprint": "Blueprint",
+      "values": "Values",
+      "preview": "Preview",
+      "rollout": "Roll-out",
+      "done": "Done"
+    },
+    "stepTitle": {
+      "firewall": "Which firewall?",
+      "blueprint": "Which blueprint?",
+      "values": "Values for this firewall",
+      "preview": "Preview of the whole set-up",
+      "rollout": "Rolling out",
+      "done": "The firewall is set up"
+    },
+    "wizard": {
+      "title": "Set up a firewall",
+      "stepsLabel": "Steps of the set-up",
+      "stepsMenu": "Go to step",
+      "stepOf": "Step {current} of {total} · {name}",
+      "meta": "{host} from the blueprint “{blueprint}”",
+      "metaHost": "{host}",
+      "loadFailed": "The set-up could not be loaded.",
+      "needHost": "Choose a firewall first.",
+      "needRun": "Choose a firewall and a blueprint first.",
+      "hostFixed": "This set-up is for the firewall {host}.",
+      "blueprintFixed": "This set-up uses the blueprint “{blueprint}”.",
+      "cancelDraft": "Cancel this set-up",
+      "cancelDraftHint": "To use another firewall or blueprint, cancel this set-up and start a new one.",
+      "cancelDraftConfirm": "Cancel the set-up of {host}? Nothing was written to the firewall."
+    },
+    "host": {
+      "intro": "A set-up needs a new firewall: one OPNexus has not deployed anything to yet. Connect it here, or pick one you already added.",
+      "checklistTitle": "Before you start (by hand, on the firewall)",
+      "checklistNote": "OPNexus does none of this for you.",
+      "checklist": {
+        "console": "Install OPNsense and set the WAN or LAN address at the console.",
+        "api": "Create an API user with a key and secret (System > Access > Users).",
+        "rule": "Add a rule that lets this OPNexus reach the firewall's web interface.",
+        "private": "If OPNexus comes in over the WAN, switch off “Block private networks” there.",
+        "network": "Create VLANs, assign interfaces and set their addresses first (Network pages): the set-up does not do that."
+      },
+      "modeLabel": "Which firewall",
+      "modeNew": "Connect a new firewall",
+      "modeExisting": "Use an added firewall",
+      "addTitle": "Connect a new firewall",
+      "pick": "Firewall",
+      "pickHint": "A firewall that already has objects deployed by OPNexus is refused in the preview. Bring such a firewall under management with adopt and link instead.",
+      "pickPlaceholder": "Choose a firewall",
+      "use": "Use this firewall",
+      "chosen": "Firewall {name} chosen."
+    },
+    "pick": {
+      "intro": "What should {host} get?",
+      "legend": "Blueprint",
+      "needs": "Needs values for:",
+      "needsNothing": "nothing",
+      "continue": "Continue",
+      "none": "There is no blueprint yet",
+      "noneHint": "Create a blueprint first.",
+      "createFailed": "The set-up could not be created."
+    },
+    "values": {
+      "formLabel": "Values of the firewall",
+      "intro": "Fill in what this firewall needs. Nothing is filled in for you: an example in grey is only a hint of the format.",
+      "none": "This blueprint needs no values.",
+      "required": "required",
+      "optional": "optional",
+      "chooseInterface": "Choose an interface",
+      "notHere": "Not on this firewall",
+      "unknownInterface": "{name} (not on the firewall)",
+      "missingTitle": "These values are still missing:",
+      "mustFill": "Required.",
+      "optionalHint": "Left empty, the objects that use it are skipped.",
+      "usedBy": "Used by: {list}.",
+      "interfacesNote": "The interfaces are read from the firewall.",
+      "interfacesFailed": "The interfaces could not be read from the firewall.",
+      "interfacesLink": "Network > Interfaces",
+      "interfacesReload": "Read again",
+      "save": "Save and show the preview",
+      "loadFailed": "The values could not be loaded."
+    },
+    "preview": {
+      "loading": "Reading the firewall and building the preview …",
+      "failed": "The preview could not be built.",
+      "again": "Check again",
+      "startFailed": "The set-up could not be started.",
+      "blockersTitle": "This stops the set-up",
+      "goToField": "Go to {name}",
+      "preconditions": "Preconditions",
+      "ok": "OK",
+      "blocked": "Blocked",
+      "objects": "Objects",
+      "counters": "Counters",
+      "tableLabel": "Objects of the set-up",
+      "chip": {
+        "all": "objects",
+        "create": "to create",
+        "link": "to link",
+        "skipped": "skipped",
+        "conflicts": "conflicts",
+        "blockers": "blockers"
+      },
+      "kindLabel": "Kind of object",
+      "kindAll": "All",
+      "col": {
+        "object": "Object",
+        "verdict": "Verdict",
+        "kind": "Kind",
+        "stage": "Stage",
+        "reason": "Reason"
+      },
+      "noValues": "No values.",
+      "noObjects": "No objects to show.",
+      "wayTitle": "The way into the firewall",
+      "wayIntro": "Checked for the finished set-up: would OPNexus or a management source still reach the firewall after all stages?",
+      "carrying": "Today the way in stands on:",
+      "automatic": "automatic",
+      "automaticRule": "an automatic rule",
+      "typeName": "Type the name of the firewall ({name}) to confirm",
+      "typeNameHint": "The way back is often only the console on a new firewall. The set-up starts only when the name matches exactly.",
+      "effectsTitle": "Rules that something on the firewall makes pointless",
+      "effect": "{object} is covered by {by}.",
+      "suggest": "Suggestion: {how}.",
+      "or": "or",
+      "suggestion": {
+        "placement_top": "roll it out at the top (placement top)",
+        "hierarchy_pre": "make it a hierarchy rule before the local rules"
+      },
+      "start": "Roll out",
+      "cannotStart": "Solve the blockers above, then check again.",
+      "requested": "An approval was requested for this set-up. It continues after it is approved."
+    },
+    "precond": {
+      "connection": "OPNexus reaches the firewall (version {version}).",
+      "connectionBlocked": "OPNexus cannot read the firewall.",
+      "maintenance": "No maintenance is open.",
+      "maintenanceBlocked": "A maintenance window is open or blocks the set-up.",
+      "outbound_mode": "Outbound NAT mode allows rolling out ({mode}).",
+      "outbound_modeBlocked": "Outbound NAT mode does not allow rolling out ({mode}). Switch it on the firewall to hybrid or manual first.",
+      "host_enabled": "The firewall is enabled.",
+      "host_enabledBlocked": "The firewall is disabled in OPNexus."
+    },
+    "verdict": {
+      "create": "Create",
+      "link": "Link",
+      "conflict": "Conflict",
+      "not_applicable": "Not applicable",
+      "missing_variable": "Value missing",
+      "draft_not_deployed": "Draft skipped",
+      "busy": "Busy",
+      "alias_missing": "Alias missing",
+      "outbound_mode": "Outbound mode",
+      "interface_differs": "Interface differs",
+      "manual": "Manual"
+    },
+    "item": {
+      "unknown": "See the audit log for details ({code}).",
+      "alias_missing": "Uses the alias {alias} (field {field}), which neither this set-up nor the firewall has.",
+      "ambiguous": "More than one similar object “{name}” is on the firewall. Align the firewall or rename the object.",
+      "busy": "Still being rolled out on {hosts}. Wait for the confirmation or the rollback there.",
+      "differs": "“{name}” exists on the firewall with different content. Align the firewall or rename the object.",
+      "draft_not_deployed": "Has a change that is not rolled out yet on {hosts}. A blueprint never rolls out an unchecked draft: roll it out there first.",
+      "exists_live": "A rule “{name}” exists on the firewall with different content.",
+      "interface_differs": "The interface {interface} means something different on this firewall ({detail}). Use an interface role instead.",
+      "no_objects": "The blueprint reaches no objects. Check its device groups and hierarchy group.",
+      "order_by_age": "No reference firewall could be read: rules are rolled out in the order they were created.",
+      "order_differs": "The group members disagree about the rule order ({hosts}). The order of {reference} is used.",
+      "outbound_mode": "The outbound NAT mode of the firewall is “{mode}”. OPNexus never switches it: set it to hybrid or manual first.",
+      "reference_host_dead": "The reference firewall of the blueprint no longer exists. The order of another member is used.",
+      "reference_host_unreadable": "The reference firewall {host} could not be read. The order of another member is used.",
+      "role_missing": "Needs the interface role {names}, which is not assigned on this firewall.",
+      "role_not_assigned": "Skipped: the optional interface role {roles} is not assigned on this firewall.",
+      "system_alias": "{name} is a system alias of the firewall. Rename the object.",
+      "variable_missing": "Needs a value for {names}.",
+      "vpn_manual": "VPN objects are not part of the set-up. Roll them out one by one afterwards.",
+      "object_changed": "The object changed after the preview and was skipped.",
+      "window_expired": "The confirmation window ended; the firewall took the change back.",
+      "push_failed": "Rolling it out failed ({error}).",
+      "aborted": "The set-up was cancelled before this object was rolled out.",
+      "not_new": "The firewall already has objects deployed by OPNexus.",
+      "already_there": "Already on the firewall and left as it is."
+    },
+    "status": {
+      "draft": "Draft",
+      "ready": "Ready",
+      "running": "Rolling out",
+      "awaiting_confirm": "Waiting for confirmation",
+      "verifying": "Ready to verify",
+      "succeeded": "Done",
+      "cancelled": "Cancelled",
+      "failed": "Failed"
+    },
+    "itemStatus": {
+      "queued": "Queued",
+      "pushed": "Waiting for confirmation",
+      "confirmed": "Confirmed",
+      "linked": "Linked",
+      "skipped": "Skipped",
+      "failed": "Failed",
+      "reverted": "Taken back"
+    },
+    "stage": {
+      "0": "Preparation",
+      "1": "Aliases",
+      "2": "NAT",
+      "3": "Rules",
+      "4": "Hierarchy rules",
+      "5": "Verification"
+    },
+    "rollout": {
+      "stageNow": "Now: {stage}",
+      "progress": "{done} of {total} objects done",
+      "progressLabel": "Progress of the roll-out",
+      "running": "Rolling out …",
+      "continue": "Continue",
+      "callFailed": "The step failed.",
+      "confirmTitle": "Confirm this section",
+      "confirmText": "The objects of this section are on the firewall. Check that OPNexus and your own access still work, then confirm. Without a confirmation the firewall takes them back when the time is up.",
+      "countdownLabel": "Time left to confirm",
+      "windowOver": "The time is up. The firewall takes the section back; the set-up pauses.",
+      "reachableYes": "OPNexus reaches the firewall: yes",
+      "reachableNo": "OPNexus reaches the firewall: no",
+      "reachableUnknown": "Whether OPNexus still reaches the firewall is not known.",
+      "confirm": "Confirm",
+      "verify": "Verify",
+      "startOver": "Start a new set-up",
+      "announceSeconds": "{seconds} seconds left to confirm.",
+      "announceState": "{state}. {stage}. {done} of {total} objects done."
+    },
+    "abort": {
+      "button": "Cancel set-up",
+      "title": "Cancel the set-up",
+      "legend": "What to do with what is already on the firewall",
+      "intro": "Objects that wait for a confirmation are taken back at once.",
+      "keep": "Keep what is confirmed",
+      "keepHelp": "The firewall stays a member of the groups; the next roll-out of an object of a group adds the rest.",
+      "remove": "Remove everything again",
+      "removeHelp": "Each object is removed from this firewall, then the group membership is removed. The safety backup from the start stays.",
+      "partial": "A roll-out cannot be half: every object of the groups belongs to the firewall as long as it is a member. The choice above decides whether it stays one.",
+      "back": "Back",
+      "confirmButton": "Cancel set-up",
+      "removeAll": "Remove everything",
+      "confirmRemove": "Remove everything that this set-up put on {host}? The way into the firewall is checked first.",
+      "confirmRisk": "Taking this off {hosts} would cut the way into the firewall (the automatic revert could no longer step in). Remove it anyway?",
+      "failed": "The set-up could not be cancelled."
+    },
+    "done": {
+      "title": "{host} is set up.",
+      "made": "created",
+      "linked": "linked or unchanged",
+      "skipped": "skipped",
+      "skippedTitle": "Not rolled out",
+      "vpnNote": "VPN objects are rolled out one by one:",
+      "openHost": "Open the firewall",
+      "report": "Audit log",
+      "another": "Set up another firewall"
+    }
+  },
   "errors": {
     "BACKUP_EMPTY": "The backup file is empty.",
     "BACKUP_INVALID_XML": "The backup file is not valid XML.",
@@ -1201,6 +2076,7 @@
     "DEPLOYMENT_NICHT_GEFUNDEN": "Deployment not found",
     "DEPLOYMENT_WURDE_GEAENDERT_VORSCHAU_AKTUALISIEREN": "The deployment changed. Refresh the preview.",
     "DER_EIGENE_ACCOUNT_KANN_NICHT_GELOESCHT_WERDEN": "You cannot delete your own account",
+    "EDIT_CONFLICT_BY": "Changed in the meantime by {by} at {at}. Reload and review the changes again.",
     "EINE_REGEL_DARF_IN_DER_REIHENFOLGE_NUR_EINMAL_F05DF47C": "A rule may occur only once in the ordering",
     "EINTRAG_WURDE_INZWISCHEN_GEAENDERT_NEU_LADEN_UND_AENDERUNGEN_B5A5CE87": "The entry changed in the meantime. Reload and review the changes again.",
     "EIN_ODER_MEHRERE_ZIELE_WURDEN_NICHT_GEFUNDEN": "One or more targets were not found",
@@ -1301,6 +2177,7 @@
     "ALIAS_STILL_USED": "The alias is still used by {count} object(s): {names}. Remove the use first, then delete it.",
     "ALIAS_USED_ON_FIREWALL": "Refused to delete the alias {alias}: the firewall {host} says it is still used there by {usage}. That is something OPNexus does not manage (for example a rule created by hand on the firewall). Nothing was changed on that firewall, and the alias stays in OPNexus. Remove the use there first, then delete the alias again.",
     "MANAGEMENT_PATH_AT_RISK": "The rule would block management access to {hosts}. The automatic revert could then no longer step in. Deploy only after explicit acknowledgement.",
+    "CAPACITY_EXCEEDED": "This alias would not fit into the table of {host}: the entries that are certain already exceed the limit of {limit} table entries ({after}). The firewall would refuse to load it, so OPNexus does not roll it out.",
     "SERVICE_NOT_FOUND": "{service}: service not found on this firewall",
     "SERVICE_LOCKED": "{service}: service is locked and cannot be controlled via the API",
     "OUTBOUND_MODE_BLOCKS_PUSH": "{host}: outbound NAT mode “{mode}” does not allow a push. Switch the mode to Hybrid/Manual in OPNsense itself. OPNexus does not change this mode.",
@@ -1366,6 +2243,24 @@
     "ROLE_INVALID": "The role is not valid (field: {field}). A name has 1 to 80 characters; a key only lowercase letters, digits and single dashes.",
     "ROLE_PERMISSION_UNKNOWN": "Unknown permission: {permissions}",
     "ROLE_PERMISSION_NOT_YOURS": "You cannot hand out what you do not hold yourself: {permissions}",
+    "APPROVAL_REQUIRED": "This change needs an approval before it is rolled out to: {hosts}. Request it and a second person decides.",
+    "APPROVAL_NOT_APPLICABLE": "This action cannot be requested for approval, or no approval is required for it.",
+    "APPROVAL_NOT_FOUND": "Approval request not found.",
+    "APPROVAL_ALREADY_OPEN": "There is already an open approval request for this change.",
+    "APPROVAL_NOT_OPEN": "This request is no longer open (status: {status}).",
+    "APPROVAL_STALE": "The change was modified after it was requested (draft, targets or firewall state). Request a new approval.",
+    "APPROVAL_EXPIRED": "This request has expired. Request a new approval.",
+    "APPROVAL_SELF_FORBIDDEN": "You cannot approve your own request. A second person with approval rights has to decide.",
+    "APPROVAL_REQUESTER_INVALID": "The account that made the request no longer exists or may no longer ask for this. The request was withdrawn.",
+    "APPROVAL_NOT_REQUESTER": "Only the person who made the request can withdraw it.",
+    "APPROVAL_CLAIM_INVALID": "The approval does not apply to this action.",
+    "APPROVAL_TOO_MANY_OPEN": "You already have {limit} open approval requests. Wait for a decision or withdraw some first.",
+    "APPROVAL_COMMENT_REQUIRED": "Please enter a comment.",
+    "APPROVAL_PERMISSION_MISSING": "Your role does not include the permission needed for this: “{permission}”.",
+    "APPROVAL_SECRET_MISSING": "The stored secret for this request is no longer available. Request the change again.",
+    "APPROVAL_SETTINGS_INVALID": "The approval settings are not valid (field: {field}, {reason}).",
+    "APPROVAL_OUTCOME_UNKNOWN": "The outcome of the approved change is unclear. Check the state of the firewall.",
+    "APPROVAL_CALL_INVALID": "The request is not valid (field: {field}).",
     "API_TOKEN_LIMIT_REACHED": "At most {limit} API tokens are allowed per user. Revoke tokens you no longer need first.",
     "BACKUP_UNLESBAR": "The backup cannot be read: {reason}",
     "DEPLOY_NEEDS_ADMIN": "Only an administrator may roll out here (separation of duties). Prepare the change and have it approved.",
@@ -1407,6 +2302,27 @@
     "ROLLOUT_HOST_NOT_IN_RUN": "This host is not part of this rollout.",
     "ROLLOUT_HOST_RUNNING": "The action on {host} is already running; it is finished in a controlled way and cannot be skipped.",
     "ROLLOUT_HOST_FAILED": "Failed: {hosts}. Check it and skip the host first, then resume.",
+    "BLUEPRINT_NOT_FOUND": "Blueprint not found.",
+    "BLUEPRINT_NAME_TAKEN": "A blueprint with this name already exists.",
+    "BLUEPRINT_INVALID": "Invalid value in the blueprint: {field}.",
+    "BLUEPRINT_GROUP_IN_USE": "The group is used by the blueprint “{blueprint}”. Change the blueprint first.",
+    "BLUEPRINT_RUN_ACTIVE": "A set-up from the blueprint “{blueprint}” is still open. Finish or cancel it first.",
+    "BLUEPRINT_RUN_NOT_FOUND": "Set-up run not found.",
+    "BLUEPRINT_RUN_STATE": "This set-up is “{status}”: this step is not possible in that state.",
+    "BLUEPRINT_HOST_NOT_NEW": "{host} already has objects deployed by OPNexus. A blueprint only sets up a new firewall; bring an existing one under management with adopt and link.",
+    "BLUEPRINT_VARIABLE_MISSING": "The variable {variable} has no value on this firewall (needed by: {objects}). The firewall is skipped; nothing is guessed. Set the value first.",
+    "BLUEPRINT_ROLE_MISSING": "The required interface role {role} is not assigned on this firewall (needed by: {objects}). Assign it first.",
+    "BLUEPRINT_VARIABLE_KIND": "The value of {variable} is not a valid {kind}.",
+    "BLUEPRINT_RUN_STALE": "The preview is out of date (something changed since you looked at it). Open the preview again.",
+    "BLUEPRINT_BLOCKED": "The set-up cannot start: {reasons}. Open the preview for details.",
+    "BLUEPRINT_OBJECT_CHANGED": "“{object}” changed after the preview and was skipped. Continue to roll out the rest, or open a new preview.",
+    "BLUEPRINT_WINDOW_EXPIRED": "The confirmation window ended: the firewall took back what was not confirmed. Continue to roll it out again.",
+    "BLUEPRINT_NAME_REQUIRED": "Type the name of the firewall exactly ({host}) to confirm that this may cut the way into it.",
+    "BLUEPRINT_ITEM_FAILED": "“{object}” could not be rolled out ({error}). Continue to try once more, or cancel the set-up.",
+    "BLUEPRINT_VERIFY_FAILED": "The check found a problem: {failed}. Fix it and verify again, or cancel the set-up.",
+    "BLUEPRINT_BACKUP_FAILED": "The configuration backup of {host} failed ({reason}). Nothing was changed: the set-up needs this copy as the last way back.",
+    "BLUEPRINT_HIERARCHY_GROUP_TAKEN": "{host} is already in another hierarchy group and a firewall is in at most one. Take it out of that group first, or choose a blueprint without a hierarchy group.",
+    "BLUEPRINT_OBJECT_NEVER_APPROVED": "Approval is required for {host} and these objects have never been approved and rolled out on another firewall (or changed since): {objects}. A blueprint only sets up a new firewall from objects that are already active and confirmed elsewhere. Roll them out to an existing firewall first (with an approval), then start the set-up.",
     "ANALYSE_ADRESSE_UNGUELTIG": "Not a valid IP address ({field}: {value}). Enter a single IPv4 or IPv6 address, not a host name.",
     "ANALYSE_FAMILIEN_MISCHUNG": "Source and destination must both be IPv4 or both IPv6.",
     "ANALYSE_INTERFACE_UNBEKANNT": "Interface \"{interface}\" does not exist on this firewall. Available: {known}.",
@@ -1470,7 +2386,15 @@
     "ORDER_RULE_NOT_MOVABLE": "This rule cannot be moved here (system rule, placed by the hierarchy, or in another priority group).",
     "ORDER_MOVE_FAILED": "{host}: The move did not work and the old order was restored ({reason}).",
     "ORDER_NOTHING_OPEN": "There is no open move to confirm (the window may have expired).",
-    "ORDER_HOST_UNREACHABLE": "{host} does not answer, the order could not be read ({reason})."
+    "ORDER_HOST_UNREACHABLE": "{host} does not answer, the order could not be read ({reason}).",
+    "RULE_LIFECYCLE_DISABLED": "The rule lifecycle is switched off. An administrator can switch it on under Settings › Separation of duties.",
+    "RULE_LIFECYCLE_CHANGED": "The lifecycle of this rule was changed in the meantime by {by} at {at}. Reload and review the changes again.",
+    "RULE_EXPIRY_IN_PAST": "The expiry must be at least 5 minutes in the future.",
+    "RULE_REVIEW_IN_PAST": "The review date must not be in the past.",
+    "RULE_EXPIRY_NEEDS_APPROVER": "A target of this rule needs approval: only an administrator may set, move or remove an automatic expiry.",
+    "RULE_EXPIRY_RUNNING": "The expiry of this rule is being carried out right now. Try again when it has finished.",
+    "RULE_EXPIRY_NOT_RETRYABLE": "This rule has no skipped or failed automatic expiry that could be repeated.",
+    "RULE_LIFECYCLE_SETTING_INVALID": "Invalid rule lifecycle setting ({field}: {reason})."
   },
   "workflow": {
     "attention": "Check errors",
@@ -1502,6 +2426,16 @@
     "configured": "Configured rules ({count})",
     "automatic": "Automatic rules · read-only ({count})",
     "noDescription": "(no description)"
+  },
+  "hostCapacity": {
+    "title": "Capacity",
+    "loadFailed": "The capacity could not be loaded.",
+    "unavailable": "The capacity of this firewall could not be read ({reason}).",
+    "tables": "Table entries (all aliases together)",
+    "states": "Firewall states",
+    "statesUnreadable": "The number of states could not be read.",
+    "largest": "Largest tables",
+    "note": "Read from the firewall now; nothing is stored. Rules and memory have no limit that can be read, so they are not shown."
   },
   "hostResource": {
     "loadFailed": "Could not load usage data",
@@ -1767,6 +2701,7 @@
       "succeeded": "submitted",
       "cancelled": "cancelled",
       "failed": "failed",
+      "skipped": "skipped",
       "completed": "completed"
     },
     "history": "History",
@@ -2049,6 +2984,19 @@
     "save": "Save group"
   },
   "aliases": {
+    "capacity": {
+      "exceeds": "{host}: after this rollout at least {after} of {limit} table entries would be in use. The firewall cannot load the table.",
+      "noOverride": "This cannot be confirmed away: reduce the alias or make room on the firewall first.",
+      "tight": "{host}: after this rollout about {after} of {limit} table entries ({percent} %) would be in use, today {now}.",
+      "unknown": "{host}: parts of this alias cannot be counted (host names, lists from the internet). At least {min} of {limit} table entries are certain, the rest is not known.",
+      "unavailable": "The table capacity of {host} could not be checked ({reason}). The rollout is not stopped by this.",
+      "reason": {
+        "forbidden": "the API key may not read it",
+        "timeout": "no answer in time",
+        "unreadable": "the answer could not be read",
+        "limit_zero": "the firewall reports no limit"
+      }
+    },
     "usage": {
       "title": "Used by",
       "button": "Used by …",
@@ -2557,7 +3505,8 @@
         "read": "See rules, aliases, NAT and the rule analysis",
         "write": "Prepare rules, aliases, NAT and groups (nothing reaches a firewall)",
         "deploy": "Roll rules, aliases and NAT out to firewalls, take them back, delete them",
-        "cleanup": "Run and restore a rule cleanup"
+        "cleanup": "Run and restore a rule cleanup",
+        "recertify": "Mark rules as reviewed (recertification) without being allowed to edit them"
       },
       "vpn": {
         "read": "See VPN tunnels and instances",
@@ -3014,6 +3963,7 @@
     "kind": {
       "role": "Roles",
       "rule": "Rules",
+      "rule_lifecycle": "Rule lifecycle",
       "rule_cleanup": "Rule cleanup",
       "alias": "Aliases",
       "port_forward": "Port forward",
@@ -3031,14 +3981,32 @@
       "notification": "Notifications",
       "system": "OPNexus system",
       "gui_access": "GUI access",
-      "rule_order": "Rule order"
+      "rule_order": "Rule order",
+      "blueprint": "Blueprints",
+      "blueprint_run": "Blueprint set-up"
     },
     "action": {
+      "start": "Start",
+      "stage_start": "Stage started",
+      "chunk_confirm": "Section confirmed",
+      "item_skipped": "Object skipped",
+      "item_failed": "Object failed",
+      "abort": "Cancel",
+      "verify": "Check",
+      "succeeded": "Finished",
+      "preview_blocked": "Preview blocked",
       "deploy": "Push",
       "disable": "Switched off",
       "enable": "Switched on",
       "revert": "Reverted",
       "restore": "Restored",
+      "expiry_update": "Expiry changed",
+      "recertify": "Marked as reviewed",
+      "expiry_skipped": "Expiry skipped",
+      "expiry_failed": "Expiry failed",
+      "expiry_done": "Switched off at expiry",
+      "expiry_missed": "Expiry missed",
+      "settings": "Settings changed",
       "cleanup_settings": "Settings changed",
       "confirm": "Confirmation",
       "rollback": "Rollback",
@@ -3498,6 +4466,7 @@
       "ignoreHint": "Ignore requests from this device",
       "subnet": "Subnet",
       "pools": "Address pool (e.g. 192.168.1.100-192.168.1.200)",
+      "enabledGeneric": "Enabled",
       "valid_lifetime": "Lease validity (seconds)",
       "next_server": "Next server (TFTP)",
       "ip_address": "IP address",
@@ -3578,6 +4547,9 @@
       "default_route": "A default route ({network}) changes the path for almost all traffic.",
       "route_covers_management": "The route {network} covers the firewall's own address. Replies to OPNexus may take a different path.",
       "interface_rules_removed": "Removing it makes OPNsense itself delete {count} rule(s) that use this interface: {names}",
+      "port": "Port",
+      "lacp_strict": "Strict LACP",
+      "use_flowid": "Use flow ID",
       "management_member": "{device} is the interface OPNexus uses to reach the firewall, and it is a member of this device. The connection may drop.",
       "hostname_dns": "This firewall is entered by name ({host}). If its own DNS (Unbound) answers that name, a change here can break the way OPNexus reaches it.",
       "tunable_change": "Tunables change how the whole system behaves; some only apply after a reboot and some can make the firewall unusable."

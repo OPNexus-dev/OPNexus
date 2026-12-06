@@ -3,6 +3,7 @@
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
+import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { AcmeAccountForm } from "@/components/AcmeAccountForm";
 import { AcmeActionConfirm } from "@/components/AcmeActionConfirm";
 import { AcmeCertificateForm } from "@/components/AcmeCertificateForm";
@@ -67,6 +68,7 @@ export default function CertificatesPage() {
 function CertificatesContent() {
   const { t, ts, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
+  const approval = useApproval();
   const readOnly = useReadOnlyFor("certificates.write");
   const router = useRouter();
   const params = useSearchParams();
@@ -170,7 +172,8 @@ function CertificatesContent() {
     setManagedBusy(cert.id);
     setManagedError(null);
     try {
-      await api.pushManagedCertificate(cert.id);
+      const out = await approval.guard(() => api.pushManagedCertificate(cert.id));
+      if (out.pending) return;
       toast.show(t("certs.certPushed", { name: cert.description }), "success");
       await loadManaged();
     } catch (e) {
@@ -185,7 +188,8 @@ function CertificatesContent() {
     setManagedBusy(cert.id);
     setManagedError(null);
     try {
-      await api.deleteManagedCertificate(cert.id);
+      const out = await approval.guard(() => api.deleteManagedCertificate(cert.id));
+      if (out.pending) return;
       toast.show(t("certs.certDeleted", { name: cert.description }), "success");
       await loadManaged();
     } catch (e) {
@@ -199,7 +203,8 @@ function CertificatesContent() {
     setAcmeBusy(account.id);
     setAcmeError(null);
     try {
-      await api.pushAcmeAccount(account.id);
+      const out = await approval.guard(() => api.pushAcmeAccount(account.id));
+      if (out.pending) return;
       toast.show(t("certs.accountPushed", { name: account.name }), "success");
       await loadAcme();
     } catch (e) {
@@ -214,7 +219,8 @@ function CertificatesContent() {
     setAcmeBusy(account.id);
     setAcmeError(null);
     try {
-      await api.deleteAcmeAccount(account.id);
+      const out = await approval.guard(() => api.deleteAcmeAccount(account.id));
+      if (out.pending) return;
       toast.show(t("certs.accountDeleted", { name: account.name }), "success");
       await loadAcme();
     } catch (e) {
@@ -228,7 +234,8 @@ function CertificatesContent() {
     setAcmeBusy(req.id);
     setAcmeError(null);
     try {
-      await api.pushAcmeCertificateRequest(req.id);
+      const out = await approval.guard(() => api.pushAcmeCertificateRequest(req.id));
+      if (out.pending) return;
       toast.show(t("certs.requestPushed", { name: req.name }), "success");
       await loadAcme();
     } catch (e) {
@@ -256,7 +263,8 @@ function CertificatesContent() {
     setAcmeBusy(req.id);
     setAcmeError(null);
     try {
-      await api.deleteAcmeCertificateRequest(req.id);
+      const out = await approval.guard(() => api.deleteAcmeCertificateRequest(req.id));
+      if (out.pending) return;
       toast.show(t("certs.requestDeleted", { name: req.name }), "success");
       await loadAcme();
     } catch (e) {
@@ -310,11 +318,11 @@ function CertificatesContent() {
                 ? <EmptyState icon={ShieldCheck} title={t("drift.noHosts")} />
                 : pendingHosts.length === 0 ? <EmptyState icon={ShieldCheck} title={t("certs.noneFound")} /> : null}
               columns={[
-                { key: "name", header: t("certs.colName"), priority: "primary", isTitle: true, className: "text-slate-900", cell: ({ cert }) => cert.common_name ?? cert.descr },
+                { key: "name", header: t("certs.colName"), priority: "primary", isTitle: true, className: "text-slate-900", cell: ({ cert }) => cert.common_name ?? ts(cert.descr) },
                 { key: "status", header: t("certs.colStatus"), priority: "primary", cell: ({ cert }) => <CertStatusBadge status={cert.status} /> },
                 { key: "host", header: t("certs.colHost"), priority: "high", className: "text-slate-500", cell: ({ host }) => host.name },
                 { key: "validTo", header: t("certs.colValidTo"), priority: "high", className: "text-slate-600", cell: ({ cert }) => cert.valid_to ? new Date(cert.valid_to).toLocaleDateString(locale) : <span className="text-slate-300">—</span> },
-                { key: "issuer", header: t("certs.colIssuer"), priority: "medium", className: "text-slate-600", cell: ({ cert }) => cert.issuer },
+                { key: "issuer", header: t("certs.colIssuer"), priority: "medium", className: "text-slate-600", cell: ({ cert }) => ts(cert.issuer) },
               ]}
             />
           )}
@@ -354,6 +362,7 @@ function CertificatesContent() {
                     <div className="flex flex-wrap items-center gap-2">
                       <strong className="text-slate-900">{cert.description}</strong>
                       <DeployStatusBadge status={cert.status} />
+                      <ApprovalBadge kind="certificate" id={cert.id} />
                     </div>
                     <p className="mt-1 text-sm text-slate-500">
                       {t("certs.actionAndCn", { host: hostName(cert.host_id), action: cert.action })} {cert.commonname && `· CN: ${cert.commonname}`}
@@ -416,6 +425,7 @@ function CertificatesContent() {
                       <div className="flex flex-wrap items-center gap-2">
                         <strong className="text-slate-900">{account.name}</strong>
                         <DeployStatusBadge status={account.status} />
+                        <ApprovalBadge kind="acme_account" id={account.id} />
                         {account.register_status && (
                           <Badge tone={account.register_status === "ok" ? "success" : "danger"}>
                             {t("certs.registration", { state: account.register_status === "ok" ? t("certs.registrationOk") : t("certs.registrationFailed") })}
@@ -471,6 +481,7 @@ function CertificatesContent() {
                       <div className="flex flex-wrap items-center gap-2">
                         <strong className="text-slate-900">{req.name}</strong>
                         <DeployStatusBadge status={req.status} />
+                        <ApprovalBadge kind="acme_request" id={req.id} />
                         {req.sign_status && (
                           <Badge tone={req.sign_status === "triggered" ? "info" : "danger"}>
                             {t("certs.issuance", { state: req.sign_status === "triggered" ? t("certs.issuanceTriggered") : t("certs.issuanceError") })}
@@ -548,7 +559,8 @@ function CertificatesContent() {
               busyLabel={t("certs.registering")}
               onClose={() => setRegisterTarget(null)}
               onConfirm={async () => {
-                await api.registerAcmeAccount(registerTarget.id);
+                const out = await approval.guard(() => api.registerAcmeAccount(registerTarget.id));
+                if (out.pending) return;
                 toast.show(t("certs.accountRegistered", { name: registerTarget.name }), "success");
                 await loadAcme();
               }}
@@ -561,7 +573,8 @@ function CertificatesContent() {
               busyLabel={t("certs.triggering")}
               onClose={() => setSignTarget(null)}
               onConfirm={async () => {
-                await api.signAcmeCertificateRequest(signTarget.id);
+                const out = await approval.guard(() => api.signAcmeCertificateRequest(signTarget.id));
+                if (out.pending) return;
                 toast.show(t("certs.issuanceTriggeredToast", { name: signTarget.name }), "success");
                 await loadAcme();
               }}

@@ -1,11 +1,13 @@
 "use client";
 
 import { Button } from "@/components/ui/Button";
+import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { Input, Select } from "@/components/ui/Field";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { useToast } from "@/components/ui/Toast";
 import { api, BackupSettings } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
+import { useEditConflict } from "@/lib/editConflict";
 import { useDirty } from "@/lib/useDirty";
 import { useEffect, useState } from "react";
 
@@ -17,6 +19,7 @@ export function BackupSettingsSection() {
   const [hidden, setHidden] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<"save" | "test" | "run" | null>(null);
+  const { conflict, capture, clear } = useEditConflict();
   const [scheduled, setScheduled] = useState(true);
   const [interval, setIntervalHours] = useState(24);
   const [keep, setKeep] = useState(30);
@@ -34,6 +37,7 @@ export function BackupSettingsSection() {
   const dirty = useDirty({ scheduled, interval, keep, offsite, endpoint, region, bucket, prefix, accessKey, pathStyle, secretKey, passphrase }, cfg);
 
   function apply(d: BackupSettings) {
+    clear();
     setCfg(d);
     setScheduled(d.scheduled_enabled);
     setIntervalHours(d.interval_hours);
@@ -65,12 +69,13 @@ export function BackupSettingsSection() {
           scheduled_enabled: scheduled, interval_hours: interval, keep_count: keep, offsite_enabled: offsite,
           s3_endpoint: endpoint, s3_region: region, s3_bucket: bucket, s3_prefix: prefix, s3_access_key: accessKey, s3_path_style: pathStyle,
           ...(secretKey ? { s3_secret_key: secretKey } : {}), ...(passphrase ? { passphrase } : {}),
+          ...(cfg?.version ? { expected_version: cfg.version } : {}),
         }),
       );
       toast.show(t("backupSettings.saved"), "success");
       return true;
     } catch (err) {
-      setError(errorMessage(err, "common.saveFailed"));
+      if (!capture(err)) setError(errorMessage(err, "common.saveFailed"));
       return false;
     } finally {
       setBusy(null);
@@ -167,6 +172,7 @@ export function BackupSettingsSection() {
 
         {cfg?.last_run_at && <p className="text-sm text-slate-500">{t("backupSettings.lastRun", { when: new Date(cfg.last_run_at).toLocaleString(locale) })}</p>}
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+        {conflict && <ConflictNotice conflict={conflict} onReload={async () => { setError(""); apply(await api.getBackupSettings()); }} />}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={busy !== null || !cfg || !dirty} loading={busy === "save"}>{t("common.save")}</Button>
           <Button type="button" variant="ghost" disabled={busy !== null || !cfg || !offsite} loading={busy === "test"} onClick={test}>{t("backupSettings.test")}</Button>

@@ -77,3 +77,16 @@ def redact_text(text: str, *known_secrets: str | None) -> str:
 def redact_data(data: Any, *known_secrets: str | None) -> str:
     """Same for an already-parsed JSON structure."""
     return redact_text(json.dumps(data, ensure_ascii=False, default=str), *known_secrets)
+
+
+def scrub(data: Any) -> Any:
+    """A parsed JSON structure with every value whose key looks secret replaced (the structure is kept, unlike ``redact_data``).
+    Also the ``before``/``after`` of a ``{"field": ..., "before": ..., "after": ...}`` change row whose FIELD NAME looks secret."""
+    def walk(value: Any) -> Any:
+        if isinstance(value, dict):
+            hidden = isinstance(value.get("field"), str) and _SECRET_KEY.search(value["field"]) is not None
+            return {k: (_REDACTED if hidden and k in ("before", "after") and v not in (None, "") else walk(v)) for k, v in value.items()}
+        if isinstance(value, list):
+            return [walk(v) for v in value]
+        return value
+    return _scrub_json(walk(data))

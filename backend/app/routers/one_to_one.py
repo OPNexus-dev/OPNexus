@@ -8,40 +8,26 @@ from sqlalchemy.orm import selectinload
 
 from app.errors import ErrorCode, api_error
 from app.database import get_db
+from app.services import approval_gate
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, OneToOneRevision
-from app.services import management_guard, rule_management_guard_service, variables_service
+from app.services import checked_deploy, rule_management_guard_service, variables_service
 from app.services.policy_service import effective_hosts, policy_lock, ensure_editable
 from app.services.one_to_one_policy_service import ONE_TO_ONE_FIELDS, snapshot, revision, preview, workflow
 from app.models.one_to_one import OneToOneRule
 from app.models.one_to_one_deployment import OneToOneDeployment
 from app.schemas.one_to_one import DeploymentResult, OneToOneCreate, OneToOneRead, OneToOneEdit, DeployApproval
-from app.services.alias_service import check_alias_consistency, describe_alias_contents, ensure_aliases_settled
-from app.services.interface_service import check_interface_consistency, role_targets
 from app.services.one_to_one_deploy_service import _build_payload as _payload_for
 from app.services.opnsense_client import OpnsenseAPIError
-from app.services.one_to_one_deploy_service import confirm_one_to_one, deploy_one_to_one, undeploy_one_to_one, revert_deployment
+from app.services.one_to_one_deploy_service import confirm_one_to_one, undeploy_one_to_one, revert_deployment
 from app.services.policy_hierarchy_target_service import hydrate_hierarchy_targets, validate_hierarchy_group
 from app.routers.adopt_routes import add_adopt_routes
 
 router = APIRouter(prefix="/one-to-one", tags=["one-to-one"])
 
 
-def _load_options():
-    return [
-        selectinload(OneToOneRule.targets),
-        selectinload(OneToOneRule.groups).selectinload(DeviceGroup.hosts),
-        selectinload(OneToOneRule.deployments).selectinload(OneToOneDeployment.host),
-    ]
-
-
-async def _load_rule(db: AsyncSession, rule_id: uuid.UUID) -> OneToOneRule:
-    await policy_lock(db)
-    rule = await db.get(OneToOneRule, rule_id, options=_load_options())
-    if not rule:
-        raise api_error(404, ErrorCode.ERROR_1_1_NAT_REGEL_NICHT_GEFUNDEN)
-    await hydrate_hierarchy_targets(db, [rule])
-    return rule
+_load_options = checked_deploy.one_to_one_load_options     # the loading lives with the checked deploy (services/checked_deploy.py)
+_load_rule = checked_deploy.load_one_to_one
 
 
 def _to_read(rule: OneToOneRule, hosts: list[OpnsenseHost], deployments: list[OneToOneDeployment]) -> OneToOneRead:
@@ -126,43 +112,11 @@ async def create_one_to_one_rule(payload: OneToOneCreate, db: AsyncSession = Dep
 
 @router.post("/{rule_id}/deploy", response_model=OneToOneRead)
 async def deploy(rule_id: uuid.UUID, approval: DeployApproval | None = Body(default=None), db: AsyncSession = Depends(get_db)):
-    rule = await _load_rule(db, rule_id)
-    plan = preview(rule)
-    if approval and approval.preview_token != plan["token"]:
-        raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
-    if any(d.status in ("pending", "revert_failed") for d in rule.deployments):
-        raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN)
-    hosts = [h for h in effective_hosts(rule) if h.enabled]
-    if not hosts:
-        raise api_error(400, ErrorCode.REGEL_HAT_KEINE_ZIEL_HOSTS)
-    hosts = await role_targets(_payload_for, rule, hosts)
-    if len(hosts) > 1:
-        labels = await check_interface_consistency(hosts, rule.interface)
-        distinct = set(labels.values())
-        if len(distinct) > 1:
-            detail = ", ".join(f"{name}={label}" for name, label in sorted(labels.items()))
-            raise api_error(409, ErrorCode.INTERFACE_MEANING_DIFFERS, interface=rule.interface, detail=detail)
-        for field_label, value in (
-            ("Source", rule.source_net),
-            ("Destination", rule.destination_net),
-            ("Externes Netz", rule.external),
-        ):
-            if not value:
-                continue
-            contents = await check_alias_consistency(hosts, value)
-            if len(set(contents.values())) > 1:
-                detail = describe_alias_contents(contents)
-                raise api_error(409, ErrorCode.ALIAS_CONTENT_DIFFERS, field_label=field_label, alias=value, detail=detail)
-    await ensure_aliases_settled(db, hosts, [rule.source_net, rule.destination_net, rule.external])
-    # A destination NAT is applied before the filter rules: one for the firewall's own address takes the management traffic away (R12).
-    # An acknowledged sure finding goes into the audit entries of this deploy (R12b-2).
-    await management_guard.checked(lambda: rule_management_guard_service.check_one_to_one(db, rule, hosts, fresh=True),
-                                   bool(approval and approval.acknowledge_management_risk))
-    await deploy_one_to_one(db, rule, hosts)
-    await db.refresh(rule, attribute_names=["deployments"])
-    for d in rule.deployments:
-        await db.refresh(d, attribute_names=["host"])
-    return _to_read(rule, hosts, rule.deployments)
+    async def gate(rule) -> None:
+        await approval_gate.enforce("one_to_one.deploy", db, rule)
+    done = await checked_deploy.deploy_checked(db, checked_deploy.ONE_TO_ONE, rule_id, preview_token=approval.preview_token if approval else None,
+                                               acknowledge=bool(approval and approval.acknowledge_management_risk), gate=gate)
+    return _to_read(done.entity, done.hosts, done.entity.deployments)
 
 
 @router.get("/{rule_id}/management-check")
@@ -183,6 +137,7 @@ async def confirm(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 @router.delete("/{rule_id}", status_code=204)
 async def delete_one_to_one_rule(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     rule = await _load_rule(db, rule_id)
+    await approval_gate.enforce("one_to_one.delete", db, rule)
     if any(d.status in ("pending", "revert_failed") for d in rule.deployments):
         raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_KLAEREN)
     try:
@@ -247,6 +202,7 @@ async def remove_previous_target(rule_id: uuid.UUID, host_id: uuid.UUID, approva
     if not entry["can_remove"]:
         raise api_error(409, ErrorCode.NUR_FRUEHERE_AKTIVE_ZIELE_OHNE_OFFENEN_ROLLBACK_KOENNEN_06DE0ADB)
     deployment = next(d for d in rule.deployments if d.host_id == host_id)
+    await approval_gate.enforce("one_to_one.remove", db, rule, host=deployment.host)
     from app.services.host_maintenance_service import ensure_no_open_cleanup
     await ensure_no_open_cleanup(db, [deployment.host])  # a rule cleanup (1.31) owns the firewall: no other writes
     from app.services import opnsense_client

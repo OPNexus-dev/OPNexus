@@ -6,6 +6,7 @@
 // backend is reached on this same origin (proxy) or, in direct dev mode, on port 8100.
 import { detectLanguage, translate, translateReasonParams, translateServerParams, translateServerText, type Language } from "@/lib/i18n";
 export type { Language } from "@/lib/i18n";
+import type { Blueprint, BlueprintPreview, BlueprintRun, BlueprintSchema, BlueprintWrite, StartRunBody } from "@/lib/blueprints";
 
 function resolveApiUrl(): string {
   if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
@@ -24,6 +25,8 @@ export class ApiError extends Error {
   status: number;
   code?: string;
   params?: Record<string, string>;
+  /** Only on an APPROVAL_REQUIRED refusal (R18): the call that was refused, as POST /api/approvals wants it. */
+  call?: ApprovalCall;
   constructor(status: number, message: string, code?: string, params?: Record<string, string>) {
     super(message);
     this.status = status;
@@ -43,6 +46,23 @@ function makeApiError(status: number, detail: string, code?: string, params?: Re
   if (code === "NODE_STANDBY" && typeof window !== "undefined" && window.location.pathname !== "/standby") window.location.replace("/standby");
   if (code) return new ApiError(status, translate(language, `errors.${code}`, translateReasonParams(language, code, translateServerParams(language, params))), code, params);
   return new ApiError(status, translateServerText(language, detail));
+}
+
+/** The call a refused request made, in the form the approval request takes it (path without the query, the query as its own object). */
+function approvalCallOf(path: string, options: RequestInit): ApprovalCall {
+  const at = path.indexOf("?");
+  const query: Record<string, string> = {};
+  if (at >= 0) new URLSearchParams(path.slice(at + 1)).forEach((value, key) => { query[key] = value; });
+  let body: Record<string, unknown> | null = null;
+  if (typeof options.body === "string" && options.body) {
+    try {
+      const parsed = JSON.parse(options.body);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed;
+    } catch {
+      // not JSON: nothing to keep
+    }
+  }
+  return { method: (options.method ?? "GET").toUpperCase(), path: `/api${at >= 0 ? path.slice(0, at) : path}`, query, body };
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -70,7 +90,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     } catch {
       // response had no JSON body
     }
-    throw makeApiError(res.status, detail, code, params);
+    const error = makeApiError(res.status, detail, code, params);
+    if (code === "APPROVAL_REQUIRED") error.call = approvalCallOf(path, options);
+    throw error;
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -511,12 +533,16 @@ export interface BackupSettings {
   s3_path_style: boolean;
   s3_secret_set: boolean;
   passphrase_set: boolean;
+  /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
+  version?: string;
 }
 
 export type BackupSettingsUpdate = Partial<Pick<BackupSettings, "scheduled_enabled" | "interval_hours" | "keep_count" | "offsite_enabled" | "s3_endpoint" | "s3_region" | "s3_bucket" | "s3_prefix" | "s3_access_key" | "s3_path_style">> & {
   s3_secret_key?: string;
   clear_s3_secret?: boolean;
   passphrase?: string;
+  /** The `version` of the settings this form was filled from (R23). */
+  expected_version?: string;
 };
 
 export interface HostBackup {
@@ -617,6 +643,8 @@ export interface Rule {
   workflow_counts: { targets: number; active_targets: number; changes: number; pending: number; errors: number; retained: number };
   effective_host_ids: string[];
   deployments: DeploymentResult[];
+  /** R22: owner, ticket, review date and expiry; null while the rule lifecycle is off (and for a rule without any data). */
+  lifecycle?: RuleLifecycle | null;
 }
 
 export interface RuleCreate {
@@ -827,6 +855,8 @@ export interface PermissionInfo { name: string; area: string; tier: "read" | "pr
 export interface RoleInfo {
   key: string; name: string; description: string; builtin: boolean; permissions: string[];
   accounts: number; sso_groups: number; updated_at: string | null; updated_by: string;
+  /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
+  version?: string;
 }
 
 export type TokenScope = "read" | "deploy" | "admin";
@@ -900,9 +930,11 @@ export interface GuiAccessSettings {
   slots: number[];
   updated_by: string | null;
   updated_at: string | null;
+  /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
+  version?: string;
 }
 
-export type GuiAccessUpdate = Pick<GuiAccessSettings, "enabled" | "idle_timeout_minutes" | "absolute_timeout_minutes" | "slot_count">;
+export type GuiAccessUpdate = Pick<GuiAccessSettings, "enabled" | "idle_timeout_minutes" | "absolute_timeout_minutes" | "slot_count"> & { expected_version?: string };
 
 export interface GuiTicket {
   url: string;
@@ -921,11 +953,14 @@ export interface AuditExportSettings {
   last_success_at: string | null;
   last_error: string | null;
   last_error_at: string | null;
+  /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
+  version?: string;
 }
 
-export type AuditExportUpdate = Partial<Omit<AuditExportSettings, "webhook_signing_secret_set" | "last_success_at" | "last_error" | "last_error_at">> & {
+export type AuditExportUpdate = Partial<Omit<AuditExportSettings, "webhook_signing_secret_set" | "last_success_at" | "last_error" | "last_error_at" | "version">> & {
   webhook_signing_secret?: string;
   clear_webhook_signing_secret?: boolean;
+  expected_version?: string;
 };
 
 export interface OidcSettings {
@@ -941,11 +976,13 @@ export interface OidcSettings {
   read_only_group: string | null;
   /** Group -> role, first match wins (R29). Replaces the three fields above, which follow it. */
   role_mappings?: OidcRoleMapping[];
+  /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
+  version?: string;
 }
 
 export interface OidcRoleMapping { group: string; role: string }
 
-export type OidcSettingsUpdate = Partial<Omit<OidcSettings, "client_secret_set">> & { client_secret?: string; clear_client_secret?: boolean };
+export type OidcSettingsUpdate = Partial<Omit<OidcSettings, "client_secret_set" | "version">> & { client_secret?: string; clear_client_secret?: boolean; expected_version?: string };
 
 export interface OverlaySettings {
   enabled: boolean;
@@ -955,6 +992,8 @@ export interface OverlaySettings {
   hub_public_key: string | null;
   hub_address: string;
   hub_state: "running" | "stale" | "absent";
+  /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
+  version?: string;
 }
 
 export interface OverlayPeer {
@@ -969,6 +1008,8 @@ export interface OverlayPeer {
   rx_bytes: number;
   tx_bytes: number;
   remote_endpoint: string | null;
+  /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
+  version?: string;
 }
 
 export interface OverlayInstructions {
@@ -1004,6 +1045,8 @@ export interface User {
   last_login_at: string | null;
   totp_enabled?: boolean;
   auth_source?: "local" | "oidc";
+  /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
+  version?: string;
 }
 
 export interface LoginResult extends AuthState {
@@ -1413,7 +1456,7 @@ export type SystemSetting = {
   env: string | null;
   is_set?: boolean;
 };
-export type UpdateCheckSettings = { enabled: boolean; feed_url: string; managed_by_server: boolean };
+export type UpdateCheckSettings = { enabled: boolean; feed_url: string; managed_by_server: boolean; version?: string };
 export interface UpdaterStatus {
   /** false = Updater nicht aktiviert/erreichbar (`reason` sagt warum). */
   available: boolean;
@@ -1590,10 +1633,11 @@ export const api = {
   auditOperations: (filters: Record<string,string | number> = {}) => request<AuditOperationPage>(`/audit?${new URLSearchParams(Object.entries({ group: "operation", ...filters }).filter(([,v])=>v!=="").map(([k,v])=>[k,String(v)]))}`),
   dashboard: () => request<DashboardSummary>("/dashboard"),
   versionCheck: () => request<VersionCheck>("/system/version-check"),
-  systemSettings: () => request<{ settings: SystemSetting[] }>("/settings/system"),
-  saveSystemSettings: (values: Record<string, number | string | null>) => request<{ settings: SystemSetting[] }>("/settings/system", { method: "PUT", body: JSON.stringify({ values }) }),
+  systemSettings: () => request<{ settings: SystemSetting[]; version?: string }>("/settings/system"),
+  saveSystemSettings: (values: Record<string, number | string | null>, expectedVersion?: string) =>
+    request<{ settings: SystemSetting[]; version?: string }>("/settings/system", { method: "PUT", body: JSON.stringify({ values, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
   updateCheck: () => request<UpdateCheckSettings>("/system/update-check"),
-  updateUpdateCheck: (body: { enabled?: boolean; feed_url?: string }) => request<UpdateCheckSettings>("/system/update-check", { method: "PUT", body: JSON.stringify(body) }),
+  updateUpdateCheck: (body: { enabled?: boolean; feed_url?: string; expected_version?: string }) => request<UpdateCheckSettings>("/system/update-check", { method: "PUT", body: JSON.stringify(body) }),
   updaterStatus: () => request<UpdaterStatus>("/system/updater"),
   haStatus: () => request<HaStatus>("/system/ha"),
   haSuggest: (target?: string) => request<{ node_ip: string; dev: string }>("/system/ha/suggest", { method: "POST", body: JSON.stringify(target ? { target } : {}) }),
@@ -1729,6 +1773,16 @@ export const api = {
   previewRule: (id: string) => request<RulePreview>(`/rules/${id}/preview`),
   ruleRevisions: (id: string) => request<RuleRevision[]>(`/rules/${id}/revisions`),
   ruleUsage: () => request<RuleUsage[]>("/rules/usage"),
+  // Rule lifecycle (R22). Every one of these is a 409 RULE_LIFECYCLE_DISABLED while the feature is off.
+  ruleLifecycleReport: (filter: LifecycleFilter = "all") => request<LifecycleReport>(`/rules/lifecycle?filter=${filter}`),
+  ruleLifecycleCsv: (filter: LifecycleFilter = "all") => requestBlob(`/rules/lifecycle?filter=${filter}&format=csv`),
+  getRuleLifecycle: (id: string) => request<RuleLifecycle>(`/rules/${id}/lifecycle`),
+  saveRuleLifecycle: (id: string, data: RuleLifecycleUpdate) => request<RuleLifecycle>(`/rules/${id}/lifecycle`, { method: "PUT", body: JSON.stringify(data) }),
+  clearRuleLifecycle: (id: string, expectedUpdatedAt: string | null) => request<RuleLifecycle>(`/rules/${id}/lifecycle/clear`, { method: "POST", body: JSON.stringify({ expected_updated_at: expectedUpdatedAt }) }),
+  setRuleExpiry: (id: string, data: RuleExpiryUpdate) => request<RuleLifecycle>(`/rules/${id}/lifecycle/expiry`, { method: "PUT", body: JSON.stringify(data) }),
+  recertifyRule: (id: string, body: { review_on?: string; comment?: string; expected_updated_at?: string | null } = {}) => request<RuleLifecycle>(`/rules/${id}/lifecycle/recertify`, { method: "POST", body: JSON.stringify(body) }),
+  retryRuleExpiry: (id: string) => request<RuleLifecycle>(`/rules/${id}/lifecycle/retry-expiry`, { method: "POST" }),
+  saveRuleLifecycleSettings: (data: RuleLifecycleSettingsUpdate) => request<GovernanceSettings>("/settings/governance", { method: "PUT", body: JSON.stringify(data) }),
   ruleLinks: (hostId: string) => request<RuleLinkProposals>(`/rule-order/hosts/${hostId}/links`),
   repairRuleLinks: (hostId: string, token: string) =>
     request<{ repaired: number }>(`/rule-order/hosts/${hostId}/links/repair`, { method: "POST", body: JSON.stringify({ token }) }),
@@ -1736,6 +1790,8 @@ export const api = {
   /** Read-only hint for a deploy; with ``action`` for taking the rule off one firewall ("remove", with ``hostId``) or deleting it everywhere ("delete"). */
   ruleManagementCheck: (id: string, action: ManagementAction = "deploy", hostId?: string) => request<RuleManagementCheck>(`/rules/${id}/management-check${managementQuery(action, hostId)}`),
   aliasManagementCheck: (id: string) => request<RuleManagementCheck>(`/aliases/${id}/management-check`),
+  aliasCapacityCheck: (id: string) => request<CapacityCheck>(`/aliases/${id}/capacity-check`),
+  hostCapacity: (id: string) => request<HostCapacity>(`/hosts/${id}/capacity`),
   portForwardManagementCheck: (id: string) => request<RuleManagementCheck>(`/port-forward/${id}/management-check`),
   oneToOneManagementCheck: (id: string) => request<RuleManagementCheck>(`/one-to-one/${id}/management-check`),
   hierarchyRuleManagementCheck: (id: string, action: ManagementAction = "deploy", hostId?: string) => request<RuleManagementCheck>(`/policy-hierarchy/rules/${id}/management-check${managementQuery(action, hostId)}`),
@@ -1763,7 +1819,7 @@ export const api = {
   listGroups: () => request<DeviceGroup[]>("/groups"),
   createGroup: (data: GroupWrite) => request<DeviceGroup>("/groups", { method: "POST", body: JSON.stringify(data) }),
   previewGroup: (id: string, data: GroupWrite) => request<GroupImpact>(`/groups/${id}/preview`, { method: "POST", body: JSON.stringify(data) }),
-  updateGroup: (id: string, data: GroupWrite, token: string) => request<DeviceGroup>(`/groups/${id}`, { method: "PUT", body: JSON.stringify({ ...data, preview_token: token }) }),
+  updateGroup: (id: string, data: GroupWrite, token: string, expectedVersion?: string) => request<DeviceGroup>(`/groups/${id}`, { method: "PUT", body: JSON.stringify({ ...data, preview_token: token, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
   removePreviousTarget: (id: string, hostId: string, token: string, acknowledgeManagementRisk = false) => request<void>(`/rules/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({ preview_token: token, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
   retryRollback: (id: string, hostId: string, token: string) => request<void>(`/rules/${id}/deployments/${hostId}/retry-rollback`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
   deleteGroup: (id: string) => request<void>(`/groups/${id}`, { method: "DELETE" }),
@@ -1806,15 +1862,15 @@ export const api = {
   listRoles: () => request<RoleInfo[]>("/roles"),
   createRole: (data: { name: string; description: string; permissions: string[]; key?: string }) =>
     request<RoleInfo>("/roles", { method: "POST", body: JSON.stringify(data) }),
-  updateRole: (key: string, data: { name: string; description: string; permissions: string[] }) =>
+  updateRole: (key: string, data: { name: string; description: string; permissions: string[]; expected_version?: string }) =>
     request<RoleInfo>(`/roles/${encodeURIComponent(key)}`, { method: "PUT", body: JSON.stringify(data) }),
   deleteRole: (key: string) => request<void>(`/roles/${encodeURIComponent(key)}`, { method: "DELETE" }),
 
   listUsers: () => request<User[]>("/users"),
   createUser: (data: { username: string; password: string; role: UserRole }) =>
     request<User>("/users", { method: "POST", body: JSON.stringify(data) }),
-  updateUserRole: (id: string, role: UserRole) =>
-    request<User>(`/users/${id}/role`, { method: "PATCH", body: JSON.stringify({ role }) }),
+  updateUserRole: (id: string, role: UserRole, expectedVersion?: string) =>
+    request<User>(`/users/${id}/role`, { method: "PATCH", body: JSON.stringify({ role, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
   resetUserPassword: (id: string, new_password: string) =>
     request<User>(`/users/${id}/reset-password`, { method: "POST", body: JSON.stringify({ new_password }) }),
   deleteUser: (id: string) => request<void>(`/users/${id}`, { method: "DELETE" }),
@@ -1850,17 +1906,34 @@ export const api = {
   updateOidcSettings: (data: OidcSettingsUpdate) => request<OidcSettings>("/settings/oidc", { method: "PUT", body: JSON.stringify(data) }),
   testOidc: () => request<{ success: boolean; authorization_endpoint: string }>("/settings/oidc/test", { method: "POST" }),
   getGovernance: () => request<GovernanceSettings>("/settings/governance"),
-  updateGovernance: (operators_may_deploy: boolean) => request<GovernanceSettings>("/settings/governance", { method: "PUT", body: JSON.stringify({ operators_may_deploy }) }),
-  setRequireDeployComment: (require_deploy_comment: boolean) => request<GovernanceSettings>("/settings/governance", { method: "PUT", body: JSON.stringify({ require_deploy_comment }) }),
+  updateGovernance: (operators_may_deploy: boolean, expectedVersion?: string) => request<GovernanceSettings>("/settings/governance", { method: "PUT", body: JSON.stringify({ operators_may_deploy, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
+  setRequireDeployComment: (require_deploy_comment: boolean, expectedVersion?: string) => request<GovernanceSettings>("/settings/governance", { method: "PUT", body: JSON.stringify({ require_deploy_comment, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
+  setBlueprintsEnabled: (blueprints_enabled: boolean, expectedVersion?: string) => request<GovernanceSettings>("/settings/governance", { method: "PUT", body: JSON.stringify({ blueprints_enabled, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
+  // Blueprints and set-up runs (R20, lib/blueprints.ts has the shapes)
+  listBlueprints: () => request<Blueprint[]>("/blueprints"),
+  getBlueprint: (id: string) => request<Blueprint>(`/blueprints/${id}`),
+  createBlueprint: (data: BlueprintWrite) => request<Blueprint>("/blueprints", { method: "POST", body: JSON.stringify(data) }),
+  updateBlueprint: (id: string, data: BlueprintWrite) => request<Blueprint>(`/blueprints/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteBlueprint: (id: string) => request<void>(`/blueprints/${id}`, { method: "DELETE" }),
+  getBlueprintSchema: (id: string) => request<BlueprintSchema>(`/blueprints/${id}/schema`),
+  listBlueprintRuns: () => request<BlueprintRun[]>("/blueprint-runs"),
+  createBlueprintRun: (hostId: string, blueprintId: string) => request<BlueprintRun>("/blueprint-runs", { method: "POST", body: JSON.stringify({ host_id: hostId, blueprint_id: blueprintId }) }),
+  getBlueprintRun: (id: string) => request<BlueprintRun>(`/blueprint-runs/${id}`),
+  previewBlueprintRun: (id: string) => request<BlueprintPreview>(`/blueprint-runs/${id}/preview`, { method: "POST" }),
+  startBlueprintRun: (id: string, body: StartRunBody) => request<BlueprintRun>(`/blueprint-runs/${id}/start`, { method: "POST", body: JSON.stringify(body) }),
+  advanceBlueprintRun: (id: string) => request<BlueprintRun>(`/blueprint-runs/${id}/advance`, { method: "POST" }),
+  confirmBlueprintRun: (id: string) => request<BlueprintRun>(`/blueprint-runs/${id}/confirm`, { method: "POST" }),
+  verifyBlueprintRun: (id: string) => request<BlueprintRun>(`/blueprint-runs/${id}/verify`, { method: "POST" }),
+  abortBlueprintRun: (id: string, mode: "keep" | "remove", acknowledge = false) => request<BlueprintRun>(`/blueprint-runs/${id}/abort`, { method: "POST", body: JSON.stringify({ mode, acknowledge_management_risk: acknowledge }) }),
   updateCleanupSettings: (data: CleanupSettingsUpdate) => request<GovernanceSettings>("/settings/governance", { method: "PUT", body: JSON.stringify(data) }),
 
   getOverlay: () => request<{ settings: OverlaySettings; peers: OverlayPeer[] }>("/overlay"),
-  updateOverlay: (data: Partial<Pick<OverlaySettings, "enabled" | "endpoint" | "subnet" | "listen_port">>) =>
+  updateOverlay: (data: Partial<Pick<OverlaySettings, "enabled" | "endpoint" | "subnet" | "listen_port">> & { expected_version?: string }) =>
     request<OverlaySettings>("/overlay/settings", { method: "PUT", body: JSON.stringify(data) }),
   createOverlayPeer: (name: string) =>
     request<{ id: string; name: string; ip: string; instructions: OverlayInstructions }>("/overlay/peers", { method: "POST", body: JSON.stringify({ name }) }),
   overlayInstructions: (id: string) => request<OverlayInstructions>(`/overlay/peers/${id}/instructions`),
-  updateOverlayPeer: (id: string, data: { public_key?: string; host_id?: string; clear_host?: boolean }) =>
+  updateOverlayPeer: (id: string, data: { public_key?: string; host_id?: string; clear_host?: boolean; expected_version?: string }) =>
     request<{ ok: boolean }>(`/overlay/peers/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteOverlayPeer: (id: string) => request<void>(`/overlay/peers/${id}`, { method: "DELETE" }),
 
@@ -1959,11 +2032,97 @@ export const api = {
   signAcmeCertificateRequest: (id: string) => request<AcmeCertificateRequest>(`/acme/certificates/${id}/sign`, { method: "POST" }),
   pollAcmeCertificateRequest: (id: string) => request<AcmeCertificateRequest>(`/acme/certificates/${id}/poll`, { method: "POST" }),
   deleteAcmeCertificateRequest: (id: string) => request<void>(`/acme/certificates/${id}`, { method: "DELETE" }),
+
+  // Approvals (R18, four eyes). The server decides; these only ask and file requests.
+  approvalSummary: () => request<ApprovalSummary>("/approvals/summary"),
+  listApprovals: (filter: { status?: string; mine?: boolean; object_kind?: string; object_id?: string; limit?: number } = {}) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filter)) if (value !== undefined && value !== "") query.set(key, String(value));
+    const text = query.toString();
+    return request<ApprovalRequest[]>(`/approvals${text ? `?${text}` : ""}`);
+  },
+  requestApproval: (call: ApprovalCall, comment: string) => request<ApprovalRequest>("/approvals", { method: "POST", body: JSON.stringify({ call, comment }) }),
+  getApproval: (id: string) => request<ApprovalDetail>(`/approvals/${id}`),
+  withdrawApproval: (id: string) => request<ApprovalRequest>(`/approvals/${id}/withdraw`, { method: "POST" }),
+  rejectApproval: (id: string, comment: string) => request<ApprovalRequest>(`/approvals/${id}/reject`, { method: "POST", body: JSON.stringify({ comment }) }),
+  approveApproval: (id: string, body: ApprovalDecide = {}) => request<ApprovalDecision>(`/approvals/${id}/approve`, { method: "POST", body: JSON.stringify(body) }),
+  approvalSettings: () => request<ApprovalSettings>("/settings/approvals"),
+  saveApprovalSettings: (data: ApprovalSettingsUpdate) => request<ApprovalSettings>("/settings/approvals", { method: "PUT", body: JSON.stringify(data) }),
 };
+
+// Approvals (R18)
+/** A call as an approval request keeps it: method, path with the ids filled in, query and body (the server drops what it does not keep). */
+export interface ApprovalCall { method: string; path: string; query?: Record<string, string>; body?: Record<string, unknown> | null }
+export type ApprovalMode = "off" | "all" | "selected";
+/** What the navigation and the buttons need to know; the server stays the one that decides. */
+export interface ApprovalSummary {
+  enabled: boolean; mode: ApprovalMode; applies_to: "everyone" | "non_approvers";
+  /** This account rolls out directly (applies_to = non_approvers and it holds the approval right). */
+  exempt: boolean;
+  /** The firewalls the duty applies to with mode "selected" (cluster partners included). */
+  host_ids: string[];
+  open: number; waiting_for_me: number; mine_open: number;
+}
+export type ApprovalStatus = "open" | "approved" | "executed" | "failed" | "rejected" | "withdrawn" | "expired" | "stale";
+export interface ApprovalItem { object_kind: string; object_id: string | null; action: string; host_id: string | null }
+export interface ApprovalRequest {
+  id: string; status: ApprovalStatus; route_key: string;
+  summary: { code: string; params?: Record<string, string> } | null;
+  comment: string; requested_by_name: string; requested_at: string; expires_at: string;
+  host_ids: string[]; items?: ApprovalItem[];
+  // Beyond the request dialog (F2: the list, the detail page and the decision), all as the server's ApprovalRead sends them.
+  call_method?: string; call_path?: string;
+  requested_by_id?: string | null; requested_via_token?: boolean;
+  decided_by_name?: string | null; decided_at?: string | null; decision_comment?: string | null;
+  self_approved?: boolean;
+  /** by_requester, requester_changed, account_reset, token_revoked, approvals_disabled, outcome_unknown */
+  close_reason?: string | null;
+  result?: ApprovalResult;
+}
+/** What the roll-out of an approved request answered (kept short by the server): the HTTP status, the error if any, and the deployments. */
+export interface ApprovalResult {
+  status_code?: number;
+  error?: { code?: string; params?: Record<string, string> };
+  summary?: {
+    status?: string; deployed?: number | string; failed?: number | string; skipped?: number | string; attention?: number | string;
+    deployments?: { host_id?: string; host_name?: string; status?: string; revert_deadline?: string | null }[];
+    results?: { rule_id?: string; status?: string; error?: string }[];
+  } & Record<string, unknown>;
+}
+/** Why the server says the caller cannot decide now (ApprovalDetail.cannot_decide). */
+export type ApprovalCannotDecide = "own_request" | "permission" | "not_open" | "expired" | "stale" | "requester_invalid";
+export interface ApprovalDetail extends ApprovalRequest {
+  call_query?: Record<string, unknown>; call_body?: Record<string, unknown> | null;
+  /** The redacted picture taken when the request was filed. */
+  preview: Record<string, unknown>;
+  /** What a roll-out would be NOW; null when it was not computed (see live_error). */
+  live_preview?: Record<string, unknown> | null;
+  live_error?: { code?: string; params?: Record<string, string> } | null;
+  stale: boolean;
+  can_decide: boolean; cannot_decide?: ApprovalCannotDecide | null; missing_permission?: string | null;
+  can_withdraw: boolean;
+  /** Desired order of the hierarchy rules per affected firewall (the server's hint, L2). */
+  hierarchy_order?: Record<string, unknown>;
+}
+export interface ApprovalDecide { comment?: string; acknowledge_management_risk?: boolean; acknowledge_network_risk?: boolean }
+export interface ApprovalDecision { request: ApprovalRequest; result: ApprovalResult }
+export interface ApprovalSettings {
+  mode: ApprovalMode; applies_to: "everyone" | "non_approvers"; allow_self_approval: boolean; expiry_hours: number;
+  /** The firewalls that were picked, and those plus their cluster partners (what really applies). */
+  host_ids: string[]; effective_host_ids: string[];
+  /** Accounts that may decide: self-approval only works while this is 1. */
+  approver_accounts: number;
+  /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
+  version: string;
+  updated_at?: string | null; updated_by?: string;
+}
+export interface ApprovalSettingsUpdate {
+  mode?: ApprovalMode; applies_to?: "everyone" | "non_approvers"; allow_self_approval?: boolean; expiry_hours?: number; host_ids?: string[]; expected_version?: string;
+}
 
 
 export interface GroupWrite { name: string; description: string; host_ids: string[]; }
-export interface DeviceGroup extends GroupWrite { id: string; }
+export interface DeviceGroup extends GroupWrite { id: string; /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */ version?: string; }
 export interface RuleLinkItem {
   deployment_id: string; rule_id: string; rule_description: string; stored_uuid: string; live_uuid: string;
   strength: "partner_uuid" | "content" | "partner_uuid_drift"; live_description: string;
@@ -1979,6 +2138,28 @@ export interface RuleUsage {
   hosts_tracked: number;
   days: number;
 }
+// Rule lifecycle (R22): owner, ticket, review date, expiry. The server answers 409 RULE_LIFECYCLE_DISABLED on every route while it is off.
+export type ExpiryState = "none" | "scheduled" | "running" | "verifying" | "done" | "skipped" | "failed" | "missed";
+export interface RuleLifecycle {
+  rule_id: string; owner: string | null; ticket: string | null;
+  /** Date only (YYYY-MM-DD). */
+  review_on: string | null; reviewed_at: string | null; reviewed_by: string | null;
+  expires_at: string | null; auto_disable: boolean; expiry_state: ExpiryState; expiry_next_try: string | null;
+  /** Last result of the expiry job: `code` plus parameters, never prose. */
+  expiry_detail: { code?: string; [key: string]: unknown } | null;
+  /** The version mark: send it back as `expected_updated_at` (null: nothing stored yet). */
+  updated_at: string | null; updated_by: string | null;
+}
+export interface RuleLifecycleUpdate { owner: string | null; ticket: string | null; review_on: string | null; expected_updated_at: string | null }
+export interface RuleExpiryUpdate { expires_at: string | null; auto_disable: boolean; expected_updated_at: string | null }
+export type LifecycleFilter = "all" | "review_due" | "review_overdue" | "expiring" | "expired" | "problem" | "no_owner";
+export interface LifecycleReportItem {
+  rule_id: string; description: string; interface: string; action: RuleAction; enabled: boolean; targets: string[];
+  owner: string | null; ticket: string | null; review_on: string | null; reviewed_at: string | null; reviewed_by: string | null;
+  expires_at: string | null; auto_disable: boolean; expiry_state: ExpiryState; reason: string | null;
+  review_state: "none" | "ok" | "due" | "overdue"; expiring: boolean; expired: boolean; updated_at: string | null;
+}
+export interface LifecycleReport { filter: LifecycleFilter; generated_at: string; total: number; counts: Record<LifecycleFilter, number>; items: LifecycleReportItem[] }
 export interface OverlapRef { uuid: string; description: string; managed: { kind: string; id: string; name: string } | null }
 export interface RuleOverlapHost {
   host_id: string; host_name: string; status: "ok" | "unavailable" | "skipped";
@@ -1998,6 +2179,24 @@ export interface RuleManagementCheck {
   risk: ManagementRisk;
   hosts: { host_id: string; host_name: string; status: "ok" | "unavailable" | "skipped"; risk: ManagementRisk; opnexus_address_known: boolean | null;
     findings: { who: "opnexus" | "admin" | "none"; port?: number; interface?: string; verdict?: string; sure?: boolean; reason?: string }[] }[];
+}
+/** Capacity of the pf tables (R19): would the alias still fit? ``exceeds`` is sure (the firewall would not load the table), ``tight`` is an estimate
+ *  from the warning share on, ``unknown`` means parts cannot be counted and even the sure part is high. */
+export type CapacityRisk = "none" | "unknown" | "tight" | "exceeds";
+export type CapacityUnavailableReason = "forbidden" | "timeout" | "unreadable" | "limit_zero";
+export interface CapacityCheck {
+  risk: CapacityRisk;
+  hosts: { host_id: string; host_name: string; status: "ok" | "unavailable" | "skipped" | "not_applicable"; risk: CapacityRisk;
+    limit: number | null; used: number | null; after_min: number | null; after_estimate: number | null;
+    states: { current: number; limit: number } | null; warn_percent?: number; reason?: CapacityUnavailableReason | "unchanged";
+    findings: { table: string; now: number; after_min: number; after_estimate: number | null; reason: string }[] }[];
+}
+export interface HostCapacity {
+  status: "ok" | "unavailable";
+  reason: CapacityUnavailableReason | null;
+  tables?: { used: number; limit: number; percent: number };
+  states?: { current: number; limit: number } | null;
+  largest?: { name: string; count: number }[];
 }
 /** Most rules one bulk request may carry (the server refuses more). */
 export const BULK_RULE_LIMIT = 50;
@@ -2275,6 +2474,10 @@ export interface NotificationSettings {
   rollout_problems_enabled: boolean;
   api_rights_enabled: boolean;
   ha_alerts_enabled: boolean;
+  /** R18: a new approval request (and its outcome) is announced; only a server that knows approvals sends it. */
+  approval_requests_enabled?: boolean;
+  /** R22: review due / expiry alerts; only acts while the rule lifecycle itself is on. */
+  rule_lifecycle_enabled?: boolean;
   server_disk_enabled: boolean;
   server_disk_threshold_pct: number;
   gateway_loss_threshold_pct: number;
@@ -2289,6 +2492,8 @@ export interface NotificationSettings {
   language: "auto" | "de" | "en";
   poll_interval_seconds: number;
   updated_at: string;
+  /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
+  version?: string;
 }
 
 export type ChannelType = "ntfy" | "gotify" | "telegram" | "teams" | "matrix";
@@ -2306,6 +2511,8 @@ export interface NotificationChannelCreate { name: string; channel_type: Channel
 export interface NotificationChannelUpdate { name?: string; enabled?: boolean; config?: Record<string, string | number>; secret?: string; clear_secret?: boolean; expected_updated_at?: string; }
 
 export interface NotificationSettingsUpdate {
+  /** The `version` of the settings this form was filled from (R23). */
+  expected_version?: string;
   webhook_enabled?: boolean;
   webhook_url?: string;
   webhook_signing_secret?: string;
@@ -2337,6 +2544,8 @@ export interface NotificationSettingsUpdate {
   rollout_problems_enabled?: boolean;
   api_rights_enabled?: boolean;
   ha_alerts_enabled?: boolean;
+  approval_requests_enabled?: boolean;
+  rule_lifecycle_enabled?: boolean;
   server_disk_enabled?: boolean;
   server_disk_threshold_pct?: number;
   gateway_loss_threshold_pct?: number;
@@ -2360,6 +2569,8 @@ export interface LogSettings {
   used_bytes: number;
   entries: number;
   oldest_at: string | null;
+  /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
+  version?: string;
 }
 
 export interface LogSettingsUpdate {
@@ -2367,6 +2578,7 @@ export interface LogSettingsUpdate {
   poll_interval_seconds?: number;
   retention_days?: number;
   max_size_gb?: number;
+  expected_version?: string;
 }
 
 export type ProblemType =
@@ -2378,7 +2590,9 @@ export type ProblemType =
   | "compliance_finding"
   | "gateway_down" | "resource_threshold" | "service_down" | "api_rights_missing"
   | "rollout_paused" | "rollout_start_failed" | "server_disk"
-  | "ha_standby_down" | "ha_replication_lag" | "ha_slot_retention" | "ha_sync_stale" | "ha_split_brain" | "ha_agent_down";
+  | "ha_standby_down" | "ha_replication_lag" | "ha_slot_retention" | "ha_sync_stale" | "ha_split_brain" | "ha_agent_down"
+  | "approval_pending" | "approvals_disabled"
+  | "rule_review_due" | "rule_expiring" | "rule_expiry_problem";
 
 export interface CarpEvent {
   id: string;
@@ -2502,17 +2716,29 @@ export interface RuleCleanupResult {
   history: { watching_since: string | null };
 }
 export interface GovernanceSettings {
-  operators_may_deploy: boolean; require_deploy_comment?: boolean; cleanup_max_rules: number; cleanup_delete_min_days: number;
+  operators_may_deploy: boolean; require_deploy_comment?: boolean;
+  /** R20: the web interface shows blueprints (menu entry, host action). Default off; the API answers either way. */
+  blueprints_enabled?: boolean;
+  cleanup_max_rules: number; cleanup_delete_min_days: number;
   // The list itself only comes for admins; everybody else just learns whether it is set.
   cleanup_management_sources: string[]; cleanup_management_sources_configured: boolean;
   // Extra management ports (besides API port, 443, 80, 22); the list only for admins, too.
   cleanup_management_ports: number[]; cleanup_management_ports_configured: boolean;
   // B12: the address this browser's request came from, as a suggestion (admins only).
   your_address?: string | null;
+  /** R22: the rule lifecycle. Off by default; everybody signed in may read the switch (the interface shows or hides the lifecycle by it). */
+  rule_lifecycle_enabled?: boolean; rule_review_interval_days?: number; rule_review_warn_days?: number; rule_expiry_warn_days?: number;
+  /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
+  version?: string;
+}
+export interface RuleLifecycleSettingsUpdate {
+  rule_lifecycle_enabled?: boolean; rule_review_interval_days?: number; rule_review_warn_days?: number; rule_expiry_warn_days?: number;
+  expected_version?: string;
 }
 export interface CleanupSettingsUpdate {
   cleanup_max_rules?: number; cleanup_delete_min_days?: number; cleanup_management_sources?: string[];
   cleanup_management_ports?: number[];
+  expected_version?: string;
 }
 export type CleanupActionKind = "disable" | "enable" | "delete";
 export type CleanupOperationKind = CleanupActionKind | "restore";

@@ -47,6 +47,21 @@ describe("dashboard asks only for what the role may read (R29b)", () => {
     expect(screen.getByText("dashboard.fleetHealth")).toBeInTheDocument();
   });
 
+  it("a role with hosts.read only gets no audit card and no open-actions card (the server leaves their data out), one with the right gets them", async () => {
+    held = ["hosts.read"];
+    const first = render(<DashboardPage />);
+    await screen.findByText("fw1");
+    expect(screen.queryByText("dashboard.activity")).toBeNull();
+    expect(screen.queryAllByText("dashboard.pendingActions")).toHaveLength(0);
+    first.unmount();
+    forgetPermissions();
+    held = ["hosts.read", "audit.read", "vpn.read"];
+    render(<DashboardPage />);
+    await screen.findByText("fw1");
+    await screen.findByText("dashboard.activity");
+    expect(screen.getAllByText("dashboard.pendingActions").length).toBeGreaterThan(0);
+  });
+
   it("asks for each call as soon as the matching permission is held", async () => {
     held = ["hosts.read", "maintenance.read", "security.read", "notifications.read"];
     render(<DashboardPage />);

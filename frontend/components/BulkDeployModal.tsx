@@ -9,6 +9,7 @@ import { OverlapHint } from "@/components/OverlapHint";
 import { ManagementGuardHint, ManagementGuardState, NO_GUARD } from "@/components/ManagementGuardHint";
 import { DeployCommentField, useDeployCommentRequired } from "@/components/DeployCommentField";
 import { useToast } from "@/components/ui/Toast";
+import { useApproval } from "@/components/ApprovalRequestDialog";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useEffect, useState } from "react";
 
@@ -61,11 +62,16 @@ export function BulkDeployModal({ rules: initialRules, onClose, onDone }: { rule
   const unacknowledged = deployable.filter((l) => guards[l.rule.id]?.risk === "blocks" && !guards[l.rule.id]?.acknowledged).length
     + (togetherBlocks && !together.acknowledged ? 1 : 0);
   const byId = new Map(rules.map((r) => [r.id, r]));
+  const approval = useApproval();
+  const needsApproval = approval.requires(deployable.flatMap((l) => l.plan!.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id)));
 
   async function deploy() {
     setBusy(true); setError(null);
     try {
-      const outcome = await api.bulkDeployRules(deployable.map((l) => ({ rule_id: l.rule.id, preview_token: l.plan!.token, acknowledge_management_risk: (guards[l.rule.id]?.risk === "blocks" && guards[l.rule.id]?.acknowledged) || (togetherBlocks && together.acknowledged) })), comment);
+      // One request for the whole selection when the server asks for an approval; nothing is rolled out then, and nothing is repeated.
+      const run = await approval.guard(() => api.bulkDeployRules(deployable.map((l) => ({ rule_id: l.rule.id, preview_token: l.plan!.token, acknowledge_management_risk: (guards[l.rule.id]?.risk === "blocks" && guards[l.rule.id]?.acknowledged) || (togetherBlocks && together.acknowledged) })), comment));
+      if (run.pending) return;
+      const outcome = run.value;
       setResult(outcome);
       onDone();
     } catch (e) { setError(errorMessage(e, "review.pushFailed")); }
@@ -132,7 +138,7 @@ export function BulkDeployModal({ rules: initialRules, onClose, onDone }: { rule
           {deployable.length > 0 && <DeployCommentField value={comment} onChange={setComment} required={commentRequired} disabled={busy} />}
           <p className="text-sm text-slate-600">{deployable.length === 0 ? t("rules.bulk.nothingToDeploy") : t("rules.bulk.willDeploy", { count: deployable.length, total: loaded.length })}</p>
           <div className="flex flex-wrap gap-2">
-            <Button disabled={busy || deployable.length === 0 || unacknowledged > 0 || (commentRequired && !comment.trim())} loading={busy} onClick={deploy}>{busy ? t("rules.bulk.deploying") : t("rules.bulk.deploy", { count: deployable.length })}</Button>
+            <Button disabled={busy || deployable.length === 0 || unacknowledged > 0 || (commentRequired && !comment.trim())} loading={busy} onClick={deploy}>{busy ? t(needsApproval ? "approvals.requesting" : "rules.bulk.deploying") : needsApproval ? t("approvals.requestButton") : t("rules.bulk.deploy", { count: deployable.length })}</Button>
             <Button variant="ghost" disabled={busy} onClick={onClose}>{t("rules.bulk.close")}</Button>
           </div>
           {unacknowledged > 0 && <p className="text-xs text-red-700">{t("rules.management.needsAck")}</p>}

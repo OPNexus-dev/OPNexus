@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     skip_migration_backup: bool = False
     migration_backup_keep: int = 5
 
+    # ── Capacity check before an alias rollout (app/services/capacity_check.py, R19) ──
+    # From this share of the firewall's table-entry limit on, the alias preview shows the numbers (a hint, never a block).
+    capacity_warn_percent: int = 80
+
     # ── Update check (app/services/update_check_service.py) ───────────
     # Release-Feed im Format von GitHub/Forgejo `releases/latest`, z. B.
     #   https://api.github.com/repos/<owner>/<repo>/releases/latest

@@ -1,6 +1,7 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
+import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { confirmWithFinding, withManagementAck } from "@/lib/managementAck";
 import { api, AuditOperation, Rule, RuleCreate, RulePreview, RuleRevision } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
@@ -37,6 +38,8 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
   const toast = useToast();
   const { t, ts, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
+  const approval = useApproval();
+  const needsApproval = approval.requires(plan?.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id));
   const fieldLabel = (field: string) => (`fields.${field}` !== t(`fields.${field}`) ? t(`fields.${field}`) : field);
   useEffect(() => {
     let active = true;
@@ -63,7 +66,7 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
   async function push() {
     if (!plan) return;
     setBusy(true); setError(null);
-    try { await api.deployRule(rule.id, plan.token, guardAcknowledged(guard), comment); toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed(); }
+    try { const out = await approval.guard(() => api.deployRule(rule.id, plan.token, guardAcknowledged(guard), comment)); if (out.pending) return; toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed(); }
     catch (e) { setError(errorMessage(e, "review.pushFailed")); setPlan(null); }
     finally { setBusy(false); }
   }
@@ -82,7 +85,9 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
     setBusy(true); setError(null); setNotice(null);
     try {
       if (action === "remove") {
-        const done = await withManagementAck((ack) => api.removePreviousTarget(rule.id, host.host_id, plan.token, ack || early), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }));
+        const out = await approval.guard(() => withManagementAck((ack) => api.removePreviousTarget(rule.id, host.host_id, plan.token, ack || early), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true })));
+        if (out.pending) return;
+        const done = out.value;
         if (done.declined) { setBusy(false); return; }
       }
       else await api.retryRollback(rule.id, host.host_id, plan.token);
@@ -92,6 +97,7 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
   }
   return <Modal title={mode === "preview" ? t("review.previewTitle") : t("review.rule.historyTitle")} onClose={() => { if (!busy) onClose(); }}>
     <p className="mb-4 font-medium text-slate-700">{rule.description}</p>
+    <ApprovalBadge kind="rule" id={rule.id} hint className="-mt-2 mb-4" />
     {loading && <Loading className="py-4">{t("common.loading")}</Loading>}
     {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
     {notice && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
@@ -113,7 +119,7 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
         </tbody></table>}
       </div>)}
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
-      {plan.can_deploy && <div className="space-y-2"><DeployCommentField value={comment} onChange={setComment} required={commentRequired} disabled={busy} /><Button disabled={busy || loading || guardPending(guard) || (commentRequired && !comment.trim())} onClick={push} loading={busy}>{busy ? t("review.pushing") : t("review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
+      {plan.can_deploy && <div className="space-y-2"><DeployCommentField value={comment} onChange={setComment} required={commentRequired} disabled={busy} /><Button disabled={busy || loading || guardPending(guard) || (commentRequired && !comment.trim())} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : "review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
     </div>}
     {mode === "history" && !loading && draftPlan && <section className="mb-4 space-y-2" aria-label={t("review.rule.draftVsDeployed")}>
       <p className="text-sm font-medium text-slate-700">{t("review.rule.draftVsDeployed")}</p>

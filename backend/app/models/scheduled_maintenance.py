@@ -33,7 +33,7 @@ class ScheduledMaintenance(Base):
     host_name: Mapped[str] = mapped_column(String(120))
     action: Mapped[str] = mapped_column(String(32))  # reboot | update | major_update
     run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|running|succeeded|failed|cancelled
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|running|succeeded|failed|cancelled|skipped (its creator no longer holds maintenance.execute)
     actor: Mapped[str] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     result: Mapped[dict] = mapped_column(JSON, default=dict)

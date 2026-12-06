@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app.database import SessionLocal
 from app.models.user import AdminUser
-from app.services import totp_service
+from app.services import approval_service, totp_service
 
 
 async def main(username: str) -> int:
@@ -26,6 +26,7 @@ async def main(username: str) -> int:
         user.totp_enabled = False
         user.totp_recovery_hashes = None
         user.totp_last_step = 0
+        await approval_service.withdraw_for_account(db, user.id, "account_reset")
         await db.commit()
     print(f"Two-factor sign-in disabled for {username}.")
     return 0

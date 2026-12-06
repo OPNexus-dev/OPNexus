@@ -13,9 +13,19 @@ from app.models.overlay import OverlayPeer
 from app.models.user import AdminUser
 from app.routers.auth import current_user
 from app.schemas.overlay import OverlaySettingsRead, OverlaySettingsUpdate, PeerCreate, PeerRead, PeerUpdate
+from app.services import edit_version
 from app.services import overlay_service as svc
 
 router = APIRouter(prefix="/overlay", tags=["overlay"])
+
+
+def _settings_version(cfg) -> str:
+    return edit_version.version_of(enabled=cfg.enabled, endpoint=cfg.endpoint, subnet=cfg.subnet, listen_port=cfg.listen_port)
+
+
+def _peer_version(peer) -> str:
+    """What a peer's edit form changes: its key and the firewall it belongs to."""
+    return edit_version.version_of(public_key=peer.public_key, host_id=peer.host_id)
 
 
 async def _settings_read(db: AsyncSession) -> dict:
@@ -24,7 +34,7 @@ async def _settings_read(db: AsyncSession) -> dict:
     return {
         "enabled": cfg.enabled, "endpoint": cfg.endpoint, "subnet": cfg.subnet, "listen_port": cfg.listen_port,
         "hub_public_key": svc.hub_public_key() if cfg.enabled else None, "hub_address": str(svc.hub_address(net)),
-        "hub_state": svc.hub_state(svc.read_status()),
+        "hub_state": svc.hub_state(svc.read_status()), "version": _settings_version(cfg),
     }
 
 
@@ -33,7 +43,7 @@ async def _peers(db: AsyncSession) -> list[dict]:
     rows = (await db.execute(select(OverlayPeer, OpnsenseHost.name).outerjoin(OpnsenseHost, OverlayPeer.host_id == OpnsenseHost.id).order_by(OverlayPeer.ip))).all()
     return [
         {"id": p.id, "name": p.name, "ip": p.ip, "public_key": p.public_key, "host_id": p.host_id, "host_name": host_name,
-         **svc.peer_status(status, p.public_key)}
+         "version": _peer_version(p), **svc.peer_status(status, p.public_key)}
         for p, host_name in rows
     ]
 
@@ -46,6 +56,7 @@ async def overview(db: AsyncSession = Depends(get_db)):
 @router.put("/settings", response_model=OverlaySettingsRead)
 async def update_settings(payload: OverlaySettingsUpdate, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
     cfg = await svc.get_settings(db)
+    await edit_version.check(db, payload.expected_version, _settings_version(cfg))      # not in the audit trail: no name to give
     if payload.subnet is not None and payload.subnet.strip() != cfg.subnet:
         try:
             svc.parse_subnet(payload.subnet)
@@ -99,6 +110,7 @@ async def update_peer(peer_id: uuid.UUID, payload: PeerUpdate, db: AsyncSession 
     peer = await db.get(OverlayPeer, peer_id)
     if peer is None:
         raise api_error(404, ErrorCode.OVERLAY_PEER_NOT_FOUND)
+    await edit_version.check(db, payload.expected_version, _peer_version(peer))
     if payload.public_key is not None:
         key = payload.public_key.strip()
         if key and not svc.valid_public_key(key):

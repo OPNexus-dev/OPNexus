@@ -2,11 +2,13 @@
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { Input } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
 import { api, SystemSetting } from "@/lib/api";
+import { useEditConflict } from "@/lib/editConflict";
 import { useCan } from "@/lib/usePermissions";
 import { RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -33,14 +35,18 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
   const [draft, setDraft] = useState<Draft>({});
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [version, setVersion] = useState<string | undefined>(undefined);   // R23: fingerprint of the settings these drafts were filled from
+  const { conflict, capture, clear } = useEditConflict();
 
-  function apply(next: SystemSetting[]) {
-    setItems(next);
-    setDraft(draftOf(next));
+  function apply(body: { settings: SystemSetting[]; version?: string }) {
+    clear();
+    setItems(body.settings);
+    setDraft(draftOf(body.settings));
+    setVersion(body.version);
   }
 
   useEffect(() => {
-    api.systemSettings().then((body) => apply(body.settings)).catch((e) => setError(errorMessage(e)));
+    api.systemSettings().then(apply).catch((e) => setError(errorMessage(e)));
   }, [errorMessage]);
 
   const byGroup = useMemo(() => {
@@ -60,10 +66,10 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
     setSaving(label);
     setError("");
     try {
-      apply((await api.saveSystemSettings(values)).settings);
+      apply(await api.saveSystemSettings(values, version));
       toast.show(t("settings.system.saved"), "success");
     } catch (e) {
-      setError(errorMessage(e, "common.saveFailed"));
+      if (!capture(e)) setError(errorMessage(e, "common.saveFailed"));
     } finally {
       setSaving(null);
     }
@@ -224,6 +230,7 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
           {error}
         </p>
       )}
+      {conflict && <ConflictNotice conflict={conflict} onReload={async () => { setError(""); apply(await api.systemSettings()); }} />}
     </>
   );
 }

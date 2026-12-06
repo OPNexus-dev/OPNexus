@@ -40,25 +40,97 @@ Eine Kurzfassung steht in der [README](../README.md), die Änderungen je Version
 
 ### Voraussetzungen
 
-- Ein Server mit **Docker und dem Compose-Plugin**. OPNexus läuft als
-  Compose-Stack (Datenbank, Backend, Frontend, TLS-Proxy).
-- Eine oder mehrere **OPNsense-Firewalls**, deren Weboberfläche vom OPNexus-Server
-  aus per HTTPS erreichbar ist. OPNexus nutzt die REST-API des OPNsense-Kerns; auf
-  den Firewalls muss dafür nichts installiert werden. Nur die ACME-Ausstellung
-  braucht dort das Plugin `os-acme-client`.
-- Je Firewall ein **API-Schlüssel** (siehe [Firewalls anbinden](#firewalls-anbinden)).
+Was du vor der Installation brauchst: einen Server mit Docker, Netzwerkzugang von dort zu deinen Firewalls und einen API-Schlüssel pro Firewall.
+
+**Auf dem Server, auf dem OPNexus läuft**
+
+| Was | Einzelheiten |
+|---|---|
+| Betriebssystem | Linux ist die getestete Plattform. Windows (Docker Desktop mit WSL 2) und macOS funktionieren ebenfalls, siehe [Installation unter Windows und macOS](#installation-unter-windows-und-macos) |
+| Software | **Docker** und das **Compose-Plugin** (`docker compose`, Version 2). OPNexus läuft als Compose-Stack: Datenbank, Backend, Frontend und TLS-Proxy |
+| Arbeitsspeicher | Eine laufende Instanz mit wenigen Firewalls braucht im Leerlauf etwa **0,5 GB** RAM (an einer Testinstanz gemessen). Wer die Images selbst aus dem Quelltext baut, braucht mehrere GB zusätzlich; auf kleinen Rechnern daher das Release-Bundle verwenden |
+| Festplatte | Etwa **1 GB** für die signierten Release-Images, dazu Datenbank und Sicherungen, die mit der Zahl der Firewalls und der gewählten Aufbewahrung wachsen |
+| Netzwerk | Ausgehend HTTPS zu jeder verwalteten Firewall. Eingehend: **443** (Weboberfläche) und **80** (leitet auf 443 um). Optional: **51820/udp** für Firewalls hinter NAT (siehe [Firewalls hinter NAT](#firewalls-hinter-nat-management-tunnel)), **8445** nur zwischen den Knoten eines OPNexus-Hochverfügbarkeitspaars |
+| Browser | Ein aktueller Browser mit aktiviertem JavaScript |
+
+**An den Firewalls**
+
+- **OPNsense**, dessen Weboberfläche vom OPNexus-Server aus per HTTPS erreichbar ist. OPNexus nutzt die REST-API des OPNsense-Kerns; auf den Firewalls muss nichts installiert werden. Nur die ACME-Ausstellung braucht dort das Plugin `os-acme-client`. OPNexus wird gegen die OPNsense-Reihe 26.x entwickelt und getestet. Einzelne Funktionen brauchen eine neuere Version und sagen das auf ihrer Seite; zum Beispiel braucht das Ändern von Schnittstellen-IPs per API OPNsense 26.7.6.
+- Pro Firewall ein **API-Schlüssel** (siehe [Firewalls anbinden](#firewalls-anbinden)).
+
+Bereit? Weiter mit dem [Schnellstart](#schnellstart-von-null-zur-ersten-regel).
+
+### Schnellstart: von null zur ersten Regel
+
+Dieser Weg führt dich in etwa einer halben Stunde von einem leeren Server zu einer Regel, die auf einer Firewall aktiv ist. Jeder Schritt nennt, was du danach sehen solltest.
+
+1. **Installieren.** Folge [Installation aus dem Release-Bundle](#installation-aus-dem-release-bundle). Wenn `docker compose up -d` durch ist, zeigt `docker compose ps` alle Dienste als *healthy* (der erste Start kann einige Minuten dauern, bis die Datenbank angelegt ist).
+2. **Admin-Passwort holen.** Führe `./opnexus password` aus. Es gibt **einmalig** ein neues Zufallspasswort aus; notiere es.
+3. **Anmelden.** Öffne `https://localhost` (oder die Adresse des Servers, sobald sie gesetzt ist, siehe [Zugriff aus dem Netz und TLS](#zugriff-aus-dem-netz-und-tls)). Der Browser warnt vor dem Zertifikat, bis du die interne CA importiert hast; das ist erwartet. Nach der Anmeldung öffnet sich der **Einrichtungsassistent** (siehe [Der Einrichtungsassistent](#der-einrichtungsassistent)).
+4. **API-Schlüssel an der Firewall erstellen.** In OPNsense unter **System › Access › Users** einen eigenen Benutzer anlegen und unter **API keys** auf das Plus klicken; der Browser lädt eine Datei mit Schlüssel und Secret herunter. Gib dem Benutzer die nötigen Rechte (am einfachsten: die Gruppe `admin`).
+5. **Firewall anbinden.** Im Assistenten (oder unter **Übersicht › Hosts**) Name, Adresse, Schlüssel und Secret eintragen, **Zertifikat abrufen** klicken und den Fingerabdruck bestätigen. Direkt nach dem Speichern solltest du die Firewall als **online** sehen. Steht dort offline, nennt die Meldung den Grund (siehe [Host eintragen](#host-eintragen)).
+6. **Regel anlegen.** Unter **Regelwerk › Regeln** auf **Neue Regel** klicken, Schnittstelle, Aktion, Quelle, Ziel und Port ausfüllen und die Firewall als Ziel wählen. Als Entwurf speichern; noch wird keine Firewall angefasst.
+7. **Prüfen und ausrollen.** Klicke **Prüfen & ausrollen**. Die Vorschau zeigt die neue Regel je Firewall als Feldvergleich. Klicke auf Ausrollen. Die Regel ist jetzt auf der Firewall aktiv, **auf Probe**.
+8. **Bestätigen.** Klicke innerhalb von 180 Sekunden **Bestätigen**. Die Regel zeigt den Zustand *Ausgerollt*. Tust du nichts, nimmt OPNexus die Regel von selbst wieder weg: Das ist das Sicherheitsnetz, das verhindert, dass dich eine falsche Regel aussperrt.
+
+**Wie es weitergeht**
+
+- Firewalls gruppieren und Regeln über mehrere hinweg teilen: [Gerätegruppen](#gerätegruppen).
+- Kolleginnen und Kollegen mit eingeschränkten Rechten hereinlassen: [Benutzer, Rollen und Anmeldung](#benutzer-rollen-und-anmeldung).
+- Benachrichtigt werden, wenn etwas nicht stimmt: [Benachrichtigungen](#benachrichtigungen).
+- Sicherungen und Updates einrichten: [Konfigurationssicherungen der Firewalls](#konfigurationssicherungen-der-firewalls) und [Update-Center](#update-center).
+
+### Konzepte und Begriffe
+
+Ein paar Gedanken erklären das meiste an OPNexus. Lies diese Seite einmal; der Rest der Dokumentation baut darauf auf.
+
+**Zentral und lokal.** Firewall-Regeln, Aliase und NAT-Einträge lassen sich **zentral** in OPNexus pflegen und auf viele Firewalls ausrollen. Was nur auf einer Firewall existiert, bleibt **lokal** dort (zum Beispiel Regeln, die in der Oberfläche der Firewall angelegt wurden). Lokale Objekte kannst du in OPNexus übernehmen ([Von Hand angelegte Regeln übernehmen](#von-hand-angelegte-regeln-übernehmen)) oder in Ruhe lassen.
+
+**Ziele.** Ein zentrales Objekt wird auf seine **Ziele** ausgerollt: einzelne Firewalls, eine [Gerätegruppe](#gerätegruppen) oder beides.
+
+**Der sichere Weg einer Änderung.** Nichts erreicht eine Firewall aus Versehen:
+
+1. **Entwurf:** du bearbeitest; keine Firewall wird angefasst.
+2. **Vorschau:** OPNexus zeigt je Firewall, was sich ändern würde.
+3. **Ausrollen (Push):** OPNexus schreibt die Änderung und wendet sie an. Sie läuft jetzt **auf Probe**.
+4. **Bestätigen:** du bestätigst im Zeitfenster (Standard 180 Sekunden), und die Änderung wird dauerhaft.
+5. **Automatische Rücknahme:** ohne Bestätigung stellt OPNexus den vorherigen Zustand von selbst wieder her.
+
+Einzelheiten und Ausnahmen stehen unter [Der Ablauf](#der-ablauf).
+
+**Drift.** Der Unterschied zwischen dem, was OPNexus zuletzt ausgerollt hat, und dem, was tatsächlich auf der Firewall steht, meist weil jemand von Hand geändert hat. Die [Live-Ansicht](#live-ansicht-und-drift) zeigt ihn; OPNexus überschreibt ihn nie stillschweigend.
+
+**Cluster und Hochverfügbarkeit.** Zwei verschiedene Dinge teilen sich das Wort:
+
+- Ein **Cluster** (CARP) ist ein Paar *Firewalls*, die sich gegenseitig ablösen. OPNexus fasst die Knoten über den Cluster-Namen zusammen und vergleicht sie: [HA-Cluster und CARP](#ha-cluster-und-carp).
+- **OPNexus-Hochverfügbarkeit** (Warmreserve) betrifft OPNexus *selbst*: eine zweite OPNexus-Instanz, die übernimmt, wenn die erste ausfällt: [Hochverfügbarkeit (Warmreserve)](#hochverfügbarkeit-warmreserve).
+
+**Wer was darf.** Jeder Benutzer hat eine **Rolle**, und eine Rolle ist eine Menge von **Rechten**. Drei Rollen sind eingebaut (`admin`, `operator`, `read_only`); du kannst eigene definieren. API-Tokens tragen die Rechte ihres Benutzers, auf Wunsch durch einen Geltungsbereich eingeschränkt. Siehe [Benutzer, Rollen und Anmeldung](#benutzer-rollen-und-anmeldung).
+
+**Begriffe in dieser Dokumentation**
+
+| Begriff | Bedeutung |
+|---|---|
+| **Firewall**, **Host** | Eine verwaltete OPNsense-Firewall. Oberfläche und API sagen stellenweise *Host*; beides meint dasselbe |
+| **Ausrollen**, **Push** | Eine Änderung auf Firewalls schreiben. Austauschbar verwendet; die Schaltfläche heißt *Ausrollen* oder *Prüfen & ausrollen* |
+| **Auf Probe** | Der Zustand zwischen Ausrollen und Bestätigen. Eine Änderung auf Probe ist live, wird aber zurückgenommen, wenn du nicht bestätigst |
+| **Zurücknehmen**, **Rollback** | Eine Änderung rückgängig machen. OPNexus nimmt nach einem unbestätigten Ausrollen selbst zurück; ein *Rollback* in den Wartungskapiteln meint die Rückkehr zu einer früheren Firmware oder Konfiguration |
+| **Vorschau** | Der feldweise Vergleich vor dem Ausrollen. Er beruht auf dem, was OPNexus zuletzt gespeichert hat, nicht auf einer Live-Abfrage (die macht die Live-Ansicht) |
+| **Übernehmen** | Ein vorhandenes Firewall-Objekt in die zentrale Verwaltung aufnehmen |
+| **Knoten** | Eine Firewall eines HA-Paars oder eine OPNexus-Instanz eines OPNexus-HA-Paars |
+| **Geltungsbereich** | Die Begrenzung eines API-Tokens (zum Beispiel nur lesen) |
 
 ### Installation aus dem Release-Bundle
 
 Das ist der empfohlene Weg, auf Linux, macOS und Windows (WSL). Das Bundle
-(`opnexus-<version>.tar.gz` auf der Release-Seite) enthält eine fertige Compose-Datei mit den
+(`opnexus-<version>.tar.gz` auf der Release-Seite; dieselbe Datei gibt es auch als `opnexus.tar.gz`, auf die der Link unten immer das neueste Release zeigt) enthält eine fertige Compose-Datei mit den
 signierten Release-Images (Standard-Registry: `ghcr.io/opnexus-dev`), eine Vorlage für die
 `.env`, das Werkzeug `opnexus` und eine Kurzanleitung (`INSTALL.txt`). Auf dem Rechner wird
 nichts gebaut; `docker compose up -d` lädt die Images beim ersten Mal selbst.
 
 ```bash
-curl -LO https://github.com/OPNexus-dev/OPNexus/releases/download/v<version>/opnexus-<version>.tar.gz
-tar xzf opnexus-<version>.tar.gz && cd opnexus-<version>
+curl -LO https://github.com/OPNexus-dev/OPNexus/releases/latest/download/opnexus.tar.gz
+tar xzf opnexus.tar.gz && cd opnexus-*
 install -m 600 .env.example .env     # nur für dich lesbar
 sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|" .env   # eigenes Datenbank-Passwort
 docker compose up -d
@@ -76,18 +148,19 @@ sed -i 's|^OPNEXUS_SITES=.*|OPNEXUS_SITES=192.168.1.50|; s|^OPNEXUS_DEFAULT_SNI=
 Das Datenbank-Passwort musst du dir nicht merken, es steht in der `.env`. Weitere Einstellungen (Adressen, TLS) stehen unter
 [Konfiguration (`.env`)](#konfiguration-env).
 
-**Gut zu wissen**
-
-- `POSTGRES_PASSWORD` (ebenso `POSTGRES_DB` und `POSTGRES_USER`) gilt **nur beim allerersten Start** mit einem leeren
-  Datenbank-Volume. Das Volume behält sein Passwort. Ändert sich das Passwort in der `.env` später, lehnt die Datenbank
-  das Backend ab, und Backend und `postgres-backup` starten in einer Schleife neu (das Backend-Log nennt den Grund). Entweder das
-  ursprüngliche Passwort wieder eintragen oder, wenn noch keine Daten da sind, mit `docker compose down -v` die Volumes entfernen
-  (**löscht die Datenbank und alle Zugangsdaten**).
-- Der Compose-Projektname ist immer `opnexus`, **egal in welchem Ordner** du installierst. Ein zweiter Ordner (etwa ein neu
-  entpacktes Bundle neben dem alten) nutzt deshalb dieselben Container und Volumes. Für eine wirklich getrennte zweite Instanz
-  siehe [Zweite Instanz auf demselben Rechner](#zweite-instanz-auf-demselben-rechner).
-- Der erste Start legt das Datenbankschema an; auf langsamen Rechnern (Raspberry Pi, kleine VM) kann das mehrere Minuten dauern.
-  `docker compose ps` zeigt „starting“, bis das Backend gesund ist.
+> [!NOTE]
+> **Gut zu wissen**
+>
+> - `POSTGRES_PASSWORD` (ebenso `POSTGRES_DB` und `POSTGRES_USER`) gilt **nur beim allerersten Start** mit einem leeren
+>   Datenbank-Volume. Das Volume behält sein Passwort. Ändert sich das Passwort in der `.env` später, lehnt die Datenbank
+>   das Backend ab, und Backend und `postgres-backup` starten in einer Schleife neu (das Backend-Log nennt den Grund). Entweder das
+>   ursprüngliche Passwort wieder eintragen oder, wenn noch keine Daten da sind, mit `docker compose down -v` die Volumes entfernen
+>   (**löscht die Datenbank und alle Zugangsdaten**).
+> - Der Compose-Projektname ist immer `opnexus`, **egal in welchem Ordner** du installierst. Ein zweiter Ordner (etwa ein neu
+>   entpacktes Bundle neben dem alten) nutzt deshalb dieselben Container und Volumes. Für eine wirklich getrennte zweite Instanz
+>   siehe [Zweite Instanz auf demselben Rechner](#zweite-instanz-auf-demselben-rechner).
+> - Der erste Start legt das Datenbankschema an; auf langsamen Rechnern (Raspberry Pi, kleine VM) kann das mehrere Minuten dauern.
+>   `docker compose ps` zeigt „starting“, bis das Backend gesund ist.
 
 ### Installation aus dem Quellcode
 
@@ -119,7 +192,7 @@ Anmeldung startet und im Ruhezustand anhält.
 
 ### Images prüfen (Signatur)
 
-Die Release-Images sind mit [cosign](https://github.com/sigstore/cosign) signiert (ab 1.23.9).
+Die Release-Images sind mit [cosign](https://github.com/sigstore/cosign) signiert (seit 1.23.9).
 Damit lässt sich prüfen, dass ein Image wirklich von OPNexus stammt und seit dem Bau nicht
 verändert wurde. Der öffentliche Schlüssel liegt als `cosign.pub` im Repository und im
 Release-Bundle:
@@ -253,9 +326,9 @@ werden. Bei einem HA-Paar stellt jeder Knoten sein eigenes Zertifikat für die V
 Knoten gleich hält. `OPNEXUS_WEB_CERT=internal` in der `.env` bringt ein Zertifikat je Adresse zurück.
 
 **Ein eigenes Zertifikat.** Für ein Zertifikat der Firmen-CA oder eines, das anderswo ausgestellt wurde (etwa von Let's Encrypt auf einem anderen
-Rechner): in der Weboberfläche **Einstellungen › Zugriff › Webzertifikat** öffnen (braucht den Updater-Dienst, siehe „Updates per Klick“), **Eigenes Zertifikat
+Rechner): in der Weboberfläche **Einstellungen › Anmeldung & Zugriff › Webzertifikat** öffnen (braucht den Updater-Dienst, siehe „Updates per Klick“), **Eigenes Zertifikat
 einspielen** wählen, Zertifikatskette (PEM, Zertifikat zuerst) und privaten Schlüssel (PEM, **ohne** Passphrase) einfügen oder als Datei wählen und **Prüfen**
-drücken. Der Dialog zeigt, was er gefunden hat (Subjekt, Ablauf, Adressen und welche Ihrer Adressen das Zertifikat nicht abdeckt); **Einspielen** wird nur für
+drücken. Der Dialog zeigt, was er gefunden hat (Subjekt, Ablauf, Adressen und welche deiner Adressen das Zertifikat nicht abdeckt); **Einspielen** wird nur für
 genau das Geprüfte frei. Der Proxy startet bis zu eine Minute neu, die Seite meldet, wann das Zertifikat aktiv ist. Ein Browser, der dem Aussteller nicht
 vertraut, zeigt danach eine Warnung. **Zurück zum internen Zertifikat** macht es rückgängig. Der private Schlüssel läuft einmal durch OPNexus und wird nur im Volume
 des Proxys gespeichert; er steht in keinem Protokoll und nicht im Audit. Dasselbe auf der Kommandozeile: die beiden Dateien auf den Server legen und ausführen
@@ -266,9 +339,9 @@ des Proxys gespeichert; er steht in keinem Protokoll und nicht im Audit. Dasselb
 ./opnexus cert remove        # zurück zum Zertifikat der internen CA
 ```
 
-`cert install` prüft zuerst die Dateien (lesbar, der Schlüssel gehört zum Zertifikat, nicht abgelaufen, für welche Ihrer Adressen es gilt), schreibt sie
+`cert install` prüft zuerst die Dateien (lesbar, der Schlüssel gehört zum Zertifikat, nicht abgelaufen, für welche deiner Adressen es gilt), schreibt sie
 in das Volume des Proxys, startet den Proxy neu und **sieht nach, was der Proxy tatsächlich ausliefert**. Liefert er das neue Zertifikat nicht aus,
-wird alles zurückgenommen und der vorherige Zustand wiederhergestellt. Ein Zertifikat, das nur für einige Ihrer Adressen gilt, wird mit einer Warnung
+wird alles zurückgenommen und der vorherige Zustand wiederhergestellt. Ein Zertifikat, das nur für einige deiner Adressen gilt, wird mit einer Warnung
 eingespielt, die die übrigen nennt; eines, das für keine gilt, wird abgelehnt. Ein eigenes Zertifikat erneuert sich nicht selbst: vor dem Ablauf `cert install`
 erneut ausführen (`cert status` zeigt die verbleibenden Tage). Bei einem HA-Paar gibt der Primär das Zertifikat und die Einstellung mit dem regelmäßigen
 Abgleich (alle 5 Minuten, sofort mit `./opnexus ha sync`) an den Standby weiter. Die Installation braucht OPNexus 1.41 oder neuer (der Befehl sagt es, wenn
@@ -302,14 +375,42 @@ Internet ist das nicht geeignet.
 
 ## Betriebseinstellungen im Webinterface
 
-Unter **Einstellungen › Betriebseinstellungen** stellst du ein, wofür früher die `.env` des Servers nötig war:
+**Einstellungen** (Menü *System › Einstellungen*) hat sechs Bereiche, links aufgelistet. Jeder kann sein eigenes Konto ändern; die übrigen Bereiche sind
+für Admins. Vieles, wofür früher die `.env` des Servers nötig war, stellst du hier ein.
 
-| Bereich | Einstellungen |
-|---|---|
-| Anmeldung und Sitzungen | Sitzungsdauer, Fehlversuche je Konto und je Absender, Zeitfenster, Sperrdauer |
-| Ausrollen und Firewall-Zugriff | Bestätigungsfrist beim Ausrollen, Zeitlimit für Firewall-Anfragen, Sicherungen vor Updates |
-| Messungen und Aufbewahrung | Messintervall Systemauslastung, Aufbewahrung der Messwerte, Intervall Regelverlauf, Intervall der Versionsprüfung |
-| Überwachung von außen und Mail | Heartbeat-Adresse, CA des Mailservers (PEM einfügen), Zeitlimit Mailversand |
+| Bereich | Was er enthält |
+| --- | --- |
+| Mein Konto | **Darstellung** (hell, dunkel, System), **Sprache** (Deutsch, Englisch), **Passwort ändern**, **Zwei-Faktor-Anmeldung**: siehe [Zwei-Faktor-Anmeldung](#zwei-faktor-anmeldung). Die Wahl gilt für dein Konto. |
+| Benachrichtigungen | Kanäle (Webhook, E-Mail, weitere Kanäle), die zu meldenden Ereignisse, Prüfintervall, Sprache der Nachrichten, Schwellen und Entprellung, beobachtete Dienste und *Überwachung von außen und Mail*. Siehe [Benachrichtigungen](#benachrichtigungen). |
+| Anmeldung & Zugriff | *Anmeldung und Sitzungen*, *Single Sign-on (OIDC)*, *Aufgabentrennung*, *Rollen*, *Freigaben (Vier-Augen)*, *Regel-Lebenszyklus*, *Webzertifikat*, *Firewall-Oberfläche über OPNexus*. |
+| Betrieb | *Ausrollen und Firewall-Zugriff*, *Messungen und Aufbewahrung*, *Log-Erfassung*, *Regel-Bereinigung*. |
+| Sicherung & Export | *Backups* der Firewall-Konfigurationen (Zeitplan, extern) und *Audit-Export* (Syslog, Webhook). |
+| System | *OPNexus aktualisieren* (Versionsprüfung, Update per Klick), *Hochverfügbarkeit*, *Einrichtungsassistent*, *Über OPNexus*. |
+
+**Die Zahlenwerte** mit Standard und erlaubtem Bereich (das Feld zeigt beides):
+
+| Einstellung | Bereich › Block | Standard | Erlaubt |
+| --- | --- | --- | --- |
+| Sitzungsdauer | Anmeldung & Zugriff › Anmeldung und Sitzungen | 30 Tage | 1–365 |
+| Fehlversuche je Konto | gleich | 5 | 3–50 |
+| Fehlversuche je Absender | gleich | 20 | 5–500 |
+| Zeitfenster für Fehlversuche | gleich | 300 s | 60–3600 |
+| Sperrdauer | gleich | 300 s | 60–86400 |
+| Bestätigungsfrist beim Ausrollen | Betrieb › Ausrollen und Firewall-Zugriff | 180 s | 60–1800 |
+| Zeitlimit für Firewall-Anfragen | gleich | 10 s | 5–120 |
+| Sicherungen vor Updates | gleich | 5 | 1–50 |
+| Warnen, wenn Alias-Tabellen sich füllen (siehe [Kapazitätsprüfung](#kapazitätsprüfung-vor-dem-ausrollen-eines-alias-seit-143)) | gleich | 80 % | 50–99 |
+| Messintervall Systemauslastung | Betrieb › Messungen und Aufbewahrung | 60 s | 30–3600 |
+| Messwerte aufbewahren | gleich | 30 Tage | 1–365 |
+| Intervall Regelverlauf | gleich | 900 s | 60–86400 |
+| Intervall der Versionsprüfung | gleich | 12 h | 1–168 |
+| Zeitlimit Mailversand | Benachrichtigungen › Überwachung von außen und Mail | 10 s | 5–120 |
+
+Die übrigen Einstellungen dieser Blöcke: *Heartbeat-Adresse* und *CA des Mailservers* (PEM einfügen) unter *Überwachung von außen und Mail*; Log-Erfassung,
+Regel-Bereinigung, Backups, Audit-Export, SSO, Rollen, das Webzertifikat und die Firewall-Oberfläche stehen auf den Seiten, die in der Tabelle oben genannt sind,
+und in den Kapiteln zum jeweiligen Thema ([Logs](#logs), [Ziele bereinigen](#ziele-bereinigen), [Konfigurationssicherungen der Firewalls](#konfigurationssicherungen-der-firewalls),
+[Audit-Export](#audit-export), [Single Sign-on](#single-sign-on-oidc), [Rollen](#rollen), [Freigaben](#freigaben-vier-augen-seit-143), [Regel-Lebenszyklus](#regel-lebenszyklus-besitzer-ticket-prüfung-und-ablauf-seit-143), [Zertifikat festsetzen](#zertifikat-festsetzen-pinning) für Firewalls und
+[Zugriff aus dem Netz und TLS](#zugriff-aus-dem-netz-und-tls) für das eigene Zertifikat von OPNexus, [Firewall-Oberfläche über OPNexus](#firewall-oberfläche-über-opnexus)).
 
 Jedes Feld nennt Standard und erlaubten Bereich; „Auf Standard zurücksetzen“ nimmt eine Änderung zurück. Änderungen
 gelten sofort (spätestens nach 15 Sekunden auch in einem zweiten Backend) und stehen im Audit-Log; die Heartbeat-
@@ -318,6 +419,8 @@ Adresse und die CA nur als „gesetzt“. Ändern dürfen nur Admins.
 **Speichern bleibt grau, bis sich etwas geändert hat.** Das gilt für alle Einstellungsbereiche und für jeden Bearbeiten-Dialog in OPNexus: Der Speichern-Knopf wird
 nach der ersten Änderung aktiv und wieder grau, wenn du sie zurücknimmst. Nach einem fehlgeschlagenen Speichern bleibt er aktiv, damit nichts verloren geht. Neu anlegen
 ist nie gesperrt, und ein wiederhergestellter älterer Stand ist sofort speicherbar.
+
+**Zwei Leute bearbeiten gleichzeitig.** Ein Bearbeiten-Dialog oder Einstellungsformular merkt sich die Version, aus der es gefüllt wurde. Hat jemand anderes dasselbe Objekt inzwischen gespeichert, wird dein Speichern **abgelehnt**, statt das andere zu überschreiben, mit dem Hinweis *Inzwischen geändert*, der nennt, wer wann gespeichert hat („*X* hat das um *T* gespeichert, nachdem Sie es geöffnet haben“). Deine Eingaben bleiben stehen; **Neu laden** holt die aktuellen Werte (sie ersetzen, was du getippt hast). Seit 1.42 gilt das für Regeln, Aliase, NAT, VPN, Zertifikate, Firewalls, Hierarchie-Gruppen, Wartungsfenster, Host-Variablen, Benachrichtigungskanäle und Rollout-Pläne; **seit 1.43 auch** für Gerätegruppen, die Rolle eines Kontos, eigene Rollen und die Einstellungsformulare (Aufgabentrennung, Benachrichtigungen, Single Sign-on, Systemeinstellungen, Firewall-Oberfläche, Backups, Audit-Export, Log-Erfassung, das Overlay-Netz mit seinen Peers, die Versionsprüfung, Freigaben). Wer und wann kommt aus dem Objekt selbst oder aus dem Audit-Protokoll; wo keins von beiden es weiß (Log-Erfassung, Overlay-Einstellungen, Hierarchie-Gruppen), sagt der Hinweis nur, dass jemand anderes gespeichert hat. Geheimnisse gehen nur als Hash in die Version ein. Ein Skript, das keine Version sendet, wird nicht geprüft (siehe [REST-API: Fehler und Konflikte](#rest-api-fehler-und-konflikte)).
 
 Steht ein Wert **in der `.env`**, gilt weiterhin dieser; das Feld ist dann gesperrt und zeigt „vom Server“. So bleiben
 automatisiert eingerichtete Server steuerbar. Bewusst **nur** in der `.env` bleiben: Adressen und TLS von OPNexus
@@ -353,7 +456,11 @@ Alle Einstellungen stehen in der `.env` neben der `docker-compose.yml`. Nach ein
 
 ## Benutzer, Rollen und Anmeldung
 
-**Rollen.** Es gibt drei:
+Wer was darf und wie sich Leute anmelden: die eingebauten und eigene Rollen, Single Sign-on, Aufgabentrennung, die Freigabe von Änderungen durch eine zweite Person, Benutzerverwaltung, Passwörter und Zwei-Faktor-Anmeldung, und was zu tun ist, wenn der Zugang verloren ist.
+
+### Rollen
+
+Es gibt drei:
 
 | Rolle | Darf |
 |---|---|
@@ -366,7 +473,9 @@ Oberfläche gesperrt und werden vom Backend mit 403 abgelehnt. Ein Operator beko
 den Admin-Aktionen ebenfalls 403 („erfordert die Rolle Admin“); der Versuch steht im
 Audit. Nur das eigene Passwort sowie Farbschema und Sprache bleiben für jede Rolle änderbar.
 
-**Eigene Rollen (1.42).** Unter Einstellungen › Zugriff › Rollen stehen die drei eingebauten Rollen, und du kannst weitere anlegen. Eine Rolle ist eine
+### Eigene Rollen (seit 1.42)
+
+Unter Einstellungen › Anmeldung & Zugriff › Rollen stehen die drei eingebauten Rollen, und du kannst weitere anlegen. Eine Rolle ist eine
 Auswahl von Rechten; ein Konto hat genau eine Rolle. Typische Beispiele: ein *Prüfer*, der nur das Audit-Protokoll und den Änderungsbericht
 liest, ein *Entwurfsersteller*, der Regeln vorbereitet, aber nicht ausrollen darf, ein *Netzwerkteam*, das VPN und Zertifikate verwaltet, aber nie Regeln anfasst.
 
@@ -377,7 +486,8 @@ liest, ein *Entwurfsersteller*, der Regeln vorbereitet, aber nicht ausrollen dar
 - **Niemand vergibt mehr, als er selbst hat.** Du kannst nur Rechte ankreuzen, die du selbst hast; einem Konto kannst du keine Rolle geben, die mehr enthält als deine. Was eine Rolle schon hat, bleibt und lässt sich wegnehmen, aber nur durch jemanden, der alles hat, was die Rolle enthält. Dasselbe gilt für Konten: Wer Benutzer verwalten darf, kann Passwort oder zweiten Faktor zurücksetzen, die Rolle ändern oder löschen nur bei Konten, deren Rolle nicht mehr enthält als die eigene (eine „Helpdesk“-Rolle kann also keinen Administrator übernehmen); die eigene Rolle ändert niemand. Die Einstellungen der Einmalanmeldung (SSO) zu ändern gilt als Vergabe aller Rollen der Gruppenliste und verlangt dasselbe.
 - **Eingebaute Rollen lassen sich nicht ändern oder löschen** (kopiere sie stattdessen). Eine Rolle, die ein Konto oder eine SSO-Gruppe verwendet, lässt sich nicht löschen; die Meldung nennt die Anzahl.
 - **API-Token können nie mehr als ihr Konto.** Ein Token hat die Rechte seines Bereichs (*read*, *deploy*, *admin*), die auch das Konto hat. Eine Rolle ohne Ausroll-Rechte gibt auch ihren Token keine, egal welcher Bereich gewählt wurde. Rechte, die Geheimnisse offenlegen (Roh-Backups, Benachrichtigungseinstellungen), gehören nie zu einem Token unterhalb des Bereichs *admin*, und einige Aktionen (Token verwalten, eigenes Passwort ändern, eine Bereinigung bestätigen) gehen nur in einer Browser-Sitzung.
-- **Im Zweifel verboten.** Eine Anfrage an einen Endpunkt, dem kein Recht zugeordnet ist, wird abgelehnt; ein Test lässt den Bau scheitern, wenn bei einem neuen Endpunkt eines fehlt.
+- **Im Zweifel verboten.** Eine Anfrage an einen Endpunkt, dem kein Recht zugeordnet ist, wird abgelehnt.
+- **Was eine Rolle sieht, folgt dem, was sie lesen darf (seit 1.43).** Der Katalog hat 51 Rechte. Die **Suche** liefert nur Treffer aus den Bereichen, deren Leserecht die Rolle hat (Firewalls `hosts.read`; Regeln, Aliase, NAT, Gruppen und Hierarchie `policy.read`; VPN `vpn.read`; Zertifikate `certificates.read`), und fragt die anderen nicht einmal ab, sodass weder Treffer noch ihre Zahl verraten, was die Rolle nicht lesen darf; das MCP-Suchwerkzeug und Tokens folgen. Auf dem **Dashboard** braucht die Aktivität aus dem Audit-Protokoll `audit.read`, und jede Art offener Aktion braucht das Leserecht ihrer eigenen Seite (`policy.read`, `vpn.read`, `maintenance.read`); Karten, die für die Rolle nur leer wären, werden ausgeblendet. Eine **geplante Wartung** wird zur Fälligkeit noch einmal geprüft: Hat das Konto, das sie geplant hat, `maintenance.execute` nicht mehr, wird nichts an die Firewall gesendet, der Lauf als *übersprungen* markiert, die Ablehnung im Audit festgehalten und die Benachrichtigung *Geplante Wartung nicht ausgeführt* gesendet. Die eingebauten Rollen sind davon nicht betroffen.
 - **Im Audit.** Anlegen, Ändern und Löschen einer Rolle steht mit den Rechten davor und danach im Audit.
 
 Die Rechte und wer sie standardmäßig hat (¹ = der Operator hat es nur, solange *Operatoren dürfen Änderungen selbst ausrollen* eingeschaltet ist):
@@ -393,6 +503,7 @@ Die Rechte und wer sie standardmäßig hat (¹ = der Operator hat es nur, solang
 | `policy.write` | vorbereiten | Regeln, Aliase, NAT und Gruppen vorbereiten (nichts erreicht eine Firewall) | ✔ | ✔ | – |
 | `policy.deploy` | ausrollen | Regeln, Aliase und NAT auf Firewalls ausrollen, zurücknehmen, löschen | ✔ | ✔ ¹ | – |
 | `policy.cleanup` | verwalten | Eine Regel-Bereinigung ausführen und wiederherstellen | ✔ | – | – |
+| `policy.recertify` | vorbereiten | Eine Regel als geprüft markieren (Regel-Lebenszyklus) | ✔ | ✔ | – |
 | `vpn.read` | ansehen | VPN-Tunnel und -Instanzen sehen | ✔ | ✔ | ✔ |
 | `vpn.write` | vorbereiten | VPN-Tunnel und -Instanzen vorbereiten | ✔ | ✔ | – |
 | `vpn.deploy` | ausrollen | VPN-Konfiguration auf Firewalls ausrollen und entfernen | ✔ | ✔ ¹ | – |
@@ -431,9 +542,14 @@ Die Rechte und wer sie standardmäßig hat (¹ = der Operator hat es nur, solang
 | `users.manage` | verwalten | Konten anlegen, ändern, entfernen und ihnen Rollen geben | ✔ | – | – |
 | `tokens.manage` | verwalten | API-Token erstellen (jeder verwaltet seine eigenen; dieses Recht sieht alle) | ✔ | – | – |
 | `roles.manage` | verwalten | Rollen anlegen, ändern und entfernen | ✔ | – | – |
+| `approvals.read` | ansehen | Freigabe-Anträge sehen (nur die von Bereichen, deren Leserecht du hast) | ✔ | ✔ | ✔ |
+| `approvals.request` | vorbereiten | Freigabe-Anträge stellen und zurückziehen (mit dem Schreibrecht des Bereichs) | ✔ | ✔ | – |
+| `approvals.decide` | verwalten | Freigabe-Anträge freigeben und ablehnen (mit dem Recht des Aufrufs selbst; nur Browser-Sitzung) | ✔ | – | – |
 
 
-**Single Sign-on (OIDC).** Unter Einstellungen › Single Sign-on (OIDC) verbindest du einen
+### Single Sign-on (OIDC)
+
+Unter Einstellungen › Anmeldung & Zugriff › Single Sign-on (OIDC) verbindest du einen
 Identitätsanbieter (Authentik, Keycloak, Entra ID, Google, …). Auf der Anmeldeseite erscheint dann ein
 zusätzlicher Knopf („Mit … anmelden“). Du brauchst beim Anbieter einen Client mit dem Ablauf
 *Authorization Code* (OPNexus nutzt zusätzlich PKCE) und trägst dort die angezeigte
@@ -441,7 +557,7 @@ Weiterleitungs-URI ein (`https://<dein-opnexus>/api/auth/oidc/callback`). In OPN
 Aussteller-URL, Client-ID, Client-Geheimnis und die **Gruppennamen** an, die die Rollen Admin, Operator
 und Nur-Lesen bekommen. „Anbieter testen“ prüft Discovery und Signaturschlüssel.
 
-- **Rolle aus Gruppen, bei jeder Anmeldung:** die Gruppenliste unter Einstellungen › Single Sign-on (Gruppe → Rolle, eingebaute oder eigene Rolle) wird von oben nach unten gelesen, die erste passende Zeile gilt; wer in keiner der Gruppen ist,
+- **Rolle aus Gruppen, bei jeder Anmeldung:** die Gruppenliste unter Einstellungen › Anmeldung & Zugriff › Single Sign-on (Gruppe → Rolle, eingebaute oder eigene Rolle) wird von oben nach unten gelesen, die erste passende Zeile gilt; wer in keiner der Gruppen ist,
   kommt nicht hinein (es wird auch kein Konto angelegt). Wird jemand aus der Gruppe entfernt, endet der Zugang
   bei der nächsten Anmeldung (laufende SSO-Sitzungen enden spätestens nach 12 Stunden; beim Anbieter gesperrte Personen
   daher zusätzlich in der Benutzerliste löschen).
@@ -459,37 +575,168 @@ und Nur-Lesen bekommen. „Anbieter testen“ prüft Discovery und Signaturschl�
   (Keycloak: Mapper „Group Membership“ am Client; Entra ID: optionaler Gruppen-Claim). Anbieter, die Gruppen nur auf
   Anfrage senden (z. B. Okta, Authelia), brauchen zusätzlich den Scope `groups`.
 
-**Aufgabentrennung.** Einstellungen › Aufgabentrennung: Schaltest du „Operatoren dürfen Änderungen selbst
+### Aufgabentrennung
+
+Einstellungen › Anmeldung & Zugriff › Aufgabentrennung: Schaltest du „Operatoren dürfen Änderungen selbst
 ausrollen“ aus, bereiten Operatoren Änderungen nur vor (anlegen, bearbeiten, Vorschau), und **nur ein Admin
 rollt aus**: ausrollen, ein Deployment entfernen oder zurückrollen, Wartung ausführen oder planen,
 Netzwerkänderungen anwenden. Die Ablehnung („nur ein Administrator“) steht im Audit. Das ist ein Zwei-Personen-Schritt
-(Vorbereiten und Ausrollen durch verschiedene Personen), keine Freigabe-Warteschlange.
+(Vorbereiten und Ausrollen durch verschiedene Personen), keine Freigabe-Warteschlange. Soll eine zweite Person jede einzelne Änderung ansehen,
+bevor sie eine Firewall erreicht, schalte die [Freigaben](#freigaben-vier-augen-seit-143) ein.
 
-**Benutzerverwaltung** (System › Benutzer, nur Admins): Benutzer anlegen, Rolle
+### Freigaben (Vier-Augen, seit 1.43)
+
+Ist die Freigabepflicht an, rollt niemand allein eine Konfigurationsänderung auf eine Firewall aus: Wer ausrollen will, **stellt einen Antrag**, und eine **zweite Person** mit Freigaberecht sieht genau, was sich ändern würde, und gibt frei oder lehnt ab. Das geht weiter als die [Aufgabentrennung](#aufgabentrennung), die nur entscheidet, *wer* ausrollen darf; Freigaben fügen *ein zweites Augenpaar für jede einzelne Änderung* hinzu.
+
+**Standardmäßig aus.** Bei ausgeschalteter Pflicht verhält sich OPNexus genau wie bisher: kein Eintrag *Freigaben* im Menü, kein zusätzlicher Dialog, dieselben Antworten der API. Betreibst du OPNexus allein (ein Administrator), lass sie aus: Es gäbe niemanden, der freigibt. (Für genau einen Freigeber gibt es eine enge Ausnahme, siehe *Wer freigeben darf* unten.)
+
+#### Einschalten
+
+Einstellungen › Anmeldung & Zugriff › **Freigaben (Vier-Augen)** (braucht `settings.write`, also standardmäßig Admins):
+
+| Einstellung | Bedeutung | Standard |
+| --- | --- | --- |
+| **Freigabepflicht** | *Aus*, *Alle Firewalls* oder *Ausgewählte Firewalls* (du hakst sie an). Bei *Ausgewählte* braucht eine Änderung eine Freigabe, wenn sie mindestens eine gewählte Firewall betrifft; **der Cluster-Partner einer gewählten Firewall ist immer dabei**, weil der nicht gewählte Knoten die Änderung sonst am Paar vorbeitragen könnte. | Aus |
+| **Gilt für** | *Alle Konten* (echtes Vier-Augen-Prinzip, auch Administratoren stellen Anträge) oder *Nur Konten ohne Freigaberecht* (wer freigeben darf, rollt direkt aus; die anderen stellen Anträge: „Operator beantragt, Admin gibt frei“). | Alle Konten |
+| **Selbstfreigabe erlauben, solange es nur einen Freigeber gibt** | Siehe *Wer freigeben darf*. | Aus |
+| **Ein Antrag läuft ab nach** | Stunden, 1 bis 720. | 72 |
+
+Änderungen an diesen Einstellungen werden mit einer Versionsmarke gespeichert (zwei gleichzeitig Bearbeitende bekommen „inzwischen geändert“), stehen mit Vorher und Nachher im Audit und gehören **nicht** zur Konfiguration als Code. **Das Ausschalten der Pflicht zieht alle offenen Anträge zurück**, schreibt das Audit und löst die Benachrichtigung *Freigabepflicht ausgeschaltet* aus. Einen zweiten Notfall-Umweg an der Pflicht vorbei gibt es nicht: Der Schalter selbst ist der Ausweg, und ihn kann jeder mit `settings.write` bedienen, **in einer Browser-Sitzung**.
+
+**Die Pflicht ändert nur ein Mensch, nie ein Skript.** Schreiben auf die Freigabe-Einstellungen (Route `settings/approvals`) beantwortet einen API-Token mit `403` (`API_TOKEN_SCOPE_FORBIDDEN`), egal welchen Bereich er hat, und das gilt auch fürs **Einschalten**; Lesen bleibt einem Token erlaubt. Solange die Pflicht an ist, gilt dasselbe für alles, was ihr von der Seite den Schutz nehmen könnte:
+
+- Ein Token kann kein **Konto und keine Rolle mit `approvals.decide`** anlegen, ändern, zurücksetzen oder löschen, einer Rolle dieses Recht nicht wegnehmen und keine SSO-Gruppe auf eine solche Rolle zeigen lassen (in den Konto- und Rollen-Routen und in den Einstellungen des Single Sign-on, auch nicht durch einen Wechsel des Anbieters, während eine solche Zuordnung stehen bleibt). Konten und Rollen ohne das Recht bleiben für einen Token erreichbar. Die drei eingebauten Rollen kann niemand bearbeiten (`ROLE_BUILTIN`).
+- Der Schalter *Neue Freigabe-Anträge und ihr Ausgang* in den Benachrichtigungs-Einstellungen ist bei aktiver Pflicht Sache einer Person (bei ausgeschalteter Pflicht eine gewöhnliche Einstellung).
+- **Änderungen an Firewalls, die eine Firewall aus der Pflicht nähmen**, weist ein Token ab: eine Firewall aus ihrem Cluster lösen oder ihr einen anderen Cluster-Namen geben, wenn ihr dadurch die Pflicht entfällt (ihr Partner war nur über den Cluster erfasst), und eine Firewall löschen, die für die Pflicht gewählt ist. Eine Firewall mit **leerem Cluster-Namen** hat **keinen Cluster**; der leere Name wird als „keiner“ gespeichert und macht nie Firewalls zu Partnern.
+- **Die Regel-Bereinigung** (siehe unten) kann ein Token nicht starten, solange die Pflicht für die Firewall gilt.
+
+**Jede Abschwächung wird protokolliert und gemeldet.** Ausschalten, den Modus senken, eine Firewall aus der Auswahl nehmen (auch eine leere Auswahl, die als *aus* zählt), *Nur Konten ohne Freigaberecht*, Selbstfreigabe erlauben, einen Cluster-Partner lösen und das Löschen einer gewählten Firewall schreiben den Audit-Eintrag *Freigabepflicht abgeschwächt* (oder *ausgeschaltet*) mit Vorher und Nachher und senden die Benachrichtigung **Freigabepflicht abgeschwächt** (oder *ausgeschaltet*) an die gemeinsamen Kanäle. Diese Meldung hängt **nicht** vom Schalter der Antragsmeldungen ab: Wer diese stummschalten kann, darf die Pflicht nicht unbemerkt abschwächen können. Sie bleibt drei Tage offen. Das Verschärfen der Pflicht ist keine Abschwächung.
+
+#### Was eine Freigabe braucht
+
+Jede Handlung, die die **Konfiguration einer Firewall vorwärts ändert** (insgesamt 39 Routen):
+
+- **Regeln:** ausrollen (auch das Sammel-Ausrollen, das dann einen Antrag für alle Regeln braucht), von einer Firewall entfernen, eine ausgerollte Regel löschen.
+- **Aliase, Portweiterleitungen, 1:1-NAT, Outbound-NAT, Hierarchie-Regeln:** ausrollen, von einer Firewall entfernen, löschen, wenn ausgerollt; bei Hierarchie-Regeln auch *Reihenfolge erneut durchsetzen*.
+- **Eine Regel in der Live-Reihenfolge verschieben.**
+- **IPsec, OpenVPN und WireGuard:** ausrollen, von einer Firewall entfernen, löschen, wenn ausgerollt.
+- **Zertifikate:** ein verwaltetes Zertifikat übertragen oder löschen; ACME-Konten (übertragen, registrieren, löschen) und ACME-Zertifikatsanfragen (übertragen, signieren, löschen). Einen Eintrag zu löschen, der nie auf die Firewall geschrieben wurde, berührt keine Firewall und braucht keine Freigabe.
+- **Netzwerkänderungen** (Schnittstelle, VLAN, VIP, Gateway, Route, DNS, DHCP, Tunables, Cron, Syslog, Geräte).
+
+Eine Änderung braucht nur dann eine Freigabe, **wenn mindestens eine betroffene Firewall unter der Pflicht steht**. Ein Objekt zu löschen, das nirgends ausgerollt ist, berührt keine Firewall und bleibt frei.
+
+**Bewusst nicht erfasst:**
+
+- **Entwürfe** (Regeln, Aliase usw. in OPNexus anlegen und bearbeiten), Gerätegruppen, Standort-Variablen, Übernehmen, Konfiguration als Code: Dabei wird nichts auf eine Firewall geschrieben.
+- **Die Rückwege:** *Bestätigen*, *Zurücknehmen*, *Rollback wiederholen*, eine Bereinigung wiederherstellen, eine Wartung abbrechen. Eine Änderung zu stoppen darf nie auf eine zweite Person warten. Die Bestätigung einer freigegebenen Änderung darf jeder geben, der Änderungen dieses Bereichs vorbereiten darf (bei Regeln `policy.write`), also Antragsteller wie Freigeber, und eine unbestätigte Änderung wird weiterhin automatisch zurückgenommen.
+- **Betrieb:** Updates, Neustarts, CARP-Wechsel, geplante Wartung und Wartungsfenster, Rollouts in Wellen, Dienste neu starten, Snapshots. Sie haben ihre eigenen, engen Abläufe. Wer das nicht dürfen soll, nimmt der Rolle `maintenance.execute` und `hosts.operate` weg (siehe [Eigene Rollen](#eigene-rollen-seit-142)).
+- **Die Regel-Bereinigung** (Regelwerk › Regel-Analyse › Bereinigung): Sie hat eine eigene, an die Person gebundene Fünf-Minuten-Vorschau, verlangt den getippten Firewall-Namen und ist nur für Admins (`policy.cleanup`). Sie ist die eine bewusste Ausnahme, und nur für eine Person: Gilt die Pflicht für die Firewall, wird ein **Token abgewiesen** (`API_TOKEN_SCOPE_FORBIDDEN`), und die Audit-Einträge des Ausrollens einer Bereinigung durch eine Person tragen `details.approval_exempt = "cleanup"`.
+- **Einstellungen von OPNexus selbst** (Benutzer, Rollen, Benachrichtigungen, Hosts und Ähnliches).
+- **Änderungen außerhalb von OPNexus**, zum Beispiel in der Weboberfläche der Firewall oder auf der Konsole. OPNexus kann sie nicht verhindern; die [Drift-Erkennung](#live-ansicht-und-drift) zeigt sie hinterher.
+
+#### Der Ablauf
+
+1. **Antrag stellen.** Rolle wie gewohnt aus. Braucht die Änderung eine Freigabe, schreibt OPNexus nichts und öffnet den Dialog **Freigabe beantragen**: Er nennt die Firewalls, nimmt einen Kommentar für den Freigeber auf (Pflicht, wenn *Kommentar beim Ausrollen* an ist) und stellt den Antrag. Der Knopf *Ausrollen* einer Firewall unter der Pflicht heißt schon vorher *Freigabe beantragen*. Ein Abzeichen *Antrag offen* kennzeichnet Objekte mit einem offenen Antrag.
+2. **Entscheiden.** Die Seite **Freigaben** (Menü *Übersicht*, nur sichtbar, solange die Pflicht an ist; der Zähler zeigt, was auf *dich* wartet) listet die Anträge mit den Ansichten *Wartet auf mich*, *Meine* und *Alle* sowie Zählern für offen, wartet auf mich, überholt und abgelaufen. **Prüfen** öffnet den Antrag: wer ihn gestellt hat, wann, der Kommentar, die Firewalls und eine Tabelle, was sich ändern würde (Feld, vorher, nachher). Die Tabelle zeigt **den Stand von jetzt**, keine Kopie vom Zeitpunkt des Antrags: Du gibst genau das frei, was du siehst. Die Handlungen: **Freigeben und ausrollen**, **Ablehnen** (ein Grund ist Pflicht, der Antragsteller sieht ihn) und, für den Antragsteller, **Zurückziehen**. Freigeben gibt es nur auf dieser Seite, nie als Zeilenknopf oder Einzeltaste; die Listentasten (`j`/`k`, `/`, Enter, `?`) ändern nie etwas.
+3. **Freigeben = ausrollen, in einem Schritt.** OPNexus rollt die Änderung sofort aus, **mit der Sitzung des Freigebers**, über denselben Endpunkt wie ein direktes Ausrollen. Es gibt keinen Zustand „freigegeben, später auszurollen“: Nichts lässt sich nachträglich einlösen. Der gesamte übliche Schutz gilt unverändert: die Wartungssperre, die [Prüfung des Verwaltungswegs](#prüfung-des-verwaltungswegs) (der Befund wird dem Freigeber gezeigt, der die Bestätigung ankreuzt; die Bestätigung des Antragstellers wird bewusst nicht gespeichert), das Bestätigungsfenster (es beginnt jetzt, der Freigeber sitzt am Bildschirm und bekommt **Jetzt bestätigen**) und der automatische Rollback. Wer ein Änderungsfenster braucht, gibt zur verabredeten Zeit frei.
+4. **Das Ergebnis.** *Ausgerollt* (Ergebnis je Firewall wie immer), oder: Verweigert eine **vorübergehende Sperre** (Wartung oder Wiederherstellung auf dieser Firewall offen, eine Regel-Bereinigung oder Reihenfolge-Änderung offen, ein früheres Deployment noch unbestätigt, die Prüfung des Verwaltungswegs oder die Netzwerk-Bestätigung noch nicht gegeben), wird **nichts geschrieben und der Antrag geht zurück auf *Offen***; der Versuch steht im Audit, und der Freigeber kann es erneut versuchen, wenn die Ursache weg ist. Jeder andere Fehler beendet den Antrag als *Fehlgeschlagen* (die Firewall ansehen, dann einen neuen Antrag stellen). Stirbt der OPNexus-Prozess während des Aufrufs, bleibt der Antrag *Freigegeben* und wird nach 60 Minuten *Fehlgeschlagen* mit „Ausgang unklar, Stand auf der Firewall prüfen“.
+
+Ein **Sammel-Ausrollen** ist ein Antrag mit allen seinen Regeln. Wurden einige Regeln ausgerollt und andere aus einem vorübergehenden Grund abgelehnt (zum Beispiel Wartung auf einer Firewall), gilt der Antrag als *Ausgerollt*; die Ergebnisse je Regel stehen am Antrag, und für die abgelehnten Regeln ist ein neuer Antrag nötig. Nur wenn *jede* Regel aus einem solchen Grund abgelehnt wurde, geht der Antrag zurück auf *Offen*.
+
+#### Überholte und abgelaufene Anträge
+
+Ein Antrag ist an den **Inhalt** gebunden: Sein Fingerabdruck deckt den Entwurf, seine Ziele, die benutzten Standort-Variablen, die Firewall-Adressen und die Deployment-Stände ab (dasselbe wie das Vorschau-Token des Ausrollens) und bei Regeln, Aliasen, NAT und Hierarchie-Regeln zusätzlich die gewünschte Reihenfolge der Hierarchie-Regeln auf den betroffenen Firewalls, denn jedes Alias-, NAT- und Hierarchie-Ausrollen stellt diese Reihenfolge ebenfalls wieder her. Ändert sich etwas davon zwischen Antrag und Entscheidung, ist der Antrag **Überholt**: Er lässt sich nicht mehr freigeben, die Seite sagt es und zeigt das Bild vom Zeitpunkt des Antrags, und ein neuer Antrag ist nötig. Den Entwurf eines Objekts mit offenem Antrag zu bearbeiten ist erlaubt und macht den Antrag überholt (der Editor weist darauf hin). Der Fingerabdruck wird geprüft, wenn jemand den Antrag öffnet, bei der Entscheidung, **noch einmal im Ausrollen selbst unter derselben Sperre** (eine Änderung, die dazwischenrutscht, fährt also nicht mit) und im Hintergrund. Über einen Antrag, den niemand entscheidet, läuft nach den eingestellten Stunden der Status *Abgelaufen*; auch er lässt sich nicht freigeben. Bei Netzwerkänderungen und Live-Verschiebungen enthält der Fingerabdruck, was OPNexus in diesem Moment von der Firewall liest; sie werden daher geprüft, wenn jemand den Antrag öffnet oder entscheidet, nicht im Hintergrund.
+
+Je Objekt, Handlung und Firewall kann es **einen offenen Antrag** geben (ein zweiter antwortet mit dem vorhandenen), und je Konto höchstens **50 offene Anträge**; der Kommentar ist reiner Text bis 2000 Zeichen.
+
+#### Wer freigeben darf
+
+| Recht | Erlaubt | Standard |
+| --- | --- | --- |
+| `approvals.read` | Die Seite, die Liste und die Details ansehen (ein Antrag ist nur mit dem Leserecht seines Bereichs sichtbar, VPN-Anträge zum Beispiel nur mit `vpn.read`) | admin, operator, read_only |
+| `approvals.request` | Anträge stellen und zurückziehen (zusätzlich das Schreibrecht des Bereichs: `policy.write`, `vpn.write`, `certificates.write` oder `hosts.prepare`) | admin, operator |
+| `approvals.decide` | Freigeben und ablehnen (zusätzlich das Recht des Aufrufs selbst, zum Beispiel `policy.deploy`, **und das Leserecht des Bereichs**; ohne es ist der Knopf grau und nennt das fehlende Recht) | admin |
+
+- **Den eigenen Antrag gibt man nicht frei.** Verglichen werden die Konten, nicht die Tokens: Ein Antrag mit deinem API-Token ist deiner. **Eine Ausnahme** (Schalter *Selbstfreigabe erlauben, solange es nur einen Freigeber gibt*): Solange **kein anderes Konto `approvals.decide` hat**, darf der Antragsteller seinen eigenen Antrag freigeben; er ist in der Liste und im Audit als *selbst freigegeben* gekennzeichnet. Die Zahl der Freigeber-Konten wird bei jeder Entscheidung neu gezählt, das Verbot gilt also wieder, sobald es einen zweiten Freigeber gibt. (So kann ein kleines Team mit einem Admin den Ablauf ausprobieren.)
+- **Freigeben und Ablehnen gehen nur in einer Browser-Sitzung**, nie mit einem API-Token: Ein Skript ist kein zweites Augenpaar. Ein Token darf Anträge stellen und zurückziehen, damit Skripte und CI Änderungen einreichen können.
+- **Konten, die sich ändern.** Ein offener Antrag wird **zurückgezogen**, wenn sein Antragsteller gelöscht wird, das Recht zum Stellen verliert (Rolle gewechselt, Rolle bearbeitet, SSO-Gruppe geändert), sein Passwort oder sein zweiter Faktor zurückgesetzt wird (ein Zurücksetzen beantwortet einen Verdacht) oder der API-Token, mit dem er gestellt wurde, widerrufen wird. Verliert ein Freigeber das Recht zwischen Ansehen und Klick, wird die Freigabe abgelehnt und der Antrag bleibt offen.
+- **Eigene Rollen:** `approvals.decide` lässt sich eigenen Rollen geben (niemand vergibt mehr, als er hat). Eine Rolle damit, aber ohne das Ausroll-Recht eines Bereichs, kann Änderungen dieses Bereichs nicht freigeben.
+- **Freigeber sehen und entscheiden nur, was sie lesen dürfen.** Ein Freigeber sieht, gibt frei und lehnt nur Anträge aus Bereichen ab, für die er das Leserecht hat (VPN-Anträge zum Beispiel brauchen `vpn.read`); der Rest wird ihm weder angezeigt noch lässt er sich von ihm entscheiden.
+- **Die Grenzen des Schutzes, ehrlich.** Die Pflicht ist gegen API-Tokens abgesichert, nicht gegen Menschen. Ein **Admin-Token kann weiterhin die Benachrichtigungskanäle ändern** (zum Beispiel umleiten, wohin die Meldungen gehen), und das Vier-Augen-Prinzip schützt **nicht** vor einem böswilligen Administrator mit Browser-Sitzung: Er kann die Pflicht abschwächen, was dann protokolliert und gemeldet, aber nicht verhindert wird. Plane die Konten entsprechend.
+
+#### Aus Skripten nutzen (REST-API)
+
+Tokens unterliegen derselben Pflicht. Ein Ausroll-Aufruf einer erfassten Route antwortet mit `409` und dem Code `APPROVAL_REQUIRED` (Parameter `hosts`, `route_key`, `can_request`). Den Antrag stellst du mit `POST /api/approvals` und dem Body `{ "call": { "method", "path", "query", "body" }, "comment" }`: Angenommen werden nur Aufrufe, die das Register kennt, unbekannte Felder fallen weg, und die Bestätigungen werden entfernt (die gibt der Freigeber). Lesen: `GET /api/approvals` (Filter `status`, `mine`, `object_kind`, `object_id`), `GET /api/approvals/summary` und `GET /api/approvals/{id}`; `POST /api/approvals/{id}/withdraw` zieht zurück. Freigeben und Ablehnen (`/approve`, `/reject`) beantworten einen Token mit `403`. Die übrigen Codes: `APPROVAL_STALE`, `APPROVAL_EXPIRED`, `APPROVAL_NOT_OPEN`, `APPROVAL_SELF_FORBIDDEN`, `APPROVAL_ALREADY_OPEN`, `APPROVAL_TOO_MANY_OPEN`, `APPROVAL_COMMENT_REQUIRED`, `APPROVAL_PERMISSION_MISSING`, `APPROVAL_REQUESTER_INVALID`, `APPROVAL_SECRET_MISSING` (siehe [REST-API: Fehler und Konflikte](#rest-api-fehler-und-konflikte)).
+
+#### Audit und Benachrichtigungen
+
+Jeder Schritt steht im Audit unter der Art *approval* (Antrag, Zurückziehen, Freigeben mit gestartet/abgelehnt/ausgeführt/fehlgeschlagen, Ablehnen, Ablaufen, Überholt und ein Ausrollen-Versuch ohne Freigabe als *required*). Die Deployment-Einträge eines Ausrollens tragen `details.approval` (wer beantragt hat, wer freigegeben hat, ob selbst freigegeben). **Benachrichtigungen** (Einstellungen › Benachrichtigungen, Ereignis *Neue Freigabe-Anträge und ihr Ausgang*, standardmäßig an): eine Nachricht, wenn ein Antrag gestellt wird, eine, wenn er endet (ausgerollt, abgelehnt, zurückgezogen, abgelaufen, überholt, mit Angabe, wer entschieden hat, und dessen Kommentar, auf 200 Zeichen gekürzt), und die Ereignisse *Freigabepflicht ausgeschaltet* und *Freigabepflicht abgeschwächt* (siehe *Einschalten*; diese beiden hängen nicht von dem Schalter ab). Sie gehen an die gemeinsamen Kanäle; eine persönliche Nachricht an den Antragsteller gibt es nicht.
+
+#### Grenzen
+
+- **Netzwerk-Geheimnisse** (zum Beispiel ein CARP-Passwort in einer Netzwerkänderung) liegen nie in der Datenbank. Sie stehen in einer Datei im Datenverzeichnis (Modus 0600), bis der Antrag endet. Fehlt die Datei, wenn jemand freigibt, endet der Antrag als *Fehlgeschlagen* mit `APPROVAL_SECRET_MISSING`: Stelle ihn neu. Die Datei liegt im Geheimnis-Verzeichnis, das der Abgleich der [Hochverfügbarkeit](#hochverfügbarkeit-warmreserve) mitkopiert, aber diese Kopie läuft periodisch: Ein Netzwerk-Antrag, der kurz vor einer Übernahme gestellt wurde, kann ohne sie ankommen.
+- **Der Hierarchie-Hinweis ist kein Vergleich.** Setzt ein Ausrollen auch die Reihenfolge von Hierarchie-Regeln durch, listet der Entscheidungsdialog die Firewalls und Schnittstellen, deren Reihenfolge wiederhergestellt wird; er vergleicht **nicht** mit der Live-Reihenfolge.
+- **Nur zwei Augen.** Keine mehrstufige Freigabe, keine Freigabe „heute, später auszurollen“, kein Geltungsbereich je Person oder Firewall-Gruppe (geplant, noch nicht gebaut).
+- **Die Pflege im Hintergrund** (Ablauf, Prüfung auf überholt, Schließen der Anträge geänderter Konten) läuft nur auf dem aktiven OPNexus-Knoten.
+- **Zweiter Faktor:** Freigeben braucht eine Sitzung wie jede andere Handlung; einen zusätzlichen Schritt dafür gibt es nicht.
+- Wurde ein Ausrollen freigegeben, aber der Prozess ist gestorben, prüfe die Firewall: OPNexus kennt den Stand nicht („Ausgang unklar“).
+
+### Benutzerverwaltung
+
+Unter System › Benutzer (nur Admins) kannst du Benutzer anlegen, die Rolle
 ändern, Passwort zurücksetzen, Zwei-Faktor eines anderen Benutzers zurücksetzen,
-löschen. Du kannst dich nicht selbst löschen und dich nicht zum letzten Admin
+löschen. **Neuer Benutzer** fragt nach Benutzername, Passwort und Rolle (Admin, Operator, Nur-Lesen oder eine eigene Rolle). Die Liste zeigt Benutzername, Rolle,
+Anlegedatum und letzte Anmeldung; dein eigenes Konto ist mit *(du)* markiert, ein Konto mit Zwei-Faktor-Anmeldung trägt ein *2FA*-Zeichen und ein per Single Sign-on
+angelegtes ein *SSO*-Zeichen (Rolle und Passwort verwaltet dort der Identitätsanbieter, deshalb gibt es für das Konto kein *Bearbeiten*).
+
+Das Zeilenmenü bietet
+**Bearbeiten** (Rolle und ein neues Passwort: Feld leer lassen, um das alte zu behalten), **2FA zurücksetzen** (nur bei einem anderen Konto, das sie eingeschaltet hat)
+und **Löschen**. Du kannst dich nicht selbst löschen und dich nicht zum letzten Admin
 herabstufen. **Nur Konten mit dem Recht `users.manage` (standardmäßig Admins) sehen die Benutzerliste** (`GET /api/users`); jede andere Rolle,
 auch ein Token, sieht nur das eigene Konto.
 
-**Anmeldung.**
+### Anmeldung
+
 - Mehrere Fehlversuche (Standard: 5 in 5 Minuten, je Benutzer und IP) sperren die
   Anmeldung für fünf Minuten.
-- Eine Sitzung gilt 30 Tage. Ein Passwortwechsel beendet alle Sitzungen des Kontos.
+- Eine Sitzung gilt 30 Tage (änderbar, siehe [Betriebseinstellungen](#betriebseinstellungen-im-webinterface)). **Dein eigenes Passwort änderst du** unter Einstellungen › Mein Konto: aktuelles Passwort, neues Passwort, Wiederholung. Ein Passwortwechsel beendet alle Sitzungen des Kontos.
 - Nach der Anmeldung zeigt ein Hinweis Zeitpunkt und IP der **vorherigen**
   Anmeldung, fehlgeschlagene Versuche seitdem und das Ende der aktuellen Sitzung.
   Stimmt etwas nicht, ändere das Passwort.
 
-**Zwei-Faktor-Anmeldung** (optional, pro Benutzer): Einstellungen › Zwei-Faktor-
-Anmeldung. QR-Code mit einer Authenticator-App scannen, Code bestätigen und die
-10 einmaligen Wiederherstellungscodes sicher aufbewahren. Das Passwort wird beim
-Einrichten erneut verlangt. Ein Code kann nur einmal verwendet werden, falsche
-Codes zählen für die Anmeldesperre.
+### Zwei-Faktor-Anmeldung
 
-**Zugang verloren?**
-- Passwort: `./opnexus password [benutzer]`, siehe [Erster Start](#erster-start-und-passwort).
-- Zwei-Faktor, wenn auch die Wiederherstellungscodes weg sind: ein anderer Admin
-  setzt es in der Benutzerliste zurück, für den letzten Admin gilt auf dem Server
-  `docker compose exec backend python -m app.reset_2fa <benutzername>`.
+Optional, pro Benutzer: Einstellungen › Mein Konto › Zwei-Faktor-
+Anmeldung. Damit verlangt die Anmeldung zusätzlich zum Passwort einen 6-stelligen Code aus einer Authenticator-App (zum Beispiel Aegis,
+Google Authenticator oder 1Password), ein geleaktes Passwort allein reicht dann nicht.
+
+**Einschalten**
+
+1. **Zwei-Faktor einrichten** wählen und das aktuelle Passwort eingeben. Das Passwort wird erneut verlangt, damit eine gestohlene Sitzung allein
+   nicht den Authenticator eines Fremden eintragen kann.
+2. Den QR-Code mit der App scannen. Geht das nicht, gib den darunter angezeigten Schlüssel von Hand ein.
+3. Den 6-stelligen Code der App eingeben und **Aktivieren** wählen. Erst dieser Code beweist, dass die App funktioniert; vorher ist nichts aktiv.
+4. OPNexus zeigt **10 Wiederherstellungscodes** genau einmal (Format `xxxxx-xxxxx`). Kopiere sie oder speichere sie als Datei, bewahre sie sicher
+   auf und bestätige, dass du das getan hast.
+
+Das Aktivieren beendet alle deine anderen Sitzungen, weil sie ohne zweiten Faktor eröffnet wurden. Die Sitzung, in der du arbeitest, bleibt.
+
+**Anmelden.** Nach dem Passwort fragt OPNexus nach dem Code. Statt des App-Codes kannst du einen Wiederherstellungscode eingeben; jeder
+Wiederherstellungscode gilt **einmal**. Auch ein App-Code lässt sich nur einmal verwenden. Falsche Codes zählen wie falsche Passwörter für die [Anmeldesperre](#betriebseinstellungen-im-webinterface).
+Die Einstellungsseite zeigt, wie viele Wiederherstellungscodes noch übrig sind.
+
+**Ausschalten.** **Deaktivieren** wählen und Passwort sowie einen Code (aus der App oder einen Wiederherstellungscode) eingeben. Auch das beendet deine anderen Sitzungen.
+
+**Gerät verloren?** Siehe [Zugang verloren?](#zugang-verloren).
+
+### Zugang verloren?
+
+| Situation | Was zu tun ist |
+|---|---|
+| Passwort vergessen | Auf dem Server: `./opnexus password [benutzer]`, siehe [Erster Start](#erster-start-und-passwort). |
+| Authenticator-Gerät verloren, Wiederherstellungscodes vorhanden | Mit einem Wiederherstellungscode statt des App-Codes anmelden, danach unter Einstellungen › Mein Konto Zwei-Faktor neu einrichten. |
+| Authenticator-Gerät **und** Wiederherstellungscodes verloren | Ein anderer Admin setzt es zurück: **Benutzer**, Zeile der Person, **2FA zurücksetzen**. Danach meldet sich die Person mit dem Passwort an und richtet es neu ein. |
+| Der letzte Admin hat beides verloren | Auf dem Server: `docker compose exec backend python -m app.reset_2fa <benutzername>`. |
 
 ---
 
@@ -515,7 +762,7 @@ API-Secret, optional Cluster-Name und Policy-Gruppe.
 - **HA-Paare:** Trage beide Knoten mit ihren **eigenen Management-Adressen** ein,
   nicht mit der gemeinsamen CARP-Adresse. Regeln müssen auf jeden Knoten einzeln
   gelangen, und über die CARP-Adresse wäre nur der gerade aktive Master erreichbar.
-  Gib beiden Knoten denselben **Cluster-Namen**, dann gruppiert OPNexus sie.
+  Gib beiden Knoten denselben **Cluster-Namen**, dann gruppiert OPNexus sie. Eine Firewall mit leerem (oder nur aus Leerzeichen bestehendem) Cluster-Namen hat **keinen Cluster**; sie wird nie mit anderen Firewalls ohne Namen gruppiert.
 - **API-Secrets** liegen nie in der Datenbank, sondern als Datei (Rechte `0600`)
   in einem eigenen Volume.
 - `http://`-Adressen werden abgelehnt, weil die Zugangsdaten per HTTP-Basic-Auth
@@ -530,6 +777,146 @@ API-Secret, optional Cluster-Name und Policy-Gruppe.
   den Host ohne Prüfung, zum Beispiel für eine Firewall hinter NAT, deren Tunnel noch
   nicht steht. Über die API ist die Prüfung mit `"verify_connection": true` zuschaltbar
   (Standard aus, damit Skripte auch nicht erreichbare Firewalls eintragen können).
+
+### Neue Firewall aus einem Blueprint (seit 1.43)
+
+Wenn eine Filiale oder ein neuer Standort seine Firewall bekommt, müssen jedes Mal dieselben Objekte dorthin: die Aliase, die NAT-Einträge, die Regeln. Ein **Blueprint** lässt OPNexus das in einem geführten Lauf erledigen, Stufe für Stufe, mit den üblichen Schutzmechanismen bei jedem Schritt. Er ist für eine **neue** Firewall gedacht: eine, auf die OPNexus noch nichts ausgerollt hat.
+
+**Was ein Blueprint ist.** Ein kleines Objekt, das **auf Vorhandenes verweist**; es kopiert nichts. Es nennt
+
+- **Gerätegruppen** (keine, eine oder mehrere) und höchstens **eine Hierarchie-Gruppe**: Die neue Firewall wird Mitglied, wenn die Einrichtung startet, und bekommt danach, was auf diese Gruppen zielt, genau wie jedes andere Mitglied (siehe [Gerätegruppen](#gerätegruppen) und [Hierarchische Policies](#hierarchische-policies));
+- **Anmerkungen** zu den Variablen und Schnittstellen-Rollen, die die Objekte benutzen;
+- **Optionen**: eine *Referenz-Firewall*, deren Regelreihenfolge die neue übernimmt (Standard: das erste Gruppenmitglied, das alle Regeln trägt; ohne lesbare Referenz die Reihenfolge, in der die Regeln angelegt wurden), und bis zu zehn **Prüfungen am Ende** (Ping oder TCP, von der neuen Firewall aus).
+
+Die Liste der Variablen und Rollen wird **aus den Objekten gelesen**, nicht eingetippt: Jeder `{{PLATZHALTER}}` eines Objekts, das die Gruppen erreichen, steht darin, Schnittstellen-Rollen (`IF_…`, siehe [Schnittstellen-Rollen](#schnittstellen-rollen)) getrennt. Die Anmerkungen, die du ergänzt, sind Bezeichnung, Hilfetext, Art des Werts (Netz, Adresse, Port, Text, Schnittstelle), ein **Beispiel** und bei Rollen *erforderlich*. **Ein Beispiel ist nur grauer Platzhaltertext im Feld. Es wird nie eingetragen und nie als Wert ausgerollt.** Die Werte selbst liegen je Firewall als [Standort-Variablen](#standort-variablen), wie immer. Eine Rolle, die nicht als erforderlich markiert ist, darf fehlen: Die Objekte, die sie benutzen, werden übersprungen. Eine fehlende gewöhnliche Variable oder erforderliche Rolle hält die Einrichtung an, bevor etwas geschrieben wird, und die Meldung nennt die Variable und die Objekte, die sie brauchen.
+
+**Einschalten.** *Einstellungen › Anmeldung & Zugriff › Aufgabentrennung* hat das Kästchen *Blueprints: neue Firewall aus einem Blueprint einrichten*. Es ist **standardmäßig aus**: Der Menüeintrag (*Policy › Blueprints*), der Eintrag der Befehlspalette und die Aktion *Aus Blueprint anlegen* auf der Hosts-Seite erscheinen nur, wenn es an ist; die Oberfläche eines Homelabs mit einer Firewall bleibt also unverändert. Die API antwortet in beiden Fällen.
+
+**Wer was darf.**
+
+| Aktion | Recht |
+| --- | --- |
+| Blueprints, Läufe und das Schema lesen | `policy.read` |
+| Einen Blueprint anlegen, ändern, löschen; einen Lauf anlegen | `policy.write` (ein Blueprint lässt sich nicht löschen, solange ein Lauf dafür offen ist; eine Gerätegruppe, die er nennt, auch nicht) |
+| Die Vorschau eines Laufs | `policy.read` (auch mit API-Token: Sie liest nur) |
+| Einen Lauf **starten**, **fortsetzen** (advance) und **prüfen** (verify) | `policy.deploy`; Starten und Fortsetzen zusätzlich `hosts.manage`, weil die Gruppenmitgliedschaft gesetzt wird |
+| Einen Lauf **abbrechen** | `policy.deploy`; die Wahl *Alles wieder zurückbauen* braucht zusätzlich `hosts.manage` |
+| Einen Abschnitt **bestätigen** | `policy.write` |
+| Werte des Hosts | `hosts.prepare`; die Firewall anlegen braucht `hosts.manage` |
+
+Starten, Fortsetzen, Bestätigen, Prüfen und Abbrechen brauchen eine **Browser-Sitzung, nie einen API-Token**: Bei jedem Schritt, der schreibt, sitzt ein Mensch am Bildschirm.
+
+#### Der Assistent Schritt für Schritt
+
+Starte ihn über *Hosts › Aus Blueprint anlegen*, über die Blueprint-Liste (*Firewall einrichten*) oder über die Befehlspalette. Der Zustand des Laufs liegt auf dem Server: Du kannst weggehen und **später weitermachen** (die Hosts-Liste markiert die Firewall mit *Einrichtung offen*; ein Entwurf, der älter als 30 Tage ist, wird in der Liste markiert, aber nie von selbst gelöscht). Bis zur Vorschau kannst du jederzeit zurückgehen; hat das Ausrollen begonnen, bleibt nur *Einrichtung abbrechen*.
+
+**Vorher, von Hand, an der Firewall** (die Seite zeigt das als Checkliste, und OPNexus macht nichts davon): OPNsense installieren und die WAN- oder LAN-Adresse an der Konsole setzen; einen API-Benutzer mit Schlüssel und Geheimnis anlegen; eine Regel anlegen, die OPNexus den Zugriff auf die Weboberfläche erlaubt; kommt OPNexus über das WAN, dort *Block private networks* ausschalten; VLANs anlegen, Interfaces zuweisen und Adressen setzen (die Netzwerk-Seiten), denn die Einrichtung hat keine Netzwerk-Stufe.
+
+1. **Firewall.** Eine neue Firewall anbinden (das Formular des [Einrichtungsassistenten](#der-einrichtungsassistent): Name, Adresse, API-Schlüssel und Geheimnis, Zertifikat holen und Fingerabdruck bestätigen, mit Verbindungsprüfung) oder eine schon angelegte wählen. Eine Firewall, die **irgendein** Deployment hat, wird abgelehnt (`BLUEPRINT_HOST_NOT_NEW`); so eine Firewall bringst du mit Übernehmen und Verknüpfen unter Verwaltung. Eine Firewall ohne Gruppen ist harmlos und darf deshalb schon vor dem Lauf existieren.
+2. **Blueprint.** Die Auswahl zeigt, wofür jeder Blueprint Werte braucht. Das legt den Lauf an (*Entwurf*). Es gibt **einen offenen Lauf je Firewall**.
+3. **Werte.** Ein Formular aus dem Schema. Für eine Rolle wählst du unter den Interfaces, die **live von der Firewall gelesen** werden, dazu *Nicht auf dieser Firewall* bei optionalen Rollen; fehlt ein Interface, verweist die Seite auf *Netzwerk › Schnittstellen*. Die Werte werden als Host-Variablen gespeichert. Nichts wird für dich ausgefüllt.
+4. **Vorschau.** Siehe unten. Ohne Blocker ist der Lauf *Bereit*.
+5. **Ausrollen.** Stufe für Stufe, nach jedem Abschnitt eine Bestätigung.
+6. **Prüfen und fertig.** Siehe unten.
+
+#### Die Vorschau
+
+Die Vorschau **liest nur** (die Datenbank und die neue Firewall) und schreibt nichts. Sie zeigt:
+
+- **Vorbedingungen:** OPNexus erreicht die Firewall (und deren Version); keine Wartung blockiert sie; die Firewall ist aktiv; bei Outbound-NAT-Objekten erlaubt der Outbound-NAT-Modus das Ausrollen (OPNexus schaltet den Modus nie um); die Firewall hat noch kein Deployment; die Hierarchie-Gruppe des Blueprints nimmt die Firewall nicht aus einer anderen heraus (eine Firewall ist in höchstens einer).
+- **Ein Urteil je Objekt**, mit den aufgelösten Werten dieser Firewall:
+
+| Urteil | Bedeutung | Im Lauf |
+| --- | --- | --- |
+| *Anlegen* | Aufgelöst, alle Prüfungen grün. | Wird ausgerollt. |
+| *Verknüpfen* | Auf der Firewall liegt genau ein **exakt gleiches** Objekt. | Wird damit verknüpft, **es wird nichts geschrieben**. |
+| *Konflikt* | Etwas Gleichnamiges (auch ein Systemalias) oder ein ähnliches Objekt mit anderem Inhalt ist da. | Blockiert. Die Firewall angleichen oder das Objekt umbenennen. |
+| *Nicht zutreffend* | Eine optionale Schnittstellen-Rolle ist hier nicht zugewiesen. | Übersprungen, sichtbar. |
+| *Wert fehlt* | Eine Variable oder erforderliche Rolle hat keinen Wert. | Blockiert. |
+| *Entwurf übersprungen* | Das Objekt hat einen Entwurf, der bei den Firewalls, auf denen es schon liegt, nicht ausgerollt ist. | Mit Grund übersprungen: **Ein Blueprint rollt nie einen ungeprüften Entwurf als Nebenwirkung aus.** |
+| *Belegt* | Ein Deployment des Objekts ist auf einer anderen Firewall offen. | Blockiert, bis es dort bestätigt oder zurückgerollt ist. |
+| *Alias fehlt* | Eine Regel oder ein NAT-Eintrag nennt einen Alias, den weder der Lauf noch die Firewall noch ein Literal liefert. | Blockiert. |
+| *Outbound-Modus* | Outbound-NAT-Objekt, aber die Firewall steht im Automatik-Modus. | Blockiert, mit Anleitung. |
+| *Interface weicht ab* | Ein Klartext-Interface (`opt2`) bedeutet auf dieser Firewall etwas anderes als bei den übrigen Zielen. | Blockiert; eine Schnittstellen-Rolle benutzen. |
+| *Von Hand* | VPN-Objekt. | Nicht Teil der Einrichtung (siehe Grenzen). |
+
+- **Die Reihenfolge.** Aliase (verschachtelte zuerst), dann NAT, dann die Regeln (in der Reihenfolge der Referenz-Firewall; Regeln mit Platzierung *oben* wie üblich), dann die Hierarchie-Regeln (ihre Position wird am Ende hergestellt).
+- **Der Weg in die Firewall.** Die [Prüfung des Verwaltungswegs](#prüfung-des-verwaltungswegs), **einmal für die fertige Einrichtung** gefragt (alle Stufen zusammen), mit der Regel, die den Weg heute trägt (oft die automatische Anti-Lockout-Regel), wenn sich das ermitteln lässt. Sie nennt auch Regeln, die etwas auf der Firewall bereits wirkungslos macht (zum Beispiel eine Regel, die *Default allow LAN to any* verdeckt), mit einem Vorschlag (Platzierung *oben* oder eine Hierarchie-Regel vor den lokalen). Nur Hinweise.
+- **Zähler:** anzulegen, zu verknüpfen, übersprungen, Konflikte, Blocker.
+
+Die Vorschau trägt ein **Token** über den Blueprint, die Firewall, ihre Werte und die geordnete Liste der Objekte mit aufgelöstem Inhalt und Urteil. Ändert sich davon etwas, ändert sich das Token, und ein Start mit dem alten wird abgelehnt (`BLUEPRINT_RUN_STALE`): Du startest genau das, was du dir angesehen hast.
+
+#### Das Ausrollen starten
+
+*Ausrollen* erledigt die Vorbereitung (Stufe 0), und **auf die Firewall wird nichts geschrieben, wenn ein Schritt davon scheitert**:
+
+1. Die Vorschau wird **noch einmal frisch** gebaut; das Token muss passen, es darf kein Blocker übrig sein.
+2. **Der Weg in die Firewall.** Ein **sicherer** Befund der Prüfung des Verwaltungswegs braucht den Haken *Ich weiß es* **und** den **getippten Namen der Firewall** (`BLUEPRINT_NAME_REQUIRED`), weil der Weg zurück in eine neue Firewall oft nur die Konsole ist. Ein *unklarer* Befund wird gezeigt und hält dich nicht auf. Was du bestätigt hast, steht im Lauf und im Audit. Jeder spätere Push wird zusätzlich wie immer frisch geprüft. **Haken und getippter Name gelten nur für die Befunde, die beim Start angezeigt wurden.** Findet die Prüfung eines späteren Pushes etwas, das nicht dabei war (Stunden später, anderes Objekt, anderer Stand der Firewall), **pausiert** der Lauf mit `MANAGEMENT_PATH_AT_RISK`, und für dieses Objekt wird nichts geschrieben.
+3. **Freigabe** (siehe unten).
+4. **Eine Sicherung der Konfiguration der Firewall** wird erstellt (sie erscheint unter den [Konfigurationssicherungen](#konfigurationssicherungen-der-firewalls)). Scheitert sie, geschieht sonst nichts (`BLUEPRINT_BACKUP_FAILED`): Sie ist der letzte Weg zurück. Die Sicherung wird gelesen, während die Richtliniensperre gehalten wird, und dieser Lesezugriff hat **kein eigenes Zeitlimit** über das der Firewall-Verbindung hinaus: Eine Firewall, die sehr langsam antwortet, hält andere Ausrollvorgänge entsprechend lange auf.
+5. In einem Schritt wird die Firewall **Mitglied** der Gerätegruppen und der Hierarchie-Gruppe des Blueprints, und die Liste der Objekte wird eingefroren. Ab jetzt ist sie ein normales Gruppenmitglied: Ein Kollege, der in der Zwischenzeit ein Gruppenobjekt ausrollt, erreicht sie mit.
+
+#### Das Ausrollen in Stufen
+
+| Stufe | Inhalt |
+| --- | --- |
+| 1 Aliase | verschachtelte zuerst |
+| 2 NAT | Port-Weiterleitungen, 1:1-NAT, Outbound-NAT |
+| 3 Regeln | die gewöhnlichen Filterregeln |
+| 4 Hierarchie-Regeln | vor und nach den lokalen Regeln, danach wird die Reihenfolge hergestellt |
+| Prüfen | siehe unten |
+
+Leere Stufen entfallen. Jedes Objekt geht durch **denselben geprüften Schreibweg** wie ein Ausrollen von Hand (Wartungssperre, Schnittstellen- und Alias-Prüfung, Prüfung des Verwaltungswegs, Bestätigungsfenster mit automatischem Zurücksetzen); der Lauf ergänzt die Reihenfolge und die Spur, keine Abkürzung. Vor jedem Objekt vergleicht er es mit dem Stand der Vorschau: **Hat es sich seitdem geändert** (`BLUEPRINT_OBJECT_CHANGED`), wird es übersprungen, und der Lauf pausiert.
+
+**Abschnitte und das Bestätigungsfenster.** Das Fenster jedes Objekts beginnt mit seinem eigenen Push (standardmäßig 180 Sekunden, [Einstellung](#betriebseinstellungen-im-webinterface)). Damit das erste Objekt einer Stufe nicht abläuft, bevor das letzte geschoben ist, wird eine Stufe in **Abschnitte** geteilt: Ein Abschnitt endet, wenn das nächste Objekt zur nächsten Stufe gehört, wenn seit seinem ersten Push **die Hälfte des Fensters** vergangen ist oder bei 50 Objekten. **Kein Fenster wird je verlängert.** Die Seite schiebt je Aufruf höchstens fünf Objekte und ruft weiter, solange du zusiehst; es gibt keinen Hintergrund-Motor, das Schließen der Seite pausiert also den Lauf, und du machst dort weiter, wo er stand.
+
+Am Ende eines Abschnitts steht der Lauf auf *Wartet auf Bestätigung*. Die Seite zeigt die **verbleibende Zeit** und, aus einem frischen Lesezugriff, ob **OPNexus die Firewall noch erreicht**. Prüfe, dass dein eigener Zugriff funktioniert, und **bestätige**: Das ist die normale Bestätigung aller Objekte des Abschnitts. Läuft die Zeit vorher ab, nimmt die Firewall den Abschnitt von selbst zurück, und der Lauf **pausiert** (`BLUEPRINT_WINDOW_EXPIRED`); *Fortsetzen* schiebt diese Objekte erneut.
+
+**Wenn ein Objekt scheitert.** Ein gescheitertes Objekt bekommt beim nächsten *Fortsetzen* **einen** weiteren Versuch. Scheitert es wieder, hält der Lauf an: Keine spätere Stufe baut auf einem Objekt auf, das nicht da ist. Ein Objekt im Zustand *Rollback fehlgeschlagen* (unklarer Ausgang) fasst der Lauf nie an; kümmere dich darum auf seiner eigenen Seite mit *Rollback wiederholen*.
+
+#### Prüfen und abschließen
+
+*Prüfen* liest die Firewall frisch: OPNexus erreicht sie noch, jedes bestätigte und verknüpfte Objekt ist **live unter seiner Kennung** vorhanden, und die **Prüfungen am Ende** des Blueprints laufen von der Firewall aus durch. *Prüfen* fragt die Prüfung des Verwaltungswegs für den Endzustand **nicht noch einmal** (das taten die einzelnen Pushes und die Prüfung des fertigen Zustands in der Vorschau). Stimmt etwas nicht, bleibt der Lauf bei diesem Schritt mit der Liste dessen, was fehlschlug; behebe es und prüfe erneut. Ist alles gut, ist der Lauf *Fertig*, und die Zusammenfassung zeigt, was angelegt, verknüpft und übersprungen wurde, mit Links zur Firewall und zum Audit. VPN-Objekte stehen dort, damit du sie einzeln ausrollst.
+
+#### Abbrechen
+
+Du kannst jederzeit abbrechen. **Objekte, die auf ihre Bestätigung warten, werden sofort zurückgenommen**, mit der Funktion, die auch das automatische Zurücksetzen benutzt; dieser Rückweg wird **nie** gegen den Verwaltungsweg geprüft (er stellt einen Zustand wieder her, den OPNexus schon erreicht hatte). Dann wählst du:
+
+- **Bestätigtes behalten.** Die Firewall bleibt Mitglied der Gruppen; das nächste Ausrollen eines Gruppenobjekts bringt den Rest. Ein Ausrollen kann nicht halb sein: Jedes Objekt der Gruppen gehört zu einem Mitglied, die Wahl entscheidet nur, ob die Firewall eines bleibt.
+- **Alles wieder zurückbauen.** Jedes Objekt, das dieser Lauf angelegt hat, wird von der Firewall entfernt, die letzte Stufe zuerst (eine Regel vor dem Alias, den sie nennt), dann endet die Mitgliedschaft, die der Lauf gesetzt hat. Ein Objekt, das der Lauf nur *verknüpft* hat, bleibt auf der Firewall und wird nicht mehr verwaltet; fremdes wird nicht gelöscht. **Das ist riskant, deshalb wirst du zweimal gefragt:** einmal, ob alles entfernt werden soll, und, wenn die Prüfung findet, dass das Entfernen einer Regel den Weg in die Firewall abschneiden würde, noch einmal (*Trotzdem entfernen?*), denn das automatische Zurücksetzen kann ein Entfernen nicht zurücknehmen. Die Sicherung vom Start bleibt.
+
+  Die Prüfung des Verwaltungswegs für das Entfernen wird **einmal für alle Regeln gemeinsam** gefragt (die bestätigten und die noch wartenden, weil Regeln einander decken können) und **zweimal zeitlich**: zuerst, bevor irgendetwas geändert wird, und noch einmal unmittelbar vor dem Löschen, **unter der Richtliniensperre**, die dann bis zum letzten Löschen gehalten wird, damit nicht zwei Entfernungen nacheinander die Prüfung bestehen und gemeinsam den Weg hinein abschneiden.
+
+  **Wer einen Lauf mit dem Entfernen beenden darf.** Ohne Freigabepflicht jeder, der ausrollen darf. Ist die Pflicht **für die Firewall an**, darf nur ein Freigeber (`approvals.decide`) entfernen; bei einem Lauf, der beim Start ausgenommen war (*exempt_initial*), auch die Person, die ihn gestartet hat. *Bestätigtes behalten* unterliegt dem nie.
+
+Ein abgebrochener Lauf **lässt sich nicht fortsetzen**. Nach *Bestätigtes behalten* hat die Firewall Deployments, eine neue Einrichtung für sie wird deshalb ebenfalls abgelehnt: Sie ist jetzt ein normales Gruppenmitglied, weitere Änderungen laufen den üblichen Weg. Nach *Alles wieder zurückbauen* (kein Deployment mehr) ist ein neuer Lauf möglich.
+
+**Wenn der Weg hinein doch verloren geht.** Ein erster Push ist unklar, bis das Objekt auf der Firewall seine Kennung hat, und das automatische Zurücksetzen **löscht** es wieder. Ist die Firewall trotzdem nicht mehr erreichbar, ist der Weg zurück die Sicherung vom Start, eingespielt an der Konsole oder in der eigenen Oberfläche von OPNsense.
+
+#### Freigaben
+
+Ist die [Freigabepflicht](#freigaben-vier-augen-seit-143) für die neue Firewall an, ist **der erste Lauf auf einer Firewall für Konten ausgenommen, die selbst freigeben dürfen** (sie haben `approvals.decide`): Auf einer neuen Firewall läuft noch nichts, und jedes Objekt, das der Blueprint ausrollt, wurde dort freigegeben, wo es schon aktiv ist (einen ungeprüften Entwurf rollt ein Lauf nie aus). Die Ausnahme steht im Lauf und im Audit (*exempt_initial*). Ist die Pflicht aus, wird nichts gefragt. **Jedes andere Konto bekommt beim Start `APPROVAL_REQUIRED`**: Ein Lauf ist nicht ein gespeicherter Aufruf, sondern eine Folge von Schritten mit einem Menschen am Bildschirm, **einen Antrag für einen ganzen Lauf gibt es deshalb nicht**. Wer freigeben darf, startet ihn. Sobald der Lauf *Fertig* ist, unterliegt die Firewall der Freigabepflicht wie jede andere.
+
+**Die Ausnahme braucht für jedes Objekt einen Beleg.** Bei aktiver Pflicht startet ein Erstlauf nur mit Objekten, die **schon mit genau diesem Inhalt auf einer anderen Firewall bestätigt aktiv sind, die HEUTE unter der Pflicht steht**. Für jedes andere Objekt zeigt die Vorschau den Blocker `BLUEPRINT_OBJECT_NEVER_APPROVED` (er nennt die Objekte), und der Lauf startet nicht: Rolle das Objekt zuerst auf einer Firewall unter der Pflicht aus (mit Freigabe) und starte dann den Lauf. Eine Labor-Firewall, die die Pflicht nicht erfasst, belegt nichts. (Bei *Nur Konten ohne Freigaberecht* rollt ein Freigeber ohnehin direkt aus und muss keinen Beleg bringen.) **Restrisiko:** Die Prüfung fragt „heute unter der Pflicht“, nicht „stand beim Ausrollen unter der Pflicht“. Ein Beleg von einer Firewall, auf der die Pflicht erst später einsetzte, zählt trotzdem; das zu schließen braucht einen Zeitpunkt je Firewall (siehe [Roadmap](ROADMAP.md)).
+
+**Ein Lauf, der ohne Pflicht begann.** Galt die Pflicht beim Start nicht für die Firewall (*not_required*) und gilt sie jetzt, geht der Lauf nicht mehr für jeden weiter: *Fortsetzen* (`advance`) ist nur einem Freigeber erlaubt, ebenso *Alles wieder zurückbauen* (der Starter ist keine Ausnahme, er musste nie jemanden fragen). *Bestätigtes behalten* bleibt für jeden frei, der ausrollen darf. Ein Lauf auf einer Firewall, die die Pflicht weiterhin nicht erfasst, ist nicht betroffen.
+
+#### Audit
+
+Jeder Schritt steht im Audit unter den Arten *Blueprint* (Anlegen, Ändern, Löschen) und *Blueprint-Lauf* (Anlegen, Vorschau blockiert, Start, Stufe, Bestätigung eines Abschnitts, Objekt übersprungen oder fehlgeschlagen, Abbruch, Rollback, Prüfen, Fertig). **Der ganze Lauf erscheint als ein Vorgang**, und die Deployment-Einträge lesen sich wie ein normales Ausrollen mit dem Kommentar `Blueprint <Name>`.
+
+#### Grenzen
+
+- **Eine Firewall je Lauf, und die Firewall muss neu sein** (kein Deployment). Vorhandene Firewalls bringst du mit [Übernehmen und Verknüpfen](#von-hand-angelegte-regeln-übernehmen) und normalem Ausrollen unter Verwaltung. Ein offener Lauf je Firewall.
+- **VPN läuft nicht mit** (dort keine Variablen, kein Rollback): Die Vorschau listet die VPN-Objekte, du rollst sie danach einzeln aus.
+- **Keine Netzwerk-Stufe:** VLANs, Interface-Zuweisung und Adressen legst du vorher auf den Netzwerk-Seiten an.
+- **Der Bootstrap bleibt Handarbeit** (siehe die Checkliste oben).
+- Die Standardregeln der Firewall bleiben; verdeckte Regeln werden nur angezeigt.
+- Outbound-NAT braucht den Modus *hybrid* oder *manuell*; OPNexus schaltet ihn nie um.
+- Ein Lauf geht nur weiter, solange ein Mensch an der Seite arbeitet, und **nur mit einer Browser-Sitzung**, nie mit einem API-Token. Für Konten ohne Freigaberecht gibt es keinen Antrag für einen Lauf.
+- **Die Sicherung am Start hält die Richtliniensperre** ohne eigenes Zeitlimit, und *Prüfen* fragt den Verwaltungsweg nicht erneut (siehe oben).
+- **Der Beleg für den Erstlauf** darf von einer Firewall stammen, auf der die Freigabepflicht erst später einsetzte (siehe *Freigaben* oben).
+- Ein Weg in die Firewall, der durch eine **andere** verwaltete Firewall führt, wird nicht geprüft (wie bei der Prüfung des Verwaltungswegs überhaupt).
 
 ### Zertifikat festsetzen (Pinning)
 
@@ -547,6 +934,14 @@ Erneuert die Firewall ihr Zertifikat, meldet der Host „Zertifikat passt nicht 
 festgesetzten“. Dann erneut abrufen und bestätigen. Der Fingerabdruck-Vergleich
 ist der Schritt, der das Festsetzen absichert.
 
+Der Schild neben einem Host in der Liste zeigt, welcher der drei Zustände gilt:
+
+| Symbol | Zustand | Was OPNexus prüft |
+| --- | --- | --- |
+| Grüner Schild mit Haken | **Festgesetzt** | Nur das festgesetzte Zertifikat wird akzeptiert. |
+| Grauer Schild | **Nicht festgesetzt** | Das Zertifikat wird mit den Standard-Zertifizierungsstellen geprüft. Ein selbstsigniertes Firewall-Zertifikat besteht diese Prüfung nicht; setze es unter **Bearbeiten** fest. |
+| Oranger Schild | **Nicht geprüft (unsicher)** | Gesetzt mit **Zertifikat nicht prüfen (unsicher)** im Host-Formular. Die Verbindung bleibt verschlüsselt, aber OPNexus kann nicht erkennen, ob wirklich die Firewall antwortet. Nur für Tests. |
+
 ### Verwalten
 
 - **Host-Liste:** Status (online/offline/deaktiviert), CARP-Rolle, Cluster,
@@ -562,6 +957,25 @@ ist der Schritt, der das Festsetzen absichert.
   löschen: Sonst ginge OPNexus der Überblick verloren, was dort liegt. Entferne
   zuerst die Deployments (Regel löschen oder früheres Ziel unter „Prüfen & Push“
   bereinigen).
+
+### Die Host-Seite
+
+Ein Klick auf den Namen einer Firewall in der Host-Liste öffnet ihre Seite. Von oben nach unten:
+
+| Block | Was er zeigt |
+| --- | --- |
+| Kopfzeile | Name, CARP-Rolle (wenn die Firewall zu einem Cluster gehört) und Clustername, die Adresse, der Status, **In OPNsense öffnen** und **Oberfläche öffnen** (siehe [GUI-Zugang](#firewall-oberfläche-über-opnexus)). *Aktualisieren* liest die Seite neu. |
+| Systemauslastung (24h) | CPU, Speicher und Datenträger der letzten 24 Stunden, von OPNexus gemessen. |
+| Gateways | Status, Verlust und Latenz der Gateways der Firewall; *Aktualisieren* liest sie neu. |
+| Host-Wartung | Öffnet die Wartung dieser Firewall (Neustart, Updates, CARP-Übergabe); siehe [Host-Wartung](#host-wartung). |
+| Von OPNexus verwaltete Regeln | Die zentral verwalteten Regeln, die diese Firewall erreichen, mit ihrem Status darauf (oder *nicht ausgerollt*). |
+| Tatsächlich konfigurierte Regeln | Standardmäßig eingeklappt: die Regeln, wie sie jetzt auf der Firewall stehen, mit ihrer Herkunft (*automatisch* für Regeln, die OPNsense selbst erzeugt, *benutzerdefiniert* für die übrigen). |
+| Von OPNexus verwaltete Aliase, Tatsächlich konfigurierte Aliase | Dieselben zwei Ansichten für Aliase. |
+| Kapazität | Wie voll die Alias-Tabellen und die Zustandstabelle der Firewall sind, beim Öffnen der Seite von der Firewall gelesen (siehe [Kapazitätsprüfung](#kapazitätsprüfung-vor-dem-ausrollen-eines-alias-seit-143)). |
+| Backups | **Jetzt sichern** und die gespeicherten Backups mit Zeit und Größe. Zu jedem Backup *Änderungen* (gegenüber dem vorigen), *Herunterladen* (nicht für die Nur-Lesen-Rolle) und *Wiederherstellen*. Siehe [Konfigurationssicherungen](#konfigurationssicherungen-der-firewalls). |
+| Dienste | Die Dienste der Firewall, starten und stoppen; siehe [Dienste und Systemlast](#dienste-und-systemauslastung). |
+| Standort-Variablen, Schnittstellen-Rollen | Die Werte, die diese Firewall für `{{NAME}}`-Platzhalter und für [Schnittstellen-Rollen](#schnittstellen-rollen) hat. |
+| Restore-Historie | Erscheint, sobald eine Wiederherstellung gestartet wurde: Zeit, Backup und Ergebnis. **Bestätigt** heißt, du hast den Import bestätigt, **Übergeben — offen** heißt, der Vorgang ist noch offen, **Abgebrochen** heißt, du hast ihn abgebrochen. |
 
 ### Firewalls hinter NAT (Management-Tunnel)
 
@@ -593,6 +1007,19 @@ eintragen, speichern. Dann pro Firewall **„Firewall hinzufügen“**: OPNexus 
 
 Ab dann funktioniert alles wie bei jeder anderen Firewall (Regeln, Wartung, Logs, Sicherungen,
 Sicherheitslage). Das Festsetzen des Zertifikats funktioniert auch durch den Tunnel.
+
+**Die Einstellungen auf der Seite:**
+
+| Feld | Bedeutung |
+|---|---|
+| Management-Tunnel einschalten | Schaltet den Hub ein. Solange der Hub-Container nicht läuft, sagt die Seite das, und **Firewall hinzufügen** bleibt gesperrt; trage `COMPOSE_PROFILES=overlay` in `.env` ein und starte mit `docker compose up -d`. |
+| Adresse dieses Servers (wie die Firewalls sie sehen) | Öffentlicher DNS-Name oder öffentliche IP des OPNexus-Servers; hänge `:port` an, wenn der veröffentlichte UDP-Port abweicht. |
+| UDP-Port | Der Port, auf dem der Hub lauscht (Vorgabe 51820). |
+| Tunnel-Netz | Ein privates Netz, das nur für diese Tunnel dient (Vorgabe `10.99.0.0/24`). Es lässt sich nicht ändern, solange Firewalls eingetragen sind. |
+
+Darunter listet die Tabelle jede Firewall mit Tunneladresse, Status (*wartet auf den Schlüssel der Firewall*, *noch nicht verbunden* oder *verbunden*) und dem zugehörigen verwalteten Host. Je Zeile:
+**Anleitung** zeigt die Werte für OPNsense noch einmal, **Schlüssel / Host** speichert den öffentlichen Schlüssel der Firewall und verknüpft den verwalteten Host, und **Löschen** nimmt die Firewall aus dem Tunnel
+(sie ist dann darüber nicht mehr erreichbar).
 
 **Sicherheit:** Der Hub nimmt von den Firewalls **keine neuen Verbindungen** an (iptables `INPUT … NEW`
 verworfen), eine kompromittierte Außenstelle erreicht also weder OPNexus noch andere Außenstellen. Der
@@ -630,7 +1057,7 @@ einen Schalter in den Einstellungen.
    Ports (z. B. Portainer auf 9443) scheitert. `GUI_BIND_ADDRESS` bestimmt, wo
    sie lauschen; Standard ist `127.0.0.1` (nur lokal). Für den Zugriff aus dem Netz trägst du die Adresse des
    OPNexus-Rechners ein und gibst die Ports in der Firewall des Rechners nur für Administratoren frei.
-6. `docker compose up -d`, dann unter **Einstellungen › Firewall-Oberfläche über OPNexus** den Schalter einschalten.
+6. `docker compose up -d`, dann unter **Einstellungen › Anmeldung & Zugriff › Firewall-Oberfläche über OPNexus** den Schalter einschalten.
    Fehlt etwas, nennt die Einstellungsseite genau, was.
 
 In den Einstellungen legst du außerdem fest: **Inaktivität** (Standard 15 Minuten, 1 bis 240), **Gesamtdauer**
@@ -656,11 +1083,12 @@ beendet alle offenen Sitzungen (das Gateway bemerkt es spätestens nach 20 Sekun
   zeigt, wer dahinter stand.
 - **Anmeldeschutz:** Das Gateway lässt höchstens drei fehlgeschlagene Anmeldungen pro Firewall in fünf Minuten zu.
 
-**Wichtig: OPNexus-Adresse beim Anmeldeschutz der Firewall eintragen.** Über das Gateway kommen alle
-Anmeldungen von der Adresse von OPNexus (bei Firewalls im Tunnel von der des Hubs). Die Anmeldesperre von
-OPNsense (sshguard) sperrt nach mehreren Fehlversuchen diese Adresse, und damit auch die **API-Zugriffe von
-OPNexus**. Trage sie deshalb auf jeder Firewall unter **System › Einstellungen › Administration** (Login
-Protection) in die Whitelist ein, bevor du die Funktion benutzt.
+> [!IMPORTANT]
+> **Wichtig: OPNexus-Adresse beim Anmeldeschutz der Firewall eintragen.** Über das Gateway kommen alle
+> Anmeldungen von der Adresse von OPNexus (bei Firewalls im Tunnel von der des Hubs). Die Anmeldesperre von
+> OPNsense (sshguard) sperrt nach mehreren Fehlversuchen diese Adresse, und damit auch die **API-Zugriffe von
+> OPNexus**. Trage sie deshalb auf jeder Firewall unter **System › Einstellungen › Administration** (Login
+> Protection) in die Whitelist ein, bevor du die Funktion benutzt.
 
 **Einschränkungen:**
 
@@ -680,13 +1108,14 @@ Protection) in die Whitelist ein, bevor du die Funktion benutzt.
   sich wieder verbunden haben; bis dahin lässt sich die Oberfläche nicht öffnen.
 - Mit `COOKIE_SECURE=false` ist die Funktion nicht verfügbar.
 
-**Hinweis für Betreiber mit eigenen Skripten:** Seit dieser Funktion heißt das Sitzungs-Cookie bei HTTPS
-`__Host-opnexus-session`, und Anfragen an `/api` mit Cookie
-und `Sec-Fetch-Site: same-site` oder `cross-site` werden abgelehnt. Seit 1.29 wird das alte Cookie `opnexus-session`
-bei HTTPS **nicht mehr akzeptiert**: wer sich seit der Umstellung nicht neu angemeldet hat, muss das einmal tun
-(Skripte mit einem rohen Sitzungs-Cookie müssen den neuen Namen verwenden; ohne HTTPS bleibt `opnexus-session` der
-normale Name). Skripte mit API-Token (`Authorization: Bearer`)
-sind nicht betroffen.
+> [!NOTE]
+> **Hinweis für Betreiber mit eigenen Skripten:** Seit dieser Funktion heißt das Sitzungs-Cookie bei HTTPS
+> `__Host-opnexus-session`, und Anfragen an `/api` mit Cookie
+> und `Sec-Fetch-Site: same-site` oder `cross-site` werden abgelehnt. Seit 1.29 wird das alte Cookie `opnexus-session`
+> bei HTTPS **nicht mehr akzeptiert**: wer sich seit der Umstellung nicht neu angemeldet hat, muss das einmal tun
+> (Skripte mit einem rohen Sitzungs-Cookie müssen den neuen Namen verwenden; ohne HTTPS bleibt `opnexus-session` der
+> normale Name). Skripte mit API-Token (`Authorization: Bearer`)
+> sind nicht betroffen.
 
 **Alternative ohne diese Funktion:** Du richtest dir einen eigenen WireGuard-Zugang in das Netz der Firewalls ein
 (z. B. am Standort oder auf der Firewall selbst) und rufst die Oberfläche direkt auf. Das ist unabhängig von
@@ -735,6 +1164,27 @@ Weitere Regeln dazu:
   dass nichts auszurollen ist) und **was mit dieser Regel geschehen ist** (die letzten Vorgänge aus dem Audit: wer, was, Ergebnis,
   Kommentar, mit Link zum ganzen Audit).
 
+### Die Regelfelder
+
+Das Formular **Regelwerk › Regeln › Neue Regel** (und das Bearbeiten-Formular) hat diese Felder. Die Vorgaben sind das, womit eine neue Regel beginnt.
+
+| Feld | Bedeutung |
+| --- | --- |
+| Beschreibung | Name der Regel in der Liste und auf der Firewall. Pflicht. |
+| Interface | Die Schnittstelle der Firewall, zu der die Regel gehört (Vorgabe `lan`). Die Liste zeigt die Schnittstellen der gewählten Ziel-Firewalls; du kannst auch eine [Interface-Rolle](#schnittstellen-rollen) eintragen, damit dieselbe Regel auf Firewalls mit verschiedenen Schnittstellennamen das richtige Netz meint. Bedeutet eine Schnittstelle auf den Zielen ein anderes Netz, ist das Ausrollen gesperrt, bis du Regel oder Ziele anpasst. |
+| Richtung | **Ein** (Vorgabe, englisch *in*) oder **Aus** (*out*): die Richtung, in der der Verkehr die Schnittstelle durchquert. |
+| IP-Version | **IPv4** (Vorgabe) oder **IPv6**. |
+| Protokoll | Vorgabe `TCP`. Die Liste bietet die Protokolle der Ziel-Firewalls an (`any`, `UDP`, `ICMP` und weitere). |
+| Aktion | **Erlauben** (Vorgabe), **Blockieren** (verwirft still) oder **Ablehnen** (antwortet dem Absender mit einem Fehler). |
+| Quelle, Ziel | `any` (Vorgabe), eine Adresse oder ein Netz in CIDR-Schreibweise oder der Name eines Alias. |
+| Quellport, Zielport | Optional. Eine Portnummer, ein Bereich (`1024:65535`) oder der Name eines Port-Alias. Das Feld schlägt bekannte Dienste mit Namen vor und trägt immer die Nummer ein. Ohne Eintrag passt jeder Port. |
+| Regel aktiv | Aus schreibt die Regel ausgeschaltet auf die Firewall. |
+| Treffer protokollieren | Standardmäßig aus. Ein schreibt jeden Treffer in das Log der Firewall. |
+| Position in der Regelliste | **Am Ende** (Vorgabe) oder **Ganz oben**; siehe *Position in der Regelliste*. Bei einer schon ausgerollten Regel änderst du die Position in der Live-Ansicht. |
+| Gerätegruppen, Zusätzliche Ziel-Hosts | Die Firewalls, auf die die Regel ausgerollt wird. Gruppen und einzelne Hosts lassen sich kombinieren; eine Firewall, die beides trifft, zählt einmal. |
+
+Eine Regel hat kein Prioritätsfeld: Regeln werden von oben nach unten geprüft, und der erste Treffer gilt.
+
 ### Tabellenansicht, Nutzung und Überschneidungen
 
 Die Regelliste hat zwei Ansichten (Umschalter oben rechts, die Wahl bleibt im Browser gespeichert): **Karten** und die kompakte
@@ -756,7 +1206,9 @@ der Filter **Nutzung** zeigt nur Regeln in Benutzung, ungenutzte, noch Daten sam
 Regeln in der Liste ankreuzen (oder **Alle angezeigten Regeln auswählen**) und **Prüfen und ausrollen (N)** klicken, höchstens 50 auf einmal. Der Dialog lädt
 die Vorschau jeder Regel; Regeln ohne Änderung oder mit offener Bestätigung stehen als nicht ausrollbar da. **N Regeln ausrollen** rollt sie dann
 **nacheinander aus, jede genau wie ein einzelnes Ausrollen**: mit der im Dialog gezeigten Freigabe (eine geänderte Regel wird abgelehnt),
-denselben Prüfungen, eigenem Bestätigungsfenster und eigenem automatischem Rollback. Eine abgelehnte Regel hält die anderen nicht auf; das Ergebnis nennt
+denselben Prüfungen, eigenem Bestätigungsfenster und eigenem automatischem Rollback.
+
+Eine abgelehnte Regel hält die anderen nicht auf; das Ergebnis nennt
 jede Regel als ausgerollt, braucht Aufmerksamkeit (geschrieben, aber ein Ziel meldete einen Fehler), nicht ausgerollt oder übersprungen.
 Danach bestätigt **Alle ausgerollten bestätigen** (oder **Alle offenen bestätigen** in der Leiste über der Liste) alle offenen Deployments auf einmal.
 
@@ -767,7 +1219,9 @@ einzeln angewendet, die Firewall lädt ihren Filter also einmal je Regel neu.
 
 Bei angezeigter Tabelle oder Kartenansicht lässt sich die Liste ohne Maus bedienen. **j** / **k** (oder die Pfeiltasten, sobald eine Zeile markiert ist)
 bewegen einen Cursor durch die angezeigten Regeln; **x** wählt die markierte Regel aus oder ab; **/** springt ins Suchfeld; **e** bearbeitet, **c** klont und
-**d** deaktiviert (bzw. aktiviert wieder) die markierte Regel; **?** zeigt die Liste (auch der Knopf *Tastaturkürzel* über der Liste). Die Kürzel sind aus,
+**d** deaktiviert (bzw. aktiviert wieder) die markierte Regel; **?** zeigt die Liste (auch der Knopf *Tastaturkürzel* über der Liste).
+
+Die Kürzel sind aus,
 solange du in ein Feld tippst, ein Menü offen ist oder ein Dialog offen ist, und sie nehmen nie Strg-, Cmd- oder Alt-Kombinationen. Eine gehaltene Taste
 wiederholt keine Änderung. Ein Konto mit nur lesendem Zugriff kann sich bewegen und suchen, ändert aber nichts.
 
@@ -782,7 +1236,9 @@ Der automatische Rollback läuft in OPNexus und braucht den Weg von OPNexus zur 
 diesen Weg sperrt, kann deshalb nicht automatisch zurückgenommen werden. Die Vorschau (und der Dialog für mehrere Regeln)
 fragt darum jede Ziel-Firewall, nur lesend: Wie lautet das Urteil für die Pakete, die OPNexus selbst sendet (seine eigene
 Adresse, wie die Firewall sie sieht), und für jede in den *Einstellungen* eingetragene **Verwaltungsquelle** (dieselbe Liste
-wie bei der Regel-Bereinigung), vorher und nachher? Eine Regel, die ein durchgelassenes Verwaltungspaket in ein Blockieren
+wie bei der Regel-Bereinigung), vorher und nachher?
+
+Eine Regel, die ein durchgelassenes Verwaltungspaket in ein Blockieren
 verwandelt, wird mit einer roten Warnung angezeigt und muss ausdrücklich bestätigt werden; ohne Bestätigung wird das
 Ausrollen abgelehnt (auch über die API und für jede Regel eines Sammel-Ausrollens). Geprüft wird die ganze Liste: Eine
 Sperr-Regel am Ende warnt nicht, solange eine frühere Regel den Verwaltungsverkehr noch durchlässt. Lässt sich die eigene
@@ -790,17 +1246,15 @@ Adresse von OPNexus nicht bestimmen und ist keine Verwaltungsquelle eingetragen,
 konnte (ein Hinweis, kein Stopp). Geprüft werden Regel-Deployments, Hierarchie-Regeln, **Alias-Deployments**, das Entfernen einer Regel von einer Firewall und das Verschieben einer Regel;
 Port-Forwards, 1:1-NAT und VPN folgen (siehe Changelog).
 
-**Entfernen, Löschen und Verschieben** stellen dieselbe Frage. Eine Regel von einer Firewall nehmen (*Von dieser Firewall entfernen* bei einem
-früheren Ziel, oder die zentrale Regel löschen, was sie von jeder Firewall entfernt, auf der sie ausgerollt ist) und das Verschieben in der
-Reihenfolge-Ansicht werden mit „würde den Weg von OPNexus zur Firewall sperren“ abgelehnt, wenn genau diese Regel den Verkehr durchlässt
-(oder der neue Platz eine Sperr-Regel davor setzt).
-Ein **Alias**-Deployment wird gegen jede Regel der Firewall geprüft, die den Alias nennt (auch über andere Aliase, die ihn enthalten, und auch gegen Regeln,
-die OPNexus nicht verwaltet): Ein Alias, der die Adresse von OPNexus aus einer Regel entfernt, die sie durchlässt, wird abgelehnt, bis es bestätigt wird. Inhalt, den nur
-die Firewall auflösen kann (URL-Tabellen, GeoIP, Hostnamen), erscheint als Hinweis, nie als Stopp. Der Dialog nennt dann die Firewalls und fragt noch einmal; „Ja“ wiederholt die Aktion
-mit der Bestätigung (API: `acknowledge_management_risk`, beim Löschen als Abfrageparameter). Das Zurücknehmen einer Änderung (Rollback,
-*Rollback wiederholen*, Bestätigen, ein Verschieben zurücknehmen) wird nie geprüft: Es stellt nur einen Zustand her, über den OPNexus die
-Firewall schon erreicht hat.
-**Reihenfolge erneut durchsetzen** bei einer Hierarchie-Gruppe schiebt die Regeln der Gruppe wieder vor und hinter die lokalen Regeln und wird genauso geprüft (das Bild danach ist die Live-Liste in dieser Reihenfolge); die Reihenfolge, die ein Hierarchie-Ausrollen selbst herstellt, deckt die Prüfung dieses Ausrollens ab. Lässt sich die NAT-Liste der Firewall nicht lesen oder bei einer VPN-Änderung die eigene Adresse von OPNexus nicht bestimmen, lautet die Antwort „nicht sicher zu sagen“ (bei NAT ein Hinweis, bei VPN, das keinen Rückweg hat, eine Bestätigung).
+**Entfernen, Löschen und Verschieben** stellen dieselbe Frage:
+
+- Eine Regel von einer Firewall nehmen (*Von dieser Firewall entfernen* bei einem früheren Ziel, oder die zentrale Regel löschen, was sie von jeder Firewall entfernt, auf der sie ausgerollt ist) und das Verschieben in der Reihenfolge-Ansicht werden mit „würde den Weg von OPNexus zur Firewall sperren“ abgelehnt, wenn genau diese Regel den Verkehr durchlässt (oder der neue Platz eine Sperr-Regel davor setzt).
+- Ein **Alias**-Deployment wird gegen jede Regel der Firewall geprüft, die den Alias nennt (auch über andere Aliase, die ihn enthalten, und auch gegen Regeln, die OPNexus nicht verwaltet). Ein Alias, der die Adresse von OPNexus aus einer Regel entfernt, die sie durchlässt, wird abgelehnt, bis es bestätigt wird.
+- Inhalt, den nur die Firewall auflösen kann (URL-Tabellen, GeoIP, Hostnamen), erscheint als Hinweis, nie als Stopp.
+- Wird etwas abgelehnt, nennt der Dialog die Firewalls und fragt noch einmal; „Ja“ wiederholt die Aktion mit der Bestätigung (API: `acknowledge_management_risk`, beim Löschen als Abfrageparameter).
+- Das Zurücknehmen einer Änderung (Rollback, *Rollback wiederholen*, Bestätigen, ein Verschieben zurücknehmen) wird nie geprüft: Es stellt nur einen Zustand her, über den OPNexus die Firewall schon erreicht hat.
+- **Reihenfolge erneut durchsetzen** bei einer Hierarchie-Gruppe schiebt die Regeln der Gruppe wieder vor und hinter die lokalen Regeln und wird genauso geprüft (das Bild danach ist die Live-Liste in dieser Reihenfolge). Die Reihenfolge, die ein Hierarchie-Ausrollen selbst herstellt, deckt die Prüfung dieses Ausrollens ab.
+- Lässt sich die NAT-Liste der Firewall nicht lesen oder bei einer VPN-Änderung die eigene Adresse von OPNexus nicht bestimmen, lautet die Antwort „nicht sicher zu sagen“ (bei NAT ein Hinweis, bei VPN, das keinen Rückweg hat, eine Bestätigung).
 
 Zwei Einzelheiten: Die Prüfung vor einem echten Ausrollen **liest die Firewall neu** (sie nutzt nicht die Minutenkopie, die die
 Vorschau verwenden darf), und die Kopie wird verworfen, sobald OPNexus auf diese Firewall schreibt; die zweite Regel eines
@@ -849,32 +1303,151 @@ Der Reiter **Live über alle Hosts** zeigt pro Firewall (ein HA-Paar gemeinsam, 
 
 Unter der Liste der zentralen Regeln zeigt der aufklappbare Abschnitt **Nur auf einzelnen Firewalls** die Regeln, die von Hand direkt auf einer Firewall angelegt wurden und nicht zentral verwaltet werden
 (eingebaute Systemregeln erscheinen nicht). Sie sind nach Firewall gruppiert; ein HA-Paar steht einmal da, weil beide Firewalls dieselbe Konfiguration haben. Pro Regel zeigt ein Hinweis, ob sie **nur dort** steht oder
-**auch auf** anderen Firewalls (dann lohnt sich meist eine zentrale Regel). Die Firewalls werden beim Öffnen des Abschnitts live abgefragt, nicht mit der Seite; antwortet eine nicht, bleibt der Rest sichtbar.
+**auch auf** anderen Firewalls (dann lohnt sich meist eine zentrale Regel).
+
+Die Firewalls werden beim Öffnen des Abschnitts live abgefragt, nicht mit der Seite; antwortet eine nicht, bleibt der Rest sichtbar.
 **Übernehmen …** öffnet den Übernehmen-Dialog (siehe „Von Hand angelegte Regeln übernehmen“) auf dieser Firewall. Der Abschnitt ist rein lesend: OPNexus ändert diese Regeln nicht.
 
 ### Zustände einer Regel
 
-Das Backend berechnet den Zustand aus Zielen und Deployments: *Ziele fehlen*,
-*Ziel-Hosts deaktiviert*, *Änderungen ausstehend*, *Bestätigung offen*, *Fehler
-prüfen*, *frühere Ziele prüfen* und *ausgerollt*. „Ausgerollt“ bezieht sich auf
-den von OPNexus gespeicherten Stand; Handänderungen auf der Firewall zeigt die
-Live-Ansicht.
+Jede zentrale Regel hat genau einen Zustand, den OPNexus aus den Zielen der Regel und ihren gespeicherten Deployments berechnet (nicht durch
+Abfrage der Firewalls). Treffen mehrere zu, gilt der erste in dieser Tabelle; eine Regel mit Fehler zeigt also immer *Fehler prüfen*,
+egal was sonst noch offen ist:
+
+| # | Zustand | Bedeutung | Was zu tun ist |
+|---|---|---|---|
+| 1 | **Fehler prüfen** | Ein Deployment auf mindestens einer Firewall ist fehlgeschlagen oder ließ sich nicht zurücknehmen | Stand dieser Firewall prüfen, dann erneut ausrollen |
+| 2 | **Bestätigung offen** | Ein Deployment läuft auf Probe und wartet auf deine Bestätigung | Im Zeitfenster bestätigen oder zurückrollen lassen |
+| 3 | **Frühere Ziele prüfen** | Die Regel existiert noch auf Firewalls, die nicht mehr Ziel sind | Dort gezielt entfernen oder die Firewall wieder als Ziel aufnehmen (siehe [Ziele bereinigen](#ziele-bereinigen)) |
+| 4 | **Ziele fehlen** | Die Regel hat keine Ziel-Firewall und keine Gruppe | Ziele wählen |
+| 5 | **Ziel-Hosts deaktiviert** | Alle Ziel-Firewalls sind deaktiviert | Eine Firewall aktivieren oder die Ziele ändern |
+| 6 | **Änderungen ausstehend** | Mindestens ein aktives Ziel hat die aktuelle Fassung der Regel noch nicht | Prüfen und ausrollen |
+| 7 | **Ausgerollt** | Alle aktiven Ziele haben die gespeicherte Fassung | Nichts |
+
+„Ausgerollt“ bezieht sich auf den von OPNexus gespeicherten Stand; Handänderungen auf der Firewall zeigt die [Live-Ansicht](#live-ansicht-und-drift).
+Ein Ziel, das die Regel überspringt (eine Schnittstellen-Rolle oder Variable, die dort nicht zutrifft), zählt nicht als Änderung.
 
 ### Ziele bereinigen
 
-Unter „Prüfen & Push“ lassen sich **frühere Ziele** einzeln entfernen: OPNexus
-löscht die Regel nur auf diesem Host, die zentrale Regel und ihre anderen
-Deployments bleiben. Das wirkt sofort und ohne Auto-Rollback. Ein Ziel aus der
-Zielliste zu nehmen löscht auf der Firewall nichts.
+Ein **früheres Ziel** ist eine Firewall, die einmal Ziel der Regel war und inzwischen aus deren Zielliste genommen wurde (oder deren Gruppe sie nicht mehr enthält).
+OPNexus löscht dort von sich aus nichts: die Regel bleibt auf dieser Firewall.
+
+- **Wo du es siehst.** Die Regelliste zeigt unter der Regel „· N frühere Ziele“ und den Status „Frühere Ziele prüfen“. In „Prüfen & Push“ steht in der Zeile eines solchen Hosts
+  „Früheres Ziel · bleibt bestehen“.
+- **Entfernen.** Unter „Prüfen & Push“ lässt sich ein früheres Ziel einzeln entfernen: OPNexus löscht die Regel nur auf diesem Host, die zentrale Regel und ihre anderen
+  Deployments bleiben. Das wirkt sofort und **ohne Auto-Rollback**, prüfe also vorher den Hostnamen.
+- **Stehenlassen.** Tust du nichts, arbeitet die Regel auf dieser Firewall genau wie bisher weiter; spätere Pushes verwalten sie nur nicht mehr.
+
+Ein Ziel aus der Zielliste zu nehmen löscht auf der Firewall allein nichts.
+
+### Regel-Lebenszyklus: Besitzer, Ticket, Prüfung und Ablauf (seit 1.43)
+
+Regeln, die niemandem gehören, bleiben jahrelang stehen. Der Regel-Lebenszyklus legt vier Angaben an jede **zentrale Filterregel** und gibt dir einen Bericht darüber, was Aufmerksamkeit braucht:
+
+| Feld | Bedeutung |
+| --- | --- |
+| **Besitzer** | Eine Person oder ein Team, Freitext bis 150 Zeichen (Besitzer sind oft keine OPNexus-Konten). |
+| **Ticket** | Freitext bis 100 Zeichen, zum Beispiel die Änderungsnummer, die die Regel angefordert hat. |
+| **Prüfen bis** | Das Datum, bis zu dem jemand bestätigen muss, dass die Regel noch gebraucht wird. |
+| **Läuft ab** | Datum und Uhrzeit, zu der die Regel enden soll, zum Beispiel ein befristeter Zugang. Ohne den Schalter darunter ist es nur eine Erinnerung im Bericht. |
+
+**Standardmäßig aus.** Einstellungen › Anmeldung & Zugriff › **Regel-Lebenszyklus** (Admins) hat den Schalter *Regel-Lebenszyklus einschalten* und drei Zahlen: **Prüfintervall** (Standard 365 Tage, 30 bis 1095), **Vor der Prüfung warnen** (14 Tage, 0 bis 90) und **Vor dem Ablauf warnen** (7 Tage, 0 bis 30). Solange er aus ist, ist nichts davon sichtbar: kein Reiter, keine Abzeichen, keine Felder im Regel-Editor, keine Angabe in den API-Antworten (`lifecycle` an einer Regel ist leer), und jede Lebenszyklus-Route antwortet mit `409` und `RULE_LIFECYCLE_DISABLED`.
+
+**Wo du es findest, wenn er an ist.** Auf der Regelseite:
+
+- Der Regel-Editor hat einen Abschnitt **Lebenszyklus (Besitzer, Ticket, Prüfung, Ablauf)**; das Zeilenmenü einer Regel hat **Lebenszyklus …** (auch, solange eine Änderung der Regel auf Bestätigung wartet: Die Lebenszyklus-Daten berühren den Entwurf nicht);
+- die Liste zeigt Abzeichen (*Prüfung fällig*, *Prüfung überfällig*, *Läuft ab …*, *Ablauf-Problem*) und die Chips *Prüfung fällig*, *Läuft bald ab*, *Ablauf-Problem*, die die Liste filtern;
+- der Reiter **Lebenszyklus** ist der Bericht.
+
+**Rezertifizierung.** *Als geprüft markieren* heißt „Ich habe diese Regel angesehen, sie wird noch gebraucht“. Es hält fest, wer und wann, auf Wunsch mit Kommentar, und setzt *Prüfen bis* um das Prüfintervall weiter. Das gibt es je Regel und als Sammelaktion auf der Auswahl, und es braucht das Recht `policy.recertify` (Admins und Operatoren haben es, auch wenn Operatoren nicht ausrollen dürfen; read-only-Benutzer nicht). Ein *neues* Prüfdatum in der Vergangenheit wird abgelehnt.
+
+**Der Bericht** (Reiter *Lebenszyklus*) listet jede zentrale Regel mit Besitzer, Ticket, Prüfdatum, letzter Prüfung, Ablauf und dem Stand des Ablaufs, nach Prüfdatum sortiert. Filter: *Alle Regeln*, *Prüfung fällig* (innerhalb der Warntage), *Prüfung überfällig*, *Läuft bald ab*, *Abgelaufen*, *Ablauf-Problem*, *Ohne Besitzer*. **CSV** lädt den gezeigten Filter herunter (`opnexus-rule-lifecycle.csv`: UTF-8 mit Byte-Order-Mark, damit Excel Umlaute liest, durch Komma getrennt, Zellen gegen Tabellenkalkulations-Formeln geschützt); dieselben Daten gibt es in der API als `GET /api/rules/lifecycle` (`filter`, `format=csv`).
+
+**Wer was setzen darf.**
+
+| Handlung | Recht |
+| --- | --- |
+| Besitzer, Ticket, Prüfdatum | `policy.write` |
+| Als geprüft markieren | `policy.recertify` |
+| Einen **Ablauf** setzen, verschieben oder entfernen | `policy.deploy` |
+| Alle Lebenszyklus-Daten einer Regel entfernen | `policy.write` (und `policy.deploy`, wenn ein automatischer Ablauf gesetzt ist) |
+| Daten und Bericht lesen | `policy.read` |
+
+Ein Ablauf muss mindestens 5 Minuten in der Zukunft und höchstens zehn Jahre voraus liegen; in der API ist er eine ISO-8601-Zeit mit Zeitzonen-Versatz. Steht für eine Firewall der Regel die [Freigabepflicht](#freigaben-vier-augen-seit-143) an, darf ein **automatischer** Ablauf nur von jemandem gesetzt, verschoben oder entfernt werden, der **ohne** Freigabe ausrollen darf (sonst `RULE_EXPIRY_NEEDS_APPROVER`): Ein Ablauf legt einen Schreibvorgang auf einen Zeitplan und braucht damit dieselbe Freiheit wie das Ausrollen, das er durchführen wird. Der Editor weist darauf hin, dass zum Ablauf eine **Sperrregel aufgehoben** wird.
+
+**Wo die Daten liegen.** In einer eigenen Tabelle: Sie gehen nie an eine Firewall, sind nicht Teil der Ausroll-Vorschau oder der Revisionen der Regel und werden von der Konfiguration als Code nicht exportiert. Eine Änderung daran lässt eine gleichzeitige Bearbeitung des Regelentwurfs nicht in einen Konflikt laufen; sie hat eine eigene Versionsmarke (`expected_updated_at`), sodass zwei Personen, die den Lebenszyklus derselben Regel ändern, „inzwischen geändert“ bekommen. Jede Änderung steht im Audit (Art *Regel-Lebenszyklus*).
+
+Ist **Regel zum Ablauf automatisch deaktivieren** gesetzt, erinnert OPNexus nicht nur, sondern schaltet die Regel über das normale Ausrollen ab, mit allen üblichen Prüfungen.
+
+**Der automatische Ablauf im Einzelnen.** Ein Job auf dem OPNexus-Server sucht einmal pro Minute Regeln, deren Ablauf in der Vergangenheit liegt **und** bei denen der Schalter *Regel zum Ablauf automatisch deaktivieren* gesetzt ist. Er wirkt nur, solange der Regel-Lebenszyklus eingeschaltet ist; bei allen anderen Regeln bleibt der Ablauf eine Erinnerung. Der erste Versuch ist zum Ablauf selbst fällig, nie früher. Der Job nimmt eine Regel nach der anderen:
+
+1. **Zuerst nur lesende Prüfungen.** Schlägt eine fehl, schreibt der Job nichts auf eine Firewall und hält den Grund fest (Tabelle unten).
+2. **Die Prüfung des Verwaltungswegs, streng.** Dieselbe [Prüfung](#prüfung-des-verwaltungswegs), die auch ein Ausrollen durch eine Person durchläuft, mit zwei Unterschieden: Eine *unklare* Antwort zählt wie ein sicherer Befund, und eine Firewall, die sich nicht lesen lässt, ist ein Grund zu warten. Niemand ist da, der „Ich weiß es“ ankreuzt, deshalb bestätigt der Job nie etwas.
+3. **Das Abschalten über das normale Ausrollen.** Der Entwurf der Regel wird auf *aus* gesetzt (Revisionsnotiz *Ablauf: automatisch deaktiviert*), dann läuft dasselbe geprüfte Ausrollen wie bei einer Person: Wartungssperre, Schnittstellen- und Alias-Prüfung, Prüfung des Verwaltungswegs, Bestätigungsfenster mit automatischem Zurücksetzen. Eine [Freigabe](#freigaben-vier-augen-seit-143) durchläuft er nicht: Die Entscheidung fiel, als der Ablauf gesetzt wurde, und dort schützt die Freigabepflicht sie (siehe oben).
+4. **Ein Maschinencheck statt „Ich komme noch drauf“.** Nachdem die Firewalls ein paar Sekunden Zeit hatten, die neuen Regeln zu laden, liest OPNexus die Regel von **jeder** Firewall zurück, auf der sie abgeschaltet wurde: Die Firewall antwortet und meldet die Regel als aus. Nur wenn das für alle gilt, schließt der Job das Bestätigungsfenster selbst. Sonst wird nichts bestätigt, und das normale automatische Zurücksetzen nimmt die Änderung nach Ablauf des Fensters zurück (die Regel ist dann wieder aktiv, das ist für den Zugang die sichere Seite); der Ablauf ist dann *fehlgeschlagen*. Ein Fenster, das binnen fünf Sekunden endet, wird ebenfalls nicht mehr bestätigt.
+
+Das Ausrollen steht unter dem Akteur **`system:rule-lifecycle`**, mit dem Kommentar *Automatic expiry (rule lifecycle), set by …*, der **die Person nennt, die den Ablauf gesetzt hat** (aus dem Audit; eine spätere Änderung des Besitzers oder ein erneuter Versuch ändert das nicht). Eine Regel, die nie auf eine Firewall ausgerollt war, wird nur im Entwurf abgeschaltet (Grund *nie ausgerollt*); eine Regel, die überall schon aus ist, gilt als erledigt.
+
+**Was der Job nie tut.** Er schreibt den Schalter dieser einen Regel und sonst nichts: Er stellt die Reihenfolge der Hierarchie-Regeln nach dem Push **nicht** wieder her (eine Reihenfolge-Änderung, die niemand freigegeben hat, ginge sonst mit hinaus). Die Bestätigung ist **alles oder nichts über alle Firewalls**: Die Bestätigungsfenster werden nach dem Lesen unter Sperre noch einmal angesehen, und nur wenn jedes noch offen ist und jede Firewall die Regel als aus meldet, werden alle bestätigt; sonst keines, und das Zurücksetzen nimmt die Änderung zurück. **Eine in OPNexus ausgeschaltete Firewall** lässt sich nicht beschreiben: Bleibt die Regel dort aktiv, ist der Ablauf *Erledigt* mit der Warnung *Noch aktiv auf einer in OPNexus deaktivierten Firewall* (`disabled_host`), er steht unter den Ablauf-Problemen, und der Alarm *Regel-Ablauf nicht ausgeführt* bleibt, bis sich jemand um diese Firewall kümmert.
+
+**Zustände des Ablaufs.** Der Reiter *Lebenszyklus* und der Dialog der Regel zeigen *Automatischer Ablauf:* mit einem davon:
+
+| Zustand | Bedeutung |
+| --- | --- |
+| *Geplant* | Wartet auf den Ablauf (oder auf den nächsten Versuch). |
+| *Läuft* / *Wird geprüft* | Der Job schaltet die Regel ab oder prüft sie. Währenddessen lässt sich der Ablauf nicht ändern (`RULE_EXPIRY_RUNNING`). |
+| *Erledigt* | Die Regel ist auf jeder Firewall aus und die Änderung bestätigt. |
+| *Übersprungen* | Eine Prüfung sagte nein, es wurde nichts geschrieben. Der Job **versucht es alle 15 Minuten neu**; nach **24 Stunden** seit dem ersten Versuch gibt er auf, und der Zustand wird *Fehlgeschlagen* (*aufgegeben*). |
+| *Fehlgeschlagen* | Ein Schreibvorgang oder der Maschinencheck ging schief, der Job wurde unterbrochen oder hat aufgegeben. Ein abgestürzter Lauf wird von selbst neu gestartet, ist aber **nach 3 Neustarts in Folge oder 24 Stunden seit dem ersten Versuch** ebenfalls *Fehlgeschlagen*. Es gibt **keinen neuen Versuch von selbst**; **Erneut versuchen** plant ihn noch einmal. |
+| *Verpasst* | Der Job sah den Ablauf **zum ersten Mal mehr als 24 Stunden nach seinem Datum** (ein Ausfall, eine zurückgespielte alte Datenbank), oder der Ablauf lag in einer Zeit, in der der Regel-Lebenszyklus ausgeschaltet war (er ist älter als der Zeitpunkt, zu dem er zuletzt eingeschaltet wurde). Die Regel wird **nicht abgeschaltet**, damit weder ein langer Ausfall noch das Einschalten eine Welle alter Abschaltungen auslöst. *Erneut versuchen* gilt für diesen Zustand nicht; setze einen neuen Ablauf (mindestens 5 Minuten in der Zukunft) oder schalte die Regel selbst ab. |
+
+**Warum eine Regel übersprungen wird.** Der Grund steht neben dem Zustand, mit den Firewalls, die er betrifft:
+
+| Grund | Was zu tun ist |
+| --- | --- |
+| Eine Änderung der Regel wartet auf Bestätigung oder Rollback | Bestätigen oder zurückrollen; der Job kommt von selbst wieder. |
+| Der Entwurf weicht von dem ab, was auf den Firewalls liegt | Nur der Ausschalter darf abweichen: Eine ungeprüfte Änderung soll nicht mitfahren. Entwurf ausrollen oder verwerfen. |
+| Noch aktiv auf einer Firewall, die kein Ziel mehr ist | Dieses Ziel entfernen oder die Regel dort von Hand ausschalten. |
+| Eine Variable hat auf einer Firewall keinen Wert | Sie in den Variablen des Hosts setzen. |
+| Eine Wartung läuft (auch ein Cluster-Knoten im Wartungsfenster) | Warten; der Job kommt wieder. |
+| Eine Regel-Bereinigung ist offen | Die Bereinigung beenden oder abbrechen. |
+| Eine Firewall war nicht erreichbar oder lesbar, ist deaktiviert, oder die Regel hat kein Ziel | Die Verbindung in Ordnung bringen. |
+| Das Abschalten könnte den Weg abschneiden, auf dem OPNexus oder ein Administrator die Firewall erreicht (auch wenn das nur *unklar* ist) | Den Ablauf verschieben oder entfernen, oder die Regel selbst abschalten, während du zusiehst. |
+| Schnittstelle oder Alias bedeuten auf den Firewalls nicht dasselbe | Angleichen oder eine Schnittstellen-Rolle benutzen. |
+
+*Fehlgeschlagen* endet, wenn der Schreibvorgang auf einer Firewall fehlschlug, die Prüfung danach nicht sauber war oder der Lauf unterbrochen wurde (OPNexus wurde beendet oder umgeschaltet) und nicht sicher zu Ende gebracht werden konnte. Ein Neustart oder die Umschaltung auf den anderen Knoten verliert nichts: Der Zustand steht in der Datenbank, und ein gestorbener Lauf wird nach einigen Minuten wiedergefunden. Was auf den Firewalls liegt, entscheidet: Eine Änderung, die noch scharf ist und die Regel als aus zeigt, wird wie üblich geprüft und bestätigt; eine, die nicht mehr bestätigt werden kann, ist *fehlgeschlagen*; war noch nichts geschrieben, beginnt der Versuch von vorn.
+
+**Wer was damit tun darf.** Ist die [Freigabepflicht](#freigaben-vier-augen-seit-143) an, darf einen *automatischen* Ablauf nur setzen, verschieben oder entfernen, wer ohne Freigabe ausrollen darf (`RULE_EXPIRY_NEEDS_APPROVER`; das gilt auch für das Entfernen aller Lebenszyklus-Daten einer solchen Regel). **Erneut versuchen** braucht dieselbe Freiheit wie das Setzen des Ablaufs: `policy.deploy`, und bei aktiver Pflicht für eine Firewall der Regel nur, wer ohne Freigabe ausrollen darf (`RULE_EXPIRY_NEEDS_APPROVER`), weil es dasselbe Schreiben noch einmal auf den Plan setzt. Es wird für *Übersprungen* und *Fehlgeschlagen* angeboten; ein erneuter Versuch beginnt neue 24 Stunden Versuchszeit, und ein altes Datum gilt nicht mehr als *Verpasst*. In einem [Hochverfügbarkeits-Paar](#hochverfügbarkeit-warmreserve) läuft der Job nur auf dem aktiven Knoten.
+
+**Benachrichtigungen.** Einstellungen › Benachrichtigungen hat den Schalter *Fällige Regelprüfungen und Probleme beim Regel-Ablauf* (standardmäßig an; nur sichtbar, solange der Lebenszyklus an ist). Er umfasst drei Nachrichten an die gemeinsamen Kanäle, jede mit einer „behoben“-Nachricht, wenn die Ursache weg ist:
+
+- *Regel-Prüfung fällig*: **eine** Sammelmeldung für alle Regeln, deren Prüfdatum erreicht ist (die Anzahl und die ersten zehn mit Besitzer und Datum); sie schließt sich, wenn keine Regel mehr fällig ist.
+- *Regel läuft ab*: eine je Regel, deren Ablauf innerhalb der Warntage liegt oder vorbei und nicht erledigt ist; sie sagt, ob die Regel automatisch abgeschaltet wird oder der Ablauf nur eine Erinnerung ist. Sie schließt sich, wenn der Ablauf erledigt, verschoben oder entfernt ist.
+- *Regel-Ablauf nicht ausgeführt*: eine je Regel, deren Ablauf *übersprungen*, *fehlgeschlagen* oder *verpasst* ist, mit Grund und Firewalls. Bei Gründen, die eine Weile normal sind (eine offene Änderung, eine Wartung, eine Bereinigung, eine Firewall, die nicht antwortet), meldet sie sich erst, wenn der Job eine Stunde lang versucht hat.
+
+Das Audit (Art *Regel-Lebenszyklus*) hält jedes Ergebnis fest (erledigt, übersprungen, fehlgeschlagen, verpasst); ein Überspringen, das sich alle 15 Minuten aus demselben Grund wiederholt, wird nur einmal geschrieben.
+
+**Was der automatische Ablauf nicht beweist.** Der Maschinencheck beweist eines: dass die Firewall OPNexus antwortet und die Regel als aus meldet. Er beweist **nicht**, dass **ein Administrator** die Firewall noch erreicht. Die Prüfung des Verwaltungswegs kennt den Weg, über den OPNexus selbst hereinkommt, und die *Verwaltungsquellen*, die du eingetragen hast; einen Weg, von dem ihr niemand erzählt hat, kann sie nicht kennen. Halte die Verwaltungsquellen aktuell und benutze keinen automatischen Ablauf an einer Regel, an der dein eigener Zugang hängt. Der Job schaltet eine Regel nur ab: Er löscht sie nie und schaltet sie nie wieder ein. Eine **Sperrregel wird aufgehoben**, wenn sie abläuft, das kann etwas öffnen; die Fehlermeldung und die Benachrichtigung sind der Weg, auf dem du erfährst, dass das nicht wie geplant geklappt hat.
+
+**Grenzen.** Nur zentrale **Filterregeln**; nicht NAT, Aliase, VPN oder Hierarchie-Regeln. Eine Regel zu klonen kopiert ihre Lebenszyklus-Daten nicht. Ein Datum *Prüfen bis*, das niemand bestätigt, wird angezeigt; mit der Regel selbst passiert nichts weiter.
 
 ### Live-Ansicht und Drift
 
-- **Regeln › Live über alle Hosts:** pro Cluster eine Tabelle der Regeln, die nicht
-  auf allen Knoten identisch vorhanden sind, mit Häkchen je Host. Der Abgleich nutzt
-  einen Fingerabdruck aus Beschreibung, Interface, Richtung, Protokoll, Quelle,
-  Ziel und Aktion; ein Unterschied in einem anderen Feld fällt dabei nicht auf.
-- Die Cluster-Ansicht und das Dashboard weisen auf Drift hin; optional meldet sie
-  eine Benachrichtigung.
+Die Live-Ansichten lesen, was die Firewalls **jetzt gerade** halten, nicht das, was OPNexus zuletzt geschrieben hat, und vergleichen die Knoten eines Clusters. Es
+gibt sie für Regeln (**Regelwerk › Regeln › Live über alle Hosts**), Aliase (**Regelwerk › Aliase › Live über alle Hosts**) und NAT (**Regelwerk › NAT › Live-Drift**).
+
+- **Ein Block je Cluster** und einer für jede Firewall ohne Cluster (*Ohne Cluster*). Die Kopfzeile sagt, wie viele Regeln es gibt und ob sie „alle auf allen Hosts
+  identisch“ sind oder wie viele abweichen. Ohne zweiten Knoten gibt es nichts zu vergleichen („Keine Drift-Erkennung ohne Vergleichs-Host“), die Einträge werden
+  einzeln gezeigt.
+- **Regeln:** eine Tabelle mit Beschreibung, *Verwaltet von* (Zentral, Nur lokal, Hierarchie oder System; siehe [Reihenfolge ansehen](#reihenfolge-ansehen-regeln-verschieben-und-bearbeiten)),
+  Interface, Quelle → Ziel und Aktion, bei einem Cluster mit einer Häkchenspalte je Knoten. Die Regeln sind so gruppiert, wie die Firewall sie auswertet
+  (Floating-Regeln, Interface-Gruppen, Regeln je Interface). *Nur Abweichungen anzeigen* blendet aus, was überall gleich ist, *Systemregeln anzeigen* nimmt die Regeln dazu,
+  die OPNsense selbst erzeugt, *Neu laden* liest die Firewalls erneut. Die Zeilenaktionen (verschieben, bearbeiten) stehen unter *Reihenfolge ansehen*.
+- **Aliase:** Name, Typ und Inhalt je Knoten; die Kopfzeile zählt „n von m Aliasen auf allen Hosts identisch“.
+- **NAT:** derselbe Vergleich je Art (Port-Forward, 1:1-NAT, Outbound-NAT), jeweils mit „n von m identisch auf allen Hosts“.
+- Der Abgleich nutzt einen Fingerabdruck aus Beschreibung, Interface, Richtung, Protokoll, Quelle, Ziel und Aktion; ein Unterschied in einem anderen Feld fällt dabei
+  nicht auf.
+- Die Cluster-Ansicht und das Dashboard weisen auf Drift hin; optional meldet sie eine Benachrichtigung (*Regel-Drift im Cluster*, *NAT-Drift im Cluster*).
 
 ### Von Hand angelegte Regeln übernehmen
 
@@ -962,6 +1535,19 @@ nicht. Hat das zentrale Objekt eine offene Bestätigung oder einen offenen Rollb
 
 ## Gerätegruppen und hierarchische Policies
 
+Zwei Wege, um zu sagen, **für welche Firewalls ein zentrales Objekt gilt**, ohne Hosts einzeln auszuwählen:
+
+| | [Gerätegruppen](#gerätegruppen) | [Hierarchische Policies](#hierarchische-policies) |
+|---|---|---|
+| Was es ist | Eine flache Liste von Hosts, zum Beispiel *Filialen* | Ein Baum aus Gruppen, zum Beispiel *Firma › Region › Standort* |
+| Ein Host kann sein in | mehreren Gruppen | höchstens einer Hierarchie-Gruppe |
+| Genutzt von | Regeln, Aliase, NAT, VPN-Objekte und Rollout-Wellen wählen Gruppen (und einzelne Hosts) als Ziele | Regeln mit **Pre**- oder **Post**-Position im Baum; Aliase und NAT können einen Teilbaum anvisieren |
+| Reihenfolge | Egal | Wichtig: bei Pre-Regeln zuerst die oberste Gruppe, bei Post-Regeln zuerst die speziellste |
+| Wo | **Regelwerk › Gruppen** | **Regelwerk › Policy-Hierarchie** |
+
+Nimm Gruppen, wenn du einfach eine Menge Firewalls ansprechen willst (und für Rollout-Wellen). Nimm die Hierarchie, wenn Regeln eine Organisation hinunter vererbt werden sollen und die Reihenfolge zwischen den Ebenen
+zählt. Beide sind unabhängig von [HA-Clustern](#ha-cluster-und-carp): ein Cluster sind zwei Knoten einer Firewall, eine Gruppe ist eine Menge von Firewalls.
+
 ### Gerätegruppen
 
 **Regelwerk › Gruppen** bündeln Hosts für gezieltes Ausrollen. Ein Host kann
@@ -970,6 +1556,7 @@ kann mehrere Gruppen **und** einzelne Hosts als Ziel haben. Beim Push werden die
 aktuellen Mitglieder zusammengeführt und dedupliziert, deaktivierte Hosts
 übersprungen. Neue Mitglieder erhalten eine Regel erst beim nächsten Push.
 
+- Das Gruppenformular (**Neue Gruppe**) fragt *Name*, *Beschreibung* und die *Mitglieder* ab, ausgewählt aus deinen Firewalls. Speichern ändert keine Firewall; die neuen Mitglieder erhalten die Regeln der Gruppe beim nächsten Push.
 - Vor dem Speichern einer bestehenden Gruppe zeigt die Oberfläche die Auswirkungen:
   neue und entfernte Mitglieder und Ziele je Regel.
 - Gruppen, die noch verwendet werden (von Regeln, Aliasen, NAT, **VPN-Objekten** oder
@@ -1027,6 +1614,89 @@ automatischen und konfigurierten.
   in OPNsense unter Firewall › NAT › Outbound auf „Hybrid“.
 - Die NAT-Drift-Erkennung vergleicht die Knoten eines Clusters und meldet
   Abweichungen.
+
+### Alias-Felder
+
+Das Formular **Regelwerk › Aliase › Neuer Alias**:
+
+| Feld | Bedeutung |
+| --- | --- |
+| Name | Nur Buchstaben, Ziffern und Unterstriche, bis 64 Zeichen. Regeln, NAT-Einträge und andere Aliase verweisen über diesen Namen auf den Alias. Pflicht. |
+| Typ | **Host(s)**, **Netzwerk(e)**, **Port(s)**, **Netzwerkgruppe**, **MAC-Adresse(n)** oder **BGP-ASN(s)**. Der Typ bestimmt, was der Inhalt enthalten darf. |
+| Inhalt | Ein Eintrag je Zeile (leere Zeilen entfallen): Hosts als IP-Adresse oder Hostname, Netze als CIDR (`10.10.120.0/24`), Ports als Nummer oder Bereich (`8080`, `8000:8100`), eine Netzwerkgruppe als Alias-Namen, die sie zusammenfasst, MAC-Adressen (`00:11:22:33:44:55`), ASNs als Nummer (`64512`). |
+| Beschreibung | Optionaler Text. |
+| Alias aktiv | Aus schreibt den Alias deaktiviert. |
+| Policy-Hierarchie | Optional. Rollt den Alias zusätzlich auf alle jetzigen und künftigen Firewalls dieses Teilbaums der Hierarchie aus (siehe *Hierarchische Policies*). |
+| Gerätegruppen, Zusätzliche Ziel-Hosts | Die Firewalls, auf die der Alias ausgerollt wird. |
+
+### Kapazitätsprüfung vor dem Ausrollen eines Alias (seit 1.43)
+
+Der Paketfilter einer Firewall hat eine harte Grenze, die eine OPNexus-Änderung treffen kann: **die Zahl der Tabelleneinträge über alle Alias-Tabellen zusammen**. Jedes Alias außer einem Port-Alias ist eine pf-Tabelle, und ein Alias, das ein anderes Alias enthält, wird auch in dessen Tabelle geladen. Wird die Grenze überschritten, lädt die Firewall die Tabelle nicht; OPNexus würde die Änderung ausrollen, einen Fehler bekommen und zurückrollen. Die Kapazitätsprüfung warnt davor.
+
+**Wo du sie siehst.** In der Vorschau eines Alias-Ausrollens, für jede Ziel-Firewall (ein HA-Paar wird Knoten für Knoten gelesen, weil Grenze und eingebaute Tabellen sich unterscheiden):
+
+| Urteil | Bedeutung | Wirkung |
+| --- | --- | --- |
+| *(nichts)* | Reichlich Platz. | Kein Hinweis; der Dialog sieht aus wie bisher. |
+| **Knapp** | Nach dem Ausrollen wären etwa N der Einträge der Grenze belegt (mehr als der Warnanteil, standardmäßig 80 %); der Hinweis zeigt die Zahlen und was die Firewall heute enthält. | Nur ein Hinweis; blockiert nie. |
+| **Nicht genau zählbar** | Teile des Alias lassen sich nicht zählen (Hostnamen, Listen aus dem Internet wie URL-Tabellen, GeoIP, ASN) **und** schon die sicheren Einträge erreichen den Warnanteil. | Ein Hinweis mit dem sicheren Mindestwert. Bei reichlich Platz bleibt er still, sonst würde jedes Alias mit einem Hostnamen warnen. |
+| **Überschreitet** | Die **sicheren** Einträge (Literale und vollständig auflösbare verschachtelte Aliase) liegen schon über der Grenze. | **Das Ausrollen wird abgelehnt** (`409 CAPACITY_EXCEEDED`); es gibt keine Bestätigung zum Übersteuern, weil die Firewall die Tabelle ohnehin nicht laden würde. Verkleinere das Alias oder schaffe zuerst Platz. |
+| **Nicht prüfbar** | Die Firewall antwortete nicht, der API-Schlüssel darf es nicht lesen, die Antwort war unbrauchbar oder die Firewall meldet keine Grenze. | Ein leiser Hinweis; **blockiert nie**, OPNexus rät nicht. |
+
+Das Ausrollen liest die Firewall vor dem Schreiben frisch; die Vorschau darf eine bis zu eine Minute alte Kopie nutzen. Ein Alias, das genau so schon auf der Firewall steht, wird nicht geprüft. Wird ein Ausrollen abgelehnt oder hat es das Urteil *knapp*, stehen die Zahlen in `details.capacity` des Audit-Eintrags der Anfrage.
+
+**Einstellung.** Einstellungen › Betrieb › Ausrollen und Firewall-Zugriff › **Warnen, wenn Tabellen sich füllen**: der Warnanteil, Standard **80 %**, 50 bis 99. Er ist nur eine Hinweisschwelle; die Ablehnung bei sicherer Überschreitung hängt nicht davon ab, und einen Schalter zum Abschalten der Prüfung gibt es nicht (unterhalb der Schwelle ist sie unsichtbar).
+
+**Die Karte Kapazität auf der Host-Seite.** Belegte Tabelleneinträge und Grenze (mit Prozent), Firewall-Zustände aktuell und Grenze und die fünf größten Tabellen. Sie wird beim Öffnen der Seite von der Firewall gelesen, gespeichert wird nichts. Regeln und Speicher stehen nicht dort, weil die Firewall für sie keine lesbare Grenze liefert.
+
+**Was sie von OPNsense braucht.** Kein neues Recht: Die Tabellengrenze liest du mit dem Recht, das OPNexus für Aliase ohnehin braucht (*Firewall: Aliases* oder *Firewall: Alias: Edit*), die Zahl der Zustände mit dem Dashboard-Recht (*Lobby: Dashboard*). Siehe [OPNsense-Rechte für den API-Benutzer](API-RECHTE.md).
+
+**Grenzen, ehrlich.**
+
+- **Nur Aliase.** Regeln legen keine Tabelleneinträge an, und für die Zahl der Regeln gibt es in pf keine lesbare Grenze; deshalb keine Prüfung für Regeln und keine für den Speicher.
+- **Ein vorsichtiger Mindestwert, eine Schätzung für den Rest.** Gezählt wird, wie die Firewall zählt: eindeutige Zeichenketten (`10.0.0.1` und `10.0.0.1/32` sind zwei). Was OPNexus nicht auflösen kann (Hostnamen, URL-Tabellen, GeoIP, ASN, MAC), wird aus den Tabellengrößen geschätzt, die die Firewall heute meldet, und zählt nur für den Hinweis, nie für eine Ablehnung. Wie viel Platz pf kurzzeitig braucht, während es eine Tabelle ersetzt, ist nicht lesbar und wird nicht mitgezählt; der Warnanteil lässt Raum dafür.
+- **Der Nutzen ist bei von Hand gepflegten Aliasen bescheiden.** Der Inhalt eines Alias ist in OPNexus auf 8000 Zeichen begrenzt, ein einzelnes Alias bringt also höchstens etwa tausend Einträge mit (mit verschachtelten Aliasen ein Vielfaches), bei einer Grenze, die standardmäßig auf einer kleinen Firewall bei 1 Million Einträgen beginnt und ab etwa 7 GB Speicher 10 Millionen beträgt. Die Prüfung zählt deshalb vor allem bei Firewalls, deren Tabellen schon fast voll sind (große URL-, GeoIP- oder ASN-Listen, wenig Speicher), und sie hilft am meisten dadurch, dass sie **die Zahlen zeigt** und dir die Runde aus Schreiben, Fehler und Rollback erspart.
+
+### NAT-Felder
+
+**Regelwerk › NAT** hat drei Formulare. In allen wirken *Interface*, *Beschreibung*, *Aktiv*, die Ziele (Gerätegruppen und zusätzliche
+Hosts) und die optionale *Policy-Hierarchie* wie bei Regeln und Aliasen. Quelle und Ziel nehmen `any`, eine Adresse oder ein Netz in
+CIDR-Schreibweise oder einen Alias-Namen.
+
+**Port-Forward** (leitet Verkehr, der an einer Adresse und einem Port ankommt, auf einen Host im Inneren um):
+
+| Feld | Bedeutung |
+| --- | --- |
+| IP-Version, Protokoll | IPv4 oder IPv6; Protokoll voreingestellt `TCP`. |
+| Quelle, Quellport | Woher der Verkehr kommt. Der Port ist optional. |
+| Ziel, Zielport | Woran der Verkehr adressiert ist, meist die WAN-Adresse der Firewall und der öffentliche Port. Der Port ist optional. |
+| Übersetzungsziel | Die interne Adresse (oder der Alias), auf die umgeleitet wird. Pflicht. |
+| Übersetzter Port | Der Port auf dem internen Host, falls er abweicht. |
+| NAT Reflection | **Systemstandard**, **Aktiviert** oder **Deaktiviert**: ob auch interne Clients, die die öffentliche Adresse benutzen, die Umleitung erreichen. |
+
+Ein Port-Forward legt keine Filterregel an. Eine passende Regel muss separat existieren; das Formular weist darauf hin.
+
+**1:1-NAT** (bildet eine ganze externe Adresse oder ein Netz auf eine interne ab):
+
+| Feld | Bedeutung |
+| --- | --- |
+| NAT-Typ | **BINAT (bidirektional)** oder **NAT (ausgehend)**. |
+| Externes Netz | Die öffentliche Adresse oder das Netz (IP/CIDR). Pflicht. |
+| Quelle, Ziel, Quelle invertieren, Ziel invertieren | Welcher Verkehr abgebildet wird; *Invertieren* heißt „alles außer“. |
+| NAT Reflection | **Systemstandard**, **Aktiviert** oder **Deaktiviert**. |
+| Protokollieren | Schreibt Treffer in das Log der Firewall. |
+
+**Outbound-NAT** (schreibt die Quelladresse von Verkehr um, der ein Netz verlässt):
+
+| Feld | Bedeutung |
+| --- | --- |
+| IP-Version, Protokoll | IPv4 oder IPv6; Protokoll voreingestellt `any`. |
+| Quelle, Quellport, Quelle invertieren | Welcher Verkehr übersetzt wird. |
+| Ziel, Zielport, Ziel invertieren | Wohin dieser Verkehr geht. |
+| Übersetzungsziel | Die Adresse, auf die die Quelle umgeschrieben wird. **Leer bedeutet die Adresse der Schnittstelle.** |
+| Übersetzter Port | Optionaler Port nach der Übersetzung. |
+
+Manuelle Outbound-Einträge wirken nur, solange der globale Outbound-Modus der Firewall `hybrid` oder `advanced` ist; siehe oben.
 
 ### Standort-Variablen
 
@@ -1137,21 +1807,184 @@ Weitere Hinweise:
   verschieden und werden nicht verglichen. Eine Abweichung löst optional den Alarm
   „Netzwerk-Abweichung im Cluster“ aus, der sich nach der Korrektur selbst auflöst.
 
+### Schnittstellen
+
+**Netzwerk › Schnittstellen** listet jede Schnittstelle der Firewall so, wie OPNsense sie meldet: Gerät und Bezeichner (`wan`, `lan`, `opt1` …),
+Beschreibung, Status, MAC-Adresse, MTU, Medium, VLAN-Tag und Parent, IPv4-/IPv6-Typ und Adressen sowie ob die Schnittstelle zugewiesen ist. Die
+Schnittstelle, über die OPNexus die Firewall erreicht, ist als **Management** markiert. Hat die Firewall für eine Schnittstelle eine noch nicht
+angewendete Änderung vorgemerkt, steht die ausstehende Aktion in der Zeile.
+
+Was du tun kannst (immer über [Vorschau und Anwenden](#netzwerk-je-firewall)):
+
+- **Schnittstelle bearbeiten:** Beschreibung, aktiviert, IPv4-Typ und Adresse/Präfix, Gateway, IPv6-Typ, Adresse und Gateway, MTU, *Private Netze
+  sperren*, *Bogon-Netze sperren* und *Sperren* (verhindert das Entfernen). Die Beschreibung darf nur Buchstaben, Ziffern und Unterstriche enthalten.
+- **Schnittstelle zuweisen oder löschen:** Beim Löschen entfernt OPNsense alle Regeln und NAT-Einträge, die sie verwenden; die Vorschau listet sie.
+
+Gut zu wissen:
+
+- **Version:** Die IP-Konfiguration von Schnittstellen per API geht ab **OPNsense 26.7.6**. Auf älteren Firewalls ist die Seite schreibgeschützt und sagt das.
+- **Zweistufig auf der Firewall:** Änderungen an Schnittstellen werden erst vorgemerkt und dann angewendet. Solange dort schon etwas vorgemerkt ist,
+  blockiert OPNexus neue Änderungen („Schnittstellenänderungen sind bereits vorgemerkt“), damit nichts Fremdes mit deiner Änderung angewendet wird.
+  Prüfe und wende die vorgemerkte Änderung zuerst auf der Firewall an oder verwirf sie.
+- **Gesperrte Schnittstellen** lassen sich nicht löschen; erst die Sperre aufheben.
+- **Management-Schnittstelle:** Bearbeiten oder Löschen sowie eine Änderung der Adresse, über die OPNexus die Firewall erreicht, braucht die zusätzliche
+  Bestätigung aus [Netzwerk](#netzwerk-je-firewall). Änderungen an `wan` oder `lan`, die nicht die Management-Schnittstelle sind, geben nur eine Warnung.
+- **Wer:** Die Vorschau braucht *vorbereiten* (`hosts.prepare`), das Anwenden `hosts.operate`.
+
+### VLANs
+
+**Netzwerk › VLANs** verwaltet 802.1Q-VLAN-Geräte: **Eltern-Schnittstelle**, **VLAN-Tag** (1–4094), **Priorität (PCP)** (0–7) und Beschreibung. Das
+entstehende Gerät (z. B. `igb0_vlan10`) erscheint unter Schnittstellen, wo du es zuweist und ihm eine Adresse gibst.
+
+- Eine falsche Zahl wird mit dem Feldnamen abgewiesen, bevor etwas an die Firewall geht.
+- Bearbeiten oder Löschen eines VLANs, dessen Gerät die Management-Schnittstelle ist, braucht die zusätzliche Bestätigung.
+
+### Virtuelle IPs und CARP
+
+**Netzwerk › Virtuelle IPs** verwaltet die virtuellen Adressen einer Firewall: IP-Aliase und **CARP**-Adressen.
+
+| Feld | Bedeutung |
+|---|---|
+| Schnittstelle, Modus | wo die Adresse liegt und welcher Art sie ist (CARP, IP-Alias, …) |
+| Adresse / Präfix | zum Beispiel `192.168.1.50/24` |
+| VHID | die CARP-Gruppennummer (1–255); muss im Netzsegment eindeutig sein |
+| Advbase, Advskew | CARP-Ankündigungsintervall (1–254) und Versatz (0–254); ein höherer Versatz macht den Knoten weniger wahrscheinlich zum Master |
+| CARP-Passwort | gemeinsames Geheimnis der CARP-Gruppe. **Wird nie angezeigt, gespeichert oder ins Audit-Log geschrieben**; beim Bearbeiten leer lassen, um es zu behalten |
+| Nicht synchronisieren, Peer, Peer (IPv6) | die Optionen der Firewall, die VIP von der Konfigurationssynchronisation auszunehmen und Unicast-CARP-Partneradressen zu setzen |
+
+- Änderungen an einer CARP-VIP tragen die Warnung „CARP-Änderungen können einen Wechsel zwischen Master und Backup auslösen“.
+- Nach dem Anwenden einer CARP-VIP prüft OPNexus, ob sie auf der Firewall aktiv ist (Zustand MASTER oder BACKUP). Wenn nicht, sagt das Ergebnis es;
+  sieh sofort unter **Hosts › Status** nach und wende die VIP erneut an.
+- **VIPs werden zwischen Cluster-Knoten nicht automatisch synchronisiert.** Nach dem Anlegen bietet OPNexus an, sie mit eigener Vorschau auf den Partner
+  anzuwenden; erst der Backup-Knoten, dann der Master.
+- Eine VIP, deren Adresse die ist, über die OPNexus die Firewall erreicht, braucht die zusätzliche Bestätigung.
+
+### Gateways und Gateway-Gruppen
+
+**Netzwerk › Gateways** listet Gateways mit ihrem Live-Status und verwaltet sie; der Abschnitt **Gateway-Gruppen** verwaltet Gruppen.
+
+- **Gateway-Felder:** Name, Schnittstelle, IP-Version, Adresse, Beschreibung, *Standard-Gateway*, *Fernes Gateway*, *Gateway-Überwachung deaktivieren*, **Monitor-IP**,
+  **Priorität**, **Gewicht** und *Deaktiviert*. Der Status wird live von der Firewall gelesen.
+- **Gateway-Gruppen:** Name, bis zu fünf Stufen von Mitglieds-Gateways, der *Auslöser* (wann ein Mitglied als ausgefallen gilt) und Pool-Optionen (z. B. Round Robin).
+- Beim Löschen einer Gateway-Gruppe warnt OPNexus, dass Regeln, die sie verwenden, ihr Ziel verlieren.
+- Diese Änderungen brauchen die zusätzliche Bestätigung: Ändern oder Löschen des **Standard-Gateways**, ein Gateway zum Standard machen und jede
+  Änderung an einem Gateway auf der **Management-Schnittstelle**.
+- Die Gateway-Überwachung von OPNexus selbst und die darauf aufbauenden Alarme stehen unter [Benachrichtigungen](#benachrichtigungen).
+
+### Statische Routen
+
+**Netzwerk › Routen** verwaltet statische Routen: **Netzwerk** (CIDR), **Gateway**, Beschreibung und *Aktiviert*.
+
+- Eine **Standardroute** (`0.0.0.0/0` oder `::/0`) ändert den Weg fast des gesamten Verkehrs und braucht die zusätzliche Bestätigung.
+- Eine Route, die **die eigene Adresse der Firewall abdeckt**, braucht sie ebenfalls, weil Antworten an OPNexus dann einen anderen Weg nehmen könnten.
+- Du kannst eine Route deaktivieren, statt sie zu löschen; die Liste zeigt deaktivierte Routen.
+
+### DNS (Unbound)
+
+**Netzwerk › DNS** verwaltet Unbounds **Host-Überschreibungen** (Hostname, Domain, Eintragstyp, Zieladresse, MX-Server und Priorität, *passenden PTR-Eintrag
+anlegen*, Beschreibung, aktiviert) und die **DNS-Weiterleitungen** (Typ, Domain, Server, Port, *Zertifikat prüfen*, *TCP zum Upstream*, *Zuerst weiterleiten*, Beschreibung).
+
+- **Namensauflösung, die die Firewall selbst beantwortet:** Ist die Firewall in OPNexus **mit Namen** eingetragen und beantwortet der Unbound dieser Firewall
+  diesen Namen, kann eine Änderung hier den Weg von OPNexus zu ihr zerstören. Für diesen Fall verlangt die Vorschau die zusätzliche Bestätigung.
+- DNS-Änderungen können die Verbindung nicht von selbst kappen, deshalb lösen sie die Schnittstellenprüfungen nicht aus.
+
+### DHCP (dnsmasq und Kea)
+
+**Netzwerk › DHCP** zeigt, was der DHCP-Dienst der Firewall enthält. Welche Teile es gibt, hängt vom DHCP-Dienst ab, den die Firewall betreibt.
+
+- **dnsmasq:** *Hosts* (statisches DHCP und DNS: Host, Domain, IP-Adresse(n), MAC-Adresse(n), Client-ID, Lease-Dauer, *Lokal*, *Ignorieren*, Beschreibung) und
+  *Bereiche* (Schnittstelle, Start- und Endadresse, Subnetzmaske, Lease-Dauer, Domain).
+- **Kea:** *Subnetze* (Subnetz, Adresspool wie `192.168.1.100-192.168.1.200`, Lease-Gültigkeit, Next Server für TFTP und die Optionen Gateway, DNS-Server,
+  Domain-Name, NTP-Server) und *Reservierungen* (Subnetz, IP-Adresse, MAC-Adresse, Client-ID, Hostname, Next Server).
+- Der DDNS-Schlüssel von Kea wird nie gelesen oder angezeigt.
+- Ein Abschnitt, für den die Firewall-Version keine API anbietet, erscheint als nicht verfügbar, statt die Seite scheitern zu lassen.
+
+### Geräte
+
+**Netzwerk › Geräte** verwaltet die virtuellen Netzwerkgeräte unterhalb der Schnittstellen.
+
+| Gerät | Felder |
+|---|---|
+| LAGG (Link Aggregation) | Mitglieder, primäres Mitglied, Protokoll, Hash-Verfahren, LACP-Fast-Timeout, Flow-ID, striktes LACP, MTU, Beschreibung |
+| Bridge | Mitglieder, Protokoll, STP, Link-Local-Adresse, Beschreibung |
+| Loopback | Geräte-Nr., Beschreibung |
+| GRE- und GIF-Tunnel | lokale und entfernte Adresse, Tunneladressen, Tunnel-Präfix, Beschreibung |
+| VXLAN | Geräte-Nr., VNI, lokale und entfernte Adresse und Port, Multicast-Gruppe, Gerät |
+
+Ist die Schnittstelle, über die OPNexus die Firewall erreicht, **Mitglied eines LAGG oder einer Bridge**, die du änderst oder löschst, verlangt die Vorschau die zusätzliche Bestätigung.
+
+### Cluster-Knoten abgleichen
+
+**Netzwerk › Abgleich** stellt die Netzwerkobjekte der Knoten eines HA-Paars nebeneinander (Schnittstellen, VLANs, virtuelle IPs, Gateways, Routen, DNS-Einträge,
+DHCP-Hosts, -Subnetze und -Reservierungen) und zeigt, was sich unterscheidet oder auf einem Knoten fehlt. Es erscheinen nur Cluster mit mindestens zwei Hosts;
+nicht erreichbare Knoten werden aufgelistet. Adressen, CARP-Advskew, CARP-Passwort und das aktive Standard-Gateway unterscheiden sich gewollt und werden nicht verglichen.
+Der Alarm „Netzwerk-Abweichung im Cluster“ (siehe [Benachrichtigungen](#benachrichtigungen)) löst bei einer Abweichung aus und löst sich selbst auf, sobald die Knoten übereinstimmen.
+
 ### Host-System
 
-- **Tunables:** jede Änderung braucht die Bestätigung. Eingebaute Vorgaben lassen
-  sich nur mit einem eigenen Eintrag überschreiben, nicht bearbeiten.
-- **Cron:** geplante Aufgaben der Firewall.
-- **Syslog:** entfernte Log-Ziele.
-- **Snapshots:** ZFS-Snapshots anlegen und löschen. Das aktive Boot-Environment lässt
-  sich nicht löschen; Aktivieren mit Neustart gibt es bewusst nicht.
-- **Diagnose:** Ping, Traceroute, TCP-Port-Prüfung und DNS-Abfrage, ausgeführt **von
-  der Firewall aus**. Nur für Admins, mit strenger Eingabeprüfung; jeder Lauf
-  steht im Audit-Log, Ergebnisse werden nicht gespeichert, die Port-Prüfung gibt nie
-  den Banner der Gegenstelle weiter. Ein Test auf einen geschlossenen oder blockierten
-  Port dauert bei OPNsense rund 10 Sekunden. Zwischenstationen, die nicht auf Traceroute
-  antworten, erscheinen als Zeile „* keine Antwort“ statt als Lücke. Packet-Capture gibt es bewusst nicht,
-  denn Mitschnitte enthalten fremde Nutzdaten und Zugangsdaten.
+Die **Host-System**-Seiten verwalten die Systemeinstellungen der Firewall selbst. Sie folgen demselben Ablauf aus Vorschau und Anwenden wie die Netzwerkseiten,
+einschließlich der Konfigurationssicherung vorher und des Audit-Eintrags; zum Anwenden braucht es `hosts.operate`. Die fünf Reiter sind [Tunables](#tunables), [Cron](#cron), [Syslog](#syslog), [Snapshots](#snapshots) und [Diagnose](#diagnose), jeweils auf einer eigenen Seite beschrieben.
+
+### Tunables
+
+**Host-System › Tunables** verwaltet Kernel- und Systemparameter (sysctl): Name, Wert und Beschreibung; die Liste zeigt auch den eingebauten Standardwert der Firewall.
+
+- Jede Änderung braucht die zusätzliche Bestätigung: Tunables ändern das Verhalten des ganzen Systems, manche gelten erst nach einem Neustart und manche können die Firewall unbenutzbar machen.
+- **Eingebaute Vorgaben lassen sich nicht bearbeiten.** Um eine zu ändern, lege mit **Überschreiben** einen eigenen Eintrag an; zurück geht es, indem du deinen Eintrag löschst.
+
+### Cron
+
+**Host-System › Cron** verwaltet die geplanten Aufgaben der Firewall. Die Liste zeigt *Aktiviert*, die fünf Zeitfelder, den Befehl und die Beschreibung.
+
+| Feld | Bedeutung |
+|---|---|
+| Minute, Stunde, Tag, Monat, Wochentag | Wann die Aufgabe läuft. `*` heißt jeder Wert; die übrigen Schreibweisen prüft die Firewall und lehnt eine ungültige Eingabe mit ihrer eigenen Meldung ab. |
+| Benutzer | Das Konto, unter dem der Befehl läuft. |
+| Befehl | Aus der Liste der Befehle gewählt, **die die Firewall selbst anbietet**; einen beliebigen Shell-Befehl kannst du hier also nicht eintragen. |
+| Parameter | Argumente für den gewählten Befehl. |
+| Beschreibung | Freitext, erscheint in der Liste. |
+| Aktiviert | Eine deaktivierte Aufgabe bleibt in der Liste, läuft aber nicht. |
+
+Anlegen, Ändern und Löschen folgen dem üblichen [Ablauf aus Vorschau und Anwenden](#host-system): du siehst, was sich ändert, die Konfiguration wird vorher gesichert und
+die Änderung steht im Audit-Log. Aufgaben, die OPNsense selbst anlegt, etwa für Updates oder ACME-Erneuerungen, stehen in derselben Liste.
+
+### Syslog
+
+**Host-System › Syslog** verwaltet die entfernten Log-Ziele der Firewall, also die Server, an die sie ihre eigenen Meldungen schickt. Die Liste zeigt *Aktiviert*, Transport,
+Hostname, Port, Programme, Level und Beschreibung.
+
+| Feld | Bedeutung |
+|---|---|
+| Hostname | Name oder Adresse des Syslog-Servers. |
+| Port | Port des Servers. |
+| Transport | Aus den Transporten gewählt, die die Firewall anbietet. |
+| Programme | Von welchen Programmen Meldungen gesendet werden (die Programmnamen der Firewall). |
+| Level | Die niedrigste Dringlichkeit, die gesendet wird. |
+| Facility | Die Syslog-Facility, die gesendet wird. |
+| RFC 5424 | Das neuere Nachrichtenformat nutzen. Schalte es nur ein, wenn dein Server es versteht. |
+| Beschreibung, Aktiviert | Freitext; ein deaktiviertes Ziel bleibt in der Liste, bekommt aber nichts. |
+
+Änderungen laufen über den üblichen [Ablauf aus Vorschau und Anwenden](#host-system). Die Prüfung „Logs liegen auch woanders“ in der [Sicherheitslage](#sicherheitslage) ist erfüllt, sobald ein entferntes Syslog-Ziel eingerichtet ist.
+
+Diese Seite betrifft das eigene Logging der Firewall. Der Export des Audit-Protokolls von OPNexus wird unter [Audit-Export](#audit-export) eingerichtet.
+
+### Snapshots
+
+**Host-System › Snapshots** legt ZFS-Snapshots (Boot-Environments) an und löscht sie, auf Firewalls mit ZFS.
+
+- Das **aktive Boot-Environment lässt sich nicht löschen**.
+- Einen Snapshot zu aktivieren (das braucht einen Neustart) gibt es bewusst **nicht**. Nimm dafür die Firewall selbst oder [Zurück zur vorherigen Firmware](#zurück-zur-vorherigen-firmware) für den Update-Fall.
+- Ein Snapshot vor riskanter Arbeit ist eine günstige Versicherung; die [Konfigurationssicherungen](#konfigurationssicherungen-der-firewalls) sind getrennt und werden vor jeder Änderung automatisch angelegt.
+
+### Diagnose
+
+**Host-System › Diagnose** führt vier Tests **von der Firewall aus** durch: **Ping**, **Traceroute**, **Port prüfen** und **DNS-Abfrage**.
+
+- **Wer:** alle, die Änderungen vorbereiten dürfen (`hosts.prepare`: standardmäßig Administratoren und Operatoren); Nur-Lesen-Konten können keine Tests starten. Die Eingaben werden
+  streng geprüft, und jeder Lauf steht im Audit-Log. Ergebnisse werden nicht gespeichert.
+- Ping: Anzahl 1–10, optional Paketgröße und Quelladresse. Traceroute: ICMP oder UDP. Port-Prüfung: ein TCP-Port (1–65535); sie **gibt nie den Banner der Gegenstelle weiter**. DNS-Abfrage: ein Name und optional ein Server.
+- Ein Test auf einen geschlossenen oder blockierten Port dauert bei OPNsense rund 10 Sekunden. Zwischenstationen, die nicht auf Traceroute antworten, erscheinen als „* keine Antwort“.
+- **Packet-Capture gibt es bewusst nicht**: Mitschnitte enthalten fremde Nutzdaten und Zugangsdaten.
 
 ---
 
@@ -1198,6 +2031,77 @@ dem Hinweis „Ausrollen unterbrochen“ stehen, samt aller Kennungen, die die F
 erneutes Ausrollen setzt dort fort, statt Objekte doppelt anzulegen. Pro VPN läuft immer nur ein Ausrollen oder
 Entfernen; ein zweites wird mit „läuft bereits“ abgelehnt.
 
+### IPsec-Tunnel: die Felder
+
+Das Formular **VPN › IPsec-VPN › Neuer Tunnel** beschreibt einen Site-to-Site-Tunnel mit Pre-Shared-Key: eine Verbindung, ein
+Paar Identitäten und eine Phase 2 (ein lokales und ein entferntes Netz). OPNexus schreibt auf jede Ziel-Firewall diese Objekte:
+die Verbindung, die lokale und die entfernte Identität, das Child (Phase 2) und den Pre-Shared-Key.
+
+| Feld | Bedeutung |
+| --- | --- |
+| Beschreibung | Name des Tunnels in der Liste und auf der Firewall. Pflicht. |
+| Lokale Adresse | Das eigene Ende des Tunnels: eine IP-Adresse, ein Hostname oder `%any`. |
+| Remote-Adresse | Die Adresse der Gegenstelle. |
+| IKE-Version | **IKEv2** (Standard), **IKEv1** oder **IKEv1+IKEv2**. |
+| Proposal (Phase 1) | Verfahren für den Schlüsselaustausch. `default` (voreingestellt) nimmt die Standardliste der Firewall; du kannst eine Suite wie `aes256-sha256-modp2048` eintragen. |
+| ESP-Proposal (Phase 2) | Verfahren für den Datenverkehr, gleiche Schreibweise. Voreingestellt ist `default`. |
+| Lokale Identität | Die IKE-Identität dieser Seite, zum Beispiel die öffentliche IP. Pflicht. Sie ist zugleich die Kennung des Pre-Shared-Keys und muss zu dem passen, was die Gegenstelle als entfernte Identität erwartet. |
+| Remote-Identität | Die erwartete Identität der Gegenstelle (optional). Sie muss zur lokalen Identität der Gegenstelle passen. |
+| Lokales Netz, Remotes Netz | Die Netze, die der Tunnel trägt, in CIDR-Schreibweise (mehrere durch Komma). Pflicht. |
+| Pre-Shared-Key | Das gemeinsame Geheimnis. Beim Anlegen Pflicht. Beim Bearbeiten lässt du das Feld leer, um den gespeicherten Schlüssel zu behalten. |
+| Tunnel aktiv | Aus schreibt den Tunnel deaktiviert auf die Firewall. |
+| Gerätegruppen, Zusätzliche Ziel-Hosts | Wohin der Tunnel ausgerollt wird. Gruppe und einzelner Host lassen sich kombinieren; eine Firewall, die beides trifft, zählt einmal. |
+
+Der Pre-Shared-Key liegt als Datei in einem eigenen Volume, nie in der Datenbank. OPNsense ordnet den Schlüssel dem Tunnel über die beiden
+Identitäten zu, nicht über eine Verknüpfung; gib deshalb jedem Tunnel ein eigenes Identitätspaar. **Löschen**
+entfernt Verbindung, Identitäten, Phase 2 und Schlüssel von allen Ziel-Firewalls und lädt den IPsec-Dienst neu. Nicht abgedeckt
+sind Zertifikats- oder EAP-Anmeldung, mehrere Phase-2-Einträge je Tunnel und Adresspools (siehe Tabelle oben).
+
+### OpenVPN-Instanz: die Felder
+
+Das Formular **VPN › OpenVPN › Neue Instanz** legt auf den Ziel-Firewalls eine Server- oder Client-Instanz an.
+
+| Feld | Bedeutung |
+| --- | --- |
+| Beschreibung | Name der Instanz. Pflicht. |
+| Rolle | **Server** oder **Client**. Die Rolle bestimmt, welche der folgenden Felder gelten. |
+| Protokoll | **UDP** (Standard) oder **TCP**. |
+| Port | 1 bis 65535, voreingestellt `1194`. |
+| Bind-Adresse | Nur Server, optional: die lokale Adresse, auf der gelauscht wird. Leer heißt alle Adressen. |
+| Remote | Nur Client, Pflicht: der Server, zu dem verbunden wird, als `host` oder `host:port`. |
+| Tunnelnetz | Nur Server, Pflicht: das Netz des Tunnels in CIDR-Schreibweise, zum Beispiel `10.8.0.0/24`. |
+| Zertifikat / CA je Ziel-Host | Du wählst sie für jedes Ziel aus dem eigenen Trust-Store der Firewall, weil die Kennungen je Firewall gelten. Fehlt einem Ziel die Auswahl, bricht das Ausrollen ab, bevor etwas geschrieben wird. |
+| TLS-Hardening (zusätzlicher Static-Key) | Optional. Fügt einen Static-Key für `tls-crypt` (Standard) oder `tls-auth` hinzu und fragt nach dem Schlüsselmaterial. Beim Bearbeiten lässt du den Schlüssel leer, um ihn zu behalten. |
+| Instanz aktiv, Gerätegruppen, Zusätzliche Ziel-Hosts | Wie bei IPsec. |
+
+Zertifikate und CAs müssen auf der Firewall schon vorhanden sein (unter **Zertifikate** anlegen oder importieren, siehe das
+Kapitel Zertifikate). OPNexus erzeugt keine Schlüssel. Nicht abgedeckt sind `crypt-v2`-Schlüssel und Authentifizierungsserver.
+
+### WireGuard-Tunnel: die Felder
+
+Das Formular **VPN › WireGuard › Neuer Tunnel** legt eine WireGuard-Instanz (den „Server“, also die lokale Schnittstelle) mit genau
+einem Peer an. Beide Teile stehen im Formular.
+
+| Feld | Bedeutung |
+| --- | --- |
+| Interface-Name | Name der WireGuard-Instanz auf der Firewall: Buchstaben, Ziffern, `.`, `-`, `_`, bis 64 Zeichen. |
+| Listen-Port | Voreingestellt `51820`. |
+| Tunnelnetz | Die Adresse der WireGuard-Schnittstelle der Firewall in CIDR-Schreibweise. Pflicht. |
+| DNS, MTU | Optional. |
+| Server-Public-Key | Der öffentliche Schlüssel der lokalen Instanz. Pflicht. |
+| Server-Privatschlüssel | Der private Schlüssel der lokalen Instanz. Beim Anlegen Pflicht; beim Bearbeiten lässt du das Feld leer, um den gespeicherten Schlüssel zu behalten. Er liegt als Datei in einem eigenen Volume. |
+| Peer-Name | Name des Peers, gleiche Zeichenregeln wie der Interface-Name. |
+| Allowed-IPs | Die Netze, die zu diesem Peer geroutet werden, in CIDR-Schreibweise. Pflicht. |
+| Peer-Public-Key | Der öffentliche Schlüssel des Peers. Pflicht. |
+| Endpoint-Adresse, Endpoint-Port | Wohin diese Firewall den Peer anwählt. Beides leer lassen, wenn der Peer sich nur selbst einwählt; der Port ist Pflicht, sobald eine Adresse gesetzt ist. |
+| Keepalive | Sekunden, optional (nützlich hinter NAT). |
+| Zusätzlicher Pre-Shared-Key | WireGuards eigener Pre-Shared-Key für diesen Peer, optional (nicht der IPsec-Schlüssel). |
+| Tunnel aktiv, Gerätegruppen, Zusätzliche Ziel-Hosts | Wie bei IPsec. |
+
+OPNexus erzeugt keine WireGuard-Schlüssel: Erzeuge das Paar dort, wo der Peer eingerichtet wird, und trage die öffentlichen
+Schlüssel hier ein. Schalte WireGuard in OPNsense einmalig unter **VPN › WireGuard › Allgemein** ein, bevor du dich auf einen
+gepushten Tunnel verlässt.
+
 ---
 
 ## Zertifikate und ACME
@@ -1233,9 +2137,73 @@ zweistufigen Warnung: **Registrieren** (Konto) und **Signieren** (Zertifikat).
   OPNsense, OPNexus bietet den manuellen Sofort-Trigger.
 - Der EAB-HMAC-Schlüssel eines ACME-Kontos liegt nur als Datei in einem eigenen Volume.
 
+### Trust-Store-Zertifikat: die Felder
+
+**Zertifikate › Trust-Store verwalten › Neues Zertifikat** arbeitet je Host. Wähle zuerst den **Host**, dann die **Aktion**; die Felder darunter hängen von der Aktion ab.
+
+| Aktion | Was sie tut | Welche Felder sie verlangt |
+| --- | --- | --- |
+| Importieren (Zertifikat + optional Schlüssel) | Legt ein vorhandenes Zertifikat im Trust-Store der Firewall ab. | Zertifikat (PEM), privater Schlüssel (PEM, optional) |
+| Intern erzeugen (selbstsigniert oder CA-signiert) | Die Firewall erzeugt Schlüssel und Zertifikat. | Subject-Felder, Schlüsseltyp, Digest, Gültigkeit und die CA-Referenz (leer heißt **selbstsigniert**) |
+| CSR erzeugen (extern signieren lassen) | Die Firewall erzeugt Schlüssel und Signieranfrage; die Anfrage nimmst du zu einer CA mit. | Subject-Felder, Schlüsseltyp, Digest |
+| CSR mit vorhandener interner CA signieren | Die eigene CA der Firewall signiert eine Anfrage, die du einfügst. | CSR (PEM), **CA-Referenz (Pflicht)**, Gültigkeit |
+| Signiertes Zertifikat importieren | Fügt die Antwort der CA auf eine zuvor erzeugte CSR hinzu. | Zertifikat (PEM) |
+| Neu ausstellen (kein Service-Restart) | Erzeugt das Zertifikat mit neuen Werten neu, ohne einen Dienst neu zu starten. | Subject-Felder, Schlüsseltyp, Digest, Gültigkeit |
+| Manuell (nur Text einfügen) | Speichert eingefügten Text unverändert. | Zertifikat (PEM) |
+
+| Feld | Bedeutung |
+| --- | --- |
+| Beschreibung | Name des Zertifikats in der Liste und auf der Firewall. Pflicht. |
+| Common Name | Der Hauptname, normalerweise der Hostname, für den das Zertifikat gilt. |
+| Land (ISO-Code), Bundesland / Provinz, Stadt, Organisation, E-Mail | Die übrigen Subject-Felder (das Land ist mit `DE` vorbelegt). |
+| Schlüsseltyp, Digest | Schlüsselverfahren samt Größe (Vorgabe `2048`) und die Hash-Funktion (Vorgabe `sha256`). |
+| Gültigkeit (Tage) | Wie lange das Zertifikat gilt. |
+| CA-Referenz | Die Kennung (refid) einer vorhandenen internen CA **auf dieser Firewall**. Das Formular listet die CAs des gewählten Hosts. |
+| Privater Schlüssel (PEM) | Beim Import optional. Wird nur als Datei auf dem OPNexus-Server abgelegt (Modus `0600`), nie in der Datenbank. Beim Bearbeiten lässt du das Feld leer, um den gespeicherten Schlüssel zu behalten. |
+
+**Push** schickt den Eintrag an die Firewall; vorher wird dort nichts geschrieben. **Löschen** entfernt ihn aus OPNexus und, wenn er gepusht wurde, auch von der Firewall
+(es sei denn, die Firewall benutzt ihn). Der Status eines Eintrags ist *Entwurf (noch nicht gepusht)*, *Erfolgreich gepusht* oder *Fehler*.
+
+### ACME-Felder
+
+**Zertifikate › ACME / Let's Encrypt** hat zwei Listen: Accounts und Zertifikatsanfragen. Beide gehören zu einem Host, der sich nach dem ersten Push nicht mehr ändern lässt.
+
+**ACME-Account**
+
+| Feld | Bedeutung |
+| --- | --- |
+| Name, Beschreibung | Namen für den Account in OPNexus und auf der Firewall. |
+| E-Mail | Die Kontaktadresse, unter der dich die Zertifizierungsstelle kennt. |
+| Zertifizierungsstelle | Let's Encrypt, Let's Encrypt (Staging/Test; die Vorgabe), ZeroSSL, Buypass (und dessen Test), Google (und dessen Test), SSL.com oder **Eigene CA-URL**, für die du die Adresse einträgst. |
+| EAB Key-ID, EAB HMAC | Für Stellen, die External Account Binding verlangen; beide optional. Der HMAC-Schlüssel wird nur als Datei abgelegt; beim Bearbeiten lässt du ihn leer, um ihn zu behalten. |
+| Account aktiv | Aus schreibt den Account deaktiviert. |
+
+Nach dem **Push** zeigt die Karte *Registrierung: …*. **Registrieren** ist die Aktion, die die Stelle kontaktiert (hinter einer zweistufigen Warnung).
+
+**ACME-Zertifikatsanfrage**
+
+| Feld | Bedeutung |
+| --- | --- |
+| ACME-Account | Einer der Accounts dieses Hosts. Gibt es keinen, lege zuerst einen an. |
+| Common Name / FQDN | Der Name, für den das Zertifikat ausgestellt wird. |
+| Alternative Namen | Weitere Namen, durch Komma getrennt, optional. |
+| Validierungsmethode | Die **UUID** einer Validierungsmethode, die du in OPNsense unter ACME Client › Validation einrichtest. |
+| Schlüssellänge | Größe des Schlüssels. |
+| Erneuerung nach (Tage seit letzter Ausstellung) | Zählt ab der **letzten Ausstellung**, nicht rückwärts vom Ablaufdatum. |
+| OCSP Must-Staple | Fordert die Erweiterung OCSP Must-Staple an. |
+| Automatische Erneuerung | Lässt den eigenen Cron-Job der Firewall das Zertifikat erneuern. |
+| Aktiv | Aus schreibt die Anfrage deaktiviert. |
+
+**Jetzt ausstellen** kontaktiert die Stelle und zählt gegen deren Rate-Limits (zweistufige Warnung); die Meldung „ausgelöst“ ist noch nicht das Ergebnis, **Status** holt es.
+
 ---
 
 ## HA-Cluster und CARP
+
+> [!NOTE]
+> **Zwei verschiedene Arten von Hochverfügbarkeit.** Dieses Kapitel handelt von den **Firewalls**: Paaren von OPNsense-Firewalls mit CARP, die OPNexus anzeigt und
+> verwaltet. **OPNexus selbst** mit einem zweiten Server ausfallsicher zu machen ist etwas anderes und steht unter
+> [Hochverfügbarkeit (Warmreserve)](#hochverfügbarkeit-warmreserve).
 
 Hosts mit demselben **Cluster-Namen** bilden einen Cluster. **Übersicht › Cluster**
 zeigt die Knoten nebeneinander mit MASTER/BACKUP-Rolle, Regelanzahl, Regel- und
@@ -1289,6 +2257,22 @@ Version und Dienste und dokumentiere den Abschluss. Hängt ein Vorgang, schließ
 **Vorgang abbrechen** ihn mit Begründung. Offene Wartung sperrt neue Pushes auf dem
 betroffenen Host oder Cluster.
 
+#### Das Wartungsfeld
+
+Auf der Host-Seite klappt **Wartung öffnen** (unter *Host-Wartung*) das Feld auf; **Wartung schließen** klappt es wieder zu. Es zeigt die installierte Version, den Zustand des Firmware-Auftrags, die
+verfügbaren Updates, den Zeitpunkt der letzten Update-Prüfung und der neuesten Sicherung. Dann die Schaltflächen:
+
+| Schaltfläche | Was sie tut |
+|---|---|
+| **Nach Updates suchen** | Fragt die Firewall nach Updates; es wird nichts installiert. |
+| **Neustart prüfen**, **Update prüfen**, **Major-Upgrade prüfen** | Öffnen die Vorschau der Aktion: Hostname und Version, der Hinweis, dass der Host nicht erreichbar sein kann, *Vorschau gültig bis* (fünf Minuten, einmal nutzbar), der zu tippende Hostname und das Häkchen, dass Wartungsfenster und Konsolenzugang bereit sind. Die letzte Schaltfläche heißt dann *… jetzt ausführen*. Eine Schaltfläche ist gesperrt, solange die Schutzschritte nicht erfüllt sind; die *Hinweise* des Feldes nennen den Grund. |
+| **Zur vorherigen Firmware** | Die Vorschau zeigt Zielversion und Rückweg-Punkt, dass die Konfiguration mit zurückgesetzt wird, wie viele OPNexus-Deployments seit dem Punkt verloren gehen und dass OPNexus zuerst die aktuelle Konfiguration sichert. Siehe [Zurück zur vorherigen Firmware](#zurück-zur-vorherigen-firmware). |
+| **Später ausführen…** | Plant die Aktion einmalig. Wähle die *Aktion* (Neustart, Firmware-Update oder Major-Upgrade) und den *Zeitpunkt*, entscheide, ob OPNexus *das Ergebnis automatisch prüfen und den Vorgang schließen* soll, und bestätige, dass niemand anwesend sein wird, wenn sie läuft; **Wartung einplanen** speichert sie. Für Cluster siehe [Geplante Wartung](#geplante-wartung). |
+| **Status aktualisieren** | Liest den Status von der Firewall neu. |
+
+Unter den Schaltflächen listet *Geplante Wartungen* geplante und vergangene Aufträge (mit Link zum Rollout, wenn ein Rollout sie gestartet hat), *Verlauf* die abgeschlossenen Vorgänge mit dem, der sie abgeschlossen hat, und dem Ergebnis der automatischen Prüfung, und
+**Update-Protokoll lesen** zeigt das Protokoll des letzten Updates. Solange ein Vorgang offen ist, erscheinen hier auch **Abschluss bestätigen** und **Vorgang abbrechen**.
+
 ### Zurück zur vorherigen Firmware
 
 **Zur vorherigen Firmware** (Host-Wartung) macht ein Update rückgängig: OPNexus
@@ -1297,9 +2281,10 @@ dieselben Schutzschritte wie ein Neustart (Vorschau, Hostname, Downtime-Bestäti
 Cluster nur auf dem BACKUP, gesperrt bei offenen Vorgängen). Die Vorschau zeigt die
 Zielversion, den Punkt und **was verloren geht**.
 
-**Wichtig:** Ein Boot-Environment enthält auch die Konfiguration (`/conf`). Der Rückweg
-setzt also Firmware **und alle Konfigurationsänderungen seit dem Punkt** zurück, auch
-solche von Hand. Deshalb gilt:
+> [!IMPORTANT]
+> **Wichtig:** Ein Boot-Environment enthält auch die Konfiguration (`/conf`). Der Rückweg
+> setzt also Firmware **und alle Konfigurationsänderungen seit dem Punkt** zurück, auch
+> solche von Hand. Deshalb gilt:
 
 - Vor dem Rückweg sichert OPNexus die aktuelle Konfiguration lokal (scheitert das, startet
   er nicht).
@@ -1336,6 +2321,43 @@ Admins einmal eine Update-Suche auf allen geeigneten Hosts.
   selbst ein Upgrade meldet, also nie, solange noch ein stabiles Paketupdate
   aussteht. Sie haben eine zusätzliche rote Warnung (länger dauernd, kein
   automatischer Rollback in OPNexus).
+
+#### Was die Seite zeigt
+
+Oben vier Zähler: **Verwaltete Hosts**, **Stabile Updates**, **Major-Upgrades** und **Nicht auswertbar** (Hosts, deren Zustand nicht gelesen werden konnte).
+**Erneut nach Updates suchen** fragt alle geeigneten Firewalls ab; **Anzeige aktualisieren** lädt nur den zuletzt bekannten Stand neu, ohne eine Firewall zu fragen.
+Keines von beiden installiert etwas.
+
+Jede Firewall hat eine Karte mit:
+
+| Element | Bedeutung |
+|---|---|
+| Abzeichen | *Update verfügbar*, die CARP-Rolle, *CARP-Wartungsmodus*, solange eine Übergabe offen ist, *Neustart erforderlich*, wenn die Firewall nach dem Update neu starten muss. |
+| Installiert / Verfügbar | Die installierte Version und die neueste, die die letzte Prüfung fand; *Verfügbar* nennt die Art (Paketupdates oder Major-Upgrade). |
+| Letzte Prüfung | Wann diese Firewall zuletzt gefragt wurde. |
+| Lokales Backup | Zeit der neuesten Konfigurationssicherung, mit *frisch* (grün), *älter als 24 h* (rot) oder *Fehlt*. Updates brauchen eine Sicherung von höchstens 24 Stunden; darunter erscheint **Backup jetzt erstellen**, wenn die Sicherung zu alt ist. |
+| N Paketänderungen | Öffnet die Liste der Pakete, die das nächste Update ändert. |
+| Update-Protokoll | Das Protokoll des letzten Updates auf der Firewall. OPNsense leert es beim Neustart, nach einem erfolgreichen Update ist es daher meist leer; maßgeblich ist der angezeigte Status der Seite. |
+| **Prüfen** | Fragt diese Firewall nach Updates. Es wird nichts installiert. |
+| **CARP auf Partner umschalten** | Nur auf dem MASTER eines Clusters: die abgesicherte Übergabe (siehe [Host-Wartung](#host-wartung)). Der Dialog zeigt beide Knoten mit ihren Rollen vorher und nachher, *Vorschau gültig bis*, *Automatisch zurückschalten nach* (15, 30 oder 60 Minuten oder *Nie (permanent, wie bisher)*), den zu bestätigenden Hostnamen und ein Häkchen, dass der Partner aktualisiert und getestet ist und Konsolenzugang sowie eine kurze Unterbrechung eingeplant sind. **Rollenwechsel jetzt ausführen** führt ihn aus. |
+| **Update vorbereiten** / **Major-Upgrade vorbereiten** | Öffnet die Vorschau. Es wird nichts installiert, bis du bestätigst. Die Schaltfläche für das Major-Upgrade ist rot. Ein Schloss auf der Schaltfläche heißt: gesperrt; fahre mit der Maus darüber, um den Grund zu sehen: keine frische Sicherung, kein Update (bzw. kein Major-Upgrade) verfügbar, eine frühere Wartungsaktion noch offen, eine offene Bestätigung oder ein offener Rollback, ein laufender Rollout, im Cluster ist der Host nicht das BACKUP, oder es gibt keinen erreichbaren Cluster-Partner. |
+| **Anzeige** | Lädt den Zustand dieses Hosts neu. |
+| **Abschluss prüfen**, **Vorgang abbrechen** | Nur solange ein Vorgang offen ist: das geprüfte Ergebnis dokumentieren oder einen hängenden Vorgang schließen, ohne Erfolg zu bestätigen. |
+
+Konten mit der Rolle „Nur Lesen“ sehen alles, können aber keine Prüfungen oder Updates starten; die Seite zeigt dann ein Abzeichen *Nur Lesen*.
+
+#### Der Update-Dialog
+
+**Update vorbereiten** öffnet die Vorschau für genau diese Firewall:
+
+1. Ein Hinweis, dass der Host während der Installation nicht erreichbar sein kann; Verbindungen können abbrechen, und es gibt keinen automatischen Rollback. Bei einem Major-Upgrade kommt ein
+   zusätzlicher roter Hinweis dazu, dass es länger dauert und riskanter ist.
+2. Die installierte Version, die **CARP-Rolle** (oder *Standalone*) und *Vorschau gültig bis*: Die Vorschau läuft nach fünf Minuten ab und lässt sich einmal verwenden.
+3. **Hostnamen zur Bestätigung eingeben**: Tippe den Namen der Firewall genau ein. Das verhindert, dass der falsche Host aktualisiert wird.
+4. Ein Häkchen: Wartungsfenster und Konsolenzugang sind bereit, und du bestätigst die Unterbrechung.
+5. **Update jetzt ausführen** (bzw. **Major-Upgrade jetzt ausführen**). Die Schaltfläche bleibt gesperrt, bis der Name stimmt und das Häkchen gesetzt ist.
+
+Nach dem Start legt OPNexus den Rückweg-Punkt an und übergibt den Auftrag an die Firewall; der Fortschritt steht auf der Karte und im Audit-Log. Ist die Vorschau abgelaufen, schließe den Dialog und bereite erneut vor.
 
 ### Geplante Wartung
 
@@ -1462,11 +2484,57 @@ sind dort für manuelle Firmware-Aktionen gesperrt. Ein Neustart oder Update von
 während eines Rollouts ist sicher (der Zustand steht in der Datenbank), hält ihn aber für
 diese Zeit an.
 
+#### Das Plan-Formular
+
+**Pläne › Neuer Plan** (oder einen bestehenden Plan bearbeiten):
+
+| Feld | Bedeutung |
+|---|---|
+| Name, Beschreibung | Freitext. Den Namen tippst du zum Starten des Plans. |
+| Aktion | *Stabiles Update* oder *Major-Upgrade*. |
+| Wartungsfenster | Optional. *keins (Hosts starten sofort)* heißt: Hosts starten nacheinander; sonst beginnen neue Hosts nur innerhalb eines Fensters. |
+| Automatisch zu jedem Fenstertermin starten | Nur für stabile Updates und nur mit Fenster. Wirkt nach **Aktivieren** und nur, solange Plan, Gruppen und Fenster unverändert bleiben. |
+| Welle: Bezeichnung | Name der Welle, zum Beispiel *canary*. |
+| Welle: Beobachtungszeit (min) | Wie lange nach dem letzten Host der Welle gewartet wird, bevor die Gesundheitsprüfung läuft. |
+| Welle: Gerätegruppen | Die Gruppen, aus denen die Welle besteht. Ein Host in mehreren Wellen zählt in der frühesten. |
+| Welle: CARP-Übergabe für MASTER-Knoten | Erlaubt dem Rollout, die CARP-Rollen für einen Cluster-MASTER dieser Welle selbst umzuschalten. Ohne sie hält der Rollout am MASTER an. |
+| Welle: Vor dieser Welle auf Freigabe warten | Die Welle beginnt erst, wenn jemand **Welle freigeben** klickt. |
+| **Welle hinzufügen** | Fügt eine weitere Welle hinzu; Wellen laufen in der angezeigten Reihenfolge. |
+| Gesundheitsprüfung | Welche Vergleiche mit dem Zustand vor der Welle nach der Beobachtungszeit gemacht werden: *CARP*, *Gateways*, *Dienste* und *Compliance*. Bei Compliance steht *Niedrigerer Sicherheits-Score* auf *nur Hinweis* oder *hält an*. Erreichbarkeit, Version und offene Sperren werden immer geprüft. Rot stoppt den Rollout, gelb ist nur ein Hinweis. |
+| Erreichbarkeitsproben | Bis zu zehn Proben, jeweils mit Art (Ping oder TCP), Ziel (IP oder Name) und bei TCP einem Port; die Firewall führt sie selbst aus, siehe oben. |
+
+Die Vorschau weist vor dem Start auf Probleme hin, zum Beispiel einen Cluster, dessen Knoten in verschiedenen Wellen liegen (bei einem Major-Upgrade müssen alle Knoten in derselben Welle sein), eine Welle mit Cluster, aber ohne CARP-Übergabe,
+Hosts in mehreren Wellen, deaktivierte Hosts, die übersprungen werden, ein ausgeschaltetes Fenster oder einen anderen Rollout, der schon läuft.
+
+#### Vorschau und Start
+
+**Vorschau & Start** an einem Plan zeigt die aufgelösten Wellen mit ihren Hosts, Beobachtungszeiten und CARP-Übergaben. Zum Starten tippst du den Plannamen und setzt das Häkchen, dass die Firewalls
+ohne weitere Bestätigung aktualisiert und neu gestartet werden und der Rollout bei Auffälligkeiten selbst anhält. **Rollout starten** ist der letzte Schritt.
+
+#### Das Fenster-Formular
+
+**Wartungsfenster › Neues Fenster:**
+
+| Feld | Bedeutung |
+|---|---|
+| Name | Freitext. |
+| Zeitzone | Die Zone, in der die Startzeit gelesen wird; Vorgabe ist UTC. |
+| Wiederholung | *wöchentlich* (Wochentage wählen) oder *monatlich*. Bei monatlich ist *Monatlich am* entweder der *n-te Wochentag* (ersten, zweiten, dritten, vierten oder letzten, zum Beispiel der erste Sonntag) oder ein *Tag des Monats* (1–28). |
+| Beginn (Ortszeit), Dauer (min) | Wann das Fenster öffnet und wie lange es offen ist. |
+| Neue Hosts nur in den ersten … min | Nach so vielen Minuten startet kein neuer Host mehr; laufende Updates laufen zu Ende, so passt ein Update samt Neustart ins Fenster. |
+| eingeschaltet | Ein ausgeschaltetes Fenster lässt nichts starten. |
+
+Sommerzeit: Eine Uhrzeit, die es an dem Tag nicht gibt, rückt vor; eine doppelte gilt beim ersten Mal.
+
+Jedes Fenster in der Liste zeigt seine *nächsten Termine*, ob es *gerade offen* oder *ausgeschaltet* ist und welche Pläne es nutzen. **Auslassen** streicht einen einzelnen Termin, **Verschieben** legt ihn auf einen *neuen Beginn*; beides steht unter *Ausnahmen* und lässt sich dort wieder entfernen.
+
 ### Dienste und Systemauslastung
 
-- **Dienste** (Host-Detailseite): alle von OPNsense gemeldeten Dienste mit Status und
-  Start/Stopp/Neustart. Es gibt keine Auswahlliste, alle Dienste sind steuerbar,
-  deshalb steht ein allgemeiner Warnhinweis davor.
+- **Dienste** (Host-Detailseite): alle von OPNsense gemeldeten Dienste mit Beschreibung und Status (*läuft* /
+  *gestoppt*) sowie **Start**, **Stopp** und **Neustart**. Ansehen braucht `hosts.read`, Steuern braucht `hosts.operate`.
+  Es gibt keine Auswahlliste, jeder Dienst lässt sich steuern; deshalb fragt jede Aktion vorher nach
+  („Das kann die Konnektivität oder andere Funktionen dieses Hosts kurzzeitig beeinträchtigen“). Dienste, die OPNsense als
+  **gesperrt** meldet, lassen sich nicht steuern; ihre Schaltflächen sind deaktiviert, und auch die API lehnt die Anfrage ab.
 - **Systemauslastung:** Zeitverläufe der letzten 24 Stunden für CPU-Last,
   Speicher und Plattenbelegung je Host. Gesampelt wird alle 60 Sekunden, die
   Aufbewahrung beträgt 30 Tage.
@@ -1477,7 +2545,7 @@ Auf der Host-Detailseite sicherst du die Konfiguration einer Firewall
 (**Jetzt sichern**) und siehst die lokal gespeicherten Sicherungen. Das ist nicht
 die Sicherung von OPNexus selbst, siehe [Sichern und Wiederherstellen](#sichern-und-wiederherstellen).
 
-**Geplant und ausgelagert** (Einstellungen › Backups): OPNexus sichert jede Firewall
+**Geplant und ausgelagert** (Einstellungen › Sicherung & Export › Backups): OPNexus sichert jede Firewall
 automatisch (Standard: täglich) und behält die neuesten (Standard 30 je Firewall). Optional wird jede
 Sicherung **auf deinem Server mit einer Passphrase verschlüsselt** (AES-256-GCM, Schlüssel per scrypt
 aus der Passphrase) und auf **S3-kompatiblen Speicher** hochgeladen (AWS S3, MinIO, Backblaze B2,
@@ -1519,20 +2587,57 @@ zuletzt Verkehr getroffen hat. OPNexus liest dafür die Paketzähler der Firewal
 bei jeder Änderung und jedem Neustart von vorn beginnen, merkt sich OPNexus den Zeitpunkt, an dem
 ein Zähler zuletzt gewachsen ist (Auflösung: eine Beobachtung, alle 15 Minuten). Unmittelbar vor jedem Anwenden, das OPNexus
 auf einer Firewall auslöst (Regeln, NAT, Aliase, VPN, Netzwerk), liest OPNexus die Zähler zusätzlich, denn jedes Anwenden setzt sie
-zurück; so gehen keine Treffer verloren. Die Zähler kommen aus `ruleStats` der
+zurück; so gehen keine Treffer verloren.
+
+Die Zähler kommen aus `ruleStats` der
 Firewall (je Regel schon summiert; bei älteren OPNsense-Versionen aus dem geladenen Regelsatz). Eine Regel gilt
 als **ungenutzt**, wenn OPNexus sie mindestens 30 Tage beobachtet hat, ohne einen Treffer zu sehen;
 bis dahin steht sie auf „Daten werden gesammelt“ (die Beobachtungszeit beginnt neu, wenn die Regel eingeschaltet oder geändert wird, und nach einem pf-Neuladen mit langer Lücke bei den Zählern), damit eine neue Installation keinen Fehlalarm
-auslöst. Erfasst werden die Regeln aus dem Regel-Editor bzw. der API und noch nicht migrierte Regeln im Altformat (die
+auslöst.
+
+Erfasst werden die Regeln aus dem Regel-Editor bzw. der API und noch nicht migrierte Regeln im Altformat (die
 automatischen Regeln von OPNsense nicht). Ungenutzte Regeln fließen als Befund „Regeln in Benutzung“ in die Sicherheitslage ein.
 
 ### Dashboard
 
-Die Startseite (**Übersicht › Dashboard**) zeigt: offene Aktionen (ausstehende
-Bestätigungen, Fehler, hängende Wartungen, laufende CARP-Wartungsfenster),
-Fleet- und CARP-Gesundheit, Sicherheits- und Ablaufwarnungen (Zertifikate, Regel-
-und NAT-Drift, verfügbare Updates) und einen Aktivitäts-Feed der letzten
-Audit-Ereignisse.
+Die Startseite (**Übersicht › Dashboard**) beantwortet die Frage „Braucht mich gerade etwas?“. Sie liest nur; jeder Eintrag führt zu der Seite, auf der du
+ihn bearbeitest. Ohne Firewall bietet sie stattdessen **Zu den Hosts** und **Einrichtungsassistent starten** an.
+
+**Die vier Kacheln** oben: *Verwaltete Hosts*, *Online*, *Offene Aktionen* und *Sicherheitswarnungen*.
+
+**Offene Aktionen** listet alles, was in OPNexus gestartet wurde und nicht sauber abgeschlossen ist. Jeder Eintrag zeigt Art, Objekt, Firewall und einen Status:
+
+| Status | Bedeutung |
+|---|---|
+| Bestätigung ausstehend | ein Ausrollen läuft auf Bewährung und wartet auf dein *Bestätigen* (danach wird automatisch zurückgenommen) |
+| Fehler | der Aufruf an die Firewall ist fehlgeschlagen |
+| Rollback fehlgeschlagen | das automatische Zurücknehmen hat nicht funktioniert (Firewall nicht erreichbar); braucht einen Blick, siehe [Der Ablauf](#der-ablauf) |
+| Wird übergeben / An Firewall übergeben / Ausgang unklar | eine Wartungsaktion wurde gestartet, ihr Ergebnis ist noch nicht bekannt |
+| Zeitfenster läuft | ein CARP-Wartungsfenster läuft und wird sich von selbst zurücknehmen |
+
+Die Arten sind Firewall-Regeln, Portweiterleitungen, 1:1-NAT, Outbound-NAT, Regeln der Policy-Hierarchie, Aliase, IPsec-Tunnel, OpenVPN-Instanzen, WireGuard-Tunnel
+(diese drei erscheinen nur als *Fehler*), Host-Wartung (Neustart, Firmware-Update, Major-Upgrade, CARP-Übergabe oder Rückkehr zum Normalbetrieb) und CARP-Auto-Rückkehr.
+Ist nichts offen, sagt die Karte das.
+
+**Sicherheits- und Ablaufwarnungen** sammelt, was zum Problem wird, wenn niemand reagiert:
+
+- Hosts, die **offline** sind, und Zertifikate, die **abgelaufen** sind oder bald **ablaufen**;
+- **Regel-Abweichung** zwischen den Knoten eines Clusters („{Cluster}: n Regel(n) driften zwischen den Knoten“);
+- verfügbare Firmware-Updates, angezeigt als *Stabiles Update verfügbar* oder *Major-Upgrade verfügbar*;
+- **Gateways**, die ausgefallen sind, überschrittene **Ressourcen**-Schwellen und ausgefallene **Dienste** (die Alarme aus [Benachrichtigungen](#benachrichtigungen));
+- eine Firewall, deren **API-Benutzer ein Recht nicht hat**, das OPNexus braucht (die Zeile nennt das fehlende Recht; siehe [OPNsense-API-Rechte](/de/opnsense-api-permissions/));
+- die **Festplatte des OPNexus-Servers**, die sich füllt;
+- die **Hochverfügbarkeit** von OPNexus selbst: Standby repliziert nicht mehr, Replikationsverzug, Replikations-Slot läuft voll oder fehlt, Geheimnis-Abgleich veraltet,
+  zwei Primäre (Split-Brain) oder ein Agent, der nicht antwortet (siehe [Hochverfügbarkeit (Warmreserve)](#hochverfügbarkeit-warmreserve)).
+
+**Fleet-/CARP-Gesundheit** zeigt die Erreichbarkeit jeder Firewall und bei HA-Paaren, welcher Knoten Master oder Backup ist.
+
+**Gateways** zeigt Status, Paketverlust und Latenz der Gateways, die OPNexus etwa einmal pro Minute misst. Die Karte listet die ersten Gateways; die übrigen stehen auf der
+Seite der Firewall, und ein Link weist auf Gateways ohne Überwachung hin. Solange die ersten Messungen fehlen, sagt die Karte das.
+
+**Sicherheitslage** zeigt das Ergebnis der letzten Sicherheitsprüfung in einer Zeile mit Link zur ganzen Seite ([Sicherheitslage](#sicherheitslage)); vor der ersten Prüfung steht dort, dass noch keine lief.
+
+**Aktivität** listet die letzten Audit-Ereignisse („gerade eben“, „vor n Min.“) mit Link zum vollständigen [Audit](#audit).
 
 ### Logs
 
@@ -1552,7 +2657,7 @@ Zeilen von Regeln, die OPNsense selbst erzeugt, von Hand angelegt oder aus der Z
 ohne Link. Es wird nichts geraten: Die ID wird so verglichen, wie sie ist (ohne Beachtung von Bindestrichen und Groß-/Kleinschreibung), und nur auf der
 Firewall, die die Zeile protokolliert hat.
 
-Einstellungen › **Log-Erfassung**:
+Einstellungen › Betrieb › **Log-Erfassung**:
 
 | Einstellung | Standard | Bedeutung |
 | --- | --- | --- |
@@ -1603,7 +2708,7 @@ mit Zeit, Benutzer, Tätigkeit, Firewalls und Ergebnis. Eine Zeile öffnet die S
 
 ### Audit-Export
 
-Unter **Einstellungen › Audit-Export** leitest du das Audit (wer hat wann was mit welchem
+Unter **Einstellungen › Sicherung & Export › Audit-Export** leitest du das Audit (wer hat wann was mit welchem
 Ergebnis geändert) an einen **Syslog-Server** (RFC 5424 über UDP, TCP oder TLS; Facility local0,
 Schweregrad „warning“ bei abgelehnten oder fehlgeschlagenen Aktionen) und/oder einen **Webhook**
 (JSON-Stapel, optional mit HMAC-SHA256-Signatur im Header `X-OPNexus-Signature`) weiter, damit es
@@ -1643,12 +2748,35 @@ Einstellungen › **Benachrichtigungen**. Kanäle:
   hängender Kanal hält weder die anderen noch die Prüfung auf (im Log steht „timed out“). Zugestellt wird
   einmal je Ereignis, ohne Wiederholung.
 
-Ereignisse (jeweils einzeln schaltbar): Host nicht erreichbar, Zertifikat läuft ab,
-Regel-Drift im Cluster, NAT-Drift im Cluster, Netzwerk-Abweichung im Cluster,
-fehlgeschlagener Rollback, Wartungsergebnis unklar, CARP-Zustand kritisch
-(Split-Brain/kein Master), CARP-Auto-Revert fehlgeschlagen, geplante Wartung nicht
-ausgeführt, Gateway gestört, Ressourcen-Schwelle überschritten, Dienst ausgefallen,
-API-Rechte fehlen (die letzten vier sind unten beschrieben). Geprüft wird im eingestellten Intervall (Standard 300 s). Ein Problem
+Ereignisse (jeweils einzeln schaltbar; „an“ ist der Standard):
+
+| Ereignis | Standard | Löst aus, wenn |
+|---|---|---|
+| Host nicht erreichbar | an | eine Firewall OPNexus nicht antwortet |
+| Zertifikat läuft ab | an | ein Zertifikat bald abläuft (siehe [Zertifikate und ACME](#zertifikate-und-acme)) |
+| Regel-Drift im Cluster | an | sich die Regeln der Knoten eines HA-Paars unterscheiden |
+| NAT-Drift im Cluster | an | sich die NAT-Einträge der Knoten eines HA-Paars unterscheiden |
+| Netzwerk-Abweichung im Cluster | an | sich die Netzwerkobjekte der Knoten unterscheiden (siehe [Cluster-Knoten abgleichen](#cluster-knoten-abgleichen)) |
+| Fehlgeschlagener Rollback | an | das automatische Zurücknehmen eines Ausrollens nicht funktioniert hat |
+| Wartungsergebnis unklar | an | ein Neustart, Update oder eine CARP-Aktion gestartet wurde und das Ergebnis unbekannt ist |
+| CARP-Zustand kritisch (Split-Brain / kein Master) | an | ein HA-Paar zwei Master hat oder keinen |
+| CARP-Auto-Revert fehlgeschlagen | an | ein CARP-Wartungsfenster die Master-Rolle nicht zurückgeben konnte |
+| Geplante Wartung nicht ausgeführt | an | eine geplante Wartung nicht stattgefunden hat |
+| Kein aktuelles Backup / Offsite-Kopie fehlgeschlagen | an | eine Firewall kein aktuelles Konfigurations-Backup hat oder die Offsite-Kopie scheitert (siehe [Konfigurationssicherungen](#konfigurationssicherungen-der-firewalls)) |
+| Kritischer oder hoher Sicherheitsbefund | **aus** | die [Sicherheitslage](#sicherheitslage) einen kritischen oder hohen Befund hat |
+| Gateway gestört | an | ein Gateway offline ist oder Verlust oder Latenz über der Schwelle liegen |
+| Ressourcen-Schwelle überschritten | **aus** | Festplatte, Speicher, Swap oder CPU-Last über der Schwelle liegen |
+| Überwachter Dienst ausgefallen | **aus** | ein überwachter Dienst, der lief, nicht mehr läuft |
+| API-Rechte fehlen | an | dem API-Benutzer von OPNexus ein Recht für die Messungen fehlt |
+| Rollout angehalten oder nicht automatisch gestartet | an | ein [Rollout](#rollouts-in-wellen) wegen eines Problems stoppte oder nicht startete |
+| Freigabe-Anträge | an | ein [Freigabe-Antrag](#freigaben-vier-augen-seit-143) gestellt wird oder endet, und wenn jemand die Freigabepflicht ausschaltet (dieses Ereignis bleibt drei Tage offen) |
+| Regel-Lebenszyklus (Prüfungen fällig, Ablauf-Probleme) | an | eine Sammelmeldung, wenn Regeln zur Prüfung fällig sind, eine Meldung je Regel, die bald abläuft, und eine je Regel, deren [automatischer Ablauf](#regel-lebenszyklus-besitzer-ticket-prüfung-und-ablauf-seit-143) übersprungen wurde, fehlschlug oder verpasst wurde; nur solange der Regel-Lebenszyklus an ist |
+| Platte des OPNexus-Servers fast voll | an | die Platte, auf der OPNexus läuft, sich füllt (siehe [Speicherplatz](#speicherplatz)) |
+| Hochverfügbarkeit: Standby fern, Verzug, Slot, Abgleich veraltet, Split-Brain | an | die eigene HA von OPNexus ein Problem hat (siehe [Hochverfügbarkeit](#hochverfügbarkeit-warmreserve)) |
+
+Die vier Ereignisse Gateway, Ressourcen, Dienst und API-Rechte sind unten beschrieben.
+
+Geprüft wird im eingestellten Intervall (Standard 300 s). Ein Problem
 meldet sich einmal und löst sich selbst auf, sobald es behoben ist; die
 Dashboard-Karte „Warnungen“ zeigt die offenen. Ausnahme „geplante Wartung nicht
 ausgeführt“: Sie bleibt drei Tage nach dem geplanten Zeitpunkt offen und schließt dann
@@ -1666,15 +2794,11 @@ Firewalls also nicht zusätzlich ab. Damit Einzelspitzen und flackernde Verbindu
 Gateways und Dienste, 5 für Ressourcen; die Messung läuft jede Minute). Meldet eine Firewall gerade nicht,
 beurteilt OPNexus sie nicht (das meldet „Host nicht erreichbar“) und lässt offene Alarme stehen.
 
-- **Gateway gestört** – **standardmäßig an**, weil ein WAN-Ausfall das ist, was jeder wissen will. Ein Alarm je Gateway, wenn OPNsense es als
-  *down* führt, oder wenn der Paketverlust (Standard ab 20 %) oder die Latenz (Standard ab 500 ms) darüber liegt (0 schaltet die jeweilige Schwelle ab).
-  OPNsense selbst entscheidet über „down“ nach den Grenzen im Gateway (Einstellung „Gateway-Überwachung“). Von Hand abgeschaltete
-  Gateways („Gateway deaktivieren/erzwungen aus“) und Gateways ohne Überwachung (kein Monitor-IP, Werte „~“) melden nichts.
-  Der Status steht auch auf der Host-Seite (Abschnitt „Gateways“, live gelesen), als Kachel auf dem Dashboard und in Prometheus.
-  **Einzelne Gateways abschalten:** Ein ruhendes Zweit-WAN oder ein totes IPv6-Gateway melden dauerhaft „offline“. Auf der Host-Seite schaltet die
-  Glocke hinter dem Gateway den Alarm nur für dieses Gateway aus (Tooltip „Alarm für dieses Gateway“); das Gateway trägt dann das Badge „Alarm aus“,
-  ein offener Alarm löst sich auf, und ein Klick auf die Glocke schaltet ihn wieder ein. Das dürfen nur Administratoren (wie die übrigen
-  Benachrichtigungs-Einstellungen), die Änderung steht im Audit-Log. Höchstens 200 Gateways lassen sich abschalten.
+- **Gateway gestört** – **standardmäßig an**, weil ein WAN-Ausfall das ist, was jeder wissen will.
+  - **Wann er auslöst:** ein Alarm je Gateway, wenn OPNsense es als *down* führt, oder wenn der Paketverlust (Standard ab 20 %) oder die Latenz (Standard ab 500 ms) darüber liegt (0 schaltet die jeweilige Schwelle ab). OPNsense selbst entscheidet über „down“ nach den Grenzen im Gateway (Einstellung „Gateway-Überwachung“).
+  - **Wann er schweigt:** von Hand abgeschaltete Gateways („Gateway deaktivieren/erzwungen aus“) und Gateways ohne Überwachung (kein Monitor-IP, Werte „~“) melden nichts.
+  - **Wo du ihn siehst:** auf der Host-Seite (Abschnitt „Gateways“, live gelesen), als Kachel auf dem Dashboard und in Prometheus.
+  - **Einzelne Gateways abschalten:** Ein ruhendes Zweit-WAN oder ein totes IPv6-Gateway melden dauerhaft „offline“. Auf der Host-Seite schaltet die Glocke hinter dem Gateway den Alarm nur für dieses Gateway aus (Tooltip „Alarm für dieses Gateway“); das Gateway trägt dann das Badge „Alarm aus“, ein offener Alarm löst sich auf, und ein Klick auf die Glocke schaltet ihn wieder ein. Das dürfen nur Administratoren (wie die übrigen Benachrichtigungs-Einstellungen), die Änderung steht im Audit-Log. Höchstens 200 Gateways lassen sich abschalten.
 - **API-Rechte fehlen** – **standardmäßig an**. Der API-Benutzer von OPNexus braucht in OPNsense Leserechte für die Messwerte, auf denen die Alarme
   beruhen: *System: Gateways* (Gateway-Status), *Status: Services* (Dienste) und *Lobby: Dashboard* (CPU, Swap; dieselbe Berechtigung wie die
   Basiswerte). Verweigert die Firewall einen dieser Zugriffe ausdrücklich (HTTP 403), würde der zugehörige Alarm nie auslösen. Dann zeigt die
@@ -1697,6 +2821,7 @@ Unter **Regelwerk › Regel-Analyse** fragst du, welche Regel für eine Verbindu
 Protokoll, Zielport und das Eingangs-Interface („automatisch“ rät es aus der Quell-IP und kennzeichnet das als
 Hinweis). Mit „Ausgangsseite prüfen“ werden zusätzlich die Regeln für ausgehenden Verkehr geprüft. Geprüft wird
 das erste Paket einer neuen Verbindung gegen den tatsächlich geladenen Regelsatz der Firewall; es wird nur gelesen.
+
 Je Firewall erscheint eine Karte mit dem Urteil (Erlaubt, Blockiert, Abgewiesen), der **Sicherheit** (sicher,
 vermutlich, unbekannt; Tooltip mit den Gründen) und der entscheidenden Regel. Ist das Ergebnis „unbekannt“
 (zum Beispiel fehlt der Zielport oder ein Alias ist nicht auflösbar), zeigt die Karte bewusst kein Urteil, sondern
@@ -1730,10 +2855,13 @@ ihre Befunde „ungenutzt“, „verdeckt“ und „doppelt“ direkt in diese L
 
 Bevor die Bereinigung etwas ändern darf, trägst du die **Verwaltungsquellen** ein: die IP-Adressen oder Netze (CIDR, keine Hostnamen), von denen aus deine Firewalls verwaltet
 werden (OPNexus selbst, dein Arbeitsplatz, ein Jump-Host). Der Tab zeigt bis dahin einen Hinweis und (nur für Administratoren) ein kleines Formular; dasselbe steht unter
-**Einstellungen › Regel-Bereinigung**, dort auch die **Obergrenze je Lauf** (1 bis 25, Standard 10) und die **Wartezeit bis zum Löschen** (1 bis 365 Tage, Standard 7).
+**Einstellungen › Betrieb › Regel-Bereinigung**, dort auch die **Obergrenze je Lauf** (1 bis 25, Standard 10) und die **Wartezeit bis zum Löschen** (1 bis 365 Tage, Standard 7).
+
 Für jede gewählte Regel prüft OPNexus, ob sie ein Paket von einer Verwaltungsquelle an eine Adresse der Firewall auf einem Verwaltungsport treffen kann (API-Port aus
-der Host-Adresse, 443, 80, 22 und die **weiteren Verwaltungsports**, die du unter Einstellungen › Regel-Bereinigung einträgst, z. B. SSH auf 2222 oder die Weboberfläche
-auf einem eigenen Port; bis 20 Ports). Geprüft wird auf jedem Interface, auch für Pakete über nicht zugewiesene Geräte (WireGuard, OpenVPN, IPsec). Trifft die Regel oder
+der Host-Adresse, 443, 80, 22 und die **weiteren Verwaltungsports**, die du unter Einstellungen › Betrieb › Regel-Bereinigung einträgst, z. B. SSH auf 2222 oder die Weboberfläche
+auf einem eigenen Port; bis 20 Ports). Geprüft wird auf jedem Interface, auch für Pakete über nicht zugewiesene Geräte (WireGuard, OpenVPN, IPsec).
+
+Trifft die Regel oder
 lässt sich das nicht ausschließen, wird sie nie deaktiviert. Dazu kommen Cluster-Regeln (CARP, pfsync), die nie angeboten werden. Eine Sperrregel wieder einzuschalten,
 die den Verwaltungszugang treffen könnte, verlangt eine ausdrückliche Bestätigung je Regel.
 
@@ -1742,9 +2870,9 @@ die den Verwaltungszugang treffen könnte, verlangt eine ausdrückliche Bestäti
 > („zusätzlich geschützt“ oder „schon in den Verwaltungsquellen“). Lässt sie sich nicht ermitteln (dem API-Schlüssel fehlt das Recht **Diagnose: Zustände**, oder die
 > Firewall hängt am Management-Tunnel), sagt die Vorschau das. Dann trag die Adresse selbst ein (bei NAT die Absenderadresse nach der Übersetzung, über das
 > Management-Overlay die Overlay-Adresse). Fehlt sie, kann eine Bereinigung genau die Regel abschalten, über die OPNexus die Firewall erreicht; dann scheitert auch
-> das automatische Zurücksetzen. Unter Einstellungen › Regel-Bereinigung schlägt OPNexus außerdem die Adresse deines Browsers vor (wie OPNexus sie sieht; die
-> Firewalls können sie anders sehen). Ein „savepoint“ mit Rücknahme durch die Firewall selbst gibt es in OPNsense 26.7 nicht (geprüft im Quellcode und live:
-> `firewall/filter/savepoint` antwortet 404); das Zurücksetzen bleibt Aufgabe von OPNexus.
+> das automatische Zurücksetzen. Unter Einstellungen › Betrieb › Regel-Bereinigung schlägt OPNexus außerdem die Adresse deines Browsers vor (wie OPNexus sie sieht; die
+> Firewalls können sie anders sehen). Ein „savepoint“ mit Rücknahme durch die Firewall selbst gibt es in OPNsense 26.7 nicht (der Endpunkt `firewall/filter/savepoint` antwortet 404);
+> das Zurücksetzen bleibt Aufgabe von OPNexus.
 > Quellen, Ports und Firewall-Adressen sehen nur Administratoren; alle anderen sehen nur, ob etwas eingetragen ist.
 
 ##### Deaktivieren, Bestätigen, automatisches Zurücksetzen
@@ -1767,10 +2895,14 @@ die den Verwaltungszugang treffen könnte, verlangt eine ausdrückliche Bestäti
 
 Gelöscht werden nur Regeln, die schon deaktiviert sind: eine bestätigt deaktivierte Regel nach der Wartezeit (und nur, wenn sie seitdem unverändert und nicht extern geändert wurde)
 oder eine von Hand deaktivierte Regel mit Befund „lange deaktiviert“ (sicher). Eine deaktivierte Regel ist in der Firewall nicht geladen, das Löschen ändert dort also nichts
-und hat darum kein Bestätigungsfenster. OPNexus sichert vorher den vollständigen Regelinhalt samt Position; ohne Sicherung wird nicht gelöscht. Unter **Verlauf der Bereinigungen**
+und hat darum kein Bestätigungsfenster. OPNexus sichert vorher den vollständigen Regelinhalt samt Position; ohne Sicherung wird nicht gelöscht.
+
+Unter **Verlauf der Bereinigungen**
 (am Seitenende des Tabs) zeigt jede Zeile ihre Schritte; bei gelöschten Regeln gibt es **Wiederherstellen** (nur Administratoren, mit Firewall-Namen): die Regel kommt aus der Sicherung neu zurück, **deaktiviert**,
 mit neuer UUID (im Cluster auf allen Knoten) und möglichst direkt vor ihrer alten Nachfolgerin. Lässt sich die Position nicht herstellen, steht die Regel am Ende ihrer Gruppe und
-OPNexus weist darauf hin. Fehlt der Firewall inzwischen ein Alias oder eine Kategorie der Regel, lehnt sie ab und ihre Meldung steht unverändert beim Ergebnis. Zum Einschalten gibt es
+OPNexus weist darauf hin.
+
+Fehlt der Firewall inzwischen ein Alias oder eine Kategorie der Regel, lehnt sie ab und ihre Meldung steht unverändert beim Ergebnis. Zum Einschalten gibt es
 **Wieder aktivieren** (auch bei bestätigt deaktivierten Regeln): ein eigener Lauf mit Bestätigungsfenster, weil das Einschalten einer Sperrregel aussperren kann.
 
 Rechte im Überblick: Vorschau, Abbrechen und Bestätigen dürfen Operatoren und Administratoren; Ausrollen, Wiederholen und Wiederherstellen nur Administratoren; Nur-Lese-Konten sehen die Liste und den Verlauf,
@@ -1781,7 +2913,9 @@ aber keine Knöpfe. Jeder Schritt steht je Regel im Audit-Protokoll und im Ände
 OPNexus liest alle 15 Minuten die Regeln jeder Firewall (zwei Lesezugriffe) und vergleicht sie mit dem zuletzt gesehenen Stand – auch Regeln, die nicht von OPNexus
 stammen. Jede Änderung wird ein Ereignis: **angelegt, geändert** (mit Vorher/Nachher der betroffenen Felder), **verschoben** (nur Reihenfolge oder Gruppe), **aktiviert, deaktiviert, entfernt**. Als **Herkunft**
 steht „über OPNexus“, wenn das Audit seit der vorherigen Beobachtung (und noch für keine andere Änderung) ein Ausrollen oder Zurücksetzen dieser Regel auf dieser Firewall kennt (mit dem Benutzer), sonst „extern“ (in der
-Oberfläche der Firewall, per Skript oder über einen anderen Zugang). Die erste Beobachtung einer Firewall speichert nur den Ausgangszustand, es entstehen
+Oberfläche der Firewall, per Skript oder über einen anderen Zugang).
+
+Die erste Beobachtung einer Firewall speichert nur den Ausgangszustand, es entstehen
 keine „angelegt“-Ereignisse für vorhandene Regeln; eine leere oder unvollständige Antwort der Firewall wird verworfen, und verschwinden mehr als die Hälfte der Regeln auf einmal, zählt erst die zweite gleiche Beobachtung; eine Änderung zwischen zwei Beobachtungen erscheint zum Zeitpunkt der zweiten. Ereignisse bleiben 365 Tage.
 
 Zu sehen ist der Verlauf in der **Live-Ansicht** (Regelwerk › Live über alle Hosts) über die Zeilenaktion **Verlauf**, in der Bereinigungsliste am Symbol neben der Regel,
@@ -1815,7 +2949,9 @@ Nicht entscheidbare Prüfungen (etwa der Updatestatus einer gerade nicht erreich
 Firewall) kosten nichts. Verdeckt oder doppelt meldet OPNexus nur, was sich beweisen
 lässt: Regeln werden in der Reihenfolge der Firewall (Floating, Interface-Gruppen, Interface-Regeln) Feld für Feld
 verglichen, Netze und Portbereiche als Mengen; nur eine frühere Quick-Regel kann eine spätere verdecken, und
-Regeln mit Zeitplan, Markierung oder Limits verdecken nichts. Aliase gelten nur bei gleichem Namen als gleich; so entstehen
+Regeln mit Zeitplan, Markierung oder Limits verdecken nichts.
+
+Aliase gelten nur bei gleichem Namen als gleich; so entstehen
 keine falschen Befunde, aber eine Überschneidung über verschiedene Aliase bleibt hier unentdeckt (die Bereinigung vergleicht
 auch statische Alias-Inhalte, dort als „vermutlich“). Beide Regelformate (OPNsense 26.x und ältere Installationen) werden gelesen.
 Die Werte stehen auch als Prometheus-Metriken zur Verfügung (siehe unten).
@@ -1829,8 +2965,10 @@ Prüfung verschwunden ist.
 
 ### Über OPNexus
 
-Ein Klick auf das Logo öffnet **About**: alle Hosts mit Status, CARP-Rolle, Cluster,
-installierter OPNsense-Version und Regelanzahl. Die Werte laden je Host nach; eine
+Ein Klick auf das Logo öffnet **About**: die Produktzeile („Zentrale Verwaltung mehrerer OPNsense-Firewalls.“), die Version von OPNexus mit Release-Namen und Betreuer
+(„OPNexus 1.42.3 „Dublin“ · Eigenentwicklung von …“) und den **Fleet-Status**: je Firewall Name, Status, Adresse, Cluster,
+installierte OPNsense-Version und Anzahl der Live-Regeln. Nimm sie, wenn du in einem Fehlerbericht deine genaue Version nennen willst; die Versionsprüfung unter
+[Einstellungen › System](#betriebseinstellungen-im-webinterface) sagt dir, ob es eine neuere gibt. Die Werte laden je Host nach; eine
 nicht erreichbare Firewall zeigt „nicht abrufbar“. Die eigene Version steht im Footer
 jeder Seite und in den Einstellungen.
 
@@ -1870,6 +3008,34 @@ Anmeldung oder Token abrufbar) und lässt sich in Postman, einen Code-Generator 
 einen Assistenten laden. Eine interaktive Seite gibt es nicht. Fehler kommen als
 `{"detail": {"code": "…", "params": {…}}}` mit stabilem `code`.
 
+### REST-API: Fehler und Konflikte
+
+Fehler sind normale HTTP-Statuscodes mit JSON-Body. Fachliche Fehler tragen einen stabilen, sprachneutralen **`code`** samt Parametern, damit Skripte auf den Code reagieren können und keine Meldung auswerten müssen:
+
+```json
+{ "detail": { "code": "TOO_MANY_LOGIN_ATTEMPTS", "params": { "wait": 120 } } }
+```
+
+| Status | Bedeutung | Typische Ursache und was zu tun ist |
+|---|---|---|
+| `400` | Die Anfrage passt nicht zum aktuellen Zustand | Eine Regel, die an dieser Stelle nicht erlaubt ist, oder eine fehlende Bestätigung; der `code` benennt es |
+| `401` | Nicht angemeldet | Token fehlt, ist abgelaufen oder widerrufen (`NICHT_AUTHENTIFIZIERT`); sende `Authorization: Bearer opx_…` |
+| `403` | Angemeldet, aber nicht erlaubt | Der Rolle fehlt das Recht (`PERMISSION_MISSING`, `params.permission` nennt es), oder der Geltungsbereich des Tokens deckt die Aktion nicht ab (`API_TOKEN_SCOPE_FORBIDDEN`). Das nötige Recht jedes Endpunkts steht in der [API-Referenz](/de/api/) |
+| `404` | Das Objekt gibt es nicht | Falsche ID, oder es wurde inzwischen gelöscht |
+| `409` | Konflikt | Das Objekt hat sich **seit dem Lesen geändert** (siehe unten), ein Name ist vergeben, oder an derselben Firewall läuft noch ein anderer Vorgang |
+| `422` | Body oder Parameter sind ungültig | Der Body ist eine Liste aus `{ "loc", "msg", "type" }`, die sagen, wo und warum. Gesendete Werte werden nie zurückgespiegelt, damit kein Geheimnis in einem Log landet |
+| `429` | Zu viele Versuche | Zu viele fehlgeschlagene Anmeldungen (`params.wait` sind die zu wartenden Sekunden), oder ein anderer Vorgang derselben Art läuft bereits |
+| `502` | Eine Firewall konnte es nicht ausführen | Die Firewall hat nicht geantwortet oder den Aufruf abgelehnt (`UPSTREAM_REJECTED`, `params.reason` nennt den Grund). Prüfe die Firewall und versuche es erneut |
+| `503` | Ein Teil von OPNexus ist nicht verfügbar | Zum Beispiel läuft der Updater-Container für Ein-Klick-Updates nicht (`UPDATER_UNAVAILABLE`) |
+
+**Konflikte beim Bearbeiten.** Objekte, die mehrere Leute gleichzeitig bearbeiten können (zum Beispiel Regeln, Portweiterleitungen, VPN-Tunnel), tragen einen Zeitstempel `updated_at`. Eine Änderung muss ihn als **`expected_updated_at`** zurückschicken. Hat sich das Objekt zwischenzeitlich geändert, antwortet OPNexus mit `409`, statt die andere Änderung stillschweigend zu überschreiben. Lies das Objekt neu, wende deine Änderung auf den frischen Stand an und sende erneut.
+
+Objekte ohne eigenes `updated_at` (Gerätegruppen, die Rolle eines Kontos, eigene Rollen und die Einstellungen von OPNexus) tragen in der Antwort eine **`version`** und nehmen sie als **`expected_version`** zurück. Sie zu senden ist überall freiwillig: Ein Client, der keine sendet, wird nicht geprüft, bestehende Skripte laufen also weiter. Weiß OPNexus, wer zuletzt gespeichert hat, hat das `409` den Code `EDIT_CONFLICT_BY` mit `params.by` und `params.at`; die Objekte aus 1.42 behalten ihren Code `EINTRAG_WURDE_INZWISCHEN_GEAENDERT_NEU_LADEN_UND_AENDERUNGEN_B5A5CE87` und tragen `by` und `at` als zusätzliche Parameter, wo das Audit-Protokoll sie kennt.
+
+**Freigaben.** Ist die [Freigabepflicht](#freigaben-vier-augen-seit-143) an, antworten die Ausroll-Routen, die sie erfasst, Sitzungen und Tokens gleichermaßen mit `409 APPROVAL_REQUIRED`; der Antrag wird mit `POST /api/approvals` gestellt, und Freigeben oder Ablehnen geht nur in einer Browser-Sitzung.
+
+**Codes sind stabil, Texte nicht.** Die Weboberfläche übersetzt jeden `code` in die Sprache des Benutzers. Prüfe in Skripten den `code`, nicht den Text, und behandle unbekannte Codes wie jeden anderen Fehler mit demselben Status.
+
 ### Konfiguration als Code (YAML, Git, CI)
 
 Unter **System › Konfiguration als Code** (oder per `opnexus export` / `opnexus apply`)
@@ -1888,7 +3054,11 @@ Passwörter; Hosts erscheinen nur mit ihrem Namen.
 ohne Vorschau → Ausrollen → Bestätigen. Der Import-Code ruft kein Firewall-Kommando auf
 (ein Test erzwingt das) und löscht nie ein Objekt, das schon einmal ausgerollt wurde.
 
-**Ablauf:**
+**In der Oberfläche** hat die Seite zwei Teile. **Export** hat eine Schaltfläche, **YAML herunterladen**: Die Datei heißt `opnexus-config.yaml`, ist sortiert und ohne Zeitstempel. Bei **Datei prüfen und übernehmen**
+wählst du eine Datei (**Datei wählen**) oder fügst das YAML ein, setzt **Nicht enthaltene Objekte entfernen (Prune)** nur, wenn du das willst, und wählst **Plan erstellen**. Der Plan listet je Objekt *Art*, *Schlüssel*, *Aktion* und *Änderung*
+(nach Aktion filterbar), mit *Hinweisen* und einer Zusammenfassung; blockierte Objekte sagen, warum, und eine Datei ohne Unterschiede sagt das auch. Dateien über 1 MiB werden abgelehnt. Zum Übernehmen
+braucht es einen Administrator; danach führt **Entwürfe ansehen** zu den neuen Entwürfen. Dabei wird nichts auf eine Firewall geschrieben.
+
 
 1. **Plan:** OPNexus vergleicht die Datei mit dem aktuellen Stand und zeigt je Objekt
    *neu*, *geändert* (mit Feldern vorher/nachher), *entfernt* oder *unverändert*,
@@ -2063,7 +3233,7 @@ mit den Rechten des Tokens: ein „Lesen“-Token sieht auch hier keine Geheimni
 ### Ausfall von OPNexus bemerken (Heartbeat)
 
 Fällt OPNexus aus, schweigt auch jeder Alarm, den es senden würde. Dagegen hilft ein Überwacher außerhalb: Trage
-unter **Einstellungen › Betriebseinstellungen › Überwachung von außen und Mail** die Ping-Adresse eines solchen
+unter **Einstellungen › Benachrichtigungen › Überwachung von außen und Mail** die Ping-Adresse eines solchen
 Dienstes ein (healthchecks.io oder selbst gehostet, ein Push-Monitor in Uptime Kuma, ein ntfy-Thema). OPNexus ruft
 sie nach **jedem erfolgreichen Prüfzyklus** der Benachrichtigungen per `GET` auf, also etwa einmal pro Minute.
 Bleibt der Aufruf aus, ist OPNexus ausgefallen oder erreicht seine Datenbank nicht mehr; den Alarm schlägt dann der
@@ -2094,12 +3264,18 @@ Leader, die Hintergrunddienste starten nach dem Hochfahren mit etwa 12 Sekunden 
 
 ### Sichern und Wiederherstellen
 
-**Automatisch:** Der Dienst `postgres-backup` schreibt beim Start und danach alle
+#### Automatisch
+
+Der Dienst `postgres-backup` schreibt beim Start und danach alle
 24 Stunden einen Dump nach `postgres_backups` und behält 14 Tage. Zusätzlich
 entsteht vor jeder Schema-Migration ein Dump (die letzten 5 bleiben).
-**Manuell:** `./opnexus backup` schreibt sofort `manual-<zeit>.dump`.
+#### Manuell
 
-**Vollsicherung (empfohlen):** Der Dump allein reicht nicht, um einen OPNexus-Server neu aufzubauen,
+`./opnexus backup` schreibt sofort `manual-<zeit>.dump`.
+
+#### Vollsicherung (empfohlen)
+
+Der Dump allein reicht nicht, um einen OPNexus-Server neu aufzubauen,
 denn die Geheimnisse liegen in eigenen Volumes. `./opnexus backup --full [DATEI]` packt Datenbank
 und alle Geheimnis-Volumes (Firewall-Zugänge, Zwei-Faktor, VPN- und Zertifikatsschlüssel,
 Konfigurationssicherungen) in **eine mit Passphrase verschlüsselte Datei** (`.opxfull`). Die Passphrase
@@ -2116,158 +3292,8 @@ Restore alles **außer** den Datenbank-Zugangsdaten, der Version und den Adresse
 als `.env.from-backup` daneben, die vorherige als `.env.before-restore`. Mit der CA vertrauen Browser, die ihr schon
 vertrauen, auch dem neuen Server. `./opnexus status` zeigt, wann die letzte Vollsicherung entstand.
 
-### Umzug und Notfall (Kaltreserve)
+#### Was nicht im Dump ist
 
-Fällt der OPNexus-Server aus, laufen die Firewalls unverändert weiter; nur Verwaltung, Alarme und geplante
-Wartungen stehen still. Für diesen Fall hält man eine **Kaltreserve**: eine Vollsicherung mit `.env` und CA und
-einen zweiten Server, auf dem OPNexus installiert werden kann.
-
-**Notfall (der alte Server ist weg):** neuen Server nach [Installation aus dem Release-Bundle](#installation-aus-dem-release-bundle)
-mit gleicher oder neuerer Version einrichten, dann `./opnexus restore DATEI --with-env --with-ca`. Danach die Adresse
-(virtuelle IP, DNS-Name) auf den neuen Server zeigen lassen. Unbestätigte Änderungen, deren Frist während des Ausfalls
-abgelaufen ist, nimmt der neue Server sofort zurück: im Zweifel gilt der alte Stand.
-
-**Geplanter Umzug (beide Server laufen):** am alten Server
-
-```bash
-./opnexus migrate-host root@neuer-server            # --dir PFAD, wenn OPNexus dort woanders liegt
-```
-
-Voraussetzungen: Anmeldung per SSH-Schlüssel am Ziel, dort OPNexus installiert und gestartet (gleiche oder neuere
-Version). Das Werkzeug prüft das Ziel, hält den alten Server an (ab da keine Änderungen mehr), erstellt eine
-Vollsicherung mit `.env` und CA (zufällige Passphrase, die nur über die SSH-Verbindung geht), spielt sie am Ziel
-zurück, vergleicht die Zahl der Firewalls und meldet die Dauer. Im Lab dauerte ein Umzug mit drei Firewalls
-**90 Sekunden** von der Vorprüfung bis zum gesunden Ziel; der Rückweg auf den alten Server gut 30 Sekunden. Der alte Server bleibt angehalten, nicht gelöscht: zurück geht es mit `docker compose stop` am
-Ziel und `docker compose up -d` am alten Server.
-
-**Danach zu prüfen:**
-- Firewalls, die ihre API nur bestimmten Absendern öffnen, müssen die Adresse des neuen Servers erlauben.
-- Mit [Management-Overlay](#firewalls-hinter-nat-management-tunnel) wählen sich Firewalls über eine öffentliche
-  Adresse ein; sie muss auf den neuen Server zeigen (die Schlüssel kommen mit der Sicherung mit).
-- Geöffnete Fenster der Firewall-Oberfläche über OPNexus brechen ab und werden neu geöffnet.
-
-### Hochverfügbarkeit (Warmreserve)
-
-Für einen Wechsel in Minuten statt Stunden betreibt man **zwei Knoten**: den **Primär** (Datenbank schreibbar, voller
-Stack, hält die gemeinsame Adresse, die **VIP**) und den **Standby** (Datenbank als Streaming-Replica, nur `postgres` und
-`backend` laufen). Die Datenbank wird über TLS repliziert und enthält auch die Logs. Gewechselt wird **nur von Hand** am
-Standby (`opnexus ha promote`); es gibt bewusst kein automatisches Failover, denn zwei Knoten ohne dritten Zeugen können
-einen Ausfall nicht von einer Netztrennung unterscheiden, und zwei Primäre mit Zugang zu denselben Firewalls richten mehr
-Schaden an als ein ausgefallenes OPNexus (die Firewalls laufen ohne OPNexus unverändert weiter).
-
-**Voraussetzungen:** zwei Linux-Server im selben Netz (L2), auf beiden OPNexus **derselben Version** aus dem Release-Bundle,
-SSH-Anmeldung per Schlüssel vom Primär zum Standby (als root), `openssl`, NTP auf beiden, eine freie Adresse als VIP (`ha init` prüft, dass sie niemand verwendet). Auf dem
-Standby genug Platz für die Datenbank (Datenbank plus Reserve; die Plattenwarnung des Servers gilt auf beiden Knoten).
-Die HA-Befehle laufen auf dem Host, nicht im Updater-Container (VIP und Cron brauchen den Host).
-
-**Einrichten ohne SSH (empfohlen, ab 1.37):** Auf dem **Standby** `./opnexus ha prepare` ausführen. Das schaltet den Updater und den HA-Gate ein
-(Port 8445) und gibt einen **Kopplungscode** aus, 30 Minuten gültig und einmal verwendbar. Auf dem **Primär**:
-
-```bash
-./opnexus ha init --code 'OPNX1-…' --vip 192.168.2.22/24     # --node a --peer-node b --node-ip --vip-dev --yes
-```
-
-Der Befehl prüft vorab Version, Release-Modus, Platz am Partner, ob die VIP frei ist und ob der Proxy des Partners antwortet, koppelt dann beide Knoten (das
-Zertifikat des Partners muss zum Pin im Code passen, bevor irgendetwas gesendet wird) und richtet das Paar ein. Voraussetzungen: gleiche Version auf beiden Knoten, NTP,
-Port 8445 zwischen den Knoten offen (Zugriffslisten), `openssl` auf dem Primär (für das Zertifikat der Replikation). SSH-Schlüssel, ein Root-Zugang zwischen den Knoten und der Cron entfallen:
-Fencing, Übernahme, Resync, Abgleich und Update laufen über feste Verben des Agenten, der Abgleich der Geheimnisse und die VIP-Nachführung über seinen Zeitgeber.
-Der Gate lauscht nur an der Adresse des Knotens (Zeile `HA_GATE_BIND` in der `.env`, vom Werkzeug gesetzt) und läuft ohne root. Er leitet nur die Pfade der Kopplung und der Partner-Verben an den Updater weiter; alles andere antwortet mit 404, ohne das Geheimnis mit 401. Der Updater hat damit mehr Aufgaben als das
-Aktualisieren und ist weiter nur aus dem Compose-Netz (Backend) und über das Gate (Partner) erreichbar. Schlägt das Einrichten nach der Kopplung fehl, genügt ein neuer Code
-(`ha prepare` am Standby); die halbe Kopplung wird verworfen.
-
-**Einrichten und bedienen in der Oberfläche (ab 1.37):** Einstellungen › System › Hochverfügbarkeit. Auf dem künftigen Standby zuerst anmelden und „Diesen Server zum Standby vorbereiten“ wählen: die Karte zeigt den Kopplungscode
-(30 Minuten, einmal verwendbar). Auf dem künftigen Primär „HA einrichten“: Code einfügen, die gemeinsame Adresse (VIP) mit Netzlänge eintragen (Name, Adresse und Schnittstelle des Knotens werden vorgeschlagen und lassen sich unter „ändern“ anpassen),
-„Voraussetzungen prüfen“ (ändert nichts: Version, Platz, VIP frei, Partner erreichbar), dann „Jetzt einrichten“ (die Seite zeigt das Protokoll; das Backend startet dabei neu, der Dialog bleibt offen). Mit Paar bietet die Karte
-**Jetzt abgleichen**, **Standby neu aufbauen** (nach einem Wechsel oder wenn der Standby zurückliegt), **Zum Partner wechseln** (geplant, ohne Datenverlust) und **HA auflösen** (der Partner wird geleert und ist danach eine leere
-Einzelinstallation mit Einrichtungsassistent). Jede Aktion fragt das Passwort des angemeldeten Administrators ab. Zeigt die Karte „Agent nicht erreichbar“, läuft der Updater-Container nicht (Profil `updater`). Benachrichtigung
-„HA-Agent antwortet nicht“: der Agent dieses Knotens schweigt seit über 5 Minuten (Updater-Container prüfen).
-
-**Bestehendes SSH-Paar auf den Agenten umstellen:** beide Knoten auf dieselbe Version mit Agent bringen (`./opnexus ha update`), dann an einem Knoten `./opnexus ha migrate-agent` (Port 8445 zwischen den Knoten offen). Der Befehl nutzt ein letztes Mal SSH,
-koppelt beide Gates, prüft sie mit einem Ping und entfernt erst dann den Cron beider Knoten; schlägt etwas fehl, bleibt die SSH-Kopplung bestehen. Rollen, Epoche und Daten ändern sich nicht.
-
-**Einrichten über SSH (ältere Variante, bleibt höchstens zwei Minor-Versionen):** am künftigen Primär; der Standby wird dabei überschrieben:
-
-```bash
-./opnexus ha init root@192.168.1.21 --vip 192.168.1.22/24     # --node-ip, --peer-ip, --vip-dev, --peer-dir, --node, --peer-node
-```
-
-`ha init` erzeugt eine Cluster-CA und ein Serverzertifikat für die Datenbank (SAN: beide Knoten und die VIP), richtet am
-Primär die Replikationsrolle, `pg_hba.conf`, den Replikationsslot und die Obergrenze für zurückgehaltenes WAL (`max_slot_wal_keep_size`
-= 4 GB) ein, veröffentlicht den Datenbank-Port auf der LAN-Adresse (Datei `docker-compose.ha.yml`, ein kurzer Neustart der
-Datenbank), legt einen gemeinsamen SSH-Schlüssel für beide Richtungen an, baut den Standby per Basissicherung auf, setzt die VIP und
-richtet den Cron ein (`/etc/cron.d/opnexus-ha`: Abgleich alle 5 Minuten, VIP nach einem Neustart). `OPNEXUS_SITES` und
-`FRONTEND_ORIGIN` enthalten danach die VIP; die Proxy-CA ist auf beiden Knoten dieselbe, Browser vertrauen also beiden.
-
-**Wo der Zustand liegt:** `.opnexus-ha/state` im Installationsverzeichnis (Rolle, Knoten, Adressen, VIP, Replikationspasswort; nur root lesbar). Diese
-Datei pflegt allein das Werkzeug, die `.env` muss man dafür nie anfassen. Dort stehen nur `COMPOSE_FILE` (damit ein von Hand ausgeführtes `docker compose up -d` den
-Datenbank-Port nicht entfernt) und eine abgeleitete Zeile `HA_ROLE`, die ältere Werkzeuge brauchen; bei Abweichung gilt die Datei. Paare aus früheren Versionen werden beim
-ersten HA-Befehl automatisch umgezogen. Die Datei gehört nicht in Sicherungen oder Umzüge (`migrate-host`): ein wiederhergestellter Server ist kein Paarknoten.
-
-**Betrieb:**
-- `./opnexus ha status` zeigt beide Knoten: Rolle, Epoche, Version, Replikationsverzug, Slot-Füllstand, Alter des letzten
-  Geheimnis-Abgleichs, Uhrenabstand und ob für jede Firewall und jedes Zwei-Faktor-Konto die Geheimnis-Datei vorhanden ist.
-- `./opnexus ha sync` (am Primär, sonst vom Cron) überträgt die Geheimnisse (liegen nicht in der Datenbank), die Überlagerung,
-  neue Konfigurationssicherungen der Firewalls, die Proxy-CA und eine feste Liste gemeinsamer `.env`-Einstellungen (Anmeldung, Cookie, Update-Prüfung, Zertifikatsprüfung; Ports, Adressen, Registry und Profile bleiben je Knoten). Die
-  Geheimnisse sind also bis zu 5 Minuten alt; `ha promote` prüft vorher, ob für alles in der Datenbank eine Datei da ist.
-- **Klick-Updates im Webinterface sind gesperrt**, solange HA eingerichtet ist, ebenso `opnexus update`. Aktualisiert wird mit
-  `./opnexus ha update [VERSION]` am Primär: erst der Standby (Images ziehen, Signatur prüfen, Backend neu starten; er migriert
-  nie), dann der Primär wie gewohnt (Sicherung, Migration, die per Replikation zum Standby läuft), zuletzt die Prüfung, dass
-  beide Knoten dieselbe Version und Revision haben und der Standby streamt. Ein Auto-Rollback am Primär spielt einen Dump
-  zurück; der Standby folgt von selbst, die Log-Historie ist danach auf beiden leer.
-
-**Übernehmen im Browser (Standby):** Auf dem Standby läuft der volle Stack. Wer dessen Adresse (nicht die VIP) aufruft, landet auf **/standby**. Dort meldet sich ein lokaler
-Administrator an (Passwort und, falls eingerichtet, der Code der Authenticator-App; Wiederherstellungscodes gehen am Standby nicht; die Anmeldung gilt 15 Minuten). Die Seite zeigt den Zustand
-des Paars und den Knopf „Jetzt übernehmen“. Ist der Agent des Partners erreichbar, wird der Partner zuerst angehalten (wie `ha promote`). Läuft das Paar noch über SSH (ohne Agent-Kopplung), kann die Seite den Partner nicht anhalten und bietet die Übernahme nicht an: dann `./opnexus ha promote` im Terminal oder vorher `./opnexus ha migrate-agent`. Antwortet der Partner gar nicht, verlangt die Seite den
-getippten Satz **alter Primaer ist aus**; Voraussetzung ist, dass er wirklich ausgeschaltet ist. Antwortet er noch als Leader (nur die Verbindung zu seinem Agenten fehlt), lehnt die Seite die
-Übernahme ab. Nach etwa einer Minute ist dieser Knoten der Primär; wer übernommen hat, steht im Audit. Das Terminal (`./opnexus ha promote`) bleibt der gleichwertige Rückweg, auch wenn kein
-lokales Administrator-Konto mit abgeglichenem zweiten Faktor vorhanden ist (reine SSO-Konten können sich am Standby nicht anmelden).
-
-**VIP und alter Primär:** Die VIP führt der Agent jede Minute nach. Sie gehört dem Primär nur, solange sein Backend nicht vom Partner-Wächter gesperrt ist (`fenced`) und der Partner nicht als
-Leader mit **höherer Epoche** antwortet; ein alter Primär nach `promote --force` gibt sie also von selbst ab, sobald der neue erreichbar ist. Eine einzelne fehlgeschlagene Abfrage zählt nicht als
-„kein Leader“ (es wird zweimal gefragt). Overlay- und GUI-Profil (`COMPOSE_PROFILES`) samt `GUI_PORTS`/`OVERLAY_PORT` gleicht `ha sync` zum Partner ab, damit nach einem Wechsel `wg-hub` und
-`gui-gateway` dort laufen; `updater` und `ha` bleiben Sache des jeweiligen Knotens.
-
-**Wechsel (der Primär ist ausgefallen oder soll gewartet werden):** am Standby
-
-```bash
-./opnexus ha promote
-```
-
-Das Werkzeug prüft Replikationsstand und Geheimnisse, **hält zuerst den alten Primär an** (Fencing: alle Dienste stoppen, VIP
-abgeben, `HA_ROLE=fenced`), stuft die Datenbank hoch, erhöht die **Epoche**, startet das Backend neu und die übrigen Dienste und
-setzt die VIP. Ist der alte Primär nicht erreichbar, bricht es ab: dann ihn sicher abschalten (Strom, Hypervisor), prüfen, dass er
-aus ist, und `./opnexus ha promote --force` aufrufen (verlangt die getippte Bestätigung „alter Primaer ist aus“). Im Lab war
-die VIP nach rund 12 Sekunden wieder erreichbar, die Hintergrunddienste (Alarme, geplante Wartungen) laufen nach etwa einer halben Minute.
-**Den alten Primär** holt man mit `./opnexus ha resync` (dort ausgeführt) als neuen Standby zurück; zurückwechseln muss man nicht.
-Nach einem erzwungenen Wechsel (`--force`) steht dort noch `HA_ROLE=primary`; dann gilt `./opnexus ha resync --from-peer`. Das läuft nur, wenn der
-Partner eine höhere Epoche hat, also nachweislich später übernommen hat, und lässt sonst alles unberührt. `ha promote --force` lehnt ab, solange der
-Partner unter seiner Adresse noch als Leader antwortet (SSH allein ist dann nur gestört): erst ihn sicher abschalten.
-
-**Alarme und Metriken:** Der Leader prüft fünf Dinge (ein Schalter unter Einstellungen › Benachrichtigungen, Standard an): Standby
-streamt seit 5 Minuten nicht, Replikationsverzug über 64 MB oder 60 s, Replikationsslot hält mehr als 50 % der Obergrenze zurück oder
-fehlt/ist verloren („Standby neu aufbauen“), letzter Geheimnis-Abgleich älter als eine Stunde, Partner läuft als zweiter Primär
-(Split-Brain). Auf dem Dashboard erscheinen sie bei den Gesundheitsproblemen. Für Prometheus gibt es `opnexus_ha_role`, `opnexus_ha_epoch`,
-`opnexus_ha_replication_lag_bytes`, `opnexus_ha_slot_retained_bytes`, `opnexus_ha_sync_age_seconds` und `opnexus_ha_split_brain` (auch ein
-gesperrter Knoten antwortet auf den Abruf). Einstellungen › System zeigt die Karte „Hochverfügbarkeit“ mit dem Zustand des Paars.
-
-**Schutz vor zwei Primären:** Jedes Backend fragt den Partner (`https://PARTNER/api/health`, bei einem anderen `PROXY_HTTPS_PORT` mit dessen Port; `ha init` prüft die Adresse vorab) nach Rolle und Epoche, bevor es die
-Hintergrunddienste startet, und dann alle 30 Sekunden. Meldet der Partner `leader` mit gleicher oder höherer Epoche, läuft dieser
-Knoten im Zustand `fenced` ohne Hintergrunddienste und meldet `split_brain`, und er lehnt alle ändernden API-Aufrufe mit 503 ab (Lesen und Anmelden gehen weiter); ein nicht erreichbarer Partner ist kein Einwand
-(Anhalten ist Aufgabe des Fencings). Nach einem Neustart setzt ein Primär die VIP nicht, solange der Partner Leader ist.
-
-**Laufende Arbeit beim Wechsel:** Unbestätigte Änderungen mit abgelaufener Frist nimmt der neue Primär zurück. Überfällige
-Rollout-Schritte werden in den 10 Minuten nach einem Wechsel **verschoben** statt als „nicht gestartet“ verworfen. Geplante
-Wartungen, die beim Ausfall mitten im Start waren, schließt der neue Primär nach 15 Minuten als „unterbrochen“ ab (der Vorgang bleibt
-gesperrt, bis jemand die Firewall geprüft hat; ein Rollout pausiert).
-
-**Grenzen:** IPv4, ein Netz (L2) mit gemeinsamer VIP, genau zwei Knoten. Die Replikation ist asynchron: die letzten Sekunden vor einem
-Ausfall können fehlen (die Drift-Erkennung findet Abweichungen an den Firewalls). Fällt der Standby länger aus, als das
-zurückgehaltene WAL reicht (Obergrenze 4 GB, im Mittel rund 12 Stunden), verliert er seinen Slot; der Primär läuft weiter, und
-`ha resync` baut den Standby neu auf. Firewalls, die ihre API nur bestimmten Absendern öffnen, müssen beide Knoten-Adressen zulassen.
-
-
-
-**Was nicht im Dump ist:**
 - Die Tabellen der **Log-Erfassung** und der **Systemauslastung** (nur das Schema).
   Nach einer Wiederherstellung sind sie leer und füllen sich aus den Firewalls.
 - **Geheimnisse** (API-Secrets, VPN- und Zertifikatsschlüssel, Zwei-Faktor): sie
@@ -2290,6 +3316,203 @@ docker compose up -d backend frontend
 
 Ein Dump lässt sich nur in einen Postgres derselben Hauptversion zurückspielen
 (derzeit 16). Wer nach einem Update zurückrollt, nutzt am besten `./opnexus rollback`.
+
+### Umzug und Notfall (Kaltreserve)
+
+Fällt der OPNexus-Server aus, laufen die Firewalls unverändert weiter; nur Verwaltung, Alarme und geplante
+Wartungen stehen still. Für diesen Fall hält man eine **Kaltreserve**: eine Vollsicherung mit `.env` und CA und
+einen zweiten Server, auf dem OPNexus installiert werden kann.
+
+#### Notfall (der alte Server ist weg)
+
+neuen Server nach [Installation aus dem Release-Bundle](#installation-aus-dem-release-bundle)
+mit gleicher oder neuerer Version einrichten, dann `./opnexus restore DATEI --with-env --with-ca`. Danach die Adresse
+(virtuelle IP, DNS-Name) auf den neuen Server zeigen lassen. Unbestätigte Änderungen, deren Frist während des Ausfalls
+abgelaufen ist, nimmt der neue Server sofort zurück: im Zweifel gilt der alte Stand.
+
+#### Geplanter Umzug (beide Server laufen)
+
+am alten Server
+
+```bash
+./opnexus migrate-host root@neuer-server            # --dir PFAD, wenn OPNexus dort woanders liegt
+```
+
+Voraussetzungen: Anmeldung per SSH-Schlüssel am Ziel, dort OPNexus installiert und gestartet (gleiche oder neuere
+Version). Das Werkzeug prüft das Ziel, hält den alten Server an (ab da keine Änderungen mehr), erstellt eine
+Vollsicherung mit `.env` und CA (zufällige Passphrase, die nur über die SSH-Verbindung geht), spielt sie am Ziel
+zurück, vergleicht die Zahl der Firewalls und meldet die Dauer. Im Lab dauerte ein Umzug mit drei Firewalls
+**90 Sekunden** von der Vorprüfung bis zum gesunden Ziel; der Rückweg auf den alten Server gut 30 Sekunden. Der alte Server bleibt angehalten, nicht gelöscht: zurück geht es mit `docker compose stop` am
+Ziel und `docker compose up -d` am alten Server.
+
+#### Danach zu prüfen
+
+- Firewalls, die ihre API nur bestimmten Absendern öffnen, müssen die Adresse des neuen Servers erlauben.
+- Mit [Management-Overlay](#firewalls-hinter-nat-management-tunnel) wählen sich Firewalls über eine öffentliche
+  Adresse ein; sie muss auf den neuen Server zeigen (die Schlüssel kommen mit der Sicherung mit).
+- Geöffnete Fenster der Firewall-Oberfläche über OPNexus brechen ab und werden neu geöffnet.
+
+### Hochverfügbarkeit (Warmreserve)
+
+> [!NOTE]
+> Diese Seite handelt davon, **OPNexus selbst** ausfallsicher zu machen. Für Paare von **Firewalls** (CARP) siehe [HA-Cluster und CARP](#ha-cluster-und-carp).
+
+Für einen Wechsel in Minuten statt Stunden betreibt man **zwei Knoten**: den **Primär** (Datenbank schreibbar, voller
+Stack, hält die gemeinsame Adresse, die **VIP**) und den **Standby** (Datenbank als Streaming-Replica, nur `postgres` und
+`backend` laufen). Die Datenbank wird über TLS repliziert und enthält auch die Logs. Gewechselt wird **nur von Hand** am
+Standby (`opnexus ha promote`); es gibt bewusst kein automatisches Failover, denn zwei Knoten ohne dritten Zeugen können
+einen Ausfall nicht von einer Netztrennung unterscheiden, und zwei Primäre mit Zugang zu denselben Firewalls richten mehr
+Schaden an als ein ausgefallenes OPNexus (die Firewalls laufen ohne OPNexus unverändert weiter).
+
+#### Voraussetzungen
+
+zwei Linux-Server im selben Netz (L2), auf beiden OPNexus **derselben Version** aus dem Release-Bundle,
+SSH-Anmeldung per Schlüssel vom Primär zum Standby (als root), `openssl`, NTP auf beiden, eine freie Adresse als VIP (`ha init` prüft, dass sie niemand verwendet). Auf dem
+Standby genug Platz für die Datenbank (Datenbank plus Reserve; die Plattenwarnung des Servers gilt auf beiden Knoten).
+Die HA-Befehle laufen auf dem Host, nicht im Updater-Container (VIP und Cron brauchen den Host).
+
+#### Einrichten ohne SSH (empfohlen, seit 1.37)
+
+Auf dem **Standby** `./opnexus ha prepare` ausführen. Das schaltet den Updater und den HA-Gate ein
+(Port 8445) und gibt einen **Kopplungscode** aus, 30 Minuten gültig und einmal verwendbar. Auf dem **Primär**:
+
+```bash
+./opnexus ha init --code 'OPNX1-…' --vip 192.168.2.22/24     # --node a --peer-node b --node-ip --vip-dev --yes
+```
+
+Der Befehl prüft vorab Version, Release-Modus, Platz am Partner, ob die VIP frei ist und ob der Proxy des Partners antwortet, koppelt dann beide Knoten (das
+Zertifikat des Partners muss zum Pin im Code passen, bevor irgendetwas gesendet wird) und richtet das Paar ein. Voraussetzungen: gleiche Version auf beiden Knoten, NTP,
+Port 8445 zwischen den Knoten offen (Zugriffslisten), `openssl` auf dem Primär (für das Zertifikat der Replikation).
+
+SSH-Schlüssel, ein Root-Zugang zwischen den Knoten und der Cron entfallen:
+Fencing, Übernahme, Resync, Abgleich und Update laufen über feste Verben des Agenten, der Abgleich der Geheimnisse und die VIP-Nachführung über seinen Zeitgeber.
+Der Gate lauscht nur an der Adresse des Knotens (Zeile `HA_GATE_BIND` in der `.env`, vom Werkzeug gesetzt) und läuft ohne root. Er leitet nur die Pfade der Kopplung und der Partner-Verben an den Updater weiter; alles andere antwortet mit 404, ohne das Geheimnis mit 401.
+
+Der Updater hat damit mehr Aufgaben als das
+Aktualisieren und ist weiter nur aus dem Compose-Netz (Backend) und über das Gate (Partner) erreichbar. Schlägt das Einrichten nach der Kopplung fehl, genügt ein neuer Code
+(`ha prepare` am Standby); die halbe Kopplung wird verworfen.
+
+#### Einrichten und bedienen in der Oberfläche (seit 1.37)
+
+Einstellungen › System › Hochverfügbarkeit. Auf dem künftigen Standby zuerst anmelden und „Diesen Server zum Standby vorbereiten“ wählen: die Karte zeigt den Kopplungscode
+(30 Minuten, einmal verwendbar). Auf dem künftigen Primär „HA einrichten“: Code einfügen, die gemeinsame Adresse (VIP) mit Netzlänge eintragen (Name, Adresse und Schnittstelle des Knotens werden vorgeschlagen und lassen sich unter „ändern“ anpassen),
+„Voraussetzungen prüfen“ (ändert nichts: Version, Platz, VIP frei, Partner erreichbar), dann „Jetzt einrichten“ (die Seite zeigt das Protokoll; das Backend startet dabei neu, der Dialog bleibt offen).
+
+Mit Paar bietet die Karte
+**Jetzt abgleichen**, **Standby neu aufbauen** (nach einem Wechsel oder wenn der Standby zurückliegt), **Zum Partner wechseln** (geplant, ohne Datenverlust) und **HA auflösen** (der Partner wird geleert und ist danach eine leere
+Einzelinstallation mit Einrichtungsassistent). Jede Aktion fragt das Passwort des angemeldeten Administrators ab. Zeigt die Karte „Agent nicht erreichbar“, läuft der Updater-Container nicht (Profil `updater`). Benachrichtigung
+„HA-Agent antwortet nicht“: der Agent dieses Knotens schweigt seit über 5 Minuten (Updater-Container prüfen).
+
+#### Bestehendes SSH-Paar auf den Agenten umstellen
+
+beide Knoten auf dieselbe Version mit Agent bringen (`./opnexus ha update`), dann an einem Knoten `./opnexus ha migrate-agent` (Port 8445 zwischen den Knoten offen). Der Befehl nutzt ein letztes Mal SSH,
+koppelt beide Gates, prüft sie mit einem Ping und entfernt erst dann den Cron beider Knoten; schlägt etwas fehl, bleibt die SSH-Kopplung bestehen. Rollen, Epoche und Daten ändern sich nicht.
+
+#### Einrichten über SSH (ältere Variante, bleibt höchstens zwei Minor-Versionen)
+
+am künftigen Primär; der Standby wird dabei überschrieben:
+
+```bash
+./opnexus ha init root@192.168.1.21 --vip 192.168.1.22/24     # --node-ip, --peer-ip, --vip-dev, --peer-dir, --node, --peer-node
+```
+
+`ha init` erzeugt eine Cluster-CA und ein Serverzertifikat für die Datenbank (SAN: beide Knoten und die VIP), richtet am
+Primär die Replikationsrolle, `pg_hba.conf`, den Replikationsslot und die Obergrenze für zurückgehaltenes WAL (`max_slot_wal_keep_size`
+= 4 GB) ein, veröffentlicht den Datenbank-Port auf der LAN-Adresse (Datei `docker-compose.ha.yml`, ein kurzer Neustart der
+Datenbank), legt einen gemeinsamen SSH-Schlüssel für beide Richtungen an, baut den Standby per Basissicherung auf, setzt die VIP und
+richtet den Cron ein (`/etc/cron.d/opnexus-ha`: Abgleich alle 5 Minuten, VIP nach einem Neustart). `OPNEXUS_SITES` und
+`FRONTEND_ORIGIN` enthalten danach die VIP; die Proxy-CA ist auf beiden Knoten dieselbe, Browser vertrauen also beiden.
+
+#### Wo der Zustand liegt
+
+`.opnexus-ha/state` im Installationsverzeichnis (Rolle, Knoten, Adressen, VIP, Replikationspasswort; nur root lesbar). Diese
+Datei pflegt allein das Werkzeug, die `.env` muss man dafür nie anfassen. Dort stehen nur `COMPOSE_FILE` (damit ein von Hand ausgeführtes `docker compose up -d` den
+Datenbank-Port nicht entfernt) und eine abgeleitete Zeile `HA_ROLE`, die ältere Werkzeuge brauchen; bei Abweichung gilt die Datei. Paare aus früheren Versionen werden beim
+ersten HA-Befehl automatisch umgezogen. Die Datei gehört nicht in Sicherungen oder Umzüge (`migrate-host`): ein wiederhergestellter Server ist kein Paarknoten.
+
+#### Betrieb
+
+- `./opnexus ha status` zeigt beide Knoten: Rolle, Epoche, Version, Replikationsverzug, Slot-Füllstand, Alter des letzten
+  Geheimnis-Abgleichs, Uhrenabstand und ob für jede Firewall und jedes Zwei-Faktor-Konto die Geheimnis-Datei vorhanden ist.
+- `./opnexus ha sync` (am Primär, sonst vom Cron) überträgt die Geheimnisse (liegen nicht in der Datenbank), die Überlagerung,
+  neue Konfigurationssicherungen der Firewalls, die Proxy-CA und eine feste Liste gemeinsamer `.env`-Einstellungen (Anmeldung, Cookie, Update-Prüfung, Zertifikatsprüfung; Ports, Adressen, Registry und Profile bleiben je Knoten). Die
+  Geheimnisse sind also bis zu 5 Minuten alt; `ha promote` prüft vorher, ob für alles in der Datenbank eine Datei da ist.
+- **Klick-Updates im Webinterface sind gesperrt**, solange HA eingerichtet ist, ebenso `opnexus update`. Aktualisiert wird mit
+  `./opnexus ha update [VERSION]` am Primär: erst der Standby (Images ziehen, Signatur prüfen, Backend neu starten; er migriert
+  nie), dann der Primär wie gewohnt (Sicherung, Migration, die per Replikation zum Standby läuft), zuletzt die Prüfung, dass
+  beide Knoten dieselbe Version und Revision haben und der Standby streamt. Ein Auto-Rollback am Primär spielt einen Dump
+  zurück; der Standby folgt von selbst, die Log-Historie ist danach auf beiden leer.
+
+#### Übernehmen im Browser (Standby)
+
+Auf dem Standby läuft der volle Stack. Wer dessen Adresse (nicht die VIP) aufruft, landet auf **/standby**. Dort meldet sich ein lokaler
+Administrator an (Passwort und, falls eingerichtet, der Code der Authenticator-App; Wiederherstellungscodes gehen am Standby nicht; die Anmeldung gilt 15 Minuten). Die Seite zeigt den Zustand
+des Paars und den Knopf „Jetzt übernehmen“. Ist der Agent des Partners erreichbar, wird der Partner zuerst angehalten (wie `ha promote`).
+
+Läuft das Paar noch über SSH (ohne Agent-Kopplung), kann die Seite den Partner nicht anhalten und bietet die Übernahme nicht an: dann `./opnexus ha promote` im Terminal oder vorher `./opnexus ha migrate-agent`. Antwortet der Partner gar nicht, verlangt die Seite den
+getippten Satz **alter Primaer ist aus**; Voraussetzung ist, dass er wirklich ausgeschaltet ist. Antwortet er noch als Leader (nur die Verbindung zu seinem Agenten fehlt), lehnt die Seite die
+Übernahme ab. Nach etwa einer Minute ist dieser Knoten der Primär; wer übernommen hat, steht im Audit.
+
+Das Terminal (`./opnexus ha promote`) bleibt der gleichwertige Rückweg, auch wenn kein
+lokales Administrator-Konto mit abgeglichenem zweiten Faktor vorhanden ist (reine SSO-Konten können sich am Standby nicht anmelden).
+
+#### VIP und alter Primär
+
+Die VIP führt der Agent jede Minute nach. Sie gehört dem Primär nur, solange sein Backend nicht vom Partner-Wächter gesperrt ist (`fenced`) und der Partner nicht als
+Leader mit **höherer Epoche** antwortet; ein alter Primär nach `promote --force` gibt sie also von selbst ab, sobald der neue erreichbar ist. Eine einzelne fehlgeschlagene Abfrage zählt nicht als
+„kein Leader“ (es wird zweimal gefragt). Overlay- und GUI-Profil (`COMPOSE_PROFILES`) samt `GUI_PORTS`/`OVERLAY_PORT` gleicht `ha sync` zum Partner ab, damit nach einem Wechsel `wg-hub` und
+`gui-gateway` dort laufen; `updater` und `ha` bleiben Sache des jeweiligen Knotens.
+
+#### Wechsel (der Primär ist ausgefallen oder soll gewartet werden)
+
+am Standby
+
+```bash
+./opnexus ha promote
+```
+
+Das Werkzeug prüft Replikationsstand und Geheimnisse, **hält zuerst den alten Primär an** (Fencing: alle Dienste stoppen, VIP
+abgeben, `HA_ROLE=fenced`), stuft die Datenbank hoch, erhöht die **Epoche**, startet das Backend neu und die übrigen Dienste und
+setzt die VIP. Ist der alte Primär nicht erreichbar, bricht es ab: dann ihn sicher abschalten (Strom, Hypervisor), prüfen, dass er
+aus ist, und `./opnexus ha promote --force` aufrufen (verlangt die getippte Bestätigung „alter Primaer ist aus“).
+
+Im Lab war
+die VIP nach rund 12 Sekunden wieder erreichbar, die Hintergrunddienste (Alarme, geplante Wartungen) laufen nach etwa einer halben Minute.
+**Den alten Primär** holt man mit `./opnexus ha resync` (dort ausgeführt) als neuen Standby zurück; zurückwechseln muss man nicht.
+Nach einem erzwungenen Wechsel (`--force`) steht dort noch `HA_ROLE=primary`; dann gilt `./opnexus ha resync --from-peer`. Das läuft nur, wenn der
+Partner eine höhere Epoche hat, also nachweislich später übernommen hat, und lässt sonst alles unberührt.
+
+`ha promote --force` lehnt ab, solange der
+Partner unter seiner Adresse noch als Leader antwortet (SSH allein ist dann nur gestört): erst ihn sicher abschalten.
+
+#### Alarme und Metriken
+
+Der Leader prüft fünf Dinge (ein Schalter unter Einstellungen › Benachrichtigungen, Standard an): Standby
+streamt seit 5 Minuten nicht, Replikationsverzug über 64 MB oder 60 s, Replikationsslot hält mehr als 50 % der Obergrenze zurück oder
+fehlt/ist verloren („Standby neu aufbauen“), letzter Geheimnis-Abgleich älter als eine Stunde, Partner läuft als zweiter Primär
+(Split-Brain). Auf dem Dashboard erscheinen sie bei den Gesundheitsproblemen. Für Prometheus gibt es `opnexus_ha_role`, `opnexus_ha_epoch`,
+`opnexus_ha_replication_lag_bytes`, `opnexus_ha_slot_retained_bytes`, `opnexus_ha_sync_age_seconds` und `opnexus_ha_split_brain` (auch ein
+gesperrter Knoten antwortet auf den Abruf). Einstellungen › System zeigt die Karte „Hochverfügbarkeit“ mit dem Zustand des Paars.
+
+#### Schutz vor zwei Primären
+
+Jedes Backend fragt den Partner (`https://PARTNER/api/health`, bei einem anderen `PROXY_HTTPS_PORT` mit dessen Port; `ha init` prüft die Adresse vorab) nach Rolle und Epoche, bevor es die
+Hintergrunddienste startet, und dann alle 30 Sekunden. Meldet der Partner `leader` mit gleicher oder höherer Epoche, läuft dieser
+Knoten im Zustand `fenced` ohne Hintergrunddienste und meldet `split_brain`, und er lehnt alle ändernden API-Aufrufe mit 503 ab (Lesen und Anmelden gehen weiter); ein nicht erreichbarer Partner ist kein Einwand
+(Anhalten ist Aufgabe des Fencings). Nach einem Neustart setzt ein Primär die VIP nicht, solange der Partner Leader ist.
+
+#### Laufende Arbeit beim Wechsel
+
+Unbestätigte Änderungen mit abgelaufener Frist nimmt der neue Primär zurück. Überfällige
+Rollout-Schritte werden in den 10 Minuten nach einem Wechsel **verschoben** statt als „nicht gestartet“ verworfen. Geplante
+Wartungen, die beim Ausfall mitten im Start waren, schließt der neue Primär nach 15 Minuten als „unterbrochen“ ab (der Vorgang bleibt
+gesperrt, bis jemand die Firewall geprüft hat; ein Rollout pausiert).
+
+> [!NOTE]
+> **Grenzen:** IPv4, ein Netz (L2) mit gemeinsamer VIP, genau zwei Knoten. Die Replikation ist asynchron: die letzten Sekunden vor einem
+> Ausfall können fehlen (die Drift-Erkennung findet Abweichungen an den Firewalls). Fällt der Standby länger aus, als das
+> zurückgehaltene WAL reicht (Obergrenze 4 GB, im Mittel rund 12 Stunden), verliert er seinen Slot; der Primär läuft weiter, und
+> `ha resync` baut den Standby neu auf. Firewalls, die ihre API nur bestimmten Absendern öffnen, müssen beide Knoten-Adressen zulassen.
 
 ### OPNexus aktualisieren
 
@@ -2315,7 +3538,9 @@ Patch-Releases, `1` folgt allen 1.x. Ohne Argument holt `opnexus update` die neu
 Version der Spur, mit Argument wird die Spur umgestellt. Nach einem Rollback steht
 die Version fest auf dem alten Stand.
 
-**Die Compose-Datei kommt mit (ab 1.34).** `opnexus update` übernimmt auch die `docker-compose.yml` des Zielreleases,
+#### Die Compose-Datei kommt mit (seit 1.34)
+
+`opnexus update` übernimmt auch die `docker-compose.yml` des Zielreleases,
 damit neue Einstellungen der Dienste ankommen. Sie stammt aus dem signierten Updater-Image (nur mit `cosign` und
 `cosign.pub`, wie die CLI selbst). Die bisherige Datei bleibt als `docker-compose.yml.bak-<version>` liegen, ein
 Rollback legt sie zurück. Hast du die Datei **selbst angepasst** (sie weicht von der zuletzt übernommenen ab), bleibt
@@ -2334,7 +3559,9 @@ verändert, wird nichts zurückgespielt. `OPNEXUS_UPDATE_TIMEOUT` (Sekunden, Sta
 240) verlängert die Wartezeit für lange Migrationen, `OPNEXUS_NO_AUTO_ROLLBACK=1`
 schaltet das automatische Zurückrollen ab.
 
-**Registry wechseln (nur von Hand).** Bestehende Installationen bleiben bei der Registry, die in ihrer `.env`
+#### Registry wechseln (nur von Hand)
+
+Bestehende Installationen bleiben bei der Registry, die in ihrer `.env`
 (`OPNEXUS_IMAGE_REPO`) steht; weder `opnexus update` noch ein Rollback, ein Restore oder ein Bundle ändert sie je.
 Wer von `git.opnexus.dev/opnexus` nach `ghcr.io/opnexus-dev` (oder zurück) wechseln will, tut das getrennt von einem
 Versions-Update und prüft vorher die Signatur der laufenden Version in der neuen Registry:
@@ -2366,7 +3593,7 @@ die Sicherung. Installationen bis 1.8.x gehen zuerst auf 1.9.x.
 ### Hinweis auf neue Versionen
 
 Optional zeigt OPNexus Administratoren oben einen Hinweis, wenn eine neuere Version
-veröffentlicht ist. Eingeschaltet wird das unter **Einstellungen › OPNexus aktualisieren**
+veröffentlicht ist. Eingeschaltet wird das unter **Einstellungen › System › OPNexus aktualisieren**
 (Schalter „Versionsprüfung aktivieren“, Feed-Adresse `https://updates.opnexus.dev/latest.json`)
 — ein Eingriff in die `.env` ist nicht nötig. Wer die Prüfung zentral festlegen will, kann
 stattdessen `UPDATE_CHECK_URL=https://updates.opnexus.dev/latest.json` in die `.env`
@@ -2380,7 +3607,7 @@ Hinweis installiert nichts.
 
 ### Updates per Klick (optional)
 
-Statt `opnexus update` kann ein Admin unter **Einstellungen › OPNexus aktualisieren**
+Statt `opnexus update` kann ein Admin unter **Einstellungen › System › OPNexus aktualisieren**
 Version und Release-Notes ansehen, aktualisieren, Fortschritt verfolgen und bei Bedarf
 auf die Vorversion zurücksetzen. Ein fehlgeschlagenes Update rollt automatisch
 zurück.
@@ -2401,7 +3628,8 @@ mit `./opnexus updater disable`.
 
 Die Versionsprüfung (Feed) schaltest du dazu im Webinterface ein, siehe oben.
 
-**Sicherheitsmodell:**
+#### Sicherheitsmodell
+
 - Der **Updater** ist der einzige Container mit dem Docker-Socket, was
   root-gleichen Rechten auf dem Host entspricht. Deshalb ist er optional und klein.
   Das Backend bekommt den Socket nie.
@@ -2419,7 +3647,8 @@ Voraussetzungen: Release-Images und ein aktiver Release-Feed. Ein Update wechsel
 Images, **nicht** die Compose-Datei; braucht eine Version neue Compose-Einträge,
 steht das in den Release-Notes.
 
-**Was das Risiko wirklich ist, und wie du es verkleinerst:**
+#### Was das Risiko wirklich ist, und wie du es verkleinerst
+
 - Wer den Updater-Container übernimmt, hat damit **Root auf dem Docker-Host**. Das ist keine Schwäche, die sich wegfiltern ließe: Ein Update muss
   Container mit eigenen Einhängepunkten anlegen können, und das allein ist schon Root-gleich. Ein Filter vor dem Docker-Socket (ein „Socket-Proxy“) würde das
   nicht ändern und wird deshalb nicht angeboten.
@@ -2454,17 +3683,26 @@ Port: Öffne zwei Instanzen unter derselben IP in getrennten Profilen oder Fenst
 
 ### Speicherplatz
 
-Ein voller Datenträger lässt Postgres abstürzen. Behalte den Platz im Blick, setze
-für die Log-Erfassung Aufbewahrung und Limit passend (siehe [Logs](#logs)) und
-räume gelegentlich ungenutzte Docker-Images und Build-Caches auf
-(`docker image prune`, `docker builder prune`).
+Ein voller Datenträger lässt Postgres abstürzen, und dann steht OPNexus. Behalte den Platz auf dem Server im Blick und wisse, was wächst:
+
+| Was | Wo | Begrenzt durch |
+|---|---|---|
+| Gesammelte Firewall-Logs | Datenbank | Aufbewahrung und Limit unter Einstellungen › Betrieb › Log-Erfassung (siehe [Logs](#logs)) |
+| Ressourcen-Messwerte (CPU, Speicher, Platte je Host) | Datenbank | *Messwerte aufbewahren* unter Betrieb › Messungen und Aufbewahrung (standardmäßig 30 Tage) |
+| Nächtlicher Dump der eigenen Datenbank von OPNexus | Docker-Volume `postgres_backups` | Dumps, die älter als 14 Tage sind, werden automatisch gelöscht; die Log- und Messwert-Tabellen sind nicht im Dump |
+| Konfigurationssicherungen der Firewalls | Docker-Volume `backups` | Je Firewall bleiben die neuesten Sicherungen erhalten (standardmäßig 30, siehe [Konfigurationssicherungen](#konfigurationssicherungen-der-firewalls)) |
+| Container-Logs | Docker | Jeder Container behält höchstens 3 Dateien à 10 MB |
+| Alte Images und Build-Caches | Docker | Nicht begrenzt: von Zeit zu Zeit mit `docker image prune` und `docker builder prune` aufräumen |
+
+Ist der Datenträger schon voll, schaffe zuerst Platz (die Docker-Aufräumbefehle oben sind der sicherste Anfang), senke dann Aufbewahrung und Limit der Logs und starte
+den Stack neu. Siehe auch [Fehlerbehebung](#fehlerbehebung).
 
 ### Versionierung
 
-OPNexus nutzt [Semantic Versioning](https://semver.org/lang/de/) und gibt jeder
-Minor-Version einen Raubvogel-Codenamen. Ein Patch-Release behält den Namen. Die
-laufende Version steht im Footer, in den Einstellungen und auf der About-Seite; alle
-Änderungen stehen im [Changelog](../CHANGELOG.md).
+OPNexus nutzt [Semantic Versioning](https://semver.org/lang/de/) (`MAJOR.MINOR.PATCH`): Ein Patch-Release behebt Fehler, ein Minor-Release bringt Funktionen und bleibt
+kompatibel, ein Major-Release darf die Kompatibilität brechen. Jede Minor-Version hat einen Codenamen, ein Patch-Release behält ihn. Bis 1.38 waren es Raubvögel; ab 1.39
+sind es Städte in alphabetischer Reihenfolge (Amsterdam, Berlin, Copenhagen, Dublin, …). Die laufende Version steht im Footer, in den Einstellungen und auf der About-Seite;
+alle Änderungen stehen im [Changelog](../CHANGELOG.md). Welchen Versionen eine Installation folgt, bestimmt `OPNEXUS_VERSION` (siehe [OPNexus aktualisieren](#opnexus-aktualisieren)).
 
 ---
 
@@ -2571,9 +3809,6 @@ nach einem Neustart erhalten. Alternativ legt ihn OPNexus unter
 - **Übernommene Regeln** gelten je Firewall einzeln: wer eine übernommene Regel
   zusätzlich auf einen weiteren Host zielt, legt dort eine zweite, doppelte Regel an
   (die Vorschau zeigt „create“).
-- **Sprache:** Oberfläche, Meldungen, Benachrichtigungen (eigene Einstellung), das `opnexus`-Kommando mit den Konsolenwerkzeugen
-  dahinter (`OPNEXUS_LANG=de|en`, sonst die Locale) und der HA-Agent gibt es auf Deutsch und Englisch. Server-Logs sind englisch.
-  Nur Meldungen, die OPNsense selbst zurückgibt, bleiben so, wie die Firewall sie schreibt.
 
 ---
 
@@ -2587,8 +3822,12 @@ nach einem Neustart erhalten. Alternativ legt ihn OPNexus unter
 - **Hinweise** stehen als Info-Symbole und Tooltips statt als Textblöcke, sie
   erscheinen bei Hover, Tastaturfokus und Tippen und schließen mit `Esc`.
 - **Darstellung:** Hell, Dunkel oder System, pro Konto gespeichert.
-- **Sprache:** Deutsch oder Englisch, pro Konto (Einstellungen › Sprache). Die Wahl
-  gilt sofort und wird auf allen Geräten übernommen.
+- **Sprache:** Deutsch oder Englisch, pro Konto (Einstellungen › Mein Konto › Sprache). Ohne gespeicherte Wahl folgt OPNexus
+  der Browsersprache: Deutsch bei einem deutschen Browser, sonst Englisch. Die Wahl gilt sofort und wird auf allen Geräten übernommen. Alles, was OPNexus
+  sagt, gibt es in beiden Sprachen: Seiten, Meldungen und Fehlertexte (auch die Fließtexte von Ausroll-Vorschauen, Wartung und Audit-Einträgen),
+  Benachrichtigungen (eigene Einstellung, siehe Benachrichtigungen), der Befehl `opnexus` samt den Konsolenwerkzeugen
+  dahinter (`OPNEXUS_LANG=de|en`, sonst die Locale) und der HA-Agent. Server-Logs sind englisch. Nur Texte, die OPNsense selbst
+  zurückgibt (Fehlermeldungen der Firewall), bleiben so, wie die Firewall sie geschrieben hat.
 - **Barrierefreiheit:** Ziel ist WCAG 2.2 AA: vollständige Tastaturbedienung mit
   Sprunglink, sichtbarem Fokus, Dialogen mit Fokusfalle, wechselnden Seitentiteln und
   Kontrasten in beiden Darstellungen. Ein Test mit einem echten Screenreader steht

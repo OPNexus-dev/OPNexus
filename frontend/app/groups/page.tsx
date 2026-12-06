@@ -1,6 +1,8 @@
 "use client";
 
 import { useDirty } from "@/lib/useDirty";
+import { useEditConflict } from "@/lib/editConflict";
+import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { FilterBar } from "@/components/ui/FilterBar";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
@@ -51,6 +53,7 @@ function GroupsContent() {
   const [busy, setBusy] = useState(false);
   const [impact, setImpact] = useState<GroupImpact | null>(null);
   const [saved, setSaved] = useState<{ id: string; name: string } | null>(null);
+  const { conflict, capture, clear } = useEditConflict();   // R23: somebody saved this group first
   const [search, setSearch] = useState("");
   // Editing: nothing to check or save until the group differs from what it was when the dialog opened (a new group is always savable).
   const dirty = useDirty(form, editing);
@@ -62,15 +65,24 @@ function GroupsContent() {
     finally { setLoading(false); }
   }
   useEffect(() => { load(); }, []);
-  function edit(group: DeviceGroup | null) { setEditing(group); setForm(group ?? empty); setFormError(null); setImpact(null); setOpen(true); }
+  function edit(group: DeviceGroup | null) { setEditing(group); setForm(group ?? empty); setFormError(null); setImpact(null); clear(); setOpen(true); }
+  // "Reload" after a conflict: the group as it is now replaces the form.
+  async function reloadEditing() {
+    if (!editing) return;
+    const [g, h] = await Promise.all([api.listGroups(), api.listHosts()]);
+    setGroups(g); setHosts(h);
+    const fresh = g.find((x) => x.id === editing.id);
+    if (!fresh) throw new Error(t("editConflict.gone"));
+    edit(fresh);
+  }
   async function save(e: React.FormEvent) {
-    e.preventDefault(); setBusy(true); setFormError(null);
+    e.preventDefault(); setBusy(true); setFormError(null); clear();
     try {
       if (editing && !impact) { setImpact(await api.previewGroup(editing.id, form)); return; }
-      const result = editing && impact ? await api.updateGroup(editing.id, form, impact.token) : await api.createGroup(form);
+      const result = editing && impact ? await api.updateGroup(editing.id, form, impact.token, editing.version) : await api.createGroup(form);
       setSaved({ id: result.id, name: result.name });
       setOpen(false); await load();
-    } catch (e) { setFormError(errorMessage(e, "common.saveFailed")); setImpact(null); }
+    } catch (e) { if (!capture(e)) setFormError(errorMessage(e, "common.saveFailed")); setImpact(null); }
     finally { setBusy(false); }
   }
   async function remove(group: DeviceGroup) {
@@ -132,6 +144,7 @@ function GroupsContent() {
         <Button type="button" variant="ghost" onClick={() => setImpact(null)} disabled={busy}>{t("groups.changeSelection")}</Button>
       </div>}
       {formError && <p role="alert" className="text-sm text-red-600">{formError}</p>}
+      {conflict && <ConflictNotice conflict={conflict} onReload={reloadEditing} />}
       <Button type="submit" disabled={busy || readOnly || (!!editing && !impact && !dirty)} loading={busy}>{busy ? t("groups.wait") : editing && !impact ? t("groups.checkImpact") : t("groups.save")}</Button>
     </form></Modal>}
   </div>;

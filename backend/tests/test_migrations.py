@@ -5,6 +5,7 @@ Zustände wie "frisch", "Altinstallation vor Alembic" und "schon aktuell"
 echt nachgestellt werden können, ohne die Test-DB der anderen Tests anzufassen.
 """
 import asyncio
+import uuid
 
 import pytest
 import pytest_asyncio
@@ -649,4 +650,143 @@ async def test_0034_adds_the_ha_columns_keeps_data_and_is_idempotent(scratch):
         assert row == (3, "b", None, None)
         flags = (await conn.execute(text("SELECT ha_alerts_enabled, webhook_url FROM notification_settings"))).one()
         assert flags == (True, "https://hooks.example/x")  # existing installations get the alarms switched on
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+async def _insert_with_required_columns(conn, table: str, **values) -> None:
+    """INSERT whose NOT NULL columns without a default get a harmless value, so the row is what a real installation of that version holds."""
+    required = (await conn.execute(text(
+        "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = :t AND is_nullable = 'NO' AND column_default IS NULL"), {"t": table})).all()
+    by_type = {"boolean": "true", "integer": "1", "json": "'[]'", "timestamp with time zone": "now()", "uuid": "gen_random_uuid()"}
+    row = {name: by_type.get(kind, "'x'") for name, kind in required}
+    row.update({k: (f"'{v}'" if isinstance(v, str) else str(v).lower()) for k, v in values.items()})
+    await conn.execute(text(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join(row.values())})"))
+
+
+async def test_0042_adds_the_rule_lifecycle_table_and_settings_keeps_data_and_is_idempotent(scratch):
+    """1.42 -> 1.43 (R22): a table of its own for owner, ticket, review date and expiry (1:1 to the rule, removed with it) and the
+    switches in governance_settings (feature off) and notification_settings (alerts on); the downgrade removes exactly that."""
+    before = ScriptDirectory.from_config(migrate._config()).get_revision("0042").down_revision
+    await _alembic(scratch, "upgrade", before)
+    async with scratch.begin() as conn:
+        await conn.execute(text("UPDATE governance_settings SET operators_may_deploy = false"))              # the rows exist since 0033
+        await conn.execute(text("UPDATE notification_settings SET webhook_url = 'https://hooks.example/x'"))
+        await _insert_with_required_columns(conn, "firewall_rules", id="44444444-4444-4444-4444-444444444444", config_key="r-keep", description="keep me")
+        assert (await conn.execute(text("SELECT to_regclass('rule_lifecycle')"))).scalar() is None
+
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.connect() as conn:
+        gov = (await conn.execute(text(
+            "SELECT operators_may_deploy, rule_lifecycle_enabled, rule_lifecycle_enabled_at, rule_review_interval_days, rule_review_warn_days, "
+            "rule_expiry_warn_days FROM governance_settings"))).one()
+        assert tuple(gov) == (False, False, None, 365, 14, 7)                          # the feature is off, what was set stays
+        note = (await conn.execute(text("SELECT rule_lifecycle_enabled, webhook_url FROM notification_settings"))).one()
+        assert tuple(note) == (True, "https://hooks.example/x")
+        assert (await conn.execute(text("SELECT description FROM firewall_rules"))).scalar() == "keep me"
+
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO rule_lifecycle (rule_id, owner, review_on, updated_at, updated_by) "
+            "VALUES ('44444444-4444-4444-4444-444444444444', 'net-team', current_date, now(), 'admin')"))
+        row = (await conn.execute(text("SELECT auto_disable, expiry_state, expiry_attempts, ticket, expires_at, expiry_detail FROM rule_lifecycle"))).one()
+        assert tuple(row) == (False, "none", 0, None, None, None)                      # the defaults of the design
+    with pytest.raises(DBAPIError):                                                    # 1:1 to an existing rule
+        async with scratch.begin() as conn:
+            await conn.execute(text("INSERT INTO rule_lifecycle (rule_id, updated_at, updated_by) VALUES (gen_random_uuid(), now(), 'admin')"))
+    with pytest.raises(DBAPIError):                                                    # and only one row per rule
+        async with scratch.begin() as conn:
+            await conn.execute(text("INSERT INTO rule_lifecycle (rule_id, updated_at, updated_by) VALUES ('44444444-4444-4444-4444-444444444444', now(), 'x')"))
+    async with scratch.begin() as conn:                                                # the rule takes its lifecycle with it
+        await conn.execute(text("DELETE FROM firewall_rules"))
+        assert (await conn.execute(text("SELECT count(*) FROM rule_lifecycle"))).scalar() == 0
+
+    await _alembic(scratch, "downgrade", before)
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('rule_lifecycle')"))).scalar() is None
+        cols = set((await conn.execute(text(
+            "SELECT column_name FROM information_schema.columns WHERE table_name IN ('governance_settings', 'notification_settings')"))).scalars().all())
+        assert not {"rule_lifecycle_enabled", "rule_lifecycle_enabled_at", "rule_review_interval_days", "rule_review_warn_days", "rule_expiry_warn_days"} & cols
+        assert (await conn.execute(text("SELECT webhook_url FROM notification_settings"))).scalar() == "https://hooks.example/x"   # a downgrade drops columns, not rows
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")                                         # second run: nothing to do
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+async def test_0042_statements_can_run_over_an_existing_schema(scratch):
+    """The bridge for installations from before Alembic creates the new table with create_all and then runs the migrations: the
+    upgrade of 0042 must accept a schema that already has everything."""
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    await _alembic(scratch, "upgrade", "head")
+    revision = ScriptDirectory.from_config(migrate._config()).get_revision("0042")
+
+    def again(sync_conn):
+        with Operations.context(MigrationContext.configure(sync_conn)):
+            revision.module.upgrade()
+
+    async with scratch.begin() as conn:
+        await conn.run_sync(again)
+    assert await _schema_diff(scratch) == []
+
+
+async def test_0043_creates_the_blueprint_tables_and_the_switch_and_is_idempotent(scratch):
+    """1.42 -> 1.43 (R20): four tables and one switch on governance_settings. An existing settings row gets the switch off; at most
+    one open run per host; a group a blueprint names cannot be dropped; the downgrade removes all of it."""
+    await _alembic(scratch, "upgrade", "0042")
+    async with scratch.begin() as conn:
+        assert (await conn.execute(text("UPDATE governance_settings SET operators_may_deploy = false, require_deploy_comment = true"))).rowcount == 1
+        tables = set((await conn.execute(text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'"))).scalars().all())
+    assert not {"blueprints", "blueprint_groups", "blueprint_runs", "blueprint_run_items"} & tables
+
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.connect() as conn:
+        assert tuple((await conn.execute(text("SELECT operators_may_deploy, require_deploy_comment, blueprints_enabled FROM governance_settings"))).one()) == (False, True, False)
+
+    host, group, blueprint, run = (str(uuid.uuid4()) for _ in range(4))
+    async with scratch.begin() as conn:
+        await conn.execute(text("INSERT INTO opnsense_hosts (id, name, base_url, api_key, verify_tls, enabled, created_at) VALUES (:h, 'fw', 'https://fw.test', 'k', true, true, now())"), {"h": host})
+        await conn.execute(text("INSERT INTO device_groups (id, name, description) VALUES (:g, 'g', '')"), {"g": group})
+        await conn.execute(text(
+            "INSERT INTO blueprints (id, name, description, annotations, options, created_by, created_at, updated_at) "
+            "VALUES (:b, 'bp', '', '{}', '{}', 'admin', now(), now())"), {"b": blueprint})
+        await conn.execute(text("INSERT INTO blueprint_groups (blueprint_id, group_id) VALUES (:b, :g)"), {"b": blueprint, "g": group})
+
+    async def make_run(conn, status: str, run_id: str):
+        await conn.execute(text(
+            "INSERT INTO blueprint_runs (id, blueprint_id, blueprint_name, snapshot, host_id, host_name, status, stage, chunk, revision, created_by, created_at) "
+            "VALUES (:r, :b, 'bp', '{}', :h, 'fw', :s, 0, 0, 0, 'admin', now())"), {"r": run_id, "b": blueprint, "h": host, "s": status})
+
+    async with scratch.begin() as conn:
+        await make_run(conn, "draft", run)
+        await make_run(conn, "succeeded", str(uuid.uuid4()))     # a finished run does not hold the host
+        await make_run(conn, "cancelled", str(uuid.uuid4()))
+    for open_state in ("draft", "ready", "running", "awaiting_confirm", "verifying"):
+        with pytest.raises(DBAPIError):
+            async with scratch.begin() as conn:
+                await make_run(conn, open_state, str(uuid.uuid4()))
+    with pytest.raises(DBAPIError):                              # the group is held by the blueprint
+        async with scratch.begin() as conn:
+            await conn.execute(text("DELETE FROM device_groups WHERE id = :g"), {"g": group})
+    async with scratch.begin() as conn:
+        await conn.execute(text("INSERT INTO blueprint_run_items (id, run_id, stage, position, kind, object_id, object_label, content_hash, action, status) "
+                                "VALUES (gen_random_uuid(), :r, 1, 0, 'alias', gen_random_uuid(), 'a', 'h', 'create', 'queued')"), {"r": run})
+        await conn.execute(text("DELETE FROM opnsense_hosts WHERE id = :h"), {"h": host})     # the run stays, without its host
+        assert (await conn.execute(text("SELECT count(*) FROM blueprint_runs WHERE host_id IS NULL"))).scalar() == 3
+        await conn.execute(text("DELETE FROM blueprints WHERE id = :b"), {"b": blueprint})    # the group list goes with it, the runs stay
+        assert (await conn.execute(text("SELECT count(*) FROM blueprint_groups"))).scalar() == 0
+        assert (await conn.execute(text("SELECT count(*) FROM blueprint_runs WHERE blueprint_id IS NULL"))).scalar() == 3
+        await conn.execute(text("DELETE FROM blueprint_runs WHERE id = :r"), {"r": run})      # the items go with the run
+        assert (await conn.execute(text("SELECT count(*) FROM blueprint_run_items"))).scalar() == 0
+
+    await _alembic(scratch, "downgrade", "-1")
+    async with scratch.connect() as conn:
+        tables = set((await conn.execute(text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'"))).scalars().all())
+        cols = set((await conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'governance_settings'"))).scalars().all())
+        assert (await conn.execute(text("SELECT require_deploy_comment FROM governance_settings"))).scalar() is True   # the downgrade drops the column, not the row
+    assert not {"blueprints", "blueprint_groups", "blueprint_runs", "blueprint_run_items"} & tables
+    assert "blueprints_enabled" not in cols
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")
     assert await _version(scratch) == _head() and await _schema_diff(scratch) == []

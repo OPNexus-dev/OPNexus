@@ -1,0 +1,49 @@
+{
+ "rows": [
+  {
+   "uuid": "bogons",
+   "enabled": "1",
+   "name": "bogons",
+   "type": "external",
+   "content": "",
+   "current_items": "2994",
+   "last_updated": "",
+   "description": "bogon networks (internal)",
+   "eval_nomatch": 0,
+   "eval_match": 0,
+   "in_block_p": 0,
+   "in_block_b": 0,
+   "in_pass_p": 0,
+   "in_pass_b": 0,
+   "out_block_p": 0,
+   "out_block_b": 0,
+   "out_pass_p": 0,
+   "out_pass_b": 0,
+   "categories_uuid": []
+  },
+  {
+   "uuid": "bogonsv6",
+   "enabled": "1",
+   "name": "bogonsv6",
+   "type": "external",
+   "content": "",
+   "current_items": "0",
+   "last_updated": "",
+   "description": "bogon networks IPv6 (internal)",
+   "eval_nomatch": 0,
+   "eval_match": 0,
+   "in_block_p": 0,
+   "in_block_b": 0,
+   "in_pass_p": 0,
+   "in_pass_b": 0,
+   "out_block_p": 0,
+   "out_block_b": 0,
+   "out_pass_p": 0,
+   "out_pass_b": 0,
+   "categories_uuid": []
+  }
+ ],
+ "rowCount": 2,
+ "total": 2,
+ "current": 1
+}

@@ -16,10 +16,42 @@ from app.route_permissions import ROUTES
 from tests import legacy_access
 
 # (method, template, role, scope, may_deploy) -> why the new answer differs on purpose
-INTENDED: dict[tuple, str] = {}
+INTENDED: dict[tuple, str] = {
+    # R22 (1.43): routes the old rules never knew. Setting or moving an automatic expiry is a decision about a firewall: with
+    # "operators may deploy" off only an administrator makes it (the old rules had no way to say so for a path that is no deploy).
+    **{("PUT" if path.endswith("/expiry") else "POST", path, "operator", scope, False): "expiry decisions need policy.deploy"
+       for path in ("/api/rules/{rule_id}/lifecycle/expiry", "/api/rules/{rule_id}/lifecycle/retry-expiry") for scope in (None, "deploy")},
+}
+
+# R20 (1.43): the preview of a new firewall's set-up is a POST that only reads (it carries no body and changes nothing): whoever may read may
+# ask it, and so may a read token. The old rules know the path as nothing.
+INTENDED.update({("POST", "/api/blueprint-runs/{run_id}/preview", role, scope, may_deploy): "a POST that only reads (R20 preview)"
+                 for role, scopes in (("admin", ("read",)), ("operator", ("read",)), ("read_only", (None, "read"))) for scope in scopes for may_deploy in (True, False)})
+
+# R20 (1.43): the steps of a set-up run (start, advance, confirm, verify, abort) are a person's decisions: session only, so no token of any scope
+# may take them (the old rules let a deploy or admin token do any write below /api). Start, advance, verify and abort also need policy.deploy,
+# so with "operators may deploy" off only an administrator takes them (the old rules had no way to say so for a path that is no deploy).
+_RUN_STEPS = ("start", "advance", "confirm", "verify", "abort")
+INTENDED.update({("POST", f"/api/blueprint-runs/{{run_id}}/{step}", role, scope, may_deploy): "a set-up run is decided by a person (session only)"
+                 for step in _RUN_STEPS for role, scopes in (("admin", ("deploy", "admin")), ("operator", ("deploy",))) for scope in scopes
+                 for may_deploy in (True, False)})
+INTENDED.update({("POST", f"/api/blueprint-runs/{{run_id}}/{step}", "operator", None, False): "set-up steps need policy.deploy"
+                 for step in ("start", "advance", "verify", "abort")})
 
 # Which token scopes an account of a role can create (routers/tokens.py): the role caps the scope.
 SCOPES = {"admin": (None, "read", "deploy", "admin"), "operator": (None, "read", "deploy"), "read_only": (None, "read")}
+
+# R18: whoever may read sees whether a change needs a second person (approvals.read is a read right); the old rules kept /api/settings/* for admins.
+INTENDED.update({("GET", "/api/settings/approvals", role, scope, may_deploy): "approvals.read is a read-tier right (DESIGN-APPROVAL 4)"
+                 for role in SCOPES for scope in SCOPES[role] for may_deploy in (True, False)})
+
+# R18 (fix round F1): the duty's own switch is a person's decision (session only): the old rules let an admin-scope token write below /api/settings.
+INTENDED.update({("PUT", "/api/settings/approvals", "admin", "admin", True): "the approval duty's switch is session only (F1)"})
+
+# R18: deciding needs approvals.decide (administrators) and a browser session (a script is not a second pair of eyes, DESIGN-APPROVAL 7.4);
+# the old rules treated a POST below /api like any other write.
+INTENDED.update({("POST", f"/api/approvals/{{approval_id}}/{what}", role, scope, may_deploy): "approve and reject: approvals.decide, session only"
+                 for what in ("approve", "reject") for role in SCOPES for scope in SCOPES[role] for may_deploy in (True, False)})
 
 
 def _flatten(routes, prefix=""):

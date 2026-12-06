@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { forgetApprovalSummary } from "@/lib/approval";
+import { forgetRuleLifecycle } from "@/lib/ruleLifecycle";
 
 // What the signed-in account may do (R29). The server decides again on every request: this only shows or greys out controls.
 // One request is shared by every component of the page; it is asked again after a minute or when the page calls
@@ -25,6 +27,8 @@ const listeners = new Set<() => void>();
  *  next account may hold something else, and the old answer must never decide what it sees) and after a role was changed. */
 export function forgetPermissions(): void {
   cache = null;
+  forgetApprovalSummary();
+  forgetRuleLifecycle();
   for (const listener of listeners) listener();
 }
 

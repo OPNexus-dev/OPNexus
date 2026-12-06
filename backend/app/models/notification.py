@@ -61,6 +61,8 @@ class NotificationSettings(Base):
     backup_failed_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     # Off by default: switching it on for an existing fleet reports every long-standing finding at once.
     compliance_alerts_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # A new approval request is waiting (R18, 1.43). Only ever fires while the approval duty is switched on.
+    approval_requests_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
 
     # Monitoring alerts (1.24). The gateway alert is on by default (a WAN outage is the one thing every
     # operator wants to hear about); resource thresholds and service checks are off, like compliance alerts:
@@ -82,6 +84,9 @@ class NotificationSettings(Base):
     # HA (warm standby): the five alerts of docs/HA-H2-DESIGN.md 3.8 (standby down, lag, slot, sync, split brain).
     ha_alerts_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     server_disk_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    # Rule lifecycle (R22): review due, expiry near, expiry problem. On by default but only acts while the feature itself is on
+    # (governance_settings.rule_lifecycle_enabled).
+    rule_lifecycle_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     server_disk_threshold_pct: Mapped[int] = mapped_column(Integer, nullable=False, default=90, server_default="90")
     # Resources (0 = that threshold is off). Load is per CPU thread.
     disk_threshold_pct: Mapped[int] = mapped_column(Integer, nullable=False, default=90, server_default="90")

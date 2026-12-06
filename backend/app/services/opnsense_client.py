@@ -302,6 +302,24 @@ async def search_aliases(host: OpnsenseHost) -> dict:
     return await _request(host, "GET", "/firewall/alias/searchItem")
 
 
+# Capacity of the pf tables and states (read-only, R19). Verified against core stable/26.7
+# (Firewall/Api/AliasController::getTableSizeAction -> configd `filter diag table_size` -> pftablecount.py) and live on
+# OPNsense 26.7.10 (2026-12-04, three firewalls):
+#   get_table_size -> {"status": "ok", "size": 10000000, "used": 2998, "details": {"<table>": {"count": 1, "updated": null, ...}}}
+#     size = limit of table entries over ALL tables together (0 = the skript could not read it), used = sum of the tables.
+#   pf_states      -> {"current": "89", "limit": "814100"} (strings); {"result": "failed"} when pf gave no answer.
+async def get_table_size(host: OpnsenseHost) -> dict:
+    return await _request_acl(host, "GET", ("/firewall/alias/get_table_size", "/firewall/alias/getTableSize"))
+
+
+async def get_pf_states(host: OpnsenseHost) -> dict:
+    return await _request(host, "GET", "/diagnostics/firewall/pf_states")
+
+
+async def search_all_aliases(host: OpnsenseHost) -> dict:
+    return await _request(host, "GET", "/firewall/alias/searchItem", params={"rowCount": -1})
+
+
 async def add_alias_item(host: OpnsenseHost, payload: dict) -> dict:
     return _mutation_result(await _request(host, "POST", "/firewall/alias/addItem", json={"alias": payload}), "Alias anlegen", {"saved"})
 

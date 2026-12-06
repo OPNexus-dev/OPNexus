@@ -3,6 +3,7 @@
 import { useDirty } from "@/lib/useDirty";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
+import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { confirmWithFinding, withManagementAck } from "@/lib/managementAck";
 import { Tooltip, InfoTip } from "@/components/ui/Tooltip";
 import { WorkflowBadge } from "@/components/WorkflowBadge";
@@ -72,6 +73,7 @@ export default function OpenVpnPage() {
 function OpenVpnContent() {
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
+  const approval = useApproval();
   const readOnly = useReadOnlyFor("vpn.write");
   const router = useRouter();
   const params = useSearchParams();
@@ -174,7 +176,9 @@ function OpenVpnContent() {
     if (!ask.proceed) return;
     const name = instances?.find((i) => i.id === id)?.description ?? t("ovpn.instanceFallback");
     try {
-      const done = await withManagementAck((ack) => api.deleteOpenVpnInstance(id, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true }));
+      const out = await approval.guard(() => withManagementAck((ack) => api.deleteOpenVpnInstance(id, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnywayVpn", { hosts }), { danger: true })));
+      if (out.pending) return;
+      const done = out.value;
       if (done.declined) return;
       toast.show(t("ovpn.deleted", { name }), "success"); await load();
     }
@@ -218,6 +222,7 @@ function OpenVpnContent() {
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="font-medium text-slate-900">{instance.description}</h2>
                   <WorkflowBadge state={instance.workflow_state} />
+                  <ApprovalBadge kind="openvpn" id={instance.id} />
                   {instance.tls_key_enabled && !instance.tls_key_material_set && (
                     <Badge tone="warning">
                       <KeyRound size={12} />{t("ovpn.tlsKeyMissing")}

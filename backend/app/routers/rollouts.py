@@ -163,7 +163,7 @@ async def get_plan(plan_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 async def update_plan(plan_id: uuid.UUID, payload: PlanIn, db: AsyncSession = Depends(get_db)):
     await policy_lock(db)
     plan = await _plan_or_404(db, plan_id)
-    edit_version.ensure_current_time(payload.expected_updated_at, plan.updated_at)
+    await edit_version.check(db, payload.expected_updated_at, plan.updated_at, "rollout", str(plan.id), named=False)
     was_active = plan.activated_at is not None
     await _apply(db, plan, payload)
     await db.commit()

@@ -11,7 +11,7 @@ from app.models.host import OpnsenseHost
 from app.models.user import AdminUser
 from app.routers.auth import current_user
 from app.schemas.backup_settings import BackupSettingsRead, BackupSettingsUpdate, BackupStatusRead
-from app.services import backup_diff_service, backup_store
+from app.services import backup_diff_service, backup_store, edit_version
 from app.services import backup_schedule_service as svc
 from app.services import notification_secret_store
 from app.services.s3_client import S3Error
@@ -30,14 +30,27 @@ async def run_now(db: AsyncSession = Depends(get_db)):
     return await svc.run_due(db, force=True)
 
 
+def _version(row) -> str:
+    """What the form edits (not the run state); the S3 secret key and the passphrase count as hashes."""
+    return edit_version.version_of(
+        **{field: getattr(row, field) for field in ("scheduled_enabled", "interval_hours", "keep_count", "offsite_enabled", "s3_endpoint", "s3_region",
+                                                    "s3_bucket", "s3_prefix", "s3_access_key", "s3_path_style")},
+        s3_secret=edit_version.secret_mark(svc.S3_SECRET), passphrase=edit_version.secret_mark(svc.PASSPHRASE))
+
+
+def _read(row) -> BackupSettingsRead:
+    return BackupSettingsRead.model_validate(row).model_copy(update={"version": _version(row)})
+
+
 @router.get("/settings/backups", response_model=BackupSettingsRead)
 async def read(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
-    return await svc.get_settings(db)
+    return _read(await svc.get_settings(db))
 
 
 @router.put("/settings/backups", response_model=BackupSettingsRead)
 async def update(payload: BackupSettingsUpdate, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
     row = await svc.get_settings(db)
+    await edit_version.check(db, payload.expected_version, _version(row), "settings", "backups")
     for field in ("scheduled_enabled", "interval_hours", "keep_count", "offsite_enabled", "s3_region", "s3_path_style"):
         value = getattr(payload, field)
         if value is not None:
@@ -56,7 +69,7 @@ async def update(payload: BackupSettingsUpdate, db: AsyncSession = Depends(get_d
         notification_secret_store.save_secret(svc.PASSPHRASE, payload.passphrase)
         row.passphrase_set = True
     await db.commit()
-    return row
+    return _read(row)
 
 
 @router.post("/settings/backups/test-offsite")

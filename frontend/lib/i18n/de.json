@@ -297,7 +297,8 @@
         "minutes": "Minuten",
         "hours": "Stunden",
         "days": "Tage",
-        "count": "Anzahl"
+        "count": "Anzahl",
+        "percent": "Prozent"
       },
       "field": {
         "session_lifetime_days": {
@@ -331,6 +332,10 @@
         "migration_backup_keep": {
           "label": "Sicherungen vor Updates behalten",
           "hint": "Wie viele automatische Datenbank-Sicherungen vor Schema-Änderungen aufbewahrt werden."
+        },
+        "capacity_warn_percent": {
+          "label": "Warnen, wenn Tabellen sich füllen",
+          "hint": "Ab diesem Anteil der Tabellengrenze einer Firewall zeigt die Alias-Vorschau, wie voll die Tabellen werden. Nur ein Hinweis; abgelehnt wird ein Ausrollen nur, wenn die Firewall es sicher nicht laden könnte."
         },
         "resource_poll_interval_seconds": {
           "label": "Messintervall Systemauslastung",
@@ -512,6 +517,8 @@
       "hostsystem": "Host-System"
     },
     "items": {
+      "approvals": "Freigaben",
+      "blueprints": "Blueprints",
       "dashboard": "Dashboard",
       "hosts": "Hosts",
       "cluster": "Cluster",
@@ -677,6 +684,169 @@
     "deleteTypeName": "Zur Bestätigung den Hostnamen eingeben: {name}",
     "deleteTypeNameAria": "Hostnamen zur Bestätigung eingeben"
   },
+  "ruleLifecycle": {
+    "tab": "Lebenszyklus",
+    "dialogTitle": "Lebenszyklus: {name}",
+    "save": "Lebenszyklus speichern",
+    "saved": "Lebenszyklus gespeichert.",
+    "saveFailed": "Der Lebenszyklus konnte nicht gespeichert werden.",
+    "loadFailed": "Der Lebenszyklus konnte nicht geladen werden.",
+    "clear": "Alles entfernen",
+    "clearConfirm": "Besitzer, Ticket, Prüfdatum und Ablauf von „{name}“ entfernen? Die Regel selbst bleibt unverändert.",
+    "cleared": "Lebenszyklus entfernt.",
+    "clearFailed": "Der Lebenszyklus konnte nicht entfernt werden.",
+    "recertify": "Als geprüft markieren",
+    "recertified": "Als geprüft markiert. Die nächste Prüfung ist in {days} Tagen fällig.",
+    "recertifyFailed": "Die Regel konnte nicht als geprüft markiert werden.",
+    "recertifyConfirm": "„{name}“ als geprüft markieren (wird weiter gebraucht)? Die nächste Prüfung ist dann in {days} Tagen fällig.",
+    "recertifyComment": "Kommentar (optional)",
+    "retry": "Erneut versuchen",
+    "retried": "Der Ablauf ist wieder fällig und wird beim nächsten Durchlauf aufgenommen.",
+    "retryFailed": "Der Ablauf konnte nicht neu angesetzt werden.",
+    "lastReviewed": "Zuletzt geprüft am {at} von {by}.",
+    "neverReviewed": "Noch nicht geprüft.",
+    "lastChange": "Zuletzt geändert von {by}, {at}.",
+    "expiryState": "Automatischer Ablauf:",
+    "field": {
+      "owner": "Besitzer",
+      "ownerHint": "Eine Person oder ein Team. Freitext: Besitzer sind oft keine OPNexus-Konten.",
+      "ticket": "Ticket",
+      "reviewOn": "Prüfen bis",
+      "reviewOnHint": "Bis wann jemand bestätigen muss, dass die Regel noch gebraucht wird. „Als geprüft markieren“ setzt das Datum um das Prüfintervall aus den Einstellungen weiter.",
+      "expiresAt": "Läuft ab",
+      "expiresHint": "Datum und Uhrzeit in Ihrer lokalen Zeit. Ohne den Schalter darunter ist der Ablauf nur eine Erinnerung im Bericht und in den Benachrichtigungen.",
+      "autoDisable": "Regel zum Ablauf automatisch deaktivieren",
+      "autoDisableHint": "OPNexus schaltet die Regel dann über das normale Ausrollen auf den Firewalls ab, mit allen üblichen Prüfungen. Findet eine Prüfung ein Problem, wird nichts geschrieben und ein Alarm ausgelöst.",
+      "blockWarning": "Zum Ablauf wird diese Sperre aufgehoben: Der Verkehr, den sie stoppt, kommt wieder durch.",
+      "needsDeploy": "Einen Ablauf zu setzen oder zu ändern braucht das Recht, Regeln auszurollen.",
+      "expiryRunning": "Der Ablauf wird gerade ausgeführt."
+    },
+    "invalid": {
+      "needsDate": "Die automatische Deaktivierung braucht ein Ablaufdatum.",
+      "expiryPast": "Der Ablauf muss mindestens 5 Minuten in der Zukunft liegen.",
+      "reviewPast": "Das Prüfdatum darf nicht in der Vergangenheit liegen.",
+      "expiryInvalid": "Der Ablauf ist kein gültiges Datum mit Uhrzeit."
+    },
+    "badge": {
+      "overdue": "Prüfung überfällig ({date})",
+      "due": "Prüfung fällig {date}",
+      "overdueTip": "Das Prüfdatum ist verstrichen. Prüfen Sie, ob die Regel noch gebraucht wird, und markieren Sie sie als geprüft.",
+      "dueTip": "Das Prüfdatum rückt näher. Prüfen Sie, ob die Regel noch gebraucht wird, und markieren Sie sie als geprüft.",
+      "expires": "Läuft ab {date}",
+      "expiresOff": "Wird deaktiviert {date}",
+      "expired": "Abgelaufen {date}",
+      "expiry": {
+        "skipped": "Ablauf übersprungen",
+        "failed": "Ablauf fehlgeschlagen",
+        "missed": "Ablauf verpasst",
+        "done": "Zum Ablauf deaktiviert",
+        "running": "Wird deaktiviert ..."
+      },
+      "problemTip": "Die Regel wurde nicht automatisch deaktiviert. Den Grund zeigt der Lebenszyklus der Regel."
+    },
+    "state": {
+      "none": "Kein automatischer Ablauf",
+      "scheduled": "Geplant",
+      "running": "Läuft",
+      "verifying": "Wird geprüft",
+      "done": "Erledigt",
+      "skipped": "Übersprungen",
+      "failed": "Fehlgeschlagen",
+      "missed": "Verpasst"
+    },
+    "reason": {
+      "already_disabled": "Die Regel war überall schon deaktiviert.",
+      "never_deployed": "Die Regel wurde nie ausgerollt; nur der Entwurf wurde deaktiviert.",
+      "open_deployment": "Eine Änderung dieser Regel wartet noch auf Bestätigung oder Rückroll.",
+      "draft_differs": "Der Entwurf weicht vom Stand auf den Firewalls ab: Eine ungeprüfte Änderung wäre mit ausgerollt worden.",
+      "retained_target": "Die Regel ist auf einer Firewall noch aktiv, die kein Ziel mehr ist.",
+      "missing_variable": "Eine Variable der Regel hat auf einer Firewall keinen Wert.",
+      "maintenance": "Eine Wartung läuft.",
+      "cleanup": "Eine Regel-Bereinigung ist offen.",
+      "unreachable": "Eine Firewall war nicht erreichbar oder nicht prüfbar.",
+      "management_path": "Das Deaktivieren könnte den Weg abschneiden, auf dem OPNexus oder ein Administrator die Firewall erreicht.",
+      "inconsistent": "Interface oder Alias weichen zwischen den Firewalls ab.",
+      "write_failed": "Das Ausschalten der Regel auf einer Firewall ist fehlgeschlagen. Es gibt keinen neuen Versuch von selbst; was noch offen ist, wird automatisch zurückgenommen.",
+      "verify_failed": "Die Prüfung nach dem Ausschalten war nicht sauber, die Änderung wurde deshalb nicht bestätigt und wird zurückgenommen.",
+      "interrupted": "Der Ablauf wurde unterbrochen (OPNexus wurde beendet oder umgeschaltet) und konnte nicht sicher beendet werden.",
+      "missed": "Der Ablauf lag zu weit zurück (der Regel-Lebenszyklus war ausgeschaltet oder OPNexus lief nicht); er wird nicht nachgeholt.",
+      "disabled_host": "Die Regel ist auf einer deaktivierten Firewall noch aktiv.",
+      "other": "Grund: {code}",
+      "hosts": "({hosts})"
+    },
+    "chip": {
+      "review_due": "Prüfung fällig",
+      "expiring": "Läuft bald ab",
+      "problem": "Ablauf-Problem"
+    },
+    "rowAction": {
+      "open": "Lebenszyklus ...",
+      "recertify": "Als geprüft markieren"
+    },
+    "bulk": {
+      "recertify": "{count} als geprüft markieren",
+      "confirm": "{count} Regeln als geprüft markieren (werden weiter gebraucht)? Die nächste Prüfung ist dann in {days} Tagen fällig.",
+      "done": "{count} Regeln als geprüft markiert.",
+      "failedSome": "{count} Regeln konnten nicht als geprüft markiert werden ({names}): {reason}"
+    },
+    "editor": {
+      "title": "Lebenszyklus (Besitzer, Ticket, Prüfung, Ablauf)",
+      "newNote": "Wird gespeichert, sobald die Regel angelegt ist.",
+      "createdButFailed": "Die Regel wurde angelegt, aber ihr Lebenszyklus konnte nicht gespeichert werden ({reason}). Korrigieren Sie ihn unten und speichern Sie den Lebenszyklus."
+    },
+    "report": {
+      "title": "Regel-Lebenszyklus",
+      "intro": "Jede zentrale Regel mit Besitzer, Prüfdatum und Ablauf. Prüfen Sie, was fällig ist, markieren Sie Regeln als geprüft und exportieren Sie die Liste für ein Audit.",
+      "searchPlaceholder": "Regel, Besitzer oder Ticket suchen",
+      "searchLabel": "Lebenszyklus-Bericht durchsuchen",
+      "filterLabel": "Anzeigen",
+      "filter": {
+        "all": "Alle Regeln",
+        "review_due": "Prüfung fällig",
+        "review_overdue": "Prüfung überfällig",
+        "expiring": "Läuft bald ab",
+        "expired": "Abgelaufen",
+        "problem": "Ablauf-Problem",
+        "no_owner": "Ohne Besitzer"
+      },
+      "csv": "CSV",
+      "csvFailed": "Die CSV-Datei konnte nicht erstellt werden.",
+      "loadFailed": "Der Bericht konnte nicht geladen werden.",
+      "none": "Es gibt noch keine zentralen Regeln.",
+      "noMatch": "Keine Regel passt.",
+      "automatic": "wird deaktiviert",
+      "reminder": "nur Erinnerung",
+      "review": {
+        "due": "fällig",
+        "overdue": "überfällig"
+      },
+      "col": {
+        "rule": "Regel",
+        "owner": "Besitzer",
+        "ticket": "Ticket",
+        "reviewOn": "Prüfen bis",
+        "reviewed": "Zuletzt geprüft",
+        "expires": "Läuft ab",
+        "state": "Ablauf"
+      }
+    },
+    "settings": {
+      "title": "Regel-Lebenszyklus",
+      "intro": "Besitzer, Ticket, Prüfdatum und Ablauf je Regel, ein Bericht „Prüfung fällig“, Erinnerungen und auf Wunsch die automatische Deaktivierung temporärer Regeln.",
+      "enable": "Regel-Lebenszyklus einschalten",
+      "enableHint": "Standardmäßig aus; solange er aus ist, ist nichts davon sichtbar. Ein Ablauf, der bei ausgeschalteter Funktion verstreicht, wird nachträglich nicht ausgeführt.",
+      "interval": "Prüfintervall (Tage)",
+      "intervalHint": "„Als geprüft markieren“ setzt das nächste Prüfdatum so viele Tage weiter.",
+      "reviewWarn": "Vor der Prüfung warnen (Tage)",
+      "reviewWarnHint": "Eine Prüfung gilt so viele Tage vor ihrem Datum als fällig.",
+      "expiryWarn": "Vor dem Ablauf warnen (Tage)",
+      "expiryWarnHint": "Eine Regel gilt so viele Tage vor ihrem Ablauf als „läuft bald ab“, und es geht eine Benachrichtigung hinaus.",
+      "range": "{min} bis {max}",
+      "saved": "Einstellungen des Regel-Lebenszyklus gespeichert.",
+      "loadFailed": "Die Einstellungen des Regel-Lebenszyklus konnten nicht geladen werden.",
+      "notifyEvent": "Fällige Regelprüfungen und Probleme beim Regel-Ablauf"
+    }
+  },
   "rules": {
     "chip": {
       "draft": "mit ausstehenden Änderungen",
@@ -766,6 +936,9 @@
       "acknowledgeRemoval": "Mir ist klar, dass sich das von OPNexus aus nicht wiederherstellen lässt und die Firewall von Hand zurückgesetzt werden müsste, und ich will es trotzdem entfernen.",
       "acknowledgeMove": "Mir ist klar, dass die Firewall dann von Hand zurückgesetzt werden müsste, und ich will trotzdem verschieben.",
       "acknowledgeReassert": "Mir ist klar, dass die Firewall dann von Hand zurückgesetzt werden müsste, und ich will die Regeln trotzdem verschieben.",
+      "blocksBlueprint": "Achtung: Nach dieser Einrichtung ließe auf {host} nichts mehr den Zugriff {who} auf die Firewall durch (für alle Stufen zusammen geprüft). Der automatische Rollback läuft in OPNexus und könnte dann nicht mehr eingreifen; der Weg zurück wäre die Konsole oder die Sicherung.",
+      "unknownBlueprint": "Ob die fertige Einrichtung den Weg in die Firewall blockiert, ließ sich nicht vollständig prüfen (eine Adresse oder ein Alias lässt sich nicht auflösen). Geht etwas schief, kann der automatische Rollback nicht eingreifen.",
+      "acknowledgeBlueprint": "Mir ist klar, dass der Weg in die Firewall verloren gehen kann, dass der Weg zurück dann die Konsole oder die Sicherung ist, und ich will trotzdem ausrollen.",
       "askRemoval": "Auf {hosts} könnte das Entfernen den Zugriff von OPNexus oder einer Verwaltungsquelle auf die Firewall blockieren (oder das ließ sich nicht ausschließen). Was von einer Firewall entfernt wird, kann OPNexus nicht automatisch wiederherstellen. Trotzdem fortfahren?"
     },
     "overlap": {
@@ -1174,6 +1347,708 @@
       }
     }
   },
+  "editConflict": {
+    "title": "Inzwischen geändert",
+    "by": "{by} hat das um {at} gespeichert, nachdem Sie es geöffnet haben.",
+    "byOnly": "{by} hat das gespeichert, nachdem Sie es geöffnet haben.",
+    "unknown": "Jemand anderes hat das gespeichert, nachdem Sie es geöffnet haben.",
+    "keep": "Ihre Eingaben stehen noch da. Laden Sie neu, um die aktuellen Werte zu holen; sie ersetzen Ihre Eingaben.",
+    "gone": "Diesen Eintrag gibt es nicht mehr. Schließen Sie den Dialog.",
+    "reload": "Neu laden"
+  },
+  "approvals": {
+    "requestButton": "Freigabe beantragen",
+    "requesting": "Beantrage …",
+    "request": {
+      "title": "Freigabe beantragen",
+      "intro": "Diese Änderung betrifft {hosts}. Sie wird erst ausgerollt, nachdem eine zweite Person sie freigegeben hat.",
+      "introNoHosts": "Diese Änderung braucht die Freigabe einer zweiten Person, bevor sie ausgerollt wird.",
+      "who": "Wer das Freigaberecht hat (standardmäßig Administratoren), kann den Antrag freigeben oder ablehnen. Entscheidet niemand rechtzeitig, läuft der Antrag ab.",
+      "guardNote": "Könnte die Änderung OPNexus oder einen Verwaltungsweg abschneiden, sieht der Freigeber den Befund und bestätigt ihn.",
+      "cannot": "Deine Rolle darf für diese Änderung keine Freigabe beantragen. Bitte jemanden, der es darf, oder lass deine Rolle erweitern.",
+      "commentLabel": "Kommentar für den Freigeber",
+      "commentRequired": "Pflicht",
+      "commentOptional": "optional",
+      "commentPlaceholder": "Warum wird diese Änderung gebraucht?",
+      "commentNeeded": "Ein Kommentar ist erforderlich.",
+      "shortcut": "Strg+Enter sendet den Antrag",
+      "submit": "Freigabe beantragen",
+      "failed": "Der Antrag konnte nicht gestellt werden.",
+      "doneTitle": "Antrag gestellt",
+      "done": "Dein Antrag wartet auf eine Entscheidung. Auf der Firewall wurde noch nichts geändert.",
+      "expires": "Er läuft am {date} ab.",
+      "view": "Antrag öffnen",
+      "openExisting": "Bestehenden Antrag öffnen"
+    },
+    "badge": {
+      "open": "Antrag offen",
+      "title": "Ein Antrag für diese Änderung wartet auf eine Entscheidung.",
+      "editHint": "Das Bearbeiten des Entwurfs macht den offenen Antrag überholt."
+    },
+    "closeReason": {
+      "by_requester": "vom Antragsteller",
+      "requester_changed": "das Konto des Antragstellers hat sich geändert",
+      "account_reset": "Passwort oder 2FA des Antragstellers wurde zurückgesetzt",
+      "token_revoked": "der API-Token wurde widerrufen",
+      "approvals_disabled": "die Freigabepflicht wurde ausgeschaltet",
+      "outcome_unknown": "Ausgang unklar, Stand auf der Firewall prüfen"
+    },
+    "decide": {
+      "button": "Freigeben und ausrollen",
+      "title": "Freigeben und ausrollen",
+      "submit": "Jetzt freigeben und ausrollen",
+      "intro": "Mit dem Freigeben wird diese Änderung sofort ausgerollt, mit Ihrer Sitzung. Sie geben genau das frei, was auf der Seite steht; die üblichen Schutzmechanismen (Wartungssperre, Bestätigungsfenster, automatischer Rollback) gelten weiter.",
+      "hosts": "Firewalls: {hosts}",
+      "by": "beantragt von {name}",
+      "staleNote": "Der Antrag ist überholt und lässt sich nicht mehr freigeben.",
+      "hierarchy": "Dieses Ausrollen setzt auch die Reihenfolge der Hierarchie-Regeln durch:",
+      "hierarchyHost": "{host}: Schnittstellen {interfaces}",
+      "vpnWarning": "Kein automatischer Rollback: Falls diese Firewall nur über den VPN-Tunnel erreichbar ist, der gerade geändert wird, kann OPNexus die Verbindung nach einem Fehler nicht automatisch wiederherstellen.",
+      "commentLabel": "Kommentar zur Freigabe",
+      "commentPlaceholder": "Optionale Notiz fürs Protokoll",
+      "shortcut": "Strg+Enter im Kommentarfeld sendet",
+      "askAnyway": "Diese Änderung könnte OPNexus oder einen Verwaltungsweg von {hosts} abschneiden. Trotzdem freigeben und ausrollen?",
+      "failed": "Der Antrag konnte nicht freigegeben werden.",
+      "cannot": {
+        "own_request": "Das ist Ihr eigener Antrag. Eine zweite Person muss ihn freigeben (Selbstfreigabe geht nur bei genau einem Freigeber-Konto und wenn sie in den Einstellungen erlaubt ist).",
+        "permission": "Recht fehlt: {permission}",
+        "not_open": "Der Antrag ist nicht mehr offen.",
+        "expired": "Der Antrag ist abgelaufen.",
+        "stale": "Der Antrag ist überholt.",
+        "requester_invalid": "Das Konto des Antragstellers erlaubt diesen Antrag nicht mehr.",
+        "unknown": "Dieser Antrag lässt sich im Moment nicht freigeben."
+      }
+    },
+    "detail": {
+      "back": "Zurück zu den Freigaben",
+      "notFound": "Diesen Antrag gibt es nicht",
+      "notFoundHint": "Er wurde vielleicht entfernt, oder Sie dürfen ihn nicht sehen.",
+      "loadFailed": "Der Antrag konnte nicht geladen werden.",
+      "stale": "Dieser Antrag ist überholt: Entwurf, Ziele oder der Stand auf der Firewall haben sich seit dem Antrag geändert. Er lässt sich nicht mehr freigeben, es braucht einen neuen Antrag. Das Bild unten stammt vom Zeitpunkt des Antrags.",
+      "liveFailed": "Der aktuelle Stand ließ sich nicht abgleichen: ",
+      "requester": "Beantragt von",
+      "requestedAt": "Beantragt am",
+      "expires": "Läuft ab",
+      "hosts": "Firewalls",
+      "comment": "Kommentar des Antragstellers",
+      "noComment": "Kein Kommentar.",
+      "viaToken": "API-Token",
+      "openObject": "Zum Objekt",
+      "changes": "Was ausgerollt wird",
+      "changesLive": "Der Stand der Firewalls jetzt; das Freigeben rollt genau das aus.",
+      "changesFiled": "Das Bild vom Zeitpunkt des Antrags.",
+      "changesStale": "Das Bild vom Zeitpunkt des Antrags (es ist nicht mehr aktuell)."
+    },
+    "diff": {
+      "title": "Was ausgerollt wird",
+      "field": "Feld",
+      "before": "Vorher",
+      "after": "Nachher",
+      "noChanges": "In diesem Schritt ändert sich kein Feld.",
+      "nothing": "Der Antrag enthält keine Änderung, die sich anzeigen ließe."
+    },
+    "duration": {
+      "lessThanMinute": "weniger als eine Minute",
+      "minutes": "{minutes} Min.",
+      "hoursMinutes": "{hours} Std. {minutes} Min.",
+      "daysHours": "{days} T. {hours} Std."
+    },
+    "expires": {
+      "in": "in {time}",
+      "passed": "abgelaufen"
+    },
+    "history": {
+      "title": "Verlauf",
+      "requested": "Beantragt von {name}",
+      "approved": "Freigegeben von {name}",
+      "rejected": "Abgelehnt von {name}",
+      "self": "(Selbstfreigabe)",
+      "executed": "Ausgerollt",
+      "failed": "Das Ausrollen ist fehlgeschlagen",
+      "withdrawn": "Zurückgezogen",
+      "expired": "Abgelaufen",
+      "stale": "Wurde überholt"
+    },
+    "info": "Änderungen, die eine zweite Person freigeben muss, bevor sie ausgerollt werden (Vier-Augen-Prinzip). Das Freigeben rollt die Änderung sofort aus.",
+    "keys": {
+      "button": "Tastenkürzel",
+      "title": "Tastenkürzel: Freigaben",
+      "intro": "Mit diesen Tasten bewegt man sich durch die Liste. Sie ändern nie etwas.",
+      "next": "Nächster Antrag",
+      "prev": "Vorheriger Antrag",
+      "search": "Suchen",
+      "open": "Antrag öffnen",
+      "help": "Diese Hilfe anzeigen",
+      "note": "Entscheiden geht nur auf der Seite eines Antrags, im zugehörigen Dialog."
+    },
+    "list": {
+      "loadFailed": "Die Anträge konnten nicht geladen werden.",
+      "forbidden": "Sie dürfen Freigaben nicht ansehen",
+      "forbiddenHint": "Bitten Sie eine Administratorin oder einen Administrator um das Recht, Freigaben zu lesen.",
+      "dutyOff": "Die Freigabepflicht ist ausgeschaltet. Frühere Anträge stehen hier zum Nachlesen.",
+      "counters": "Zähler",
+      "chip": {
+        "open": "offen",
+        "waiting": "warten auf mich",
+        "stale": "überholt",
+        "expired": "in 7 Tagen abgelaufen"
+      },
+      "search": "Anträge durchsuchen",
+      "searchPlaceholder": "Änderung, Firewall, Person oder Kommentar",
+      "allStates": "Alle Zustände",
+      "viewLabel": "Welche Anträge",
+      "view": {
+        "waiting": "Wartet auf mich",
+        "mine": "Meine",
+        "all": "Alle"
+      },
+      "tableLabel": "Freigabe-Anträge",
+      "col": {
+        "change": "Änderung",
+        "status": "Status",
+        "hosts": "Firewalls",
+        "requester": "Beantragt von",
+        "requested": "Beantragt",
+        "expires": "Läuft ab",
+        "comment": "Kommentar"
+      },
+      "objectLink": "Objekt",
+      "selfApproved": "selbst freigegeben",
+      "review": "Prüfen",
+      "withdraw": "Zurückziehen",
+      "reject": "Ablehnen",
+      "withdrawConfirm": "Den Antrag „{name}“ zurückziehen? Danach kann er nicht mehr freigegeben werden.",
+      "withdrawn": "Antrag zurückgezogen.",
+      "withdrawFailed": "Der Antrag konnte nicht zurückgezogen werden.",
+      "noMatch": "Kein Antrag passt zum Filter.",
+      "empty": {
+        "waiting": "Nichts wartet auf Ihre Entscheidung",
+        "mine": "Sie haben keinen Antrag gestellt",
+        "all": "Es gibt noch keine Anträge"
+      },
+      "emptyHint": "Ein Antrag erscheint hier, sobald ein Ausrollen die Freigabe einer zweiten Person braucht."
+    },
+    "reject": {
+      "button": "Ablehnen",
+      "title": "Antrag ablehnen",
+      "submit": "Antrag ablehnen",
+      "intro": "Es wird nichts ausgerollt. Der Antragsteller sieht Ihren Kommentar.",
+      "commentLabel": "Begründung",
+      "commentPlaceholder": "Warum wird der Antrag abgelehnt?",
+      "commentNeeded": "Eine Begründung ist nötig.",
+      "failed": "Der Antrag konnte nicht abgelehnt werden."
+    },
+    "result": {
+      "title": "Ergebnis des Ausrollens",
+      "executed": "Freigegeben und ausgerollt.",
+      "failed": "Das Ausrollen ist fehlgeschlagen.",
+      "failedNoCode": "Prüfen Sie den Stand auf der Firewall.",
+      "windowOpen": "Das Bestätigungsfenster läuft. Ohne Bestätigung wird die Änderung automatisch zurückgenommen.",
+      "confirmNow": "Jetzt bestätigen",
+      "confirmElsewhere": "Bestätigen Sie auf der Seite des Objekts, bevor das Fenster endet.",
+      "confirmFailed": "Die Bestätigung ist fehlgeschlagen.",
+      "confirmed": "Bestätigt",
+      "revertIn": "Rücknahme in {time}",
+      "status": {
+        "success": "Erledigt",
+        "pending": "Wartet auf Bestätigung",
+        "error": "Fehler",
+        "failed": "Fehlgeschlagen",
+        "skipped": "Übersprungen"
+      }
+    },
+    "settings": {
+      "title": "Freigaben (Vier-Augen)",
+      "intro": "Ist die Pflicht an, wird ein Ausrollen nicht direkt ausgeführt, sondern als Antrag gestellt, und eine andere Person mit Freigaberecht gibt ihn frei. Das Freigeben rollt die Änderung sofort aus.",
+      "loadFailed": "Die Freigabe-Einstellungen konnten nicht geladen werden.",
+      "saved": "Freigabe-Einstellungen gespeichert.",
+      "offConfirm": "Beim Ausschalten der Pflicht werden alle offenen Anträge zurückgezogen. Ausschalten?",
+      "modeLabel": "Freigabepflicht",
+      "mode": {
+        "off": "Aus",
+        "all": "Alle Firewalls",
+        "selected": "Ausgewählte Firewalls"
+      },
+      "modeHint": {
+        "off": "Änderungen werden direkt ausgerollt, wie bisher.",
+        "all": "Jedes Ausrollen auf eine beliebige Firewall braucht eine Freigabe.",
+        "selected": "Nur Änderungen, die eine der gewählten Firewalls (oder deren Cluster-Partner) betreffen, brauchen eine Freigabe."
+      },
+      "hosts": "Firewalls unter der Pflicht",
+      "hostFilter": "Firewalls filtern",
+      "noHosts": "Keine Firewalls gefunden.",
+      "partner": "Cluster-Partner von {cluster}, automatisch einbezogen",
+      "noneSelected": "Keine Firewall gewählt: noch braucht nichts eine Freigabe.",
+      "selectedCount": "{count} gewählt",
+      "appliesToLabel": "Gilt für",
+      "appliesTo": {
+        "everyone": "Alle Konten",
+        "non_approvers": "Nur Konten ohne Freigaberecht"
+      },
+      "appliesToHint": {
+        "everyone": "Echtes Vier-Augen-Prinzip: Auch Administratoren stellen Anträge.",
+        "non_approvers": "Wer freigeben darf, rollt direkt aus; alle anderen stellen einen Antrag."
+      },
+      "selfApproval": "Selbstfreigabe erlauben, solange es nur einen Freigeber gibt",
+      "selfApprovalHint": "Wirkt nur, solange genau ein Konto das Freigaberecht hat. Sobald es ein zweites gibt, gilt das Verbot wieder.",
+      "approvers": "Freigeber-Konten: {count}",
+      "selfApprovalInactive": "Die Selbstfreigabe wirkt im Moment nicht.",
+      "expiry": "Ein Antrag läuft ab nach (Stunden)",
+      "expiryHint": "Zwischen {min} und {max} Stunden.",
+      "lastChange": "Zuletzt geändert von {by} am {at}.",
+      "notifyEvent": "Neue Freigabe-Anträge und ihr Ausgang"
+    },
+    "status": {
+      "open": "Offen",
+      "approved": "Freigegeben",
+      "executed": "Ausgerollt",
+      "failed": "Fehlgeschlagen",
+      "rejected": "Abgelehnt",
+      "withdrawn": "Zurückgezogen",
+      "expired": "Abgelaufen",
+      "stale": "Überholt"
+    },
+    "summary": {
+      "rules": {
+        "deploy": "Regel „{name}“ ausrollen",
+        "delete": "Regel „{name}“ löschen",
+        "remove": "Regel „{name}“ von {host} entfernen",
+        "bulk_deploy": "{count} Regeln ausrollen (beginnend mit „{name}“)"
+      },
+      "aliases": {
+        "deploy": "Alias „{name}“ ausrollen",
+        "delete": "Alias „{name}“ löschen",
+        "remove": "Alias „{name}“ von {host} entfernen"
+      },
+      "port_forward": {
+        "deploy": "Portweiterleitung „{name}“ ausrollen",
+        "delete": "Portweiterleitung „{name}“ löschen",
+        "remove": "Portweiterleitung „{name}“ von {host} entfernen"
+      },
+      "one_to_one": {
+        "deploy": "1:1-NAT-Regel „{name}“ ausrollen",
+        "delete": "1:1-NAT-Regel „{name}“ löschen",
+        "remove": "1:1-NAT-Regel „{name}“ von {host} entfernen"
+      },
+      "outbound_nat": {
+        "deploy": "Outbound-NAT-Regel „{name}“ ausrollen",
+        "delete": "Outbound-NAT-Regel „{name}“ löschen",
+        "remove": "Outbound-NAT-Regel „{name}“ von {host} entfernen"
+      },
+      "hierarchy": {
+        "deploy": "Hierarchie-Regel „{name}“ ausrollen",
+        "delete": "Hierarchie-Regel „{name}“ löschen",
+        "remove": "Hierarchie-Regel „{name}“ von {host} entfernen",
+        "reassert": "Reihenfolge der Hierarchie-Regeln der Gruppe „{name}“ durchsetzen"
+      },
+      "ipsec": {
+        "deploy": "IPsec-Tunnel „{name}“ ausrollen",
+        "delete": "IPsec-Tunnel „{name}“ löschen",
+        "remove": "IPsec-Tunnel „{name}“ von {host} entfernen"
+      },
+      "openvpn": {
+        "deploy": "OpenVPN-Instanz „{name}“ ausrollen",
+        "delete": "OpenVPN-Instanz „{name}“ löschen",
+        "remove": "OpenVPN-Instanz „{name}“ von {host} entfernen"
+      },
+      "wireguard": {
+        "deploy": "WireGuard-Tunnel „{name}“ ausrollen",
+        "delete": "WireGuard-Tunnel „{name}“ löschen",
+        "remove": "WireGuard-Tunnel „{name}“ von {host} entfernen"
+      },
+      "order": {
+        "move": "Eine Regel auf {name} verschieben"
+      },
+      "certificates": {
+        "push": "Zertifikat „{name}“ übertragen",
+        "delete": "Zertifikat „{name}“ löschen"
+      },
+      "acme_accounts": {
+        "push": "ACME-Konto „{name}“ übertragen",
+        "register": "ACME-Konto „{name}“ registrieren",
+        "delete": "ACME-Konto „{name}“ löschen"
+      },
+      "acme_requests": {
+        "push": "Zertifikatsanfrage „{name}“ übertragen",
+        "sign": "Zertifikatsanfrage „{name}“ signieren",
+        "delete": "Zertifikatsanfrage „{name}“ löschen"
+      },
+      "network": {
+        "execute": "Netzwerkänderung auf {name} ({object}, {change})"
+      },
+      "generic": "Änderung ({route})"
+    },
+    "title": "Freigaben"
+  },
+  "blueprints": {
+    "setup": "Firewall einrichten",
+    "new": "Neuer Blueprint",
+    "edit": "Bearbeiten",
+    "hostAction": "Aus Blueprint anlegen",
+    "info": "Ein Blueprint legt fest, was eine neue Firewall einer Art bekommt: Gerätegruppen, eine optionale Hierarchie-Gruppe und Anmerkungen zu den Werten, die sie braucht. „Firewall einrichten“ bringt eine neue Firewall Stufe für Stufe auf diesen Stand, mit einer Bestätigung nach jedem Abschnitt.",
+    "noRight": "Deine Rolle darf das nicht.",
+    "forbidden": "Nicht erlaubt",
+    "forbiddenHint": "Deine Rolle darf Blueprints nicht lesen.",
+    "switchedOff": "Blueprints sind ausgeschaltet: Menüeintrag und Hostaktion sind ausgeblendet. Diese Seite funktioniert trotzdem, wenn man sie über die Adresse öffnet.",
+    "switchedOffLink": "In den Einstellungen einschalten",
+    "settings": {
+      "enable": "Blueprints: neue Firewall aus einem Blueprint einrichten",
+      "help": "Zeigt die Seite Blueprints im Menü und die Aktion „Aus Blueprint anlegen“ auf der Hostseite. Standardmäßig aus; sonst ändert sich nichts. Die API antwortet in jedem Fall."
+    },
+    "palette": {
+      "setup": "Firewall aus einem Blueprint einrichten"
+    },
+    "col": {
+      "name": "Name",
+      "groups": "Gerätegruppen",
+      "hierarchy": "Hierarchie-Gruppe",
+      "description": "Beschreibung",
+      "updated": "Geändert"
+    },
+    "list": {
+      "tableLabel": "Blueprints",
+      "loadFailed": "Die Blueprints konnten nicht geladen werden.",
+      "empty": "Noch keine Blueprints",
+      "emptyHint": "Ein Blueprint fasst Gerätegruppen (und eine Hierarchie-Gruppe) für eine neue Firewall zusammen.",
+      "deleteConfirm": "Den Blueprint „{name}“ löschen? Die Gruppen und Objekte bleiben unverändert.",
+      "deleted": "Blueprint „{name}“ gelöscht.",
+      "openRuns": "Offene Einrichtungen",
+      "stale": "älter als {days} Tage"
+    },
+    "openRun": {
+      "badge": "Einrichtung offen",
+      "title": "Einrichtung aus dem Blueprint „{blueprint}“ ist offen",
+      "hint": "Die Einrichtung aus dem Blueprint „{blueprint}“ ist nicht abgeschlossen.",
+      "continue": "Fortsetzen"
+    },
+    "editor": {
+      "back": "Zurück zu den Blueprints",
+      "titleNew": "Neuer Blueprint",
+      "loadFailed": "Der Blueprint konnte nicht geladen werden.",
+      "info": "Die Variablen und Interface-Rollen unten werden aus den Objekten der gewählten Gruppen gelesen; du ergänzt nur Anmerkungen. Das Beispiel einer Anmerkung erscheint als graue Schrift im Feld, nie als Wert.",
+      "name": "Name",
+      "namePlaceholder": "z. B. Filiale",
+      "description": "Beschreibung",
+      "hierarchy": "Hierarchie-Gruppe",
+      "hierarchyHint": "Höchstens eine: die neue Firewall wird Mitglied dieser Gruppe, damit gelten die Hierarchie-Regeln der Gruppe und ihrer Eltern.",
+      "none": "Keine",
+      "groups": "Gerätegruppen",
+      "groupsHint": "Die neue Firewall wird mit dem Start der Einrichtung Mitglied dieser Gruppen; alles, was sie als Ziel hat, wird auf sie ausgerollt.",
+      "noGroups": "Es gibt noch keine Gerätegruppen.",
+      "options": "Optionen",
+      "reference": "Referenz-Firewall",
+      "referenceHint": "Die Reihenfolge ihrer Regeln gilt auch auf der neuen Firewall. Standard: das erste Gruppenmitglied, das alle trägt.",
+      "referenceAuto": "Automatisch",
+      "probes": "Prüfungen am Ende",
+      "probesHint": "Erreichbarkeitsprüfungen von der neuen Firewall aus, sobald alles ausgerollt ist (höchstens 10).",
+      "probeType": "Art",
+      "probeTarget": "Ziel",
+      "probePort": "Port",
+      "probeAdd": "Prüfung hinzufügen",
+      "probeRemove": "Diese Prüfung entfernen",
+      "schemaTitle": "Variablen und Interface-Rollen",
+      "schemaIntro": "Wofür eine neue Firewall Werte braucht. Aus den Objekten gelesen; ändert man die Gruppen, ändert sich diese Liste.",
+      "schemaAfterSave": "Speichere den Blueprint zuerst: die Liste wird aus den Objekten der gespeicherten Gruppen gelesen.",
+      "schemaStale": "Die Liste zeigt die gespeicherten Gruppen. Speichern liest sie neu.",
+      "objectsLine": "Der Blueprint erreicht {list}.",
+      "noObjects": "Der Blueprint erreicht noch keine Objekte.",
+      "noVariables": "Es werden keine Variablen oder Rollen benutzt.",
+      "role": "Interface-Rolle",
+      "variable": "Variable",
+      "usedBy": "Benutzt von {n}: {list}",
+      "label": "Bezeichnung",
+      "kind": "Art des Werts",
+      "kindAny": "Beliebig",
+      "help": "Hilfetext",
+      "example": "Beispiel (nur Platzhalter)",
+      "exampleHint": "Erscheint als graue Schrift im leeren Feld. Wird nie als Wert eingetragen.",
+      "roleRequired": "Pflicht",
+      "roleRequiredHint": "Ohne sie startet die Einrichtung nicht. Eine Rolle ohne Pflicht darf fehlen: die Objekte, die sie benutzen, werden übersprungen.",
+      "unusedTitle": "Anmerkungen zu Namen, die kein Objekt mehr benutzt",
+      "unused": "nicht mehr benutzt",
+      "removeNote": "Anmerkung zu {name} entfernen",
+      "removeNoteShort": "Entfernen",
+      "created": "Blueprint „{name}“ angelegt.",
+      "saved": "Blueprint gespeichert."
+    },
+    "kind": {
+      "network": "Netz",
+      "address": "Adresse",
+      "port": "Port oder Portbereich",
+      "text": "Text",
+      "interface": "Interface"
+    },
+    "kinds": {
+      "rule": "Regeln",
+      "policy_hierarchy_rule": "Hierarchie-Regeln",
+      "alias": "Aliase",
+      "port_forward": "Port-Weiterleitungen",
+      "one_to_one": "1:1-NAT",
+      "outbound_nat": "Outbound-NAT",
+      "ipsec_tunnel": "IPsec",
+      "openvpn_instance": "OpenVPN",
+      "wireguard_tunnel": "WireGuard"
+    },
+    "steps": {
+      "firewall": "Firewall",
+      "blueprint": "Blueprint",
+      "values": "Werte",
+      "preview": "Vorschau",
+      "rollout": "Ausrollen",
+      "done": "Fertig"
+    },
+    "stepTitle": {
+      "firewall": "Welche Firewall?",
+      "blueprint": "Welcher Blueprint?",
+      "values": "Werte für diese Firewall",
+      "preview": "Vorschau der gesamten Einrichtung",
+      "rollout": "Ausrollen",
+      "done": "Die Firewall ist eingerichtet"
+    },
+    "wizard": {
+      "title": "Firewall einrichten",
+      "stepsLabel": "Schritte der Einrichtung",
+      "stepsMenu": "Zu Schritt gehen",
+      "stepOf": "Schritt {current} von {total} · {name}",
+      "meta": "{host} aus dem Blueprint „{blueprint}“",
+      "metaHost": "{host}",
+      "loadFailed": "Die Einrichtung konnte nicht geladen werden.",
+      "needHost": "Wähle zuerst eine Firewall.",
+      "needRun": "Wähle zuerst eine Firewall und einen Blueprint.",
+      "hostFixed": "Diese Einrichtung gilt für die Firewall {host}.",
+      "blueprintFixed": "Diese Einrichtung benutzt den Blueprint „{blueprint}“.",
+      "cancelDraft": "Diese Einrichtung abbrechen",
+      "cancelDraftHint": "Um eine andere Firewall oder einen anderen Blueprint zu nehmen, brich diese Einrichtung ab und starte eine neue.",
+      "cancelDraftConfirm": "Die Einrichtung von {host} abbrechen? Auf die Firewall wurde nichts geschrieben."
+    },
+    "host": {
+      "intro": "Eine Einrichtung braucht eine neue Firewall: eine, auf die OPNexus noch nichts ausgerollt hat. Verbinde sie hier oder wähle eine, die du schon angelegt hast.",
+      "checklistTitle": "Vorher (von Hand, an der Firewall)",
+      "checklistNote": "OPNexus macht nichts davon für dich.",
+      "checklist": {
+        "console": "OPNsense installieren und die WAN- oder LAN-Adresse an der Konsole setzen.",
+        "api": "Einen API-Benutzer mit Schlüssel und Geheimnis anlegen (System > Zugang > Benutzer).",
+        "rule": "Eine Regel anlegen, die diesem OPNexus den Zugriff auf die Weboberfläche der Firewall erlaubt.",
+        "private": "Kommt OPNexus über das WAN, dort „Block private networks“ ausschalten.",
+        "network": "VLANs anlegen, Interfaces zuweisen und Adressen setzen (Netzwerk-Seiten): das tut die Einrichtung nicht."
+      },
+      "modeLabel": "Welche Firewall",
+      "modeNew": "Neue Firewall verbinden",
+      "modeExisting": "Angelegte Firewall nehmen",
+      "addTitle": "Neue Firewall verbinden",
+      "pick": "Firewall",
+      "pickHint": "Eine Firewall, auf die OPNexus schon Objekte ausgerollt hat, lehnt die Vorschau ab. Eine solche bringt man mit Übernehmen und Verknüpfen unter Verwaltung.",
+      "pickPlaceholder": "Firewall wählen",
+      "use": "Diese Firewall nehmen",
+      "chosen": "Firewall {name} gewählt."
+    },
+    "pick": {
+      "intro": "Was soll {host} bekommen?",
+      "legend": "Blueprint",
+      "needs": "Braucht Werte für:",
+      "needsNothing": "nichts",
+      "continue": "Weiter",
+      "none": "Es gibt noch keinen Blueprint",
+      "noneHint": "Lege zuerst einen Blueprint an.",
+      "createFailed": "Die Einrichtung konnte nicht angelegt werden."
+    },
+    "values": {
+      "formLabel": "Werte der Firewall",
+      "intro": "Trage ein, was diese Firewall braucht. Es wird nichts für dich ausgefüllt: ein graues Beispiel ist nur ein Hinweis auf das Format.",
+      "none": "Dieser Blueprint braucht keine Werte.",
+      "required": "Pflicht",
+      "optional": "optional",
+      "chooseInterface": "Interface wählen",
+      "notHere": "Gibt es auf dieser Firewall nicht",
+      "unknownInterface": "{name} (nicht auf der Firewall)",
+      "missingTitle": "Diese Werte fehlen noch:",
+      "mustFill": "Pflichtfeld.",
+      "optionalHint": "Leer gelassen werden die Objekte, die sie benutzen, übersprungen.",
+      "usedBy": "Benutzt von: {list}.",
+      "interfacesNote": "Die Interfaces werden von der Firewall gelesen.",
+      "interfacesFailed": "Die Interfaces ließen sich nicht von der Firewall lesen.",
+      "interfacesLink": "Netzwerk > Schnittstellen",
+      "interfacesReload": "Neu lesen",
+      "save": "Speichern und Vorschau zeigen",
+      "loadFailed": "Die Werte konnten nicht geladen werden."
+    },
+    "preview": {
+      "loading": "Lese die Firewall und baue die Vorschau …",
+      "failed": "Die Vorschau konnte nicht erstellt werden.",
+      "again": "Erneut prüfen",
+      "startFailed": "Die Einrichtung konnte nicht gestartet werden.",
+      "blockersTitle": "Das hält die Einrichtung auf",
+      "goToField": "Zu {name}",
+      "preconditions": "Voraussetzungen",
+      "ok": "In Ordnung",
+      "blocked": "Blockiert",
+      "objects": "Objekte",
+      "counters": "Zähler",
+      "tableLabel": "Objekte der Einrichtung",
+      "chip": {
+        "all": "Objekte",
+        "create": "anzulegen",
+        "link": "zu verknüpfen",
+        "skipped": "übersprungen",
+        "conflicts": "Konflikte",
+        "blockers": "Blocker"
+      },
+      "kindLabel": "Art des Objekts",
+      "kindAll": "Alle",
+      "col": {
+        "object": "Objekt",
+        "verdict": "Urteil",
+        "kind": "Art",
+        "stage": "Stufe",
+        "reason": "Grund"
+      },
+      "noValues": "Keine Werte.",
+      "noObjects": "Keine Objekte anzuzeigen.",
+      "wayTitle": "Der Weg in die Firewall",
+      "wayIntro": "Für die fertige Einrichtung geprüft: erreichen OPNexus oder eine Verwaltungsquelle die Firewall nach allen Stufen noch?",
+      "carrying": "Der Weg in die Firewall steht heute auf:",
+      "automatic": "automatisch",
+      "automaticRule": "eine automatische Regel",
+      "typeName": "Tippe den Namen der Firewall ({name}) zur Bestätigung",
+      "typeNameHint": "Der Weg zurück ist bei einer neuen Firewall oft nur die Konsole. Die Einrichtung startet erst, wenn der Name genau stimmt.",
+      "effectsTitle": "Regeln, die etwas auf der Firewall wirkungslos macht",
+      "effect": "{object} wird von {by} verdeckt.",
+      "suggest": "Vorschlag: {how}.",
+      "or": "oder",
+      "suggestion": {
+        "placement_top": "ganz oben ausrollen (Platzierung oben)",
+        "hierarchy_pre": "als Hierarchie-Regel vor den lokalen Regeln anlegen"
+      },
+      "start": "Ausrollen",
+      "cannotStart": "Löse die Blocker oben und prüfe dann erneut.",
+      "requested": "Für diese Einrichtung wurde eine Freigabe beantragt. Sie geht nach der Freigabe weiter."
+    },
+    "precond": {
+      "connection": "OPNexus erreicht die Firewall (Version {version}).",
+      "connectionBlocked": "OPNexus kann die Firewall nicht lesen.",
+      "maintenance": "Keine Wartung offen.",
+      "maintenanceBlocked": "Ein Wartungsfenster ist offen oder sperrt die Einrichtung.",
+      "outbound_mode": "Der Outbound-NAT-Modus erlaubt das Ausrollen ({mode}).",
+      "outbound_modeBlocked": "Der Outbound-NAT-Modus erlaubt kein Ausrollen ({mode}). Stelle ihn an der Firewall zuerst auf hybrid oder manuell.",
+      "host_enabled": "Die Firewall ist aktiviert.",
+      "host_enabledBlocked": "Die Firewall ist in OPNexus deaktiviert."
+    },
+    "verdict": {
+      "create": "Anlegen",
+      "link": "Verknüpfen",
+      "conflict": "Konflikt",
+      "not_applicable": "Nicht zutreffend",
+      "missing_variable": "Wert fehlt",
+      "draft_not_deployed": "Entwurf übersprungen",
+      "busy": "Belegt",
+      "alias_missing": "Alias fehlt",
+      "outbound_mode": "Outbound-Modus",
+      "interface_differs": "Interface weicht ab",
+      "manual": "Von Hand"
+    },
+    "item": {
+      "unknown": "Einzelheiten stehen im Audit-Log ({code}).",
+      "alias_missing": "Benutzt den Alias {alias} (Feld {field}), den weder diese Einrichtung noch die Firewall hat.",
+      "ambiguous": "Auf der Firewall gibt es mehrere ähnliche Objekte „{name}“. Gleiche die Firewall an oder benenne das Objekt um.",
+      "busy": "Wird gerade auf {hosts} ausgerollt. Warte dort auf die Bestätigung oder den Rollback.",
+      "differs": "„{name}“ gibt es auf der Firewall mit anderem Inhalt. Gleiche die Firewall an oder benenne das Objekt um.",
+      "draft_not_deployed": "Hat auf {hosts} eine Änderung, die noch nicht ausgerollt ist. Ein Blueprint rollt nie einen ungeprüften Entwurf aus: rolle ihn dort zuerst aus.",
+      "exists_live": "Eine Regel „{name}“ gibt es auf der Firewall mit anderem Inhalt.",
+      "interface_differs": "Das Interface {interface} bedeutet auf dieser Firewall etwas anderes ({detail}). Benutze stattdessen eine Interface-Rolle.",
+      "no_objects": "Der Blueprint erreicht keine Objekte. Prüfe seine Gerätegruppen und die Hierarchie-Gruppe.",
+      "order_by_age": "Keine Referenz-Firewall ließ sich lesen: die Regeln werden in der Reihenfolge ihrer Anlage ausgerollt.",
+      "order_differs": "Die Gruppenmitglieder sind sich über die Regelreihenfolge nicht einig ({hosts}). Es gilt die Reihenfolge von {reference}.",
+      "outbound_mode": "Der Outbound-NAT-Modus der Firewall ist „{mode}“. OPNexus schaltet ihn nie um: stelle ihn zuerst auf hybrid oder manuell.",
+      "reference_host_dead": "Die Referenz-Firewall des Blueprints gibt es nicht mehr. Es gilt die Reihenfolge eines anderen Mitglieds.",
+      "reference_host_unreadable": "Die Referenz-Firewall {host} ließ sich nicht lesen. Es gilt die Reihenfolge eines anderen Mitglieds.",
+      "role_missing": "Braucht die Interface-Rolle {names}, die auf dieser Firewall nicht zugewiesen ist.",
+      "role_not_assigned": "Übersprungen: die optionale Interface-Rolle {roles} ist auf dieser Firewall nicht zugewiesen.",
+      "system_alias": "{name} ist ein Systemalias der Firewall. Benenne das Objekt um.",
+      "variable_missing": "Braucht einen Wert für {names}.",
+      "vpn_manual": "VPN-Objekte gehören nicht zur Einrichtung. Rolle sie danach einzeln aus.",
+      "object_changed": "Das Objekt hat sich nach der Vorschau geändert und wurde übersprungen.",
+      "window_expired": "Das Bestätigungsfenster ist abgelaufen; die Firewall hat die Änderung zurückgenommen.",
+      "push_failed": "Das Ausrollen ist fehlgeschlagen ({error}).",
+      "aborted": "Die Einrichtung wurde abgebrochen, bevor dieses Objekt ausgerollt wurde.",
+      "not_new": "Auf der Firewall liegen schon von OPNexus ausgerollte Objekte.",
+      "already_there": "Schon auf der Firewall und so belassen."
+    },
+    "status": {
+      "draft": "Entwurf",
+      "ready": "Bereit",
+      "running": "Wird ausgerollt",
+      "awaiting_confirm": "Wartet auf Bestätigung",
+      "verifying": "Bereit zur Prüfung",
+      "succeeded": "Fertig",
+      "cancelled": "Abgebrochen",
+      "failed": "Fehlgeschlagen"
+    },
+    "itemStatus": {
+      "queued": "Eingeplant",
+      "pushed": "Wartet auf Bestätigung",
+      "confirmed": "Bestätigt",
+      "linked": "Verknüpft",
+      "skipped": "Übersprungen",
+      "failed": "Fehlgeschlagen",
+      "reverted": "Zurückgenommen"
+    },
+    "stage": {
+      "0": "Vorbereitung",
+      "1": "Aliase",
+      "2": "NAT",
+      "3": "Regeln",
+      "4": "Hierarchie-Regeln",
+      "5": "Prüfung"
+    },
+    "rollout": {
+      "stageNow": "Jetzt: {stage}",
+      "progress": "{done} von {total} Objekten fertig",
+      "progressLabel": "Fortschritt beim Ausrollen",
+      "running": "Wird ausgerollt …",
+      "continue": "Fortsetzen",
+      "callFailed": "Der Schritt ist fehlgeschlagen.",
+      "confirmTitle": "Diesen Abschnitt bestätigen",
+      "confirmText": "Die Objekte dieses Abschnitts sind auf der Firewall. Prüfe, dass OPNexus und dein eigener Zugriff noch funktionieren, und bestätige dann. Ohne Bestätigung nimmt die Firewall sie nach Ablauf der Zeit zurück.",
+      "countdownLabel": "Verbleibende Zeit zum Bestätigen",
+      "windowOver": "Die Zeit ist um. Die Firewall nimmt den Abschnitt zurück; die Einrichtung pausiert.",
+      "reachableYes": "OPNexus erreicht die Firewall: ja",
+      "reachableNo": "OPNexus erreicht die Firewall: nein",
+      "reachableUnknown": "Ob OPNexus die Firewall noch erreicht, ist nicht bekannt.",
+      "confirm": "Bestätigen",
+      "verify": "Prüfen",
+      "startOver": "Neue Einrichtung starten",
+      "announceSeconds": "Noch {seconds} Sekunden zum Bestätigen.",
+      "announceState": "{state}. {stage}. {done} von {total} Objekten fertig."
+    },
+    "abort": {
+      "button": "Einrichtung abbrechen",
+      "title": "Einrichtung abbrechen",
+      "legend": "Was mit dem geschieht, was schon auf der Firewall ist",
+      "intro": "Objekte, die auf eine Bestätigung warten, werden sofort zurückgenommen.",
+      "keep": "Bestätigtes behalten",
+      "keepHelp": "Die Firewall bleibt Mitglied der Gruppen; das nächste Ausrollen eines Gruppenobjekts nimmt den Rest mit.",
+      "remove": "Alles wieder zurückbauen",
+      "removeHelp": "Jedes Objekt wird von dieser Firewall entfernt, dann die Gruppenmitgliedschaft. Die Sicherung vom Start bleibt.",
+      "partial": "Ein Ausrollen kann nicht halb sein: jedes Objekt der Gruppen gehört zur Firewall, solange sie Mitglied ist. Die Wahl oben entscheidet, ob sie es bleibt.",
+      "back": "Zurück",
+      "confirmButton": "Einrichtung abbrechen",
+      "removeAll": "Alles entfernen",
+      "confirmRemove": "Alles entfernen, was diese Einrichtung auf {host} angelegt hat? Der Weg in die Firewall wird vorher geprüft.",
+      "confirmRisk": "Das Entfernen würde den Weg in die Firewall {hosts} abschneiden (der automatische Rückbau könnte dann nicht mehr eingreifen). Trotzdem entfernen?",
+      "failed": "Die Einrichtung ließ sich nicht abbrechen."
+    },
+    "done": {
+      "title": "{host} ist eingerichtet.",
+      "made": "angelegt",
+      "linked": "verknüpft oder unverändert",
+      "skipped": "übersprungen",
+      "skippedTitle": "Nicht ausgerollt",
+      "vpnNote": "VPN-Objekte rollt man einzeln aus:",
+      "openHost": "Firewall öffnen",
+      "report": "Audit-Log",
+      "another": "Weitere Firewall einrichten"
+    }
+  },
   "errors": {
     "BACKUP_EMPTY": "Die Sicherungsdatei ist leer.",
     "BACKUP_INVALID_XML": "Die Sicherungsdatei ist kein gültiges XML.",
@@ -1201,6 +2076,7 @@
     "DEPLOYMENT_NICHT_GEFUNDEN": "Deployment nicht gefunden",
     "DEPLOYMENT_WURDE_GEAENDERT_VORSCHAU_AKTUALISIEREN": "Deployment wurde geändert. Vorschau aktualisieren.",
     "DER_EIGENE_ACCOUNT_KANN_NICHT_GELOESCHT_WERDEN": "Der eigene Account kann nicht gelöscht werden",
+    "EDIT_CONFLICT_BY": "Inzwischen von {by} um {at} geändert. Neu laden und die Änderungen erneut prüfen.",
     "EINE_REGEL_DARF_IN_DER_REIHENFOLGE_NUR_EINMAL_F05DF47C": "Eine Regel darf in der Reihenfolge nur einmal vorkommen",
     "EINTRAG_WURDE_INZWISCHEN_GEAENDERT_NEU_LADEN_UND_AENDERUNGEN_B5A5CE87": "Eintrag wurde inzwischen geändert. Neu laden und Änderungen erneut prüfen.",
     "EIN_ODER_MEHRERE_ZIELE_WURDEN_NICHT_GEFUNDEN": "Ein oder mehrere Ziele wurden nicht gefunden",
@@ -1301,6 +2177,7 @@
     "ALIAS_STILL_USED": "Der Alias wird noch von {count} Objekt(en) verwendet: {names}. Erst die Verwendung entfernen, dann löschen.",
     "ALIAS_USED_ON_FIREWALL": "Das Löschen des Alias {alias} wurde abgelehnt: Die Firewall {host} meldet, er werde dort noch benutzt von {usage}. Das ist etwas, das OPNexus nicht verwaltet (zum Beispiel eine von Hand angelegte Regel auf der Firewall). Auf dieser Firewall wurde nichts geändert, und der Alias bleibt in OPNexus bestehen. Erst die Verwendung dort entfernen, dann den Alias erneut löschen.",
     "MANAGEMENT_PATH_AT_RISK": "Die Regel würde den Verwaltungszugriff auf {hosts} blockieren. Der automatische Rollback könnte dann nicht mehr eingreifen. Ausrollen nur nach ausdrücklicher Bestätigung.",
+    "CAPACITY_EXCEEDED": "Dieser Alias passt nicht in die Tabelle von {host}: Schon die sicher zählbaren Einträge überschreiten die Grenze von {limit} Tabelleneinträgen ({after}). Die Firewall würde sie nicht laden, deshalb rollt OPNexus ihn nicht aus.",
     "SERVICE_NOT_FOUND": "{service}: Dienst auf dieser Firewall nicht gefunden",
     "SERVICE_LOCKED": "{service}: Dienst ist gesperrt und kann nicht per API gesteuert werden",
     "OUTBOUND_MODE_BLOCKS_PUSH": "{host}: Outbound-NAT-Modus „{mode}“ erlaubt keinen Push. Modus in OPNsense selbst auf Hybrid/Manuell umstellen. OPNexus ändert diesen Modus nicht.",
@@ -1366,6 +2243,24 @@
     "ROLE_INVALID": "Die Rolle ist nicht gültig (Feld: {field}). Ein Name hat 1 bis 80 Zeichen; ein Schlüssel nur Kleinbuchstaben, Ziffern und einzelne Bindestriche.",
     "ROLE_PERMISSION_UNKNOWN": "Unbekanntes Recht: {permissions}",
     "ROLE_PERMISSION_NOT_YOURS": "Sie können nichts vergeben, was Sie selbst nicht haben: {permissions}",
+    "APPROVAL_REQUIRED": "Diese Änderung braucht eine Freigabe, bevor sie auf {hosts} ausgerollt wird. Beantragen Sie sie, eine zweite Person entscheidet.",
+    "APPROVAL_NOT_APPLICABLE": "Für diese Aktion kann keine Freigabe beantragt werden, oder sie braucht keine.",
+    "APPROVAL_NOT_FOUND": "Freigabe-Antrag nicht gefunden.",
+    "APPROVAL_ALREADY_OPEN": "Für diese Änderung gibt es bereits einen offenen Antrag.",
+    "APPROVAL_NOT_OPEN": "Dieser Antrag ist nicht mehr offen (Status: {status}).",
+    "APPROVAL_STALE": "Die Änderung wurde nach dem Antrag verändert (Entwurf, Ziele oder Stand der Firewall). Beantragen Sie die Freigabe neu.",
+    "APPROVAL_EXPIRED": "Dieser Antrag ist abgelaufen. Beantragen Sie die Freigabe neu.",
+    "APPROVAL_SELF_FORBIDDEN": "Sie können Ihren eigenen Antrag nicht freigeben. Eine zweite Person mit Freigaberecht muss entscheiden.",
+    "APPROVAL_REQUESTER_INVALID": "Das Konto, das den Antrag gestellt hat, existiert nicht mehr oder darf das nicht mehr beantragen. Der Antrag wurde zurückgezogen.",
+    "APPROVAL_NOT_REQUESTER": "Nur wer den Antrag gestellt hat, kann ihn zurückziehen.",
+    "APPROVAL_CLAIM_INVALID": "Die Freigabe gilt nicht für diese Aktion.",
+    "APPROVAL_TOO_MANY_OPEN": "Sie haben bereits {limit} offene Anträge. Warten Sie auf eine Entscheidung oder ziehen Sie einige zurück.",
+    "APPROVAL_COMMENT_REQUIRED": "Bitte geben Sie einen Kommentar ein.",
+    "APPROVAL_PERMISSION_MISSING": "Ihre Rolle enthält das dafür nötige Recht nicht: „{permission}“.",
+    "APPROVAL_SECRET_MISSING": "Das gespeicherte Geheimnis zu diesem Antrag ist nicht mehr vorhanden. Beantragen Sie die Änderung erneut.",
+    "APPROVAL_SETTINGS_INVALID": "Die Einstellungen der Freigabe sind ungültig (Feld: {field}, {reason}).",
+    "APPROVAL_OUTCOME_UNKNOWN": "Der Ausgang der freigegebenen Änderung ist unklar. Prüfen Sie den Stand der Firewall.",
+    "APPROVAL_CALL_INVALID": "Der Antrag ist ungültig (Feld: {field}).",
     "API_TOKEN_LIMIT_REACHED": "Es sind höchstens {limit} API-Tokens pro Benutzer möglich. Widerrufe zuerst nicht mehr benötigte Tokens.",
     "BACKUP_UNLESBAR": "Das Backup lässt sich nicht lesen: {reason}",
     "DEPLOY_NEEDS_ADMIN": "Ausrollen darf hier nur ein Administrator (Aufgabentrennung). Bereite die Änderung vor und lass sie freigeben.",
@@ -1407,6 +2302,27 @@
     "ROLLOUT_HOST_NOT_IN_RUN": "Dieser Host gehört nicht zu diesem Rollout.",
     "ROLLOUT_HOST_RUNNING": "Auf {host} läuft die Aktion bereits; sie wird geführt zu Ende gebracht und kann nicht übersprungen werden.",
     "ROLLOUT_HOST_FAILED": "Fehlgeschlagen: {hosts}. Erst prüfen und den Host überspringen, dann fortsetzen.",
+    "BLUEPRINT_NOT_FOUND": "Blueprint nicht gefunden.",
+    "BLUEPRINT_NAME_TAKEN": "Ein Blueprint mit diesem Namen gibt es bereits.",
+    "BLUEPRINT_INVALID": "Ungültige Angabe im Blueprint: {field}.",
+    "BLUEPRINT_GROUP_IN_USE": "Die Gruppe wird vom Blueprint „{blueprint}“ verwendet. Erst den Blueprint ändern.",
+    "BLUEPRINT_RUN_ACTIVE": "Eine Einrichtung aus dem Blueprint „{blueprint}“ ist noch offen. Erst abschließen oder abbrechen.",
+    "BLUEPRINT_RUN_NOT_FOUND": "Einrichtung nicht gefunden.",
+    "BLUEPRINT_RUN_STATE": "Diese Einrichtung ist „{status}“: dieser Schritt ist in diesem Zustand nicht möglich.",
+    "BLUEPRINT_HOST_NOT_NEW": "Auf {host} hat OPNexus schon Objekte ausgerollt. Ein Blueprint richtet nur eine neue Firewall ein; bestehende Firewalls holt man mit Übernehmen und Verknüpfen unter Verwaltung.",
+    "BLUEPRINT_VARIABLE_MISSING": "Die Variable {variable} hat auf dieser Firewall keinen Wert (gebraucht von: {objects}). Die Firewall wird übersprungen, es wird nichts geraten. Erst den Wert eintragen.",
+    "BLUEPRINT_ROLE_MISSING": "Die erforderliche Schnittstellen-Rolle {role} ist auf dieser Firewall nicht zugeordnet (gebraucht von: {objects}). Erst zuordnen.",
+    "BLUEPRINT_VARIABLE_KIND": "Der Wert von {variable} ist kein gültiger Wert der Art „{kind}“.",
+    "BLUEPRINT_RUN_STALE": "Die Vorschau ist veraltet (seit dem Ansehen hat sich etwas geändert). Vorschau erneut öffnen.",
+    "BLUEPRINT_BLOCKED": "Die Einrichtung kann nicht starten: {reasons}. Details stehen in der Vorschau.",
+    "BLUEPRINT_OBJECT_CHANGED": "„{object}“ hat sich nach der Vorschau geändert und wurde übersprungen. Fortfahren, um den Rest auszurollen, oder eine neue Vorschau öffnen.",
+    "BLUEPRINT_WINDOW_EXPIRED": "Das Bestätigungsfenster ist abgelaufen: die Firewall hat zurückgenommen, was nicht bestätigt war. Fortfahren, um es erneut auszurollen.",
+    "BLUEPRINT_NAME_REQUIRED": "Den Namen der Firewall genau eintippen ({host}), um zu bestätigen, dass dies den Weg hinein abschneiden kann.",
+    "BLUEPRINT_ITEM_FAILED": "„{object}“ konnte nicht ausgerollt werden ({error}). Fortfahren versucht es noch einmal; oder die Einrichtung abbrechen.",
+    "BLUEPRINT_VERIFY_FAILED": "Die Prüfung hat ein Problem gefunden: {failed}. Beheben und erneut prüfen, oder die Einrichtung abbrechen.",
+    "BLUEPRINT_BACKUP_FAILED": "Die Konfigurationssicherung von {host} ist fehlgeschlagen ({reason}). Es wurde nichts geändert: die Einrichtung braucht diese Kopie als letzten Rückweg.",
+    "BLUEPRINT_HIERARCHY_GROUP_TAKEN": "{host} ist schon in einer anderen Hierarchie-Gruppe, und eine Firewall gehört höchstens zu einer. Nehmen Sie sie zuerst aus dieser Gruppe heraus oder wählen Sie eine Vorlage ohne Hierarchie-Gruppe.",
+    "BLUEPRINT_OBJECT_NEVER_APPROVED": "Für {host} ist eine Freigabe nötig, und diese Objekte wurden noch nie auf einer anderen Firewall freigegeben und ausgerollt (oder haben sich seitdem geändert): {objects}. Ein Blueprint richtet eine neue Firewall nur mit Objekten ein, die anderswo schon aktiv und bestätigt sind. Rollen Sie sie zuerst auf einer bestehenden Firewall aus (mit Freigabe) und starten Sie dann die Einrichtung.",
     "ANALYSE_ADRESSE_UNGUELTIG": "Keine gültige IP-Adresse ({field}: {value}). Bitte eine einzelne IPv4- oder IPv6-Adresse angeben, keinen Hostnamen.",
     "ANALYSE_FAMILIEN_MISCHUNG": "Quelle und Ziel müssen beide IPv4 oder beide IPv6 sein.",
     "ANALYSE_INTERFACE_UNBEKANNT": "Interface „{interface}“ gibt es auf dieser Firewall nicht. Vorhanden: {known}.",
@@ -1470,7 +2386,15 @@
     "ORDER_RULE_NOT_MOVABLE": "Diese Regel lässt sich hier nicht verschieben (Systemregel, von der Hierarchie bestimmt oder in einer anderen Prioritätsgruppe).",
     "ORDER_MOVE_FAILED": "{host}: Das Verschieben hat nicht geklappt, die alte Reihenfolge wurde wiederhergestellt ({reason}).",
     "ORDER_NOTHING_OPEN": "Es gibt keine offene Verschiebung, die sich bestätigen ließe (die Frist ist vielleicht abgelaufen).",
-    "ORDER_HOST_UNREACHABLE": "{host} antwortet nicht, die Reihenfolge konnte nicht gelesen werden ({reason})."
+    "ORDER_HOST_UNREACHABLE": "{host} antwortet nicht, die Reihenfolge konnte nicht gelesen werden ({reason}).",
+    "RULE_LIFECYCLE_DISABLED": "Der Regel-Lebenszyklus ist ausgeschaltet. Ein Administrator kann ihn unter Einstellungen › Aufgabentrennung einschalten.",
+    "RULE_LIFECYCLE_CHANGED": "Der Lebenszyklus dieser Regel wurde inzwischen von {by} um {at} geändert. Neu laden und die Änderungen erneut prüfen.",
+    "RULE_EXPIRY_IN_PAST": "Der Ablauf muss mindestens 5 Minuten in der Zukunft liegen.",
+    "RULE_REVIEW_IN_PAST": "Das Prüfdatum darf nicht in der Vergangenheit liegen.",
+    "RULE_EXPIRY_NEEDS_APPROVER": "Für ein Ziel dieser Regel ist eine Freigabe nötig: einen automatischen Ablauf darf nur ein Administrator setzen, verschieben oder entfernen.",
+    "RULE_EXPIRY_RUNNING": "Der Ablauf dieser Regel wird gerade ausgeführt. Nach dem Ende erneut versuchen.",
+    "RULE_EXPIRY_NOT_RETRYABLE": "Für diese Regel gibt es keinen übersprungenen oder fehlgeschlagenen automatischen Ablauf, der sich wiederholen ließe.",
+    "RULE_LIFECYCLE_SETTING_INVALID": "Ungültige Einstellung des Regel-Lebenszyklus ({field}: {reason})."
   },
   "workflow": {
     "attention": "Fehler prüfen",
@@ -1502,6 +2426,16 @@
     "configured": "Konfigurierte Regeln ({count})",
     "automatic": "Automatische Regeln · nur lesend ({count})",
     "noDescription": "(ohne Beschreibung)"
+  },
+  "hostCapacity": {
+    "title": "Kapazität",
+    "loadFailed": "Die Kapazität konnte nicht geladen werden.",
+    "unavailable": "Die Kapazität dieser Firewall konnte nicht gelesen werden ({reason}).",
+    "tables": "Tabelleneinträge (alle Aliase zusammen)",
+    "states": "Firewall-Zustände",
+    "statesUnreadable": "Die Zahl der Zustände konnte nicht gelesen werden.",
+    "largest": "Größte Tabellen",
+    "note": "Jetzt von der Firewall gelesen, nichts wird gespeichert. Für Regeln und Speicher gibt es keine lesbare Grenze, deshalb stehen sie hier nicht."
   },
   "hostResource": {
     "loadFailed": "Auslastungsdaten konnten nicht geladen werden",
@@ -1767,6 +2701,7 @@
       "succeeded": "übergeben",
       "cancelled": "abgebrochen",
       "failed": "fehlgeschlagen",
+      "skipped": "übersprungen",
       "completed": "abgeschlossen"
     },
     "history": "Verlauf",
@@ -2049,6 +2984,19 @@
     "save": "Gruppe speichern"
   },
   "aliases": {
+    "capacity": {
+      "exceeds": "{host}: Nach diesem Ausrollen wären mindestens {after} von {limit} Tabelleneinträgen belegt. Die Firewall kann die Tabelle nicht laden.",
+      "noOverride": "Das lässt sich nicht wegbestätigen: Alias verkleinern oder zuerst Platz auf der Firewall schaffen.",
+      "tight": "{host}: Nach diesem Ausrollen wären etwa {after} von {limit} Tabelleneinträgen ({percent} %) belegt, heute {now}.",
+      "unknown": "{host}: Teile dieses Alias lassen sich nicht zählen (Hostnamen, Listen aus dem Internet). Mindestens {min} von {limit} Tabelleneinträgen sind sicher, der Rest ist nicht bekannt.",
+      "unavailable": "Die Tabellenkapazität von {host} konnte nicht geprüft werden ({reason}). Das Ausrollen wird dadurch nicht gestoppt.",
+      "reason": {
+        "forbidden": "der API-Schlüssel darf sie nicht lesen",
+        "timeout": "keine Antwort in der Zeit",
+        "unreadable": "die Antwort war nicht lesbar",
+        "limit_zero": "die Firewall meldet keine Grenze"
+      }
+    },
     "usage": {
       "title": "Wird verwendet von",
       "button": "Wird verwendet von …",
@@ -2557,7 +3505,8 @@
         "read": "Regeln, Aliase, NAT und die Regel-Analyse sehen",
         "write": "Regeln, Aliase, NAT und Gruppen vorbereiten (nichts erreicht eine Firewall)",
         "deploy": "Regeln, Aliase und NAT auf Firewalls ausrollen, zurücknehmen, löschen",
-        "cleanup": "Eine Regel-Bereinigung ausführen und wiederherstellen"
+        "cleanup": "Eine Regel-Bereinigung ausführen und wiederherstellen",
+        "recertify": "Regeln als geprüft markieren (Rezertifizierung), ohne sie bearbeiten zu dürfen"
       },
       "vpn": {
         "read": "VPN-Tunnel und -Instanzen sehen",
@@ -3014,6 +3963,7 @@
     "kind": {
       "role": "Rollen",
       "rule": "Regeln",
+      "rule_lifecycle": "Regel-Lebenszyklus",
       "rule_cleanup": "Regel-Bereinigung",
       "alias": "Aliase",
       "port_forward": "Port Forward",
@@ -3031,14 +3981,32 @@
       "notification": "Benachrichtigungen",
       "system": "OPNexus-System",
       "gui_access": "GUI-Zugriff",
-      "rule_order": "Regel-Reihenfolge"
+      "rule_order": "Regel-Reihenfolge",
+      "blueprint": "Blueprints",
+      "blueprint_run": "Blueprint-Einrichtung"
     },
     "action": {
+      "start": "Start",
+      "stage_start": "Stufe gestartet",
+      "chunk_confirm": "Abschnitt bestätigt",
+      "item_skipped": "Objekt übersprungen",
+      "item_failed": "Objekt fehlgeschlagen",
+      "abort": "Abbruch",
+      "verify": "Prüfung",
+      "succeeded": "Abgeschlossen",
+      "preview_blocked": "Vorschau blockiert",
       "deploy": "Push",
       "disable": "Deaktiviert",
       "enable": "Aktiviert",
       "revert": "Zurückgenommen",
       "restore": "Wiederhergestellt",
+      "expiry_update": "Ablauf geändert",
+      "recertify": "Als geprüft markiert",
+      "expiry_skipped": "Ablauf übersprungen",
+      "expiry_failed": "Ablauf fehlgeschlagen",
+      "expiry_done": "Zum Ablauf deaktiviert",
+      "expiry_missed": "Ablauf verpasst",
+      "settings": "Einstellungen geändert",
       "cleanup_settings": "Einstellungen geändert",
       "confirm": "Bestätigung",
       "rollback": "Rollback",
@@ -3498,6 +4466,7 @@
       "ignoreHint": "Anfragen dieses Geräts ignorieren",
       "subnet": "Subnetz",
       "pools": "Adress-Pool (z. B. 192.168.1.100-192.168.1.200)",
+      "enabledGeneric": "Aktiv",
       "valid_lifetime": "Gültigkeit der Leases (Sekunden)",
       "next_server": "Next-Server (TFTP)",
       "ip_address": "IP-Adresse",
@@ -3578,6 +4547,9 @@
       "default_route": "Eine Standardroute ({network}) verändert den Weg für fast den gesamten Verkehr.",
       "route_covers_management": "Die Route {network} deckt die Adresse der Firewall ab. Die Antworten an OPNexus können einen anderen Weg nehmen.",
       "interface_rules_removed": "Beim Entfernen löscht OPNsense selbst {count} Regel(n), die diese Schnittstelle nutzen: {names}",
+      "port": "Port",
+      "lacp_strict": "Striktes LACP",
+      "use_flowid": "Flow-ID verwenden",
       "management_member": "{device} ist die Schnittstelle, über die OPNexus die Firewall erreicht, und gehört zu diesem Gerät. Die Verbindung kann abbrechen.",
       "hostname_dns": "Diese Firewall ist über einen Namen eingetragen ({host}). Wenn ihr eigenes DNS (Unbound) diesen Namen auflöst, kann eine Änderung hier den Weg von OPNexus zur Firewall unterbrechen.",
       "tunable_change": "Tunables ändern das Verhalten des gesamten Systems; manche greifen erst nach einem Neustart und manche können die Firewall unbrauchbar machen."

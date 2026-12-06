@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.services import approval_gate
 from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
 from app.models.policy_hierarchy_rule_deployment import PolicyHierarchyRuleDeployment
@@ -29,6 +30,7 @@ from app.routers import governance
 from app.routers.auth import resolve_user
 from app.schemas.rule_order import HostOrderRead, MoveRequest, OrderChangeRead
 from app.services import opnsense_client as client
+from app.services.policy_service import policy_lock
 from app.services import rule_link_service
 from app.services import rule_order_service as service
 from app.services.opnsense_client import OpnsenseAPIError
@@ -146,6 +148,8 @@ async def move_management_check(host_id: uuid.UUID, rule_uuid: str = Query(min_l
 async def move(host_id: uuid.UUID, payload: MoveRequest, request: Request, db: AsyncSession = Depends(get_db)):
     user = await resolve_user(request, db)
     host = await _host(db, host_id)
+    await policy_lock(db)   # the gate reads the live order: under the lock the move itself takes (re-entrant, same transaction)
+    await approval_gate.enforce("order.move", db, host, payload=payload)
     change = await service.move_rule(db, host, actor=user.username, rule_uuid=payload.rule_uuid, before_uuid=payload.before_uuid,
                                      acknowledge_management_risk=payload.acknowledge_management_risk)
     return None if change is None else (await _reads(db, [change]))[0]

@@ -140,7 +140,7 @@ async def test_bulk_deploy_stops_on_unexpected_error_and_skips_the_rest(client, 
     _firewall(respx_mock, "https://fw1.test", ["u-1", "u-2", "u-3"])
     items = [await _item(client, r) for r in rules]
 
-    from app.routers import rules as router
+    from app.services import checked_deploy as router     # the push of a rule is called from the checked deploy (R22-0), no longer from the router
     real = router.deploy_rule
     calls = {"n": 0}
 

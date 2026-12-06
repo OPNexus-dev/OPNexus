@@ -26,6 +26,7 @@ class BackupSettingsRead(BackupStatusRead):
     s3_path_style: bool
     s3_secret_set: bool
     passphrase_set: bool
+    version: str = ""      # R23: send it back as ``expected_version``; filled by the router (it includes hashes of the two secrets)
 
 
 class BackupSettingsUpdate(BaseModel):
@@ -44,3 +45,4 @@ class BackupSettingsUpdate(BaseModel):
     s3_secret_key: str | None = Field(default=None, min_length=1, max_length=512)
     clear_s3_secret: bool = False
     passphrase: str | None = Field(default=None, min_length=12, max_length=512)
+    expected_version: str | None = Field(default=None, max_length=32)   # R23: the ``version`` of the settings this editor was filled from

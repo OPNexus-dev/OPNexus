@@ -2,11 +2,13 @@
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { Input } from "@/components/ui/Field";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { useToast } from "@/components/ui/Toast";
 import { api, GuiAccessSettings } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
+import { useEditConflict } from "@/lib/editConflict";
 import { useDirty } from "@/lib/useDirty";
 import { useEffect, useState } from "react";
 
@@ -18,6 +20,7 @@ export function GuiAccessSection() {
   const [hidden, setHidden] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { conflict, capture, clear } = useEditConflict();
   const [enabled, setEnabled] = useState(false);
   const [idle, setIdle] = useState(15);
   const [absolute, setAbsolute] = useState(60);
@@ -26,6 +29,7 @@ export function GuiAccessSection() {
   const dirty = useDirty({ enabled, idle, absolute, slotCount }, cfg);
 
   function apply(data: GuiAccessSettings) {
+    clear();
     setCfg(data);
     setEnabled(data.enabled);
     setIdle(data.idle_timeout_minutes);
@@ -54,10 +58,10 @@ export function GuiAccessSection() {
     setBusy(true);
     setError("");
     try {
-      apply(await api.updateGuiAccess({ enabled, idle_timeout_minutes: idle, absolute_timeout_minutes: absolute, slot_count: slotCount }));
+      apply(await api.updateGuiAccess({ enabled, idle_timeout_minutes: idle, absolute_timeout_minutes: absolute, slot_count: slotCount, ...(cfg?.version ? { expected_version: cfg.version } : {}) }));
       toast.show(t("guiAccess.saved"), "success");
     } catch (err) {
-      setError(errorMessage(err, "common.saveFailed"));
+      if (!capture(err)) setError(errorMessage(err, "common.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -110,6 +114,7 @@ export function GuiAccessSection() {
           <p className="text-xs text-slate-500">{t("guiAccess.lastChange", { who: cfg.updated_by, when: new Date(cfg.updated_at).toLocaleString(locale) })}</p>
         )}
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+        {conflict && <ConflictNotice conflict={conflict} onReload={async () => { setError(""); apply(await api.getGuiAccess()); }} />}
         <Button type="submit" disabled={busy || !cfg || !valid || !dirty} loading={busy}>{t("common.save")}</Button>
       </form>
     </section>

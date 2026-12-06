@@ -1,6 +1,7 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/Confirm";
+import { useApproval } from "@/components/ApprovalRequestDialog";
 import { withManagementAck } from "@/lib/managementAck";
 import { ScrollCard } from "@/components/ui/ScrollCard";
 import { RuleLinkRepairModal } from "@/components/RuleLinkRepairModal";
@@ -132,6 +133,7 @@ interface Props {
 export function LiveRulesDrift({ onEditRule, onRulesChanged }: Props = {}) {
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
+  const approval = useApproval();
   const toast = useToast();
   const readOnly = useReadOnly();
   const [units, setUnits] = useState<Unit[] | null>(null);
@@ -203,7 +205,10 @@ export function LiveRulesDrift({ onEditRule, onRulesChanged }: Props = {}) {
       }
       try {
         // A move that would cut the way OPNexus reaches this firewall is refused by the server; the person may say "anyway" (R12).
-        const done = await withManagementAck((ack) => api.moveRule(host.id, uuid, before, ack), (hosts) => confirmAction(t("rules.management.askAnywayMove", { hosts }), { danger: true }));
+        const out = await approval.guard(() => withManagementAck((ack) => api.moveRule(host.id, uuid, before, ack), (hosts) => confirmAction(t("rules.management.askAnywayMove", { hosts }), { danger: true })));
+        // A move that needs an approval is not made: it was asked for (or the person backed out, then the other firewalls are left alone too).
+        if (out.pending) { if (!out.request) break; continue; }
+        const done = out.value;
         if (!done.declined && done.value) moved = true;
       } catch (e) {
         errors.push(errorMessage(e, "rules.order.moveFailed"));

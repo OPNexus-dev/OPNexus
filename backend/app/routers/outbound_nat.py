@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from app.errors import ErrorCode, api_error
 from app.database import get_db
+from app.services import approval_gate, checked_deploy
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, OutboundNatRevision
 from app.services.policy_service import effective_hosts, policy_lock, ensure_editable
@@ -15,33 +16,17 @@ from app.services.outbound_nat_policy_service import OUTBOUND_NAT_FIELDS, snapsh
 from app.models.outbound_nat import OutboundNatRule
 from app.models.outbound_nat_deployment import OutboundNatDeployment
 from app.schemas.outbound_nat import DeploymentResult, OutboundNatCreate, OutboundNatRead, OutboundNatEdit, DeployApproval
-from app.services.outbound_nat_mode import require_manual_mode, host_mode
-from app.services.alias_service import check_alias_consistency, describe_alias_contents, ensure_aliases_settled
-from app.services.interface_service import check_interface_consistency, role_targets
-from app.services.outbound_nat_deploy_service import _build_payload as _payload_for
+from app.services.outbound_nat_mode import host_mode
 from app.services.opnsense_client import OpnsenseAPIError
-from app.services.outbound_nat_deploy_service import confirm_outbound_nat, deploy_outbound_nat, undeploy_outbound_nat, revert_deployment
+from app.services.outbound_nat_deploy_service import confirm_outbound_nat, undeploy_outbound_nat, revert_deployment
 from app.services.policy_hierarchy_target_service import hydrate_hierarchy_targets, validate_hierarchy_group
 from app.routers.adopt_routes import add_adopt_routes
 
 router = APIRouter(prefix="/outbound-nat", tags=["outbound-nat"])
 
 
-def _load_options():
-    return [
-        selectinload(OutboundNatRule.targets),
-        selectinload(OutboundNatRule.groups).selectinload(DeviceGroup.hosts),
-        selectinload(OutboundNatRule.deployments).selectinload(OutboundNatDeployment.host),
-    ]
-
-
-async def _load_rule(db: AsyncSession, rule_id: uuid.UUID) -> OutboundNatRule:
-    await policy_lock(db)
-    rule = await db.get(OutboundNatRule, rule_id, options=_load_options())
-    if not rule:
-        raise api_error(404, ErrorCode.OUTBOUND_NAT_REGEL_NICHT_GEFUNDEN)
-    await hydrate_hierarchy_targets(db, [rule])
-    return rule
+_load_options = checked_deploy.outbound_nat_load_options     # the loading lives with the checked deploy (services/checked_deploy.py)
+_load_rule = checked_deploy.load_outbound_nat
 
 
 def _to_read(rule: OutboundNatRule, hosts: list[OpnsenseHost], deployments: list[OutboundNatDeployment]) -> OutboundNatRead:
@@ -130,41 +115,11 @@ async def create_outbound_nat_rule(payload: OutboundNatCreate, db: AsyncSession 
 
 @router.post("/{rule_id}/deploy", response_model=OutboundNatRead)
 async def deploy(rule_id: uuid.UUID, approval: DeployApproval | None = Body(default=None), db: AsyncSession = Depends(get_db)):
-    rule = await _load_rule(db, rule_id)
-    plan = preview(rule)
-    if approval and approval.preview_token != plan["token"]:
-        raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
-    if any(d.status in ("pending", "revert_failed") for d in rule.deployments):
-        raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN)
-    hosts = [h for h in effective_hosts(rule) if h.enabled]
-    if not hosts:
-        raise api_error(400, ErrorCode.REGEL_HAT_KEINE_ZIEL_HOSTS)
-    hosts = await role_targets(_payload_for, rule, hosts)
-    for host in hosts:
-        await require_manual_mode(host)
-    if len(hosts) > 1:
-        labels = await check_interface_consistency(hosts, rule.interface)
-        distinct = set(labels.values())
-        if len(distinct) > 1:
-            detail = ", ".join(f"{name}={label}" for name, label in sorted(labels.items()))
-            raise api_error(409, ErrorCode.INTERFACE_MEANING_DIFFERS, interface=rule.interface, detail=detail)
-        for field_label, value in (
-            ("Source", rule.source_net),
-            ("Destination", rule.destination_net),
-            ("Ziel (Target)", rule.target),
-        ):
-            if not value:
-                continue
-            contents = await check_alias_consistency(hosts, value)
-            if len(set(contents.values())) > 1:
-                detail = describe_alias_contents(contents)
-                raise api_error(409, ErrorCode.ALIAS_CONTENT_DIFFERS, field_label=field_label, alias=value, detail=detail)
-    await ensure_aliases_settled(db, hosts, [rule.source_net, rule.destination_net, rule.target])
-    await deploy_outbound_nat(db, rule, hosts)
-    await db.refresh(rule, attribute_names=["deployments"])
-    for d in rule.deployments:
-        await db.refresh(d, attribute_names=["host"])
-    return _to_read(rule, hosts, rule.deployments)
+    async def gate(rule) -> None:
+        await approval_gate.enforce("outbound_nat.deploy", db, rule)
+    done = await checked_deploy.deploy_checked(db, checked_deploy.OUTBOUND_NAT, rule_id, preview_token=approval.preview_token if approval else None,
+                                               acknowledge=bool(approval and approval.acknowledge_management_risk), gate=gate)
+    return _to_read(done.entity, done.hosts, done.entity.deployments)
 
 
 @router.post("/{rule_id}/confirm", response_model=OutboundNatRead)
@@ -177,6 +132,7 @@ async def confirm(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 @router.delete("/{rule_id}", status_code=204)
 async def delete_outbound_nat_rule(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     rule = await _load_rule(db, rule_id)
+    await approval_gate.enforce("outbound_nat.delete", db, rule)
     if any(d.status in ("pending", "revert_failed") for d in rule.deployments):
         raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_KLAEREN)
     try:
@@ -241,6 +197,7 @@ async def remove_previous_target(rule_id: uuid.UUID, host_id: uuid.UUID, approva
     if not entry["can_remove"]:
         raise api_error(409, ErrorCode.NUR_FRUEHERE_AKTIVE_ZIELE_OHNE_OFFENEN_ROLLBACK_KOENNEN_06DE0ADB)
     deployment = next(d for d in rule.deployments if d.host_id == host_id)
+    await approval_gate.enforce("outbound_nat.remove", db, rule, host=deployment.host)
     from app.services.host_maintenance_service import ensure_no_open_cleanup
     await ensure_no_open_cleanup(db, [deployment.host])  # a rule cleanup (1.31) owns the firewall: no other writes
     from app.services import opnsense_client

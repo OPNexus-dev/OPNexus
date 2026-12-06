@@ -19,6 +19,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
+import { BlueprintHostAction, BlueprintRunBadge, useOpenBlueprintRuns } from "@/components/BlueprintHostBits";
 import { TlsPinControl, TlsPinValue } from "@/components/TlsPinControl";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 
@@ -51,6 +52,7 @@ export default function HostsPage() {
   const [createAnyway, setCreateAnyway] = useState(false);
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   const [deleteName, setDeleteName] = useState("");
+  const openRuns = useOpenBlueprintRuns();   // R20: hosts whose set-up from a blueprint is still open (empty while blueprints are off)
 
   async function load() {
     try {
@@ -107,6 +109,7 @@ export default function HostsPage() {
       cell: (host) => (
         <span className="inline-flex items-center gap-2 font-medium">
           <Link href={`/hosts/${host.id}`} className="text-sky-700 hover:underline">{host.name}</Link>
+          <BlueprintRunBadge run={openRuns[host.id]} />
           <Tooltip content={host.tls_pinned ? t("tls.pinnedTip", { fp: (host.tls_fingerprint ?? "").slice(0, 23) }) : host.verify_tls ? t("tls.systemTip") : t("tls.insecureTip")} focusable>
             {host.tls_pinned ? <ShieldCheck size={15} className="text-emerald-600" aria-label={t("tls.pinned")} /> : <ShieldAlert size={15} className={host.verify_tls ? "text-slate-400" : "text-flame-600"} aria-label={host.verify_tls ? t("tls.notPinned") : t("tls.insecure")} />}
           </Tooltip>
@@ -145,10 +148,13 @@ export default function HostsPage() {
       <PageHeader
         title="Hosts"
         actions={
+          <>
+          <BlueprintHostAction />
           <Button disabled={readOnly} onClick={() => { setConnectionFailed(false); setCreateAnyway(false); setFormError(null); setShowModal(true); }}>
             <Plus size={16} />
             {t("hosts.add")}
           </Button>
+          </>
         }
       />
 

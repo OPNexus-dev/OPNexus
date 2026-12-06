@@ -6,14 +6,14 @@ from app.models.port_forward_deployment import PortForwardDeployment
 from app.models.one_to_one_deployment import OneToOneDeployment
 from app.models.outbound_nat_deployment import OutboundNatDeployment
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models.user import AdminUser
 from app.routers.auth import current_user
-from app.services import audit_service
+from app.services import approval_policy, audit_service
 from app.services.policy_service import policy_lock
 from app.models.host import OpnsenseHost
 from app.models.policy_hierarchy_group import PolicyHierarchyGroup
@@ -157,7 +157,7 @@ async def create_host(payload: HostCreate, db: AsyncSession = Depends(get_db)):
         verify_tls=payload.verify_tls or bool(pinned_pem),
         tls_ca_pem=pinned_pem,
         enabled=payload.enabled,
-        cluster_name=payload.cluster_name or None,
+        cluster_name=(payload.cluster_name or "").strip() or None,
         policy_hierarchy_group_id=payload.policy_hierarchy_group_id,
     )
     db.add(host)
@@ -185,10 +185,10 @@ async def get_host(host_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 
 
 @router.patch("/{host_id}", response_model=HostRead)
-async def update_host(host_id: uuid.UUID, payload: HostUpdate, db: AsyncSession = Depends(get_db)):
+async def update_host(host_id: uuid.UUID, payload: HostUpdate, request: Request, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
     await policy_lock(db)
     host = await _get_host_or_404(db, host_id)
-    edit_version.ensure_current(payload.expected_version, _version(host))
+    await edit_version.check(db, payload.expected_version, _version(host), "host", str(host.id), named=False)
     if (payload.base_url is not None or payload.enabled is not None or payload.clear_cluster_name
             or payload.cluster_name is not None):
         # An open rule cleanup (1.31) reverts through this address and this cluster pairing: not while it is open.
@@ -214,10 +214,15 @@ async def update_host(host_id: uuid.UUID, payload: HostUpdate, db: AsyncSession 
         host.verify_tls = True
     if payload.enabled is not None:
         host.enabled = payload.enabled
+    scope_before = await approval_policy.required_scope(db) if (payload.clear_cluster_name or payload.cluster_name is not None) else None
     if payload.clear_cluster_name:
         host.cluster_name = None
     elif payload.cluster_name is not None:
-        host.cluster_name = payload.cluster_name
+        host.cluster_name = payload.cluster_name.strip() or None   # "" means "no cluster", never a cluster of its own (the duty counts partners by name)
+    if scope_before is not None:
+        # Leaving a cluster takes the partner's duty with it when only the other node was picked (R18): said out loud, never for a token.
+        await db.flush()
+        await approval_policy.settle_host_change(db, request, scope_before, actor=user.username, host=host)
     if payload.clear_policy_hierarchy_group_id:
         host.policy_hierarchy_group_id = None
     elif payload.policy_hierarchy_group_id is not None:
@@ -231,7 +236,8 @@ async def update_host(host_id: uuid.UUID, payload: HostUpdate, db: AsyncSession 
 
 
 @router.delete("/{host_id}", status_code=204)
-async def delete_host(host_id: uuid.UUID, confirm_name: str = Query(default="", max_length=120), db: AsyncSession = Depends(get_db)):
+async def delete_host(host_id: uuid.UUID, request: Request, confirm_name: str = Query(default="", max_length=120), db: AsyncSession = Depends(get_db),
+                      user: AdminUser = Depends(current_user)):
     """Deleting a host drops its stored credentials at once, so the caller must name it (like every other destructive
     action in OPNexus), not only a click in the UI: `DELETE /api/hosts/{id}?confirm_name=<name>` (T4)."""
     await policy_lock(db)
@@ -243,6 +249,8 @@ async def delete_host(host_id: uuid.UUID, confirm_name: str = Query(default="", 
     # An open rule cleanup (1.31) holds a revert deadline and snapshots for this host (and its cluster peers).
     from app.services.host_maintenance_service import ensure_no_open_cleanup
     await ensure_no_open_cleanup(db, [host])
+    from app.services.blueprint_service import ensure_host_free   # an open set-up run from a blueprint holds the host (R20)
+    await ensure_host_free(db, host_id)
     # Both deployment tables FK to opnsense_hosts with ondelete=CASCADE, so
     # deleting the host would silently drop OPNexus's only record of what
     # it pushed there — the rule/alias itself stays live on the actual
@@ -280,7 +288,12 @@ async def delete_host(host_id: uuid.UUID, confirm_name: str = Query(default="", 
     from app.services import acme_secret_store, cert_key_store
     draft_certs = (await db.scalars(select(ManagedCertificate.id).where(ManagedCertificate.host_id == host_id))).all()
     draft_accounts = (await db.scalars(select(AcmeAccount.id).where(AcmeAccount.host_id == host_id))).all()
+    scope_before = await approval_policy.required_scope(db)
     await db.delete(host)
+    if scope_before is not None:
+        # The picked firewall (or the one that held its partner under the duty) is gone: a smaller or empty duty is said out loud (R18).
+        await db.flush()
+        await approval_policy.settle_host_change(db, request, scope_before, actor=user.username, host=host, gone=host_id)
     # Gateway alert switches of this host would otherwise stay in the settings forever (and count against the limit).
     from app.services import notification_settings_service
     settings_row = await notification_settings_service.get_settings(db)

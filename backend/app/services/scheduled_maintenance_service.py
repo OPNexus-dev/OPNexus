@@ -38,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.host import OpnsenseHost
 from app.models.host_operation import HostOperation
 from app.models.scheduled_maintenance import ScheduledMaintenance
+from app.models.user import AdminUser
 from contextlib import contextmanager
 
 from app.services import audit_service, backup_store, ha_service, opnsense_client as client, snapshot_service
@@ -91,6 +92,21 @@ def _as_actor(sched: ScheduledMaintenance):
         audit_service.context.reset(token)
 
 
+SKIPPED_NO_PERMISSION = "Übersprungen: Der Ersteller darf keine Wartung mehr ausführen (Konto gelöscht oder Recht entzogen), nichts ausgeführt"
+
+
+async def creator_may_execute(db: AsyncSession, sched: ScheduledMaintenance) -> bool:
+    """Does the account that planned this (still) hold maintenance.execute, the permission planning needed? Judged when the plan
+    fires, from the account's role as it is now: a deleted account, a changed role, a removed role or an operator who lost the
+    deploy right (governance switch) all mean no. Only the name is stored, so a deleted account that was re-created under the
+    same name counts as the same person (the same rule as for rollouts without a stored id, rollout_engine.may_roll_out)."""
+    user = await db.scalar(select(AdminUser).where(AdminUser.username == sched.actor))
+    if user is None:
+        return False
+    from app.services import permission_service
+    return "maintenance.execute" in await permission_service.role_permissions(db, user.role)
+
+
 def _rollout_details(sched: ScheduledMaintenance) -> dict:
     rollout = (sched.progress or {}).get("rollout")
     return {"rollout": rollout} if rollout else {}
@@ -127,7 +143,7 @@ async def fire_due(db: AsyncSession) -> dict:
                     sched.result = {"error": "Unerwarteter Fehler beim Ausführen"}
                 await db.commit()
         await db.commit()  # never keep the row lock past this row
-        if sched.status == "failed":
+        if sched.status in ("failed", "skipped"):
             blocked += 1
         elif sched.status == "pending":
             postponed += 1
@@ -195,6 +211,18 @@ async def _boot_time(host: OpnsenseHost) -> str | None:
 
 
 async def _fire_one(db: AsyncSession, sched: ScheduledMaintenance) -> None:
+    if sched.origin == "manual" and not await creator_may_execute(db, sched):
+        # Nothing is sent to the firewall. (A rollout step is judged by the rollout engine against whoever started the run.)
+        sched.status = "skipped"
+        sched.result = {"error": SKIPPED_NO_PERMISSION, "not_fired": True, "skipped": "creator_no_permission"}
+        await db.commit()
+        await audit_service.persist(
+            kind="host", action=sched.action, status="denied", host_id=str(sched.host_id), host_name=sched.host_name,
+            entity_id=str(sched.id), message=SKIPPED_NO_PERMISSION,
+            details={"scheduled": True, "schedule_id": str(sched.id), "skipped": "creator_no_permission"},
+        )
+        logger.warning("Scheduled maintenance %s skipped: its creator may no longer execute maintenance", sched.id)
+        return
     if sched.origin == "rollout" and _now() - sched.run_at > ROLLOUT_FIRE_GRACE:
         grace_end = await ha_service.grace_ends_at(db)
         if grace_end is not None:

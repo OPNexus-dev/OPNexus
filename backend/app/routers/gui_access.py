@@ -26,6 +26,7 @@ from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
 from app.models.user import AdminUser
 from app.routers.auth import SECURE_COOKIE_NAME, current_user
+from app.services import edit_version
 from app.services import gui_ticket_service as svc
 
 router = APIRouter(tags=["gui-access"])
@@ -72,6 +73,7 @@ class GuiAccessSettingsRead(BaseModel):
     slots: list[int]
     updated_by: str | None
     updated_at: datetime | None
+    version: str      # R23: send it back as ``expected_version``
 
 
 class GuiAccessSettingsUpdate(BaseModel):
@@ -79,6 +81,7 @@ class GuiAccessSettingsUpdate(BaseModel):
     idle_timeout_minutes: int = Field(ge=1, le=240)
     absolute_timeout_minutes: int = Field(ge=5, le=720)
     slot_count: int = Field(ge=1, le=svc.MAX_SLOTS)
+    expected_version: str | None = Field(default=None, max_length=32)   # R23: the ``version`` of the settings this editor was filled from
 
     @model_validator(mode="after")
     def _idle_within_absolute(self):
@@ -87,12 +90,16 @@ class GuiAccessSettingsUpdate(BaseModel):
         return self
 
 
+def _version(row) -> str:
+    return edit_version.version_of(enabled=row.enabled, idle=row.idle_timeout_minutes, absolute=row.absolute_timeout_minutes, slots=row.slot_count)
+
+
 def _settings_read(row) -> dict:
     reasons = svc.unavailable_reasons()
     return {"enabled": row.enabled, "idle_timeout_minutes": row.idle_timeout_minutes,
             "absolute_timeout_minutes": row.absolute_timeout_minutes, "slot_count": row.slot_count,
             "available": not reasons, "unavailable_reasons": reasons, "slots": svc.active_slots(row),
-            "updated_by": row.updated_by, "updated_at": row.updated_at}
+            "updated_by": row.updated_by, "updated_at": row.updated_at, "version": _version(row)}
 
 
 @router.get("/settings/gui-access", response_model=GuiAccessSettingsRead)
@@ -105,11 +112,12 @@ async def read_settings(request: Request, db: AsyncSession = Depends(get_db), us
 @router.put("/settings/gui-access", response_model=GuiAccessSettingsRead)
 async def update_settings(payload: GuiAccessSettingsUpdate, request: Request, db: AsyncSession = Depends(get_db),
                           user: AdminUser = Depends(current_user)):
+    row = await svc.get_settings(db)
+    await edit_version.check(db, payload.expected_version, _version(row), "settings", "gui-access", by=row.updated_by, at=row.updated_at)
     if payload.enabled and svc.unavailable_reasons():
         # Never switchable on without HTTPS cookies and a configured gateway.
         raise api_error(status.HTTP_409_CONFLICT, ErrorCode.GUI_GATEWAY_NOT_CONFIGURED,
                         reasons=", ".join(svc.unavailable_reasons()))
-    row = await svc.get_settings(db)
     row.enabled = payload.enabled
     row.idle_timeout_minutes = payload.idle_timeout_minutes
     row.absolute_timeout_minutes = payload.absolute_timeout_minutes

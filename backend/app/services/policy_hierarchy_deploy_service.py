@@ -349,7 +349,7 @@ async def confirm_hierarchy_rule(db: AsyncSession, rule: PolicyHierarchyRule) ->
             PolicyHierarchyRuleDeployment.policy_hierarchy_id == rule.id,
             PolicyHierarchyRuleDeployment.status == "pending",
             PolicyHierarchyRuleDeployment.revert_deadline > _now(),
-        )
+        ).with_for_update()      # see confirm_rule: a revert that holds the row finishes first
     )
     deployments = list(result.scalars().all())
     for deployment in deployments:
