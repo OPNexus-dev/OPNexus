@@ -118,6 +118,7 @@ async def detail(approval_id: uuid.UUID, request: Request, db: AsyncSession = De
     held = _held(request)
     row = await _visible(db, approval_id, held)
     base = _read(row, await service.items_of(db, row)).model_dump()
+    base["result"] = await service.current_result(db, row)
     out = ApprovalDetail(**base, call_query=row.call_query or {}, call_body=row.call_body, preview=row.preview or {})
     if row.status == "open":
         live = await service.live_view(db, row)

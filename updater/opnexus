@@ -95,7 +95,8 @@ say() { printf '\033[1m==>\033[0m %s\n' "$(T "$@")"; }
 phase() { [ -z "${OPNEXUS_PHASE_FILE:-}" ] || echo "$1" >> "$OPNEXUS_PHASE_FILE"; }
 die() { printf '\033[31m%s:\033[0m %s\n' "$(T Fehler Error)" "$(T "$@")" >&2; exit 1; }
 
-env_get() { sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | tail -n1; }
+# Ohne .env (frische Installation, `opnexus help`): leere Antwort statt Abbruch (sed endet bei fehlender Datei mit 2, und pipefail+set -e beendeten das Skript).
+env_get() { [ -f "$ENV_FILE" ] || return 0; sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | tail -n1; }
 
 # .env enthält Zugangsdaten: nur für den Besitzer lesbar (ältere Anleitungen legten sie mit 0644 an).
 protect_env() {

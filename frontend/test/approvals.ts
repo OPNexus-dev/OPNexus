@@ -32,5 +32,5 @@ export function detail(over: Partial<ApprovalDetail> = {}): ApprovalDetail {
 
 export const ALL_PERMISSIONS = [
   "hosts.read", "policy.read", "vpn.read", "certificates.read", "logs.read", "security.read", "audit.read", "maintenance.read", "users.read",
-  "config.export", "settings.read",
+  "config.export", "settings.read", "governance.read", "approvals.read",
 ];

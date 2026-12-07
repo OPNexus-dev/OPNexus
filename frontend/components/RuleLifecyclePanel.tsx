@@ -14,9 +14,16 @@ import { InfoTip, Tooltip } from "@/components/ui/Tooltip";
 import { api, RuleAction, RuleLifecycle } from "@/lib/api";
 import { useEditConflict } from "@/lib/editConflict";
 import {
-  canRetryExpiry, draftChanged, draftOf, draftProblem, isActiveState, LifecycleDraft, LifecycleConfig, LifecyclePermissions, saveLifecycleDraft,
+  canRetryExpiry, draftChanged, draftOf, draftProblem, earliestExpiry, isActiveState, LifecycleDraft, LifecycleConfig, LifecyclePermissions, saveLifecycleDraft,
 } from "@/lib/ruleLifecycle";
 import { useCan } from "@/lib/usePermissions";
+
+/** The current time, renewed while the form is open: "at least 5 minutes ahead" moves on while somebody fills in the fields. */
+function useNow(everyMs = 15_000): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => { const id = setInterval(() => setNow(new Date()), everyMs); return () => clearInterval(id); }, [everyMs]);
+  return now;
+}
 import { CalendarCheck, ChevronDown, ChevronRight, RotateCcw, Trash2 } from "lucide-react";
 
 /**
@@ -29,9 +36,11 @@ export function LifecycleFields({ draft, onChange, can, ruleAction, expiryRunnin
   /** What is stored now: decides when a typed date counts as a problem (a date left as it is is not). */
   base?: LifecycleDraft;
 }) {
-  const { t } = useLanguage();
+  const { t, locale } = useLanguage();
+  const now = useNow();
   const ids = { owner: useId(), ticket: useId(), review: useId(), expires: useId(), auto: useId(), problem: useId() };
-  const problem = draftProblem(draft, base ?? draftOf(null));
+  const problem = draftProblem(draft, base ?? draftOf(null), now);
+  const earliest = earliestExpiry(now).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
   const expiryLocked = !can.deploy || expiryRunning;
   const set = (patch: Partial<LifecycleDraft>) => onChange({ ...draft, ...patch });
   const lockTip = !can.deploy ? t("ruleLifecycle.field.needsDeploy") : expiryRunning ? t("ruleLifecycle.field.expiryRunning") : "";
@@ -71,7 +80,7 @@ export function LifecycleFields({ draft, onChange, can, ruleAction, expiryRunnin
         <p className="text-xs text-slate-500">{t("ruleLifecycle.field.autoDisableHint")}</p>
         {draft.autoDisable && ruleAction !== "pass" && <p className="text-xs text-amber-700" role="note">{t("ruleLifecycle.field.blockWarning")}</p>}
       </div>
-      {problem && <p id={ids.problem} role="alert" className="text-sm text-red-700">{t(`ruleLifecycle.invalid.${problem}`)}</p>}
+      {problem && <p id={ids.problem} role="alert" className="text-sm text-red-700">{t(`ruleLifecycle.invalid.${problem}`, { time: earliest })}</p>}
     </div>
   );
 }
@@ -90,7 +99,7 @@ export function RuleLifecyclePanel({ ruleId, ruleName, ruleAction, lifecycle, se
   onChanged?: () => void;
   onLifecycle?: (lc: RuleLifecycle) => void;
 }) {
-  const { t, errorMessage } = useLanguage();
+  const { t, errorMessage, locale } = useLanguage();
   const toast = useToast();
   const confirmAction = useConfirm();
   const fmt = useLifecycleFormat();
@@ -104,9 +113,10 @@ export function RuleLifecyclePanel({ ruleId, ruleName, ruleAction, lifecycle, se
   const { conflict, capture, clear: clearConflict } = useEditConflict();
   const commentId = useId();
 
+  const now = useNow();
   const baseDraft = draftOf(base);
   const dirty = draftChanged(draft, baseDraft);
-  const problem = draftProblem(draft, baseDraft);
+  const problem = draftProblem(draft, baseDraft, now);
   const state = base?.expiry_state ?? "none";
   const stored = !!base?.updated_at;
   const active = isActiveState(state);
@@ -120,7 +130,10 @@ export function RuleLifecyclePanel({ ruleId, ruleName, ruleAction, lifecycle, se
 
   async function save(e?: React.FormEvent) {
     e?.preventDefault();
+    // Asked again with the time of this click: the form may have stood open past the point where its expiry was still far enough ahead.
     if (!dirty || problem || busy) return;
+    const fresh = draftProblem(draft, baseDraft);
+    if (fresh) { setError(t(`ruleLifecycle.invalid.${fresh}`, { time: earliestExpiry().toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) })); return; }
     setBusy("save");
     setError("");
     try {

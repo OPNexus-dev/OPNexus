@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApprovalCall, ApprovalRequest, ApprovalSummary } from "@/lib/api";
+import { forgetMayRead, mayRead } from "@/lib/mayRead";
 
 export const APPROVAL_REQUIRED = "APPROVAL_REQUIRED";
 
@@ -88,6 +89,11 @@ async function fetchState(): Promise<void> {
   if (store.denied) return;
   let summary: ApprovalSummary | null = null;
   let denied = false;
+  if (!(await mayRead("approvals.read"))) {
+    // No right to read approvals: ask nothing (the server would only answer 403, which shows as an error in the console) until the next sign-in.
+    publish({ summary: null, raw: null, loaded: true, open: [], denied: true, at: Date.now() });
+    return;
+  }
   try {
     summary = await api.approvalSummary();
   } catch (e) {
@@ -114,6 +120,7 @@ export function refreshApprovals(): Promise<void> {
 
 /** Forget everything: after signing in or out the next account may see something else. */
 export function forgetApprovalSummary(): void {
+  forgetMayRead();
   store = initial();
   inflight = null;
   for (const notify of subscribers) notify();

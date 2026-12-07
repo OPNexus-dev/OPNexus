@@ -16,6 +16,25 @@ def run(args, **env):
                           capture_output=True, text=True, timeout=30)
 
 
+class CliWithoutEnvFile(unittest.TestCase):
+    """A directory with no .env at all (a fresh checkout, the docs build): usage and the clear error still come out (1.43.0 died silently with 2)."""
+
+    def run_here(self, args, **env):
+        with tempfile.TemporaryDirectory() as bare:
+            base = {k: v for k, v in os.environ.items() if k not in ("OPNEXUS_LANG", "LC_ALL", "LC_MESSAGES", "LANG")}
+            return subprocess.run(["bash", str(SCRIPT), *args], env={**base, "OPNEXUS_DIR": bare, **env}, capture_output=True, text=True, timeout=30)
+
+    def test_help_prints_the_usage(self):
+        r = self.run_here(["help"], OPNEXUS_LANG="en")
+        self.assertEqual(r.returncode, 1)   # usage() exits 1, the docs build relies on stdout of that
+        self.assertIn("Undo the last update", r.stdout)
+
+    def test_status_names_the_missing_compose_file(self):
+        r = self.run_here(["status"], OPNEXUS_LANG="en")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("docker-compose.yml not found", r.stderr)
+
+
 class CliLanguage(unittest.TestCase):
     def test_default_is_english(self):
         r = run(["status"])

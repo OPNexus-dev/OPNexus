@@ -154,7 +154,7 @@ describe("switch on", () => {
   });
 
   it("an account without the right to deploy sees the action off", async () => {
-    s.enabled = true; s.permissions = ["policy.read", "policy.write", "hosts.read"];
+    s.enabled = true; s.permissions = ["policy.read", "policy.write", "hosts.read", "governance.read"];
     render(<BlueprintHostAction />);
     const button = await screen.findByRole("button", { name: /blueprints.hostAction/ });
     await waitFor(() => expect(button).toBeDisabled());

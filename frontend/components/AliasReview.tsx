@@ -9,6 +9,7 @@ import { api, PolicyAlias, PolicyAliasCreate, PolicyAliasRevision, RulePreview }
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { LongLines } from "@/components/LongLines";
 import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/components/LanguageProvider";
 import Link from "next/link";
@@ -88,6 +89,8 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
     {plan && <div className="space-y-4">
       <p className="text-sm text-slate-500">{ts(plan.basis)}</p>
       {plan.warnings.map(w => <p key={w} className="rounded-lg bg-flame-50 p-3 text-sm text-flame-800">{ts(w)}</p>)}
+      {/* The capacity warning belongs above the long change lists: below them it sits off screen (V-10). */}
+      {plan.can_deploy && <CapacityHint check={() => api.aliasCapacityCheck(alias.id)} checkKey={`${alias.id}:${plan.token}`} onChange={onCapacity} />}
       {plan.hosts.length === 0 && <div className="space-y-2"><p className="text-sm text-slate-500">{t("review.alias.noTargets")}</p><Button onClick={() => onRestore(alias)}>{t("review.assignTargets")}</Button></div>}
       {plan.hosts.map(h => <div key={h.host_id} className="rounded-xl border border-slate-200 p-3">
         <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{h.host_name}</strong><span className="text-sky-700">{t(`review.actions.${h.action}`)}</span></div>
@@ -96,11 +99,10 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
         {h.can_retry_rollback && <Button className="mt-3" variant="secondary" disabled={busy || loading} onClick={() => act(h, "rollback")}>{t("review.retryRollback")}</Button>}
         {(h.action === "disabled" || (h.action === "retained" && !h.can_remove && !h.can_retry_rollback)) && <p className="mt-2 text-sm text-slate-500">{t("review.actionsRequireHost")} <Link className="text-sky-700 underline" href={`/hosts/${h.host_id}`}>{t("review.viewHost")}</Link></p>}
         {h.changes.length > 0 && h.action !== "disabled" && <table className="mt-3 w-full table-fixed text-left text-xs"><thead><tr className="text-slate-400"><th className="w-1/3">{t("review.colField")}</th><th>{t("review.colBefore")}</th><th>{t("review.colDraft")}</th></tr></thead><tbody>
-          {h.changes.map(c => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-2 pr-2">{fieldLabel(c.field)}</td><td className="break-words whitespace-pre-wrap pr-2 text-slate-500">{c.before ?? "—"}</td><td className="break-words whitespace-pre-wrap text-blue-800">{c.after || "—"}</td></tr>)}
+          {h.changes.map(c => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-2 pr-2">{fieldLabel(c.field)}</td><td className="pr-2 align-top"><LongLines className="break-words whitespace-pre-wrap text-slate-500" text={c.before ?? "—"} /></td><td className="align-top"><LongLines className="break-words whitespace-pre-wrap text-blue-800" text={c.after || "—"} /></td></tr>)}
         </tbody></table>}
       </div>)}
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
-      {plan.can_deploy && <CapacityHint check={() => api.aliasCapacityCheck(alias.id)} checkKey={`${alias.id}:${plan.token}`} onChange={onCapacity} />}
       {plan.can_deploy && <ManagementGuardHint kind="alias" check={() => api.aliasManagementCheck(alias.id)} checkKey={`${alias.id}:${plan.token}`} onChange={onGuard} />}
       {plan.can_deploy && <div className="space-y-2"><Button disabled={busy || loading || guardPending(guard) || capacityBlocks(capacity)} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : "review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.alias.pushInfo")} size={13} /></p></div>}
     </div>}

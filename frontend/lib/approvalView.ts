@@ -142,12 +142,12 @@ export const RETRY_CODES = [
 
 // ── after the roll-out ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export interface ResultDeployment { hostId: string | null; hostName: string; status: string; revertDeadline: string | null }
+export interface ResultDeployment { hostId: string | null; hostName: string; status: string; revertDeadline: string | null; message: string | null }
 
 /** The deployments of a finished roll-out, as far as the server kept them. */
 export function deploymentsOf(result: ApprovalDecision["result"] | ApprovalRequest["result"] | undefined): ResultDeployment[] {
   return asList(result?.summary?.deployments).map(asRecord).map((d) => ({
-    hostId: asText(d.host_id), hostName: asText(d.host_name) ?? asText(d.host_id) ?? "?", status: asText(d.status) ?? "", revertDeadline: asText(d.revert_deadline),
+    hostId: asText(d.host_id), hostName: asText(d.host_name) ?? asText(d.host_id) ?? "?", status: asText(d.status) ?? "", revertDeadline: asText(d.revert_deadline), message: asText(d.message),
   }));
 }
 

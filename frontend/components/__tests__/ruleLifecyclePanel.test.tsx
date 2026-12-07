@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // R22-4: the lifecycle of one rule (fields, own save with the version mark, conflict, retry, recertify, remove) and the dialog / editor section around it.
 const m = vi.hoisted(() => ({ saveRuleLifecycle: vi.fn(), setRuleExpiry: vi.fn(), getRuleLifecycle: vi.fn(), recertifyRule: vi.fn(), retryRuleExpiry: vi.fn(), clearRuleLifecycle: vi.fn() }));
@@ -99,6 +99,43 @@ describe("the fields and the save", () => {
     fireEvent.change(byKey("expiresAt"), { target: { value: "2020-01-01T10:00" } });
     expect(screen.getByRole("alert")).toHaveTextContent("ruleLifecycle.invalid.expiryPast");
     expect(saveButton()).toBeDisabled();
+  });
+
+  describe("V-11: the 5-minute minimum is checked in the form, with room for the whole-minute field", () => {
+    const local = (iso: string) => { const d = new Date(iso); const p = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] }); vi.setSystemTime(new Date("2026-12-05T12:00:00Z")); });
+    afterEach(() => vi.useRealTimers());
+
+    it("an expiry only just 5 minutes ahead is refused inline, with the earliest time named", () => {
+      panel(lc());
+      fireEvent.change(byKey("expiresAt"), { target: { value: local("2026-12-05T12:05:00Z") } });
+      expect(screen.getByRole("alert")).toHaveTextContent("ruleLifecycle.invalid.expiryPast");
+      expect(screen.getByRole("alert")).toHaveTextContent('"time"');
+      expect(saveButton()).toBeDisabled();
+      fireEvent.change(byKey("expiresAt"), { target: { value: local("2026-12-05T12:06:00Z") } });
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(saveButton()).toBeEnabled();
+    });
+
+    it("the form moves on with the clock: a value that was far enough ahead is refused once the minutes have passed", () => {
+      panel(lc());
+      fireEvent.change(byKey("expiresAt"), { target: { value: local("2026-12-05T12:06:00Z") } });
+      expect(saveButton()).toBeEnabled();
+      act(() => { vi.advanceTimersByTime(30_000); });
+      expect(screen.getByRole("alert")).toHaveTextContent("ruleLifecycle.invalid.expiryPast");
+      expect(saveButton()).toBeDisabled();
+    });
+
+    it("a click on Save between two ticks asks the clock again and does not send a request the server would refuse", () => {
+      panel(lc());
+      fireEvent.change(byKey("expiresAt"), { target: { value: local("2026-12-05T12:06:00Z") } });
+      vi.setSystemTime(new Date("2026-12-05T12:00:20Z"));      // no tick yet: the button still looks enabled
+      expect(saveButton()).toBeEnabled();
+      fireEvent.click(saveButton());
+      expect(screen.getAllByText(/ruleLifecycle\.invalid\.expiryPast/).length).toBeGreaterThan(0);
+      expect(m.setRuleExpiry).not.toHaveBeenCalled();
+      expect(m.saveRuleLifecycle).not.toHaveBeenCalled();
+    });
   });
 
   it("a failing second call keeps what the first one saved and says what went wrong", async () => {

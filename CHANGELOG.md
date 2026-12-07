@@ -24,9 +24,25 @@ MINOR version. The current version is in `frontend/lib/version.ts` (`APP_VERSION
 maintained by hand — no build pipeline, no git-hash tagging. It is shown in the app on the login page,
 in the footer of every page, on `/about` and in the settings.
 
-Next codenames (in order, when the next MINOR version is due): Copenhagen, Dublin, Edinburgh, Florence.
+Next codenames (in order, when the next MINOR version is due): Florence, Geneva.
 
-## [1.43.0] "Edinburgh" — 2026-12-05
+## [1.43.1] "Edinburgh" — 2026-12-07
+
+- **Links on the new pages were hard to read in the dark theme.** The blue links on *Blueprints* and *Approvals* (and the *Back* link, the object link in a request, the "open run" links and the filter chips) kept the dark brand blue on the dark background and failed the contrast check. They now use the light brand blue like the other links.
+- **Rules page: pressing `d` twice quickly.** The keyboard shortcut that switches a rule's draft off or on took the state and version of the rule from before the first press when it was pressed again before the list had been read anew, so the second press sent a change with an old version (refused as "changed in the meantime", or a wrong flip). One switch at a time now; the second press waits for the reload.
+- **`opnexus` without an `.env` file died without a word.** In a directory with no `.env` (a fresh checkout, or the documentation build) every command, `opnexus help` and `opnexus status` included, ended silently with exit status 2. They now print the usage or the clear message ("docker-compose.yml not found"). Installations with an `.env` were not affected.
+- **Approvals: the detail of an executed request followed the confirmation window badly.** After a change had been confirmed (or had run out and been reverted) on the object's own page, the request still showed "Waiting for confirmation", the countdown and "Confirm now". The detail now shows the current state of every firewall.
+- **Approvals: a firewall that refused the rolled-out change was announced as a success.** The result said "Approved and rolled out" in green next to a red error badge and gave no reason. It now shows a warning with the message of the firewall.
+- **Dark theme: the amber notices were pale boxes with brown text** (the running confirmation window, drafts, warnings on the approval pages). They use the dark warm colours now.
+- **Menu and dashboard of a role that may only read hosts** no longer ask the server for approvals and governance settings (two 403 answers on every page load).
+- **Blueprint run: "abort and remove" answered 404** when one of the run's rules had been deleted in the meantime, and the run could not be ended. A rule that is already gone is skipped.
+- **Alias review: a list of hundreds of entries made the card and the dialog very long,** with the capacity warning off screen at the bottom. Long lists show the first lines with "Show all", and the capacity warning sits above the changes.
+- **Rule expiry: the form checks the 5-minute minimum itself.** The field holds whole minutes and the request takes a moment, so a time typed as "now + 6 minutes" could still be refused by the server. The form now requires a little more room, names the earliest possible time, moves on with the clock and re-checks when you click Save.
+- **German interface: one form of address.** Texts on the approval, lifecycle, role, edit-conflict and clean-up pages mixed "du" and "Sie"; all of them use "du" now.
+- **Documentation.** The handbook describes the new behaviour: the outcome of an approval with a firewall that refused, the earliest expiry the form accepts, and the capacity hint above the changes with *Show all* for long aliases.
+- **Correction.** 1.43.0 was released on 2026-12-06, not on 2026-12-05 as its heading said; the heading is corrected.
+
+## [1.43.0] "Edinburgh" — 2026-12-06
 
 *Teamwork.* Four-eyes approvals, a capacity check for aliases, an optional rule lifecycle with an automatic switch-off at expiry, a guided set-up of a new firewall from a blueprint, one edit-conflict notice everywhere, and three gaps closed in custom roles.
 

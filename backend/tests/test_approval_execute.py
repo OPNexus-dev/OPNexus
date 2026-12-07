@@ -83,6 +83,22 @@ async def test_operator_asks_admin_approves_the_rule_is_pending_and_confirming_m
 
 
 @pytest.mark.asyncio
+async def test_the_detail_of_an_executed_request_follows_the_confirmation_window(client, op, world, respx_mock):
+    """V-01: the stored result says "pending" for ever; what the page reads must say "success" after the confirmation (and again "pending" before)."""
+    mock_deploy(respx_mock, world["base_url"])
+    made = await _asked(client, op, world)
+    assert (await client.post(f"/api/approvals/{made['id']}/approve", json={})).status_code == 200
+    before = (await client.get(f"/api/approvals/{made['id']}")).json()
+    assert before["status"] == "executed" and before["result"]["summary"]["deployments"][0]["status"] == "pending"
+    assert before["result"]["summary"]["deployments"][0]["revert_deadline"]
+    assert (await op.post(f"/api/rules/{world['rule']}/confirm")).status_code == 200
+    after = (await client.get(f"/api/approvals/{made['id']}")).json()
+    assert after["result"]["summary"]["deployments"][0]["status"] == "success"
+    assert after["result"]["status_code"] == 200                                  # the rest of the stored result is untouched
+    assert (await row_of(made["id"])).result["summary"]["deployments"][0]["status"] == "pending"   # the row keeps what was written
+
+
+@pytest.mark.asyncio
 async def test_without_the_approval_route_the_stored_call_is_the_same_endpoint(client, op, world, respx_mock, tap):
     mock_deploy(respx_mock, world["base_url"])
     made = await _asked(client, op, world)
@@ -289,6 +305,9 @@ async def test_a_failure_of_one_firewall_is_a_result_of_the_executed_request(cli
     done = await client.post(f"/api/approvals/{made['id']}/approve")
     assert done.status_code == 200 and done.json()["request"]["status"] == "executed"
     assert done.json()["result"]["summary"]["deployments"][0]["status"] in ("error", "revert_failed")     # the state of the deployment, as always
+    assert done.json()["result"]["summary"]["deployments"][0]["message"]                                  # V-03: and the reason the firewall gave, not only "Error"
+    detail = (await client.get(f"/api/approvals/{made['id']}")).json()
+    assert detail["result"]["summary"]["deployments"][0]["message"]
 
 
 @pytest.mark.asyncio

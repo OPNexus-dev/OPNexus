@@ -17,12 +17,12 @@ describe("PERMISSION_MISSING names the permission in words (R29b)", () => {
 
   it("German", () => {
     expect(message("de", "PERMISSION_MISSING", { permission: "policy.read" }))
-      .toBe(`Ihre Rolle enthält dieses Recht nicht: „${de.accessRoles.perm.policy.read}“.`);
+      .toBe(`Deine Rolle enthält dieses Recht nicht: „${de.accessRoles.perm.policy.read}“.`);
   });
 
   it("an unknown key stays as the server sent it", () => {
     expect(message("en", "PERMISSION_MISSING", { permission: "no.such" })).toBe("Your role does not include this permission: “no.such”.");
-    expect(message("de", "PERMISSION_MISSING", { permission: "unmapped" })).toBe("Ihre Rolle enthält dieses Recht nicht: „unmapped“.");
+    expect(message("de", "PERMISSION_MISSING", { permission: "unmapped" })).toBe("Deine Rolle enthält dieses Recht nicht: „unmapped“.");
     expect(message("en", "PERMISSION_MISSING", { permission: "policy" })).toContain("“policy”");   // an area, not a permission
   });
 

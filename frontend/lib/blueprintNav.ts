@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { forgetMayRead, mayRead } from "@/lib/mayRead";
 import { usePermissions } from "@/lib/usePermissions";
 
 // The switch "Blueprints" (Settings, governance ``blueprints_enabled``, default off) decides whether the web interface shows blueprints at all:
@@ -23,6 +24,7 @@ function publish(next: Partial<Store>) {
 
 async function ask(): Promise<void> {
   try {
+    if (!(await mayRead("governance.read"))) { publish({ enabled: false, loaded: true, at: Date.now() }); return; }   // the server would only answer 403
     const governance = await api.getGovernance();
     publish({ enabled: governance.blueprints_enabled === true, loaded: true, at: Date.now() });
   } catch {
@@ -43,6 +45,7 @@ export function setBlueprintsEnabled(enabled: boolean): void {
 
 /** Back to "unknown": sign-in, sign-out, tests. */
 export function resetBlueprintSwitch(): void {
+  forgetMayRead();
   store = { enabled: false, loaded: false, at: 0 };
   inflight = null;
   subscribers.forEach((fn) => fn());

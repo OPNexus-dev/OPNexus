@@ -1,5 +1,6 @@
 "use client";
 
+import { LongLines } from "@/components/LongLines";
 import { useDirty } from "@/lib/useDirty";
 import { useConfirm } from "@/components/ui/Confirm";
 import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
@@ -346,7 +347,7 @@ function AliasesContent() {
                     <ApprovalBadge kind="alias" id={alias.id} />
                   </div>
                   {alias.description && <p className="mt-1 text-sm text-slate-500">{alias.description}</p>}
-                  <p className="mt-1 whitespace-pre-wrap font-mono text-xs text-slate-500">{alias.content || t("aliases.empty")}</p>
+                  <LongLines className="mt-1 whitespace-pre-wrap font-mono text-xs text-slate-500" text={alias.content || t("aliases.empty")} />
                   <p className="mt-2 text-xs text-slate-500">
                     {t("rules.targets", { active: alias.workflow_counts.active_targets, total: alias.workflow_counts.targets })}
                     {alias.workflow_counts.retained > 0 ? t("rules.retainedTargets", { count: alias.workflow_counts.retained }) : ""}

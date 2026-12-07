@@ -7,7 +7,7 @@ vi.mock("@/lib/api", async () => ({ ...(await vi.importActual<typeof import("@/l
 
 import type { RuleLifecycle } from "@/lib/api";
 import {
-  canRetryExpiry, configOf, DEFAULT_CONFIG, draftChanged, draftIsEmpty, draftOf, draftProblem, EMPTY_DRAFT, expiryFlags, fromLocalInput, isActiveState,
+  canRetryExpiry, configOf, earliestExpiry, DEFAULT_CONFIG, draftChanged, draftIsEmpty, draftOf, draftProblem, EMPTY_DRAFT, expiryFlags, fromLocalInput, isActiveState,
   isProblemState, lifecycleBadges, matchesLifecycleFilter, reviewStateOf, runRecertify, saveLifecycleDraft, toLocalInput, utcToday,
 } from "@/lib/ruleLifecycle";
 
@@ -178,6 +178,20 @@ describe("the form", () => {
     expect(draftProblem({ ...EMPTY_DRAFT, reviewOn: "2026-12-01" }, EMPTY_DRAFT, NOW)).toBe("reviewPast");
     expect(draftProblem({ ...EMPTY_DRAFT, reviewOn: "2026-12-05" }, EMPTY_DRAFT, NOW)).toBeNull();      // today is fine
     expect(draftProblem({ ...EMPTY_DRAFT, expiresLocal: "nonsense" }, EMPTY_DRAFT, NOW)).toBe("expiryInvalid");
+  });
+  it("V-11: an expiry that only just reaches 5 minutes is refused up front (the field holds whole minutes, the request takes a moment)", () => {
+    const at = (ms: number) => toLocalInput(new Date(NOW.getTime() + ms).toISOString());
+    expect(draftProblem({ ...EMPTY_DRAFT, expiresLocal: at(5 * 60_000) }, EMPTY_DRAFT, NOW)).toBe("expiryPast");
+    expect(draftProblem({ ...EMPTY_DRAFT, expiresLocal: at(5 * 60_000 + 30_000) }, EMPTY_DRAFT, NOW)).toBe("expiryPast");
+    expect(draftProblem({ ...EMPTY_DRAFT, expiresLocal: at(6 * 60_000) }, EMPTY_DRAFT, NOW)).toBeNull();
+    // 12:00:40: "now + 6 min" typed as 12:06 is cut from 12:06:40, which the server would refuse a moment later
+    const late = new Date("2026-12-05T12:00:40Z");
+    expect(draftProblem({ ...EMPTY_DRAFT, expiresLocal: toLocalInput("2026-12-05T12:06:00Z") }, EMPTY_DRAFT, late)).toBe("expiryPast");
+    expect(draftProblem({ ...EMPTY_DRAFT, expiresLocal: toLocalInput("2026-12-05T12:07:00Z") }, EMPTY_DRAFT, late)).toBeNull();
+  });
+  it("V-11: the earliest expiry is a full minute at least 6 minutes ahead", () => {
+    expect(earliestExpiry(NOW).toISOString()).toBe("2026-12-05T12:06:00.000Z");
+    expect(earliestExpiry(new Date("2026-12-05T12:00:01Z")).toISOString()).toBe("2026-12-05T12:07:00.000Z");
   });
   it("a date that is left as it is is no problem, even if it is overdue or about to pass", () => {
     const stored = { ...EMPTY_DRAFT, reviewOn: "2026-11-01", expiresLocal: toLocalInput("2026-12-05T12:01:00Z") };

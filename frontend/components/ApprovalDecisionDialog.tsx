@@ -84,7 +84,7 @@ const RESULT_TONE: Record<string, "success" | "warning" | "danger" | "neutral"> 
 
 /** What came of the roll-out: the answer, the firewalls, and for a running window the countdown and "Confirm now". */
 export function ApprovalResultView({ request, result }: { request: ApprovalRequest; result: ApprovalDecision["result"] }) {
-  const { t, errorMessage } = useLanguage();
+  const { t, ts, errorMessage } = useLanguage();
   const now = useNow(1000);
   const [confirming, setConfirming] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -93,6 +93,7 @@ export function ApprovalResultView({ request, result }: { request: ApprovalReque
   const confirm = confirmCall(request);
   const waiting = deployments.filter(awaitingConfirmation);
   const failed = request.status === "failed";
+  const refused = deployments.some((d) => d.status === "error" || d.status === "failed");   // rolled out, but a firewall did not take the change
   const code = result.error?.code;
 
   async function confirmNow() {
@@ -117,6 +118,10 @@ export function ApprovalResultView({ request, result }: { request: ApprovalReque
           <XCircle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span>{t("approvals.result.failed")}{code && <> {errorMessage({ code, params: result.error?.params }, "approvals.result.failedNoCode")}</>}</span>
         </p>
+      ) : refused ? (
+        <p role="alert" className="flex items-start gap-2 rounded-lg bg-flame-50 p-3 text-sm font-medium text-flame-800">
+          <XCircle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />{t("approvals.result.executedWithError")}
+        </p>
       ) : (
         <p role="status" className="flex items-center gap-2 rounded-lg bg-emerald-50 p-3 text-sm font-medium text-emerald-800">
           <CheckCircle2 size={18} aria-hidden="true" />{t("approvals.result.executed")}
@@ -129,6 +134,7 @@ export function ApprovalResultView({ request, result }: { request: ApprovalReque
             return (
               <li key={`${d.hostId ?? d.hostName}:${i}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                 <span className="break-words font-medium">{d.hostName}</span>
+                {d.message && (d.status === "error" || d.status === "failed") && <span className="w-full break-words text-xs text-red-700">{ts(d.message)}</span>}
                 <span className="flex items-center gap-2">
                   {left !== null && <span className="tabular-nums text-xs text-slate-600">{t("approvals.result.revertIn", { time: clock(left) })}</span>}
                   <Badge tone={RESULT_TONE[confirmed && d.status === "pending" ? "success" : d.status] ?? "neutral"}>

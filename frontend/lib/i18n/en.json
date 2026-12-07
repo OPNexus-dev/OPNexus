@@ -1,5 +1,10 @@
 {
   "common": {
+    "longLines": {
+      "showAll": "Show all {n} entries",
+      "showFewer": "Show fewer",
+      "more": "… and {n} more"
+    },
     "confirmTitle": "Please confirm",
     "confirm": "Confirm",
     "save": "Save",
@@ -723,7 +728,7 @@
     },
     "invalid": {
       "needsDate": "The automatic switch-off needs an expiry date.",
-      "expiryPast": "The expiry must be at least 5 minutes in the future.",
+      "expiryPast": "The expiry must be at least 5 minutes in the future; the input holds whole minutes, so the earliest time is {time}.",
       "reviewPast": "The review date must not be in the past.",
       "expiryInvalid": "The expiry is not a valid date and time."
     },
@@ -1541,6 +1546,7 @@
     "result": {
       "title": "Result of the roll-out",
       "executed": "Approved and rolled out.",
+      "executedWithError": "Approved and rolled out, but a firewall reported an error. See the reason below and check its state.",
       "failed": "The roll-out failed.",
       "failedNoCode": "Check the state on the firewall.",
       "windowOpen": "The confirmation window is running. Without a confirmation the change is reverted automatically.",

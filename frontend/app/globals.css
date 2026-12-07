@@ -153,6 +153,7 @@
   [data-theme="dark"] .bg-purple-50 { background-color: theme('colors.purple.950'); }
   [data-theme="dark"] .bg-purple-100 { background-color: theme('colors.purple.950'); }
   [data-theme="dark"] .text-brand-600 { color: theme('colors.brand.300'); }
+  [data-theme="dark"] .text-brand-700 { color: theme('colors.brand.300'); }
   [data-theme="dark"] .bg-brand-50 { background-color: theme('colors.brand.900'); }
   [data-theme="dark"] .text-sky-600 { color: theme('colors.sky.300'); }
   [data-theme="dark"] .text-sky-700 { color: theme('colors.sky.300'); }
@@ -172,6 +173,15 @@
   [data-theme="dark"] .text-orange-600 { color: theme('colors.orange.300'); }
   [data-theme="dark"] .text-orange-700 { color: theme('colors.orange.300'); }
   [data-theme="dark"] .text-orange-800 { color: theme('colors.orange.300'); }
+  /* Stock amber is still used for notices (confirmation window, drafts, warnings): same treatment as the brand's own warm colour. */
+  [data-theme="dark"] .bg-amber-50 { background-color: theme('colors.flame.950'); }
+  [data-theme="dark"] .bg-amber-100 { background-color: theme('colors.flame.950'); }
+  [data-theme="dark"] .text-amber-600 { color: theme('colors.flame.300'); }
+  [data-theme="dark"] .text-amber-700 { color: theme('colors.flame.300'); }
+  [data-theme="dark"] .text-amber-800 { color: theme('colors.flame.300'); }
+  [data-theme="dark"] .text-amber-900 { color: theme('colors.flame.300'); }
+  [data-theme="dark"] .border-amber-200 { border-color: theme('colors.flame.800'); }
+  [data-theme="dark"] .border-amber-300 { border-color: theme('colors.flame.800'); }
   [data-theme="dark"] .text-red-600 { color: theme('colors.red.300'); }
   [data-theme="dark"] .text-red-700 { color: theme('colors.red.300'); }
   [data-theme="dark"] .text-red-800 { color: theme('colors.red.300'); }

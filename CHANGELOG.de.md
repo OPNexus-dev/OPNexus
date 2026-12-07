@@ -33,9 +33,25 @@ in der App auf der Login-Seite, im Footer jeder Seite, auf `/about` und in
 den Einstellungen.
 
 Nächste Codenamen (der Reihe nach, wenn die jeweils nächste MINOR-Version
-ansteht): wird beim nächsten MINOR-Release festgelegt (Griffon ist mit 1.34.0 vergeben).
+ansteht): Florence, Geneva.
 
-## [1.43.0] "Edinburgh" — 2026-12-05
+## [1.43.1] "Edinburgh" — 2026-12-07
+
+- **Links auf den neuen Seiten waren im dunklen Design schlecht lesbar.** Die blauen Links auf *Blueprints* und *Freigaben* (und der *Zurück*-Link, der Objekt-Link in einem Antrag, die Links „Lauf fortsetzen“ und die Filter-Chips) behielten das dunkle Markenblau auf dunklem Grund und fielen durch die Kontrastprüfung. Sie haben jetzt das helle Markenblau wie die übrigen Links.
+- **Regelseite: zweimal schnell `d` gedrückt.** Das Tastenkürzel, das den Entwurf einer Regel aus- oder einschaltet, nahm beim zweiten Druck vor dem erneuten Lesen der Liste Stand und Version der Regel von vor dem ersten Druck; die zweite Änderung ging mit alter Version hinaus (abgelehnt als „inzwischen geändert“ oder falsch herum). Es läuft jetzt immer nur ein Umschalten; der zweite Druck wartet auf das Neuladen.
+- **`opnexus` ohne `.env`-Datei brach wortlos ab.** In einem Verzeichnis ohne `.env` (frischer Checkout, Doku-Build) endete jedes Kommando, auch `opnexus help` und `opnexus status`, stumm mit Status 2. Jetzt erscheinen die Hilfe oder die klare Meldung („docker-compose.yml nicht gefunden“). Installationen mit `.env` waren nicht betroffen.
+- **Freigaben: Die Detailseite eines ausgeführten Antrags folgte dem Bestätigungsfenster schlecht.** Nachdem die Änderung auf der Seite des Objekts bestätigt (oder nach Ablauf zurückgesetzt) worden war, zeigte der Antrag weiter „Wartet auf Bestätigung“, den Countdown und „Jetzt bestätigen“. Die Detailseite zeigt jetzt den aktuellen Stand jeder Firewall.
+- **Freigaben: Eine Firewall, die die ausgerollte Änderung abgelehnt hat, wurde als Erfolg gemeldet.** Das Ergebnis sagte grün „Freigegeben und ausgerollt“ neben einem roten Fehler-Kennzeichen, ohne Grund. Jetzt erscheint eine Warnung mit der Meldung der Firewall.
+- **Dunkles Design: Die gelben Hinweise waren helle Kästen mit braunem Text** (laufendes Bestätigungsfenster, Entwürfe, Warnungen auf den Freigabe-Seiten). Sie haben jetzt die dunklen warmen Farben.
+- **Menü und Dashboard einer Rolle, die nur Hosts lesen darf,** fragen den Server nicht mehr nach Freigaben und Governance-Einstellungen (zwei 403-Antworten bei jedem Laden).
+- **Blueprint-Lauf: „Abbrechen und entfernen“ antwortete 404,** wenn eine Regel des Laufs inzwischen gelöscht worden war, und der Lauf ließ sich nicht beenden. Eine Regel, die es nicht mehr gibt, wird übersprungen.
+- **Alias-Prüfung: Eine Liste mit hunderten Einträgen machte Karte und Dialog sehr lang,** die Kapazitätswarnung stand unten außerhalb des Bildes. Lange Listen zeigen die ersten Zeilen mit „Alle anzeigen“, die Kapazitätswarnung steht über den Änderungen.
+- **Regel-Ablauf: Das Formular prüft die 5-Minuten-Grenze selbst.** Das Feld kennt nur volle Minuten und die Anfrage braucht einen Moment; eine Zeit „jetzt + 6 Minuten“ konnte deshalb vom Server noch abgelehnt werden. Das Formular verlangt jetzt etwas mehr Abstand, nennt die früheste mögliche Zeit, läuft mit der Uhr mit und prüft beim Speichern noch einmal.
+- **Deutsche Oberfläche: eine Anredeform.** Texte der Seiten Freigaben, Lebenszyklus, Rollen, Bearbeitungskonflikt und Bereinigung mischten „du“ und „Sie“; alle sprechen jetzt mit „du“.
+- **Dokumentation.** Das Handbuch beschreibt das neue Verhalten: das Ergebnis einer Freigabe, wenn eine Firewall abgelehnt hat, den frühesten Ablauf, den das Formular annimmt, und den Kapazitätshinweis über den Änderungen mit *Alle anzeigen* für lange Aliase.
+- **Korrektur.** 1.43.0 erschien am 2026-12-06, nicht am 2026-12-05, wie die Überschrift sagte; die Überschrift ist berichtigt.
+
+## [1.43.0] "Edinburgh" — 2026-12-06
 
 *Zusammenarbeit im Team.* Freigaben nach dem Vier-Augen-Prinzip, eine Kapazitätsprüfung für Aliase, ein optionaler Regel-Lebenszyklus mit automatischem Abschalten zum Ablauf, die geführte Einrichtung einer neuen Firewall aus einem Blueprint, ein einheitlicher Hinweis bei Bearbeitungskonflikten und drei geschlossene Lücken bei eigenen Rollen.
 

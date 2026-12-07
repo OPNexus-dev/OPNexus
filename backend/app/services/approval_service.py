@@ -719,6 +719,35 @@ async def decide_problem(db: AsyncSession, row: ApprovalRequest, user: AdminUser
     return None
 
 
+async def current_result(db: AsyncSession, row: ApprovalRequest) -> dict:
+    """The stored result of an executed request, with the firewalls that were still "pending" at the time (the confirmation window was
+    running) brought up to date: the person confirmed in between, or the window ran out and the change was taken back. The stored row
+    stays as it was written; only what is read is current. Anything that cannot be looked up (object deleted since) stays as stored."""
+    result = row.result or {}
+    deployments = (result.get("summary") or {}).get("deployments")
+    if row.status != "executed" or not isinstance(deployments, list) or not any(isinstance(d, dict) and d.get("status") == "pending" for d in deployments):
+        return result
+    try:
+        _route, targets = await _row_targets(db, row, None)
+    except HTTPException:
+        return result
+    live: dict[str, Any] = {}
+    for target in targets:
+        for dep in getattr(target.obj, "deployments", None) or []:
+            live[str(dep.host_id)] = dep
+    fresh = []
+    for entry in deployments:
+        dep = live.get(str(entry.get("host_id"))) if isinstance(entry, dict) and entry.get("status") == "pending" else None
+        if dep is None:
+            fresh.append(entry)
+            continue
+        deadline = getattr(dep, "revert_deadline", None)
+        message = getattr(dep, "message", None)
+        fresh.append({**entry, "status": dep.status, "revert_deadline": deadline.isoformat() if deadline is not None else None,
+                      **({"message": message[:300]} if isinstance(message, str) and message else {})})
+    return {**result, "summary": {**result["summary"], "deployments": fresh}}
+
+
 async def live_view(db: AsyncSession, row: ApprovalRequest) -> dict:
     """For an open request: what a roll-out would be NOW (the preview of each object), whether the fingerprints still hold, and the
     desired order of the hierarchy rules on the affected firewalls (what an alias, NAT or hierarchy deploy re-establishes besides, L2)."""

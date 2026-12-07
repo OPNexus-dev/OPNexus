@@ -1,5 +1,10 @@
 {
   "common": {
+    "longLines": {
+      "showAll": "Alle {n} Einträge anzeigen",
+      "showFewer": "Weniger anzeigen",
+      "more": "… und {n} weitere"
+    },
     "confirmTitle": "Bitte bestätigen",
     "confirm": "Bestätigen",
     "save": "Speichern",
@@ -421,8 +426,8 @@
         "setupButton": "HA einrichten (dieser Server ist der Primär) …",
         "prepareButton": "Diesen Server zum Standby vorbereiten …",
         "sshPair": "Dieses Paar wurde mit SSH eingerichtet: Wechsel, Neuaufbau und Auflösen gehen dort im Terminal („opnexus ha …“). Über die Kopplung mit Code (neu einrichten) geht alles hier.",
-        "password": "Ihr Passwort",
-        "passwordHint": "Zur Sicherheit wird das Passwort Ihres Kontos noch einmal abgefragt.",
+        "password": "Dein Passwort",
+        "passwordHint": "Zur Sicherheit wird das Passwort deines Kontos noch einmal abgefragt.",
         "lost": "Der Server antwortet seit längerer Zeit nicht. Zustand im Terminal prüfen („opnexus ha status“).",
         "running": "Läuft …",
         "succeeded": "Fertig.",
@@ -431,11 +436,11 @@
         "back": "Zurück",
         "prepare": {
           "title": "Diesen Server zum Standby vorbereiten",
-          "intro": "Der Server schaltet den Kopplungs-Dienst ein und erzeugt einen Code. Den Code geben Sie auf dem künftigen Primär bei „HA einrichten“ ein. Der Standby wird dabei mit einer Kopie des Primärs überschrieben.",
+          "intro": "Der Server schaltet den Kopplungs-Dienst ein und erzeugt einen Code. Den Code gibst du auf dem künftigen Primär bei „HA einrichten“ ein. Der Standby wird dabei mit einer Kopie des Primärs überschrieben.",
           "ip": "Adresse dieses Servers",
           "ipHint": "Über diese Adresse erreicht der Primär diesen Server (Port 8445 muss offen sein).",
           "create": "Code erzeugen",
-          "yourCode": "Ihr Kopplungscode (gilt {minutes} Minuten, einmal verwendbar):",
+          "yourCode": "Dein Kopplungscode (gilt {minutes} Minuten, einmal verwendbar):",
           "copy": "Kopieren",
           "copied": "Kopiert",
           "again": "Neuen Code erzeugen",
@@ -474,7 +479,7 @@
             "text": "Der Partner wird Primär, dieser Server wird angehalten und danach Standby. Das dauert etwa eine Minute.",
             "gap": "Diese Seite verliert dabei die Verbindung. Danach unter der gemeinsamen Adresse (VIP) weiterarbeiten.",
             "run": "Wechseln",
-            "after": "Der Partner ist jetzt Primär. Bitte die gemeinsame Adresse (VIP) aufrufen. Diesen Server holen Sie dort unter „Standby neu aufbauen“ bzw. mit „opnexus ha resync“ zurück."
+            "after": "Der Partner ist jetzt Primär. Bitte die gemeinsame Adresse (VIP) aufrufen. Diesen Server holst du dort unter „Standby neu aufbauen“ bzw. mit „opnexus ha resync“ zurück."
           },
           "rebuild": {
             "button": "Standby neu aufbauen",
@@ -714,7 +719,7 @@
       "reviewOn": "Prüfen bis",
       "reviewOnHint": "Bis wann jemand bestätigen muss, dass die Regel noch gebraucht wird. „Als geprüft markieren“ setzt das Datum um das Prüfintervall aus den Einstellungen weiter.",
       "expiresAt": "Läuft ab",
-      "expiresHint": "Datum und Uhrzeit in Ihrer lokalen Zeit. Ohne den Schalter darunter ist der Ablauf nur eine Erinnerung im Bericht und in den Benachrichtigungen.",
+      "expiresHint": "Datum und Uhrzeit in deiner lokalen Zeit. Ohne den Schalter darunter ist der Ablauf nur eine Erinnerung im Bericht und in den Benachrichtigungen.",
       "autoDisable": "Regel zum Ablauf automatisch deaktivieren",
       "autoDisableHint": "OPNexus schaltet die Regel dann über das normale Ausrollen auf den Firewalls ab, mit allen üblichen Prüfungen. Findet eine Prüfung ein Problem, wird nichts geschrieben und ein Alarm ausgelöst.",
       "blockWarning": "Zum Ablauf wird diese Sperre aufgehoben: Der Verkehr, den sie stoppt, kommt wieder durch.",
@@ -723,15 +728,15 @@
     },
     "invalid": {
       "needsDate": "Die automatische Deaktivierung braucht ein Ablaufdatum.",
-      "expiryPast": "Der Ablauf muss mindestens 5 Minuten in der Zukunft liegen.",
+      "expiryPast": "Der Ablauf muss mindestens 5 Minuten in der Zukunft liegen. Das Feld kennt nur volle Minuten, die früheste Zeit ist {time}.",
       "reviewPast": "Das Prüfdatum darf nicht in der Vergangenheit liegen.",
       "expiryInvalid": "Der Ablauf ist kein gültiges Datum mit Uhrzeit."
     },
     "badge": {
       "overdue": "Prüfung überfällig ({date})",
       "due": "Prüfung fällig {date}",
-      "overdueTip": "Das Prüfdatum ist verstrichen. Prüfen Sie, ob die Regel noch gebraucht wird, und markieren Sie sie als geprüft.",
-      "dueTip": "Das Prüfdatum rückt näher. Prüfen Sie, ob die Regel noch gebraucht wird, und markieren Sie sie als geprüft.",
+      "overdueTip": "Das Prüfdatum ist verstrichen. Prüfe, ob die Regel noch gebraucht wird, und markiere sie als geprüft.",
+      "dueTip": "Das Prüfdatum rückt näher. Prüfe, ob die Regel noch gebraucht wird, und markiere sie als geprüft.",
       "expires": "Läuft ab {date}",
       "expiresOff": "Wird deaktiviert {date}",
       "expired": "Abgelaufen {date}",
@@ -792,11 +797,11 @@
     "editor": {
       "title": "Lebenszyklus (Besitzer, Ticket, Prüfung, Ablauf)",
       "newNote": "Wird gespeichert, sobald die Regel angelegt ist.",
-      "createdButFailed": "Die Regel wurde angelegt, aber ihr Lebenszyklus konnte nicht gespeichert werden ({reason}). Korrigieren Sie ihn unten und speichern Sie den Lebenszyklus."
+      "createdButFailed": "Die Regel wurde angelegt, aber ihr Lebenszyklus konnte nicht gespeichert werden ({reason}). Korrigiere ihn unten und speichere den Lebenszyklus."
     },
     "report": {
       "title": "Regel-Lebenszyklus",
-      "intro": "Jede zentrale Regel mit Besitzer, Prüfdatum und Ablauf. Prüfen Sie, was fällig ist, markieren Sie Regeln als geprüft und exportieren Sie die Liste für ein Audit.",
+      "intro": "Jede zentrale Regel mit Besitzer, Prüfdatum und Ablauf. Prüfe, was fällig ist, markiere Regeln als geprüft und exportiere die Liste für ein Audit.",
       "searchPlaceholder": "Regel, Besitzer oder Ticket suchen",
       "searchLabel": "Lebenszyklus-Bericht durchsuchen",
       "filterLabel": "Anzeigen",
@@ -1349,11 +1354,11 @@
   },
   "editConflict": {
     "title": "Inzwischen geändert",
-    "by": "{by} hat das um {at} gespeichert, nachdem Sie es geöffnet haben.",
-    "byOnly": "{by} hat das gespeichert, nachdem Sie es geöffnet haben.",
-    "unknown": "Jemand anderes hat das gespeichert, nachdem Sie es geöffnet haben.",
-    "keep": "Ihre Eingaben stehen noch da. Laden Sie neu, um die aktuellen Werte zu holen; sie ersetzen Ihre Eingaben.",
-    "gone": "Diesen Eintrag gibt es nicht mehr. Schließen Sie den Dialog.",
+    "by": "{by} hat das um {at} gespeichert, nachdem du es geöffnet hast.",
+    "byOnly": "{by} hat das gespeichert, nachdem du es geöffnet hast.",
+    "unknown": "Jemand anderes hat das gespeichert, nachdem du es geöffnet hast.",
+    "keep": "Deine Eingaben stehen noch da. Lade neu, um die aktuellen Werte zu holen; sie ersetzen deine Eingaben.",
+    "gone": "Diesen Eintrag gibt es nicht mehr. Schließe den Dialog.",
     "reload": "Neu laden"
   },
   "approvals": {
@@ -1397,7 +1402,7 @@
       "button": "Freigeben und ausrollen",
       "title": "Freigeben und ausrollen",
       "submit": "Jetzt freigeben und ausrollen",
-      "intro": "Mit dem Freigeben wird diese Änderung sofort ausgerollt, mit Ihrer Sitzung. Sie geben genau das frei, was auf der Seite steht; die üblichen Schutzmechanismen (Wartungssperre, Bestätigungsfenster, automatischer Rollback) gelten weiter.",
+      "intro": "Mit dem Freigeben wird diese Änderung sofort ausgerollt, mit deiner Sitzung. Du gibst genau das frei, was auf der Seite steht; die üblichen Schutzmechanismen (Wartungssperre, Bestätigungsfenster, automatischer Rollback) gelten weiter.",
       "hosts": "Firewalls: {hosts}",
       "by": "beantragt von {name}",
       "staleNote": "Der Antrag ist überholt und lässt sich nicht mehr freigeben.",
@@ -1410,7 +1415,7 @@
       "askAnyway": "Diese Änderung könnte OPNexus oder einen Verwaltungsweg von {hosts} abschneiden. Trotzdem freigeben und ausrollen?",
       "failed": "Der Antrag konnte nicht freigegeben werden.",
       "cannot": {
-        "own_request": "Das ist Ihr eigener Antrag. Eine zweite Person muss ihn freigeben (Selbstfreigabe geht nur bei genau einem Freigeber-Konto und wenn sie in den Einstellungen erlaubt ist).",
+        "own_request": "Das ist dein eigener Antrag. Eine zweite Person muss ihn freigeben (Selbstfreigabe geht nur bei genau einem Freigeber-Konto und wenn sie in den Einstellungen erlaubt ist).",
         "permission": "Recht fehlt: {permission}",
         "not_open": "Der Antrag ist nicht mehr offen.",
         "expired": "Der Antrag ist abgelaufen.",
@@ -1422,7 +1427,7 @@
     "detail": {
       "back": "Zurück zu den Freigaben",
       "notFound": "Diesen Antrag gibt es nicht",
-      "notFoundHint": "Er wurde vielleicht entfernt, oder Sie dürfen ihn nicht sehen.",
+      "notFoundHint": "Er wurde vielleicht entfernt, oder du darfst ihn nicht sehen.",
       "loadFailed": "Der Antrag konnte nicht geladen werden.",
       "stale": "Dieser Antrag ist überholt: Entwurf, Ziele oder der Stand auf der Firewall haben sich seit dem Antrag geändert. Er lässt sich nicht mehr freigeben, es braucht einen neuen Antrag. Das Bild unten stammt vom Zeitpunkt des Antrags.",
       "liveFailed": "Der aktuelle Stand ließ sich nicht abgleichen: ",
@@ -1483,8 +1488,8 @@
     },
     "list": {
       "loadFailed": "Die Anträge konnten nicht geladen werden.",
-      "forbidden": "Sie dürfen Freigaben nicht ansehen",
-      "forbiddenHint": "Bitten Sie eine Administratorin oder einen Administrator um das Recht, Freigaben zu lesen.",
+      "forbidden": "Du darfst Freigaben nicht ansehen",
+      "forbiddenHint": "Bitte eine Administratorin oder einen Administrator um das Recht, Freigaben zu lesen.",
       "dutyOff": "Die Freigabepflicht ist ausgeschaltet. Frühere Anträge stehen hier zum Nachlesen.",
       "counters": "Zähler",
       "chip": {
@@ -1522,8 +1527,8 @@
       "withdrawFailed": "Der Antrag konnte nicht zurückgezogen werden.",
       "noMatch": "Kein Antrag passt zum Filter.",
       "empty": {
-        "waiting": "Nichts wartet auf Ihre Entscheidung",
-        "mine": "Sie haben keinen Antrag gestellt",
+        "waiting": "Nichts wartet auf deine Entscheidung",
+        "mine": "Du hast keinen Antrag gestellt",
         "all": "Es gibt noch keine Anträge"
       },
       "emptyHint": "Ein Antrag erscheint hier, sobald ein Ausrollen die Freigabe einer zweiten Person braucht."
@@ -1532,7 +1537,7 @@
       "button": "Ablehnen",
       "title": "Antrag ablehnen",
       "submit": "Antrag ablehnen",
-      "intro": "Es wird nichts ausgerollt. Der Antragsteller sieht Ihren Kommentar.",
+      "intro": "Es wird nichts ausgerollt. Der Antragsteller sieht deinen Kommentar.",
       "commentLabel": "Begründung",
       "commentPlaceholder": "Warum wird der Antrag abgelehnt?",
       "commentNeeded": "Eine Begründung ist nötig.",
@@ -1541,11 +1546,12 @@
     "result": {
       "title": "Ergebnis des Ausrollens",
       "executed": "Freigegeben und ausgerollt.",
+      "executedWithError": "Freigegeben und ausgerollt, aber eine Firewall meldet einen Fehler. Den Grund siehst du unten; prüfe ihren Stand.",
       "failed": "Das Ausrollen ist fehlgeschlagen.",
-      "failedNoCode": "Prüfen Sie den Stand auf der Firewall.",
+      "failedNoCode": "Prüfe den Stand auf der Firewall.",
       "windowOpen": "Das Bestätigungsfenster läuft. Ohne Bestätigung wird die Änderung automatisch zurückgenommen.",
       "confirmNow": "Jetzt bestätigen",
-      "confirmElsewhere": "Bestätigen Sie auf der Seite des Objekts, bevor das Fenster endet.",
+      "confirmElsewhere": "Bestätige auf der Seite des Objekts, bevor das Fenster endet.",
       "confirmFailed": "Die Bestätigung ist fehlgeschlagen.",
       "confirmed": "Bestätigt",
       "revertIn": "Rücknahme in {time}",
@@ -2234,32 +2240,32 @@
     "UPDATE_CHECK_MANAGED_BY_SERVER": "Die Versionsprüfung ist durch UPDATE_CHECK_URL in der .env des Servers festgelegt und lässt sich hier nicht ändern.",
     "UPDATE_CHECK_URL_INVALID": "Die Feed-Adresse muss mit http:// oder https:// beginnen und darf keine Leerzeichen enthalten.",
     "ADMIN_REQUIRED": "Diese Funktion erfordert die Rolle „Admin“.",
-    "PERMISSION_MISSING": "Ihre Rolle enthält dieses Recht nicht: „{permission}“.",
+    "PERMISSION_MISSING": "Deine Rolle enthält dieses Recht nicht: „{permission}“.",
     "ROLE_NOT_FOUND": "Diese Rolle gibt es nicht.",
     "ROLE_EXISTS": "Eine Rolle mit diesem Namen gibt es schon.",
-    "ROLE_BUILTIN": "Eingebaute Rollen lassen sich weder ändern noch löschen. Kopieren Sie eine, um eine eigene anzulegen.",
-    "OWN_ROLE_UNCHANGEABLE": "Die eigene Rolle lässt sich nicht ändern. Bitten Sie eine andere Administratorin oder einen anderen Administrator.",
-    "ROLE_IN_USE": "Die Rolle wird noch verwendet: {accounts} Konto/Konten und {sso_groups} SSO-Gruppe(n). Geben Sie diesen zuerst eine andere Rolle.",
+    "ROLE_BUILTIN": "Eingebaute Rollen lassen sich weder ändern noch löschen. Kopiere eine, um eine eigene anzulegen.",
+    "OWN_ROLE_UNCHANGEABLE": "Die eigene Rolle lässt sich nicht ändern. Bitte eine andere Administratorin oder einen anderen Administrator.",
+    "ROLE_IN_USE": "Die Rolle wird noch verwendet: {accounts} Konto/Konten und {sso_groups} SSO-Gruppe(n). Gib diesen zuerst eine andere Rolle.",
     "ROLE_INVALID": "Die Rolle ist nicht gültig (Feld: {field}). Ein Name hat 1 bis 80 Zeichen; ein Schlüssel nur Kleinbuchstaben, Ziffern und einzelne Bindestriche.",
     "ROLE_PERMISSION_UNKNOWN": "Unbekanntes Recht: {permissions}",
-    "ROLE_PERMISSION_NOT_YOURS": "Sie können nichts vergeben, was Sie selbst nicht haben: {permissions}",
-    "APPROVAL_REQUIRED": "Diese Änderung braucht eine Freigabe, bevor sie auf {hosts} ausgerollt wird. Beantragen Sie sie, eine zweite Person entscheidet.",
+    "ROLE_PERMISSION_NOT_YOURS": "Du kannst nichts vergeben, was du selbst nicht hast: {permissions}",
+    "APPROVAL_REQUIRED": "Diese Änderung braucht eine Freigabe, bevor sie auf {hosts} ausgerollt wird. Beantrage sie, eine zweite Person entscheidet.",
     "APPROVAL_NOT_APPLICABLE": "Für diese Aktion kann keine Freigabe beantragt werden, oder sie braucht keine.",
     "APPROVAL_NOT_FOUND": "Freigabe-Antrag nicht gefunden.",
     "APPROVAL_ALREADY_OPEN": "Für diese Änderung gibt es bereits einen offenen Antrag.",
     "APPROVAL_NOT_OPEN": "Dieser Antrag ist nicht mehr offen (Status: {status}).",
-    "APPROVAL_STALE": "Die Änderung wurde nach dem Antrag verändert (Entwurf, Ziele oder Stand der Firewall). Beantragen Sie die Freigabe neu.",
-    "APPROVAL_EXPIRED": "Dieser Antrag ist abgelaufen. Beantragen Sie die Freigabe neu.",
-    "APPROVAL_SELF_FORBIDDEN": "Sie können Ihren eigenen Antrag nicht freigeben. Eine zweite Person mit Freigaberecht muss entscheiden.",
+    "APPROVAL_STALE": "Die Änderung wurde nach dem Antrag verändert (Entwurf, Ziele oder Stand der Firewall). Beantrage die Freigabe neu.",
+    "APPROVAL_EXPIRED": "Dieser Antrag ist abgelaufen. Beantrage die Freigabe neu.",
+    "APPROVAL_SELF_FORBIDDEN": "Du kannst deinen eigenen Antrag nicht freigeben. Eine zweite Person mit Freigaberecht muss entscheiden.",
     "APPROVAL_REQUESTER_INVALID": "Das Konto, das den Antrag gestellt hat, existiert nicht mehr oder darf das nicht mehr beantragen. Der Antrag wurde zurückgezogen.",
     "APPROVAL_NOT_REQUESTER": "Nur wer den Antrag gestellt hat, kann ihn zurückziehen.",
     "APPROVAL_CLAIM_INVALID": "Die Freigabe gilt nicht für diese Aktion.",
-    "APPROVAL_TOO_MANY_OPEN": "Sie haben bereits {limit} offene Anträge. Warten Sie auf eine Entscheidung oder ziehen Sie einige zurück.",
-    "APPROVAL_COMMENT_REQUIRED": "Bitte geben Sie einen Kommentar ein.",
-    "APPROVAL_PERMISSION_MISSING": "Ihre Rolle enthält das dafür nötige Recht nicht: „{permission}“.",
-    "APPROVAL_SECRET_MISSING": "Das gespeicherte Geheimnis zu diesem Antrag ist nicht mehr vorhanden. Beantragen Sie die Änderung erneut.",
+    "APPROVAL_TOO_MANY_OPEN": "Du hast bereits {limit} offene Anträge. Warte auf eine Entscheidung oder ziehe einige zurück.",
+    "APPROVAL_COMMENT_REQUIRED": "Bitte gib einen Kommentar ein.",
+    "APPROVAL_PERMISSION_MISSING": "Deine Rolle enthält das dafür nötige Recht nicht: „{permission}“.",
+    "APPROVAL_SECRET_MISSING": "Das gespeicherte Geheimnis zu diesem Antrag ist nicht mehr vorhanden. Beantrage die Änderung erneut.",
     "APPROVAL_SETTINGS_INVALID": "Die Einstellungen der Freigabe sind ungültig (Feld: {field}, {reason}).",
-    "APPROVAL_OUTCOME_UNKNOWN": "Der Ausgang der freigegebenen Änderung ist unklar. Prüfen Sie den Stand der Firewall.",
+    "APPROVAL_OUTCOME_UNKNOWN": "Der Ausgang der freigegebenen Änderung ist unklar. Prüfe den Stand der Firewall.",
     "APPROVAL_CALL_INVALID": "Der Antrag ist ungültig (Feld: {field}).",
     "API_TOKEN_LIMIT_REACHED": "Es sind höchstens {limit} API-Tokens pro Benutzer möglich. Widerrufe zuerst nicht mehr benötigte Tokens.",
     "BACKUP_UNLESBAR": "Das Backup lässt sich nicht lesen: {reason}",
@@ -2321,8 +2327,8 @@
     "BLUEPRINT_ITEM_FAILED": "„{object}“ konnte nicht ausgerollt werden ({error}). Fortfahren versucht es noch einmal; oder die Einrichtung abbrechen.",
     "BLUEPRINT_VERIFY_FAILED": "Die Prüfung hat ein Problem gefunden: {failed}. Beheben und erneut prüfen, oder die Einrichtung abbrechen.",
     "BLUEPRINT_BACKUP_FAILED": "Die Konfigurationssicherung von {host} ist fehlgeschlagen ({reason}). Es wurde nichts geändert: die Einrichtung braucht diese Kopie als letzten Rückweg.",
-    "BLUEPRINT_HIERARCHY_GROUP_TAKEN": "{host} ist schon in einer anderen Hierarchie-Gruppe, und eine Firewall gehört höchstens zu einer. Nehmen Sie sie zuerst aus dieser Gruppe heraus oder wählen Sie eine Vorlage ohne Hierarchie-Gruppe.",
-    "BLUEPRINT_OBJECT_NEVER_APPROVED": "Für {host} ist eine Freigabe nötig, und diese Objekte wurden noch nie auf einer anderen Firewall freigegeben und ausgerollt (oder haben sich seitdem geändert): {objects}. Ein Blueprint richtet eine neue Firewall nur mit Objekten ein, die anderswo schon aktiv und bestätigt sind. Rollen Sie sie zuerst auf einer bestehenden Firewall aus (mit Freigabe) und starten Sie dann die Einrichtung.",
+    "BLUEPRINT_HIERARCHY_GROUP_TAKEN": "{host} ist schon in einer anderen Hierarchie-Gruppe, und eine Firewall gehört höchstens zu einer. Nimm sie zuerst aus dieser Gruppe heraus oder wähle eine Vorlage ohne Hierarchie-Gruppe.",
+    "BLUEPRINT_OBJECT_NEVER_APPROVED": "Für {host} ist eine Freigabe nötig, und diese Objekte wurden noch nie auf einer anderen Firewall freigegeben und ausgerollt (oder haben sich seitdem geändert): {objects}. Ein Blueprint richtet eine neue Firewall nur mit Objekten ein, die anderswo schon aktiv und bestätigt sind. Rolle sie zuerst auf einer bestehenden Firewall aus (mit Freigabe) und starte dann die Einrichtung.",
     "ANALYSE_ADRESSE_UNGUELTIG": "Keine gültige IP-Adresse ({field}: {value}). Bitte eine einzelne IPv4- oder IPv6-Adresse angeben, keinen Hostnamen.",
     "ANALYSE_FAMILIEN_MISCHUNG": "Quelle und Ziel müssen beide IPv4 oder beide IPv6 sein.",
     "ANALYSE_INTERFACE_UNBEKANNT": "Interface „{interface}“ gibt es auf dieser Firewall nicht. Vorhanden: {known}.",
@@ -3431,7 +3437,7 @@
   },
   "accessRoles": {
     "title": "Rollen",
-    "intro": "Eine Rolle ist eine Auswahl von Rechten. Ein Konto hat genau eine Rolle. Die eingebauten Rollen bleiben, wie sie sind; legen Sie eigene an, etwa für Prüfer, die nur das Audit-Protokoll lesen, oder für Personen, die Änderungen vorbereiten, aber nicht ausrollen dürfen.",
+    "intro": "Eine Rolle ist eine Auswahl von Rechten. Ein Konto hat genau eine Rolle. Die eingebauten Rollen bleiben, wie sie sind; lege eigene an, etwa für Prüfer, die nur das Audit-Protokoll lesen, oder für Personen, die Änderungen vorbereiten, aber nicht ausrollen dürfen.",
     "new": "Neue Rolle",
     "copy": "Als neue Rolle kopieren",
     "edit": "Bearbeiten",
@@ -3440,7 +3446,7 @@
     "deleteTitle": "Rolle „{name}“ löschen?",
     "deleteBody": "Kein Konto und keine SSO-Gruppe verwendet sie.",
     "builtin": "Eingebaut",
-    "builtinHint": "Eingebaute Rollen lassen sich nicht ändern. Kopieren Sie eine, um eine eigene zu beginnen.",
+    "builtinHint": "Eingebaute Rollen lassen sich nicht ändern. Kopiere eine, um eine eigene zu beginnen.",
     "colName": "Rolle",
     "colPermissions": "Rechte",
     "colAccounts": "Konten",
@@ -3449,8 +3455,8 @@
     "fieldDescription": "Beschreibung",
     "fieldPermissions": "Rechte",
     "permissionCount": "{count} von {total}",
-    "onlyYours": "Sie können nur Rechte vergeben, die Sie selbst haben.",
-    "notYours": "Dieses Recht haben Sie selbst nicht.",
+    "onlyYours": "Du kannst nur Rechte vergeben, die du selbst hast.",
+    "notYours": "Dieses Recht hast du selbst nicht.",
     "secretHint": "Wird einem Token unterhalb des Bereichs „admin“ nie gegeben.",
     "saved": "Rolle gespeichert",
     "created": "Rolle angelegt",
@@ -5641,20 +5647,20 @@
       "previewDisable": "Vorschau: Deaktivieren",
       "previewDelete": "Vorschau: Löschen",
       "clear": "Auswahl aufheben",
-      "none": "Wählen Sie mindestens eine Regel aus.",
+      "none": "Wähle mindestens eine Regel aus.",
       "locked": "Gesperrt, bis Verwaltungsquellen eingetragen sind.",
       "busy": "Es ist noch eine Bereinigung offen: erst bestätigen oder zurücksetzen.",
       "otherKind": "Eine Bereinigung kann nicht Deaktivieren und Löschen mischen. Zuerst die andere Auswahl aufheben.",
       "limit": "Höchstens {max} Regeln je Bereinigung (Einstellung).",
       "needsAck": "Bestätigung nötig",
-      "needsAckHint": "Der Befund beruht auf einer Annahme. Vor der Vorschau bestätigen Sie für diese Regel ausdrücklich, dass sie nicht gebraucht wird."
+      "needsAckHint": "Der Befund beruht auf einer Annahme. Vor der Vorschau bestätigst du für diese Regel ausdrücklich, dass sie nicht gebraucht wird."
     },
     "settings": {
       "link": "Einstellungen",
       "title": "Regel-Bereinigung",
       "intro": "Grenzen und Schutz für das Deaktivieren, Löschen und Wiederherstellen von Regeln im Bereich Analyse, Bereinigung.",
       "sources": "Verwaltungsquellen",
-      "sourcesHint": "Adressen oder Netze, von denen aus die Firewalls verwaltet werden (OPNexus selbst, Ihr Arbeitsplatz, ein Jump-Host). Eine Regel, die den Zugang von dort zur Firewall treffen könnte, wird nie deaktiviert. Ohne Eintrag ist die Bereinigung gesperrt. Nur IP-Adressen oder Netze (CIDR), keine Namen.",
+      "sourcesHint": "Adressen oder Netze, von denen aus die Firewalls verwaltet werden (OPNexus selbst, dein Arbeitsplatz, ein Jump-Host). Eine Regel, die den Zugang von dort zur Firewall treffen könnte, wird nie deaktiviert. Ohne Eintrag ist die Bereinigung gesperrt. Nur IP-Adressen oder Netze (CIDR), keine Namen.",
       "sourcesPlaceholder": "203.0.113.10\n198.51.100.0/24",
       "sourcesInvalid": "„{value}“ ist keine IP-Adresse und kein Netz (z. B. 203.0.113.10 oder 198.51.100.0/24). Hostnamen sind nicht erlaubt.",
       "sourcesEverything": "„{value}“ umfasst den gesamten Adressraum und würde jede Regel schützen.",
@@ -5677,7 +5683,7 @@
     },
     "mgmt": {
       "title": "Bereinigung gesperrt: Verwaltungsquellen fehlen",
-      "text": "Tragen Sie die Adressen ein, von denen aus Ihre Firewalls verwaltet werden. Danach schaltet die Bereinigung keine Regel ab, die diesen Zugang treffen könnte.",
+      "text": "Trage die Adressen ein, von denen aus deine Firewalls verwaltet werden. Danach schaltet die Bereinigung keine Regel ab, die diesen Zugang treffen könnte.",
       "hint": "OPNexus prüft für jede gewählte Regel, ob sie ein Paket von einer Verwaltungsquelle an die Verwaltungsadresse und den Port der Firewall treffen kann. Trifft sie oder ist das nicht sicher auszuschließen, bleibt sie unangetastet. Nur IP-Adressen oder Netze (CIDR).",
       "askAdmin": "Ein Administrator muss die Verwaltungsquellen in den Einstellungen eintragen."
     },
@@ -5713,9 +5719,9 @@
       "external": "extern geändert",
       "externalHint": "Seit der Beobachtung wurde die Regel außerhalb von OPNexus geändert.",
       "acknowledged": "ausdrücklich bestätigt",
-      "autoRevert": "Danach haben Sie {window} Zeit zu prüfen, ob alles funktioniert und die Firewall erreichbar ist. Bestätigen Sie in dieser Zeit nicht, setzt OPNexus die Änderung automatisch zurück.",
+      "autoRevert": "Danach hast du {window} Zeit zu prüfen, ob alles funktioniert und die Firewall erreichbar ist. Bestätigst du in dieser Zeit nicht, setzt OPNexus die Änderung automatisch zurück.",
       "confirmName": "Name der Firewall zur Bestätigung",
-      "confirmNameHint": "Geben Sie den Namen der Firewall genau so ein. Das verhindert, dass versehentlich die falsche Firewall geändert wird.",
+      "confirmNameHint": "Gib den Namen der Firewall genau so ein. Das verhindert, dass versehentlich die falsche Firewall geändert wird.",
       "confirmNameAria": "Name der Firewall zur Bestätigung eingeben: {host}",
       "deployDisabledName": "Der Name muss genau dem der Firewall entsprechen.",
       "deployNotAdmin": "Nur Administratoren dürfen ausrollen. Eine Vorschau gehört dem, der sie erstellt hat: ein Administrator muss selbst eine neue Vorschau öffnen.",
@@ -5726,9 +5732,9 @@
       }
     },
     "ack": {
-      "title": "Diese Befunde beruhen auf einer Annahme. Bestätigen Sie jede Regel einzeln.",
+      "title": "Diese Befunde beruhen auf einer Annahme. Bestätige jede Regel einzeln.",
       "text": "Nicht belegt: Zeitplan, Aliasinhalt oder Beobachtungszeitraum sind geschätzt. Ich habe geprüft, dass die Regel „{rule}“ nicht gebraucht wird.",
-      "enableTitle": "Das Einschalten dieser Sperrregel kann den Verwaltungszugang treffen. Bestätigen Sie jede Regel einzeln.",
+      "enableTitle": "Das Einschalten dieser Sperrregel kann den Verwaltungszugang treffen. Bestätige jede Regel einzeln.",
       "enableText": "Ich habe geprüft, dass das Einschalten von „{rule}“ den Zugang von OPNexus und der Verwaltung zur Firewall nicht sperrt."
     },
     "protect": {
@@ -5747,7 +5753,7 @@
       "failed": "Das Ausrollen ist fehlgeschlagen."
     },
     "toast": {
-      "deployedConfirm": "Angewendet. Prüfen Sie jetzt die Firewall und bestätigen Sie, sonst wird zurückgesetzt.",
+      "deployedConfirm": "Angewendet. Prüfe jetzt die Firewall und bestätige, sonst wird zurückgesetzt.",
       "deployedDone": "Erledigt.",
       "deployedCheck": "Nicht vollständig: Details im Kasten oben.",
       "confirm": {
@@ -5784,7 +5790,7 @@
       },
       "state": {
         "running": "OPNexus schreibt die Änderung gerade auf die Firewall. Die automatische Rücknahme ist bereits scharf.",
-        "awaiting_confirm": "Die Änderung ist auf der Firewall angewendet. Prüfen Sie, ob alles funktioniert und die Firewall erreichbar ist, und bestätigen Sie dann.",
+        "awaiting_confirm": "Die Änderung ist auf der Firewall angewendet. Prüfe, ob alles funktioniert und die Firewall erreichbar ist, und bestätige dann.",
         "partial": "Nicht alle Regeln konnten geändert werden. Bestätigen ist gesperrt: jetzt zurücksetzen oder auf die automatische Rücknahme warten.",
         "apply_failed": "Die Regeln sind geändert, aber das Anwenden auf der Firewall ist fehlgeschlagen. Jetzt zurücksetzen oder auf die automatische Rücknahme warten.",
         "reverting": "OPNexus setzt die Änderung gerade zurück.",
@@ -5808,7 +5814,7 @@
       "retryRevert": "Zurücksetzen wiederholen",
       "retryCheck": "Erneut prüfen",
       "retryNeedsAdmin": "Nur Administratoren dürfen wiederholen.",
-      "autoRevertNote": "Bestätigen heißt: Sie erreichen die Firewall noch. Bestätigen Sie nicht, setzt OPNexus nach Ablauf der Zeit automatisch zurück. Bestätigen ist nur in der Browser-Sitzung möglich, nicht per API-Token."
+      "autoRevertNote": "Bestätigen heißt: Du erreichst die Firewall noch. Bestätigst du nicht, setzt OPNexus nach Ablauf der Zeit automatisch zurück. Bestätigen ist nur in der Browser-Sitzung möglich, nicht per API-Token."
     },
     "status": {
       "preview": "Vorschau",

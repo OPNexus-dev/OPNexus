@@ -11,6 +11,7 @@ const mk = (id: string, name: string, over: Record<string, unknown> = {}) => ({
 let rules: ReturnType<typeof mk>[];
 let readOnly = false;
 let confirmAnswer = true;
+let listGate: Promise<void> | null = null;   // holds the next reading of the list until it is released
 const shown: [string, string?][] = [];
 const calls = { updateRule: vi.fn(), createRule: vi.fn() };
 
@@ -22,7 +23,7 @@ vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: (m: string, t
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   const known: Record<string, unknown> = {
-    listRules: () => Promise.resolve(rules),
+    listRules: () => (listGate ? listGate.then(() => rules) : Promise.resolve(rules)),
     listHosts: () => Promise.resolve([{ id: "h1", name: "fw1", status: "online" }]),
     listGroups: () => Promise.resolve([]),
     getRuleUsage: () => Promise.resolve([]),
@@ -51,7 +52,7 @@ async function ready() {
 
 describe("Rules page keyboard (R15)", () => {
   beforeEach(() => {
-    readOnly = false; confirmAnswer = true; shown.length = 0;
+    readOnly = false; confirmAnswer = true; shown.length = 0; listGate = null;
     rules = [mk("a", "Alpha"), mk("b", "Bravo"), mk("c", "Charlie", { enabled: false })];
     calls.updateRule = vi.fn(() => Promise.resolve({}));
     calls.createRule = vi.fn(() => Promise.resolve({}));
@@ -92,6 +93,26 @@ describe("Rules page keyboard (R15)", () => {
     expect(body).toMatchObject({ description: "Alpha", enabled: false, target_host_ids: ["h1"] });
     expect(calls.createRule).not.toHaveBeenCalled();
     await waitFor(() => expect(shown.some(([m]) => m === "rules.keys.disabled")).toBe(true));
+  });
+
+  it("a second d while the list is still being read does not send a second change with the old version", async () => {
+    await ready();
+    await press("j");
+    let release: () => void = () => {};
+    listGate = new Promise<void>((resolve) => { release = resolve; });
+    calls.updateRule = vi.fn(() => { rules = rules.map((r) => (r.id === "a" ? { ...r, enabled: false, updated_at: "u-a2" } : r)); return Promise.resolve({}); });
+    await press("d");
+    await waitFor(() => expect(calls.updateRule).toHaveBeenCalledTimes(1));
+    await press("d");                                  // the page still shows the rule as enabled with its old version
+    await press("d");
+    expect(calls.updateRule).toHaveBeenCalledTimes(1);
+    listGate = null;
+    await act(async () => { release(); });
+    await waitFor(() => expect(shown.some(([m]) => m === "rules.keys.disabled")).toBe(true));
+    await press("d");                                  // read anew: now it is a change from the new state, with the new version
+    await waitFor(() => expect(calls.updateRule).toHaveBeenCalledTimes(2));
+    expect(calls.updateRule.mock.calls[1][1]).toMatchObject({ enabled: true });
+    expect(calls.updateRule.mock.calls[1][2]).toBe("u-a2");
   });
 
   it("d on a disabled rule enables it again", async () => {

@@ -24,7 +24,7 @@ const bp = (id: string, name: string, over: Record<string, unknown> = {}) => ({
   id, name, description: `${name} site`, group_ids: ["g1"], groups: [{ id: "g1", name: "Branches" }], hierarchy_group_id: null, hierarchy_group_name: null,
   annotations: {}, options: {}, created_by: "admin", created_at: "2026-12-01T08:00:00Z", updated_at: "2026-12-04T08:00:00Z", version: `v-${id}`, ...over,
 });
-const ALL = ["policy.read", "policy.write", "policy.deploy", "hosts.manage"];
+const ALL = ["policy.read", "policy.write", "policy.deploy", "hosts.manage", "governance.read"];
 
 async function open(permissions = ALL, enabled = true, width = 1440) {
   m.me.mockResolvedValue({ authenticated: true, username: "admin", permissions });

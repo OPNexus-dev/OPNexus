@@ -567,14 +567,20 @@ function RulesContent() {
     if (cursorId) document.querySelector(`[data-row-id="${cursorId}"]`)?.scrollIntoView?.({ block: "nearest" });
   }, [cursorId]);
 
+  // "d" again before the list has been read anew would act on the version and state of the rule from before the first press: one at a time.
+  const switching = useRef(false);
   async function setEnabledOf(rule: Rule, enabled: boolean) {
     if (isRuleLocked(rule)) { toast.show(t("rules.keys.locked", { name: rule.description }), "info"); return; }
+    if (switching.current) return;
+    switching.current = true;
     try {
       await api.updateRule(rule.id, ruleToCreate(rule, { enabled }), rule.updated_at);
       await load();
       toast.show(t(enabled ? "rules.keys.enabled" : "rules.keys.disabled", { name: rule.description }), "success");
     } catch (err) {
       setError(errorMessage(err, "rules.createFailed"));
+    } finally {
+      switching.current = false;
     }
   }
 

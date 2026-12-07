@@ -240,6 +240,15 @@ describe("after the roll-out", () => {
     expect(screen.queryByRole("button", { name: "approvals.result.confirmNow" })).toBeNull();
   });
 
+  it("a firewall that refused the change is not announced as a success: warning banner and the reason of the firewall (V-03)", async () => {
+    m.approveApproval.mockResolvedValue(executed({ summary: { deployments: [{ host_id: "h1", host_name: "fw-a", status: "error", message: "source is not valid" }] } }));
+    open(detail({ id: "a1" }));
+    fireEvent.click(approveButton());
+    await screen.findByText("approvals.result.executedWithError");
+    expect(screen.queryByText("approvals.result.executed")).toBeNull();
+    expect(screen.getByText("source is not valid")).toBeInTheDocument();
+  });
+
   it("a kind without a confirm call says where to confirm instead of offering a button that cannot work", async () => {
     m.approveApproval.mockResolvedValue({ request: request({ status: "executed", route_key: "certificates.push", items: [{ object_kind: "certificate", object_id: "c1", action: "push", host_id: null }] }), result: { status_code: 200, summary: { deployments: [pending()] } } });
     open(detail({ id: "c1", route_key: "certificates.push" }));

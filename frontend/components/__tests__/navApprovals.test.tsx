@@ -83,12 +83,13 @@ describe("navigation: the entry only exists when approvals are in play", () => {
   });
 
   it("an account without approvals.read never sees it, and a server that refuses the summary shows nothing", async () => {
-    as(ALL_PERMISSIONS, summary({ open: 1, waiting_for_me: 1, mine_open: 1 }));
+    as(ALL_PERMISSIONS.filter((p) => p !== "approvals.read"), summary({ open: 1, waiting_for_me: 1, mine_open: 1 }));
     setViewport(1440);
     render(<Nav />);
     await subNav();
-    await waitFor(() => expect(s.summaryCalls).toBeGreaterThan(0));
     await act(async () => {});
+    await act(async () => {});
+    expect(s.summaryCalls).toBe(0);      // V-04: the question is not even asked (it would only collect a 403 in the console)
     expect(document.querySelector('a[href="/approvals"]')).toBeNull();
     expect(screen.queryByTestId("approvals-dot")).toBeNull();       // not even the dot on the group: the number is theirs to see or not at all
   });

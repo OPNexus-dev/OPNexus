@@ -4,7 +4,8 @@ import type { CapacityCheck } from "@/lib/api";
 
 configure({ asyncUtilTimeout: 5000 });
 
-const plan = { token: "t".repeat(64), basis: "", warnings: [], can_deploy: true, hosts: [{ host_id: "h1", host_name: "fw-a", action: "update", changes: [], message: null, can_remove: false, can_retry_rollback: false }] };
+const longList = Array.from({ length: 700 }, (_, i) => `10.1.${Math.floor(i / 250)}.${i % 250}`).join("\n");
+const plan = { token: "t".repeat(64), basis: "", warnings: [], can_deploy: true, hosts: [{ host_id: "h1", host_name: "fw-a", action: "update", changes: [{ field: "content", before: "10.9.9.9", after: longList }], message: null, can_remove: false, can_retry_rollback: false }] };
 const one = (risk: CapacityCheck["risk"]): CapacityCheck => ({ risk, hosts: [{ host_id: "h1", host_name: "fw-a", status: "ok", risk, limit: 3000, used: 2998, after_min: 3001, after_estimate: 3001, states: null, findings: [] }] });
 
 let capacity: (...a: unknown[]) => Promise<CapacityCheck>;
@@ -53,5 +54,19 @@ describe("alias preview with the capacity check", () => {
     capacity = () => Promise.reject(new Error("boom"));
     open();
     expect(await screen.findByRole("button", { name: "review.deployNow" })).toBeEnabled();
+  });
+});
+
+describe("alias preview with a long content list (V-10)", () => {
+  it("puts the capacity warning above the change table and cuts the long list", async () => {
+    capacity = vi.fn(() => Promise.resolve(one("tight")));
+    open();
+    const hint = await screen.findByTestId("capacity-hint");
+    const table = await screen.findByRole("table");
+    expect(hint.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const cut = screen.getByTestId("long-lines").textContent ?? "";
+    expect(cut.split("\n").length).toBeLessThan(20);
+    expect(cut).not.toContain("10.1.2.");
+    expect(screen.getByRole("button", { name: "common.longLines.showAll" })).toBeInTheDocument();
   });
 });

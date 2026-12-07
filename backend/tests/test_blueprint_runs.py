@@ -21,6 +21,7 @@ from app.models.audit import AuditEvent
 from app.models.blueprint import BlueprintRun, BlueprintRunItem
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup
+from app.models.rule import FirewallRule
 from app.models.rule_deployment import RuleDeployment
 from app.services import (alias_deploy_service, approval_gate, checked_deploy, backup_store, blueprint_run_service, management_guard, opnsense_client, rollout_health,
                           rule_management_guard_service)
@@ -911,6 +912,22 @@ async def test_abort_remove_takes_everything_off_and_ends_the_membership(client,
         assert (await db.scalars(select(AliasDeployment))).all() == [] and (await db.scalars(select(RuleDeployment))).all() == []
         host = await db.get(OpnsenseHost, uuid.UUID(ctx["new"]["id"]))
         assert host is not None                                                           # the firewall itself stays registered
+
+
+@pytest.mark.asyncio
+async def test_abort_remove_still_works_when_a_rule_of_the_run_was_deleted_meanwhile(client, respx_mock):
+    """V-06: the abort asked for every rule of the run and answered 404 for one that was deleted by its own route: the run stayed open for ever."""
+    ctx = await _ready(client, respx_mock)
+    await _step(client, ctx, "advance")
+    await _step(client, ctx, "confirm")
+    await _step(client, ctx, "advance")
+    await _step(client, ctx, "confirm")
+    async with SessionLocal() as db:
+        await db.delete(await db.get(FirewallRule, uuid.UUID(ctx["ids"]["rule"])))
+        await db.commit()
+    ended = await _step(client, ctx, "abort", mode="remove", acknowledge_management_risk=True)
+    assert ended["status"] == "cancelled" and "reverted" in set(_states(ended).values())
+    assert (await client.delete(f"/api/blueprints/{ctx['blueprint']['id']}")).status_code in (200, 204)       # nothing holds the blueprint any more
 
 
 @pytest.mark.asyncio

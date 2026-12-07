@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api, ExpiryState, GovernanceSettings, LifecycleFilter, RuleLifecycle } from "@/lib/api";
+import { forgetMayRead, mayRead } from "@/lib/mayRead";
 import type { BadgeTone } from "@/components/ui/Badge";
 
 // Rule lifecycle (R22-4): everything the interface needs to decide what to show, kept apart from the components so it can be tested on its own.
@@ -36,7 +37,7 @@ const listeners = new Set<() => void>();
 function load(): Promise<LifecycleConfig | null> {
   if (cache && Date.now() - cache.at < MAX_AGE_MS) return cache.promise;
   const promise = Promise.resolve()
-    .then(() => api.getGovernance())
+    .then(async () => ((await mayRead("governance.read")) ? api.getGovernance() : null))
     .then((g) => configOf(g))
     .catch(() => {
       cache = null;
@@ -48,6 +49,7 @@ function load(): Promise<LifecycleConfig | null> {
 
 /** Everybody who shows something about the lifecycle asks again (after the switch was changed in the settings, after signing in or out). */
 export function forgetRuleLifecycle(): void {
+  forgetMayRead();
   cache = null;
   for (const listener of listeners) listener();
 }
@@ -208,13 +210,26 @@ export function draftIsEmpty(draft: LifecycleDraft): boolean {
 export const draftChanged = (draft: LifecycleDraft, base: LifecycleDraft): boolean => JSON.stringify(trimmed(draft)) !== JSON.stringify(trimmed(base));
 const trimmed = (d: LifecycleDraft): LifecycleDraft => ({ ...d, owner: d.owner.trim(), ticket: d.ticket.trim() });
 
+/** The server wants an expiry at least this far ahead when it is set. */
+export const EXPIRY_LEAD_MS = 5 * 60_000;
+/**
+ * Extra room on top of that: a `datetime-local` value is cut to the minute (typed "now + 6 min" is up to 59 s earlier) and the request needs a moment,
+ * so a value that only just reaches the 5 minutes passed here and was still refused by the server (V-11).
+ */
+export const EXPIRY_MARGIN_MS = 60_000;
+/** The first expiry the form accepts now (a full minute, as the input can only hold minutes). */
+export function earliestExpiry(now: Date = new Date()): Date {
+  const t = now.getTime() + EXPIRY_LEAD_MS + EXPIRY_MARGIN_MS;
+  return new Date(Math.ceil(t / 60_000) * 60_000);
+}
+
 /** Why the draft cannot be saved yet (a catalog key under `ruleLifecycle.invalid.*`), or null. The server checks the same again. */
 export function draftProblem(draft: LifecycleDraft, base: LifecycleDraft, now: Date = new Date()): "needsDate" | "expiryPast" | "reviewPast" | "expiryInvalid" | null {
   if (draft.autoDisable && !draft.expiresLocal) return "needsDate";
   if (draft.expiresLocal && draft.expiresLocal !== base.expiresLocal) {
     const iso = fromLocalInput(draft.expiresLocal);
     if (!iso) return "expiryInvalid";
-    if (Date.parse(iso) < now.getTime() + 5 * 60_000) return "expiryPast";
+    if (Date.parse(iso) < earliestExpiry(now).getTime()) return "expiryPast";
   }
   // A review date left as it is may be overdue; only a NEW date must not lie in the past.
   if (draft.reviewOn && draft.reviewOn !== base.reviewOn && draft.reviewOn < utcToday(now)) return "reviewPast";

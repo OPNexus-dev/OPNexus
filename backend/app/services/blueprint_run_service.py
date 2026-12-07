@@ -851,7 +851,13 @@ async def _check_removals(db: AsyncSession, host: OpnsenseHost, items: list[Blue
     for item in items:
         info = INFO[item.kind]
         if info.removal_guard and item.status in ("confirmed", "pushed") and item.action == "create":
-            rules.append(await info.checked.load(db, item.object_id))
+            try:
+                rules.append(await info.checked.load(db, item.object_id))
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+                # Deleted meanwhile (by its own route): there is nothing left of it to take off or to ask about. Without this the abort
+                # answered 404 for ever and the run stayed open, blocking the deletion of the blueprint, the firewall and the group.
     if rules and keep_lock:
         await management_guard.checked(lambda: rule_management_guard_service.check_removals(db, rules, host, fresh=True), acknowledged)
     elif rules:

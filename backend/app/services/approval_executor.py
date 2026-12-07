@@ -140,7 +140,8 @@ def summarise(body: Any) -> dict:
         return {}
     out: dict[str, Any] = {k: body[k] for k in RESULT_KEYS if k in body and not isinstance(body[k], dict)}
     if isinstance(body.get("deployments"), list):
-        out["deployments"] = [{k: d.get(k) for k in ("host_id", "host_name", "status", "revert_deadline") if k in d}
+        out["deployments"] = [{**{k: d.get(k) for k in ("host_id", "host_name", "status", "revert_deadline") if k in d},
+                               **({"message": d["message"][:300]} if isinstance(d.get("message"), str) and d["message"] else {})}
                               for d in body["deployments"] if isinstance(d, dict)]
     if isinstance(body.get("results"), list):
         out["results"] = [{**{k: r.get(k) for k in ("rule_id", "status") if k in r},

@@ -61,7 +61,7 @@ import { setViewport } from "@/test/viewport";
 import RulesPage from "../page";
 
 const ON = { operators_may_deploy: true, require_deploy_comment: false, rule_lifecycle_enabled: true, rule_review_interval_days: 365, rule_review_warn_days: 14, rule_expiry_warn_days: 7 };
-const ALL = ["hosts.read", "policy.read", "policy.write", "policy.deploy", "policy.recertify"];
+const ALL = ["hosts.read", "policy.read", "policy.write", "policy.deploy", "policy.recertify", "governance.read"];
 const rowOf = (name: string) => screen.getByText(name).closest("[data-row-id]") as HTMLElement;
 const menu = async (name: string) => { fireEvent.click(rowOf(name).querySelector('button[aria-haspopup="menu"]') as HTMLElement); };
 
@@ -199,14 +199,14 @@ describe("rule lifecycle on: list", () => {
 
 describe("rights", () => {
   it("a reviewer (policy.recertify without policy.write) can mark as reviewed but not edit", async () => {
-    held = ["hosts.read", "policy.read", "policy.recertify"];
+    held = ["hosts.read", "policy.read", "policy.recertify", "governance.read"];
     await ready();
     await menu("Alpha");
     expect(await screen.findByRole("menuitem", { name: "ruleLifecycle.rowAction.recertify" })).not.toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("menuitem", { name: "rules.duplicateTitle" })).toHaveAttribute("aria-disabled", "true");
   });
   it("a role without policy.recertify sees the entry greyed out", async () => {
-    held = ["hosts.read", "policy.read", "policy.write"];
+    held = ["hosts.read", "policy.read", "policy.write", "governance.read"];
     await ready();
     await menu("Alpha");
     expect(await screen.findByRole("menuitem", { name: "ruleLifecycle.rowAction.recertify" })).toHaveAttribute("aria-disabled", "true");
@@ -214,7 +214,7 @@ describe("rights", () => {
     expect(screen.queryByRole("button", { name: /ruleLifecycle\.bulk\.recertify/ })).toBeNull();
   });
   it("a role that can only read still sees the lifecycle (read only: every field greyed out)", async () => {
-    held = ["hosts.read", "policy.read"];
+    held = ["hosts.read", "policy.read", "governance.read"];
     await ready();
     await menu("Alpha");
     fireEvent.click(await screen.findByRole("menuitem", { name: "ruleLifecycle.rowAction.open" }));
