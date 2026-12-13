@@ -61,9 +61,12 @@ def weakenings(old: dict, new: dict) -> list[str]:
         out.append("mode_lowered")
     if after > 0 and before > 0 and new["mode"] == "selected" and old["mode"] == "selected" and set(old["hosts"]) - set(new["hosts"]):
         out.append("hosts_removed")
-    if new["applies_to"] == "non_approvers" and old["applies_to"] != "non_approvers":
+    # Switching the duty ON (nothing required before, something now) makes it stronger, whatever else is set with it: those settings take nothing away
+    # from a duty that did not exist (live 1.44 LD-3: off -> selected with self-approval raised "approval duty switched off").
+    switched_on = before == 0 and after > 0
+    if new["applies_to"] == "non_approvers" and old["applies_to"] != "non_approvers" and not switched_on:
         out.append("non_approvers")
-    if new["allow_self_approval"] and not old["allow_self_approval"]:
+    if new["allow_self_approval"] and not old["allow_self_approval"] and not switched_on:
         out.append("self_approval")
     return out
 

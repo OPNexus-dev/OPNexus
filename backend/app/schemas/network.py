@@ -1,6 +1,8 @@
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+
+from app.schemas.dns import DnsLiveCheck
 
 
 class NetAddress(BaseModel):
@@ -103,6 +105,11 @@ class NetKeaSubnet(BaseModel):
     routers: str
     dns_servers: str
     description: str
+    # "Collect options automatically" (WP-16, DHCP check `kea_autocollect`). None = the row did not carry the field (UNCHECKED: no Kea in
+    # the lab, the key `option_data_autocollect` is the one the change path already uses), so nothing is claimed either way.
+    option_data_autocollect: bool | None = None
+    # The interface a subnet is bound to, when the row names one ("" = by address only). Only for the protection of the Kea settings (P2-15), not part of any answer.
+    interface: str = Field(default="", exclude=True)
 
 
 class NetKeaReservation(BaseModel):
@@ -111,6 +118,32 @@ class NetKeaReservation(BaseModel):
     ip_address: str
     hw_address: str
     hostname: str
+    description: str
+
+
+class NetDhcpRange(BaseModel):
+    uuid: str
+    interface: str
+    start_addr: str
+    end_addr: str
+    subnet_mask: str
+    lease_time: str
+    domain: str
+    # dnsmasq: an entry marked "nosync" is meant to differ between the HA nodes; the HA sync leaves it alone.
+    nosync: bool
+    description: str
+
+
+class NetDnsForward(BaseModel):
+    """An Unbound forward (`kind` "forward") or DNS over TLS upstream (`kind` "dot"). Fields from the live rows of
+    unbound/settings/search_forward and search_dot (fixtures unbound_search_forward / unbound_search_dot)."""
+    uuid: str
+    kind: Literal["forward", "dot"]
+    enabled: bool
+    domain: str
+    server: str
+    port: str
+    verify: str
     description: str
 
 
@@ -126,6 +159,8 @@ class HostNetwork(BaseModel):
     dhcp_hosts: list[NetDhcpHost] = []
     kea_subnets: list[NetKeaSubnet] = []
     kea_reservations: list[NetKeaReservation] = []
+    dhcp_ranges: list[NetDhcpRange] = []
+    dns_forwards: list[NetDnsForward] = []
     management_device: str | None
     # The firewall's own API can set interface IPs/types (OPNsense >= ~26.7.6). Older 26.7.x
     # only lists assignments. Detected from the data, not from a version number.
@@ -136,7 +171,9 @@ class HostNetwork(BaseModel):
 
 class NetworkChangeRequest(BaseModel):
     kind: Literal["vlan", "vip", "gateway", "route", "interface", "dns_host", "dhcp_host", "kea_subnet", "kea_reservation",
-                  "tunable", "cron_job", "syslog_destination", "gateway_group", "lagg", "bridge", "loopback", "gre", "gif", "vxlan", "dns_forward", "dhcp_range"]
+                  "tunable", "cron_job", "syslog_destination", "gateway_group", "lagg", "bridge", "loopback", "gre", "gif", "vxlan", "dns_forward", "dns_dot", "dhcp_range",
+                  "kea_settings", "unbound_settings", "dnsmasq_settings",
+                  "dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "dns_dnsbl"]
     action: Literal["add", "set", "del"]
     # Goes into a URL path, so only plain identifiers.
     uuid: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.:-]{1,64}$")
@@ -146,6 +183,11 @@ class NetworkChangeRequest(BaseModel):
 class NetworkChangeExecute(NetworkChangeRequest):
     preview_token: str = Field(min_length=64, max_length=64)
     acknowledge: bool = False
+    # Q7-03 (1.44 Phase 2, P2-03): the codes of the risks the person has seen. Set -> it must equal the risks the firewall's state shows at execute
+    # (else 409 NETWORK_ACK_STALE); absent -> the plain `acknowledge` above, as before (API compatibility). The preview token does not cover it.
+    acknowledged_risks: list[Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,64}$")]] | None = Field(default=None, max_length=32)
+    # P2-21: the history entry this change takes back. Checked at execute (a finished entry of this firewall, not taken back yet) and written to the audit row.
+    undo_of: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 
 class NetworkChangeRisk(BaseModel):
@@ -159,6 +201,12 @@ class NetworkFieldChange(BaseModel):
     after: str | None
 
 
+class NetworkChangeSyncRole(BaseModel):
+    """The firewall's role in OPNsense's HA config sync for the section the change belongs to (DNS kinds only)."""
+    role: Literal["source", "receiver", "none", "unknown"]
+    source_host: str | None = None
+
+
 class NetworkChangePreview(BaseModel):
     token: str
     kind: str
@@ -167,12 +215,15 @@ class NetworkChangePreview(BaseModel):
     host_id: str
     host_name: str
     changes: list[NetworkFieldChange]
+    # H-3: a readable name for a value of `changes` that is an id on the firewall (field -> value -> name; Kea reservation `subnet`: uuid -> network).
+    labels: dict[str, dict[str, str]] = Field(default_factory=dict)
     risks: list[NetworkChangeRisk]
     warnings: list[NetworkChangeRisk]
     blocks: list[NetworkChangeRisk]
     requires_acknowledgement: bool
     management_device: str | None
     can_execute: bool
+    ha_sync: NetworkChangeSyncRole | None = None
 
 
 class NetworkChangeResult(BaseModel):
@@ -181,3 +232,4 @@ class NetworkChangeResult(BaseModel):
     verified: bool
     mismatches: list[str]
     backup_id: str
+    live_check: DnsLiveCheck | None = None      # P2-12: only for a host override (A/AAAA); extra information, never part of `verified`

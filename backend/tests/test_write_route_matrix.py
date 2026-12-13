@@ -106,10 +106,16 @@ OPERATOR_ALLOWED_WRITES = {
     ("POST", "/api/hosts/x/diagnostics/ping"),
     ("POST", "/api/hosts/x/diagnostics/portprobe"),
     ("POST", "/api/hosts/x/diagnostics/traceroute"),
+    ("POST", "/api/hosts/x/dns/refresh"),
+    ("POST", "/api/hosts/x/dns/blocklist-test"),  # makes the firewall match a name against its blocklist file; nothing is written (R30, WP-17)
+    ("POST", "/api/dns/resolve"),                  # makes up to 20 firewalls look a name up; audited per firewall, rate limited (R30, WP-17)
     ("POST", "/api/hosts/x/maintenance/carp-preview"),
     ("POST", "/api/hosts/x/maintenance/check-updates"),
     ("POST", "/api/hosts/x/maintenance/preview"),
     ("POST", "/api/hosts/x/network/changes/preview"),
+    ("POST", "/api/hosts/x/csv/x/parse"),   # reads a CSV file and the firewall, writes nothing (P2-19)
+    ("POST", "/api/hosts/x/dhcp/migration/batch"),   # reads the ISC configuration and the Kea objects, writes nothing; the rows go to the batch routes (P2-20)
+    ("POST", "/api/hosts/x/network/batches/preview"),   # plans up to 100 DNS/DHCP changes against the firewall; reads only (P2-06)
     ("POST", "/api/hosts/x/restore/preview"),
     ("POST", "/api/hosts/x/rule-cleanup/preview"),
     ("POST", "/api/mcp"),

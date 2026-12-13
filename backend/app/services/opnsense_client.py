@@ -112,7 +112,7 @@ def _refuse_unresolved_placeholders(method: str, path: str, kwargs: dict) -> Non
 # write of its firewall is not used. Recorded after the request, also when it failed or timed out (a lost reply may
 # still have been executed). Reads that happen to be POST (alias lookup, diagnostics) are no writes.
 _last_write: dict[str, float] = {}
-_READ_ONLY_POSTS = ("/firewall/alias_util/findReferences",)
+_READ_ONLY_POSTS = ("/firewall/alias_util/findReferences", "/unbound/diagnostics/test_blocklist")
 
 
 def last_write(host: OpnsenseHost) -> float:
@@ -1479,6 +1479,10 @@ async def search_static_routes(host: OpnsenseHost) -> dict:
 # add/set/del only stage the change (a todo file on the firewall); reconfigure ("interface apply") makes
 # it real. Its items are addressed by the interface identifier (wan, lan, opt1), not a UUID, and
 # deleting one makes OPNsense itself drop every rule/NAT entry that references it.
+# `unbound/service/dnsbl` downloads the lists of every active blocklist policy before it answers (P2-18; the real duration is UNCHECKED, live step
+# L-C4/P5), so it gets a limit of its own instead of the normal read timeout. A timeout is an ambiguous answer: the change then ends as apply_uncertain.
+DNSBL_APPLY_TIMEOUT = 300.0
+
 NETWORK_ITEM_APIS = {
     "vlan": {"body_key": "vlan", "base": "/interfaces/vlan_settings", "add": "addItem", "set": "setItem",
              "del": "delItem", "get": "getItem", "search": "searchItem",
@@ -1535,12 +1539,59 @@ NETWORK_ITEM_APIS = {
     "dns_forward": {"body_key": "dot", "base": "/unbound/settings", "add": "addForward", "set": "setForward",
                     "del": "delForward", "get": "getForward", "search": "searchForward",
                     "reconfigure": "/unbound/service/reconfigure"},
+    # DNS over TLS is the SAME model node as the forward (Unbound.xml `dots.dot`, body key "dot"), told apart by its `type`.
+    # The *Forward actions search/overlay type=forward, the *Dot actions type=dot (SettingsController, opnsense/core 26.7.10;
+    # plan 1.44 F-DNS-1). New calls use snake_case (plan B10); no narrow privilege exists for them, so no `acl_names`.
+    "dns_dot": {"body_key": "dot", "base": "/unbound/settings", "add": "add_dot", "set": "set_dot",
+                "del": "del_dot", "get": "get_dot", "search": "search_dot",
+                "reconfigure": "/unbound/service/reconfigure"},
     "dhcp_range": {"body_key": "range", "base": "/dnsmasq/settings", "add": "addRange", "set": "setRange",
                    "del": "delRange", "get": "getRange", "search": "searchRange",
                    "reconfigure": "/dnsmasq/service/reconfigure"},
     "kea_reservation": {"body_key": "reservation", "base": "/kea/dhcpv4", "add": "addReservation",
                         "set": "setReservation", "del": "delReservation", "get": "getReservation",
                         "search": "searchReservation", "reconfigure": "/kea/service/reconfigure"},
+    # 1.44 phase 2: new kinds go BELOW this line, at the end of the table, one section per package with a comment line `# P2-xx` (conflict plan 4.1).
+    # P2-05: settings as ONE object per firewall (no uuid, no add/del): `get_path` answers {root: {...}}, `set_path` takes {root: <subtree>} and changes only
+    # what the subtree names. Paths from the OPNsense 26.7.10 source (Kea/Api/Dhcpv4Controller, Unbound/Api/SettingsController, Dnsmasq/Api/SettingsController;
+    # the three `*/get` answers are in the fixtures). UNCHECKED live: the partial `set` of Kea and dnsmasq (plan 1.44 Phase 2 P8: live step L-B1; Unbound is
+    # live-proven, L2.6/P3). The kinds have an EMPTY whitelist until P2-15/16/17 name their fields, so nothing can be written through these entries yet.
+    "kea_settings": {"singleton": True, "root": "dhcpv4", "get_path": "/kea/dhcpv4/get", "set_path": "/kea/dhcpv4/set",
+                     "reconfigure": "/kea/service/reconfigure"},
+    "unbound_settings": {"singleton": True, "root": "unbound", "get_path": "/unbound/settings/get", "set_path": "/unbound/settings/set",
+                         "reconfigure": "/unbound/service/reconfigure"},
+    "dnsmasq_settings": {"singleton": True, "root": "dnsmasq", "get_path": "/dnsmasq/settings/get", "set_path": "/dnsmasq/settings/set",
+                         "reconfigure": "/dnsmasq/service/reconfigure"},
+    # P2-16: host aliases and access lists of Unbound, domain overrides of dnsmasq (Unbound/Api/SettingsController `*HostAlias`, `*Acl`; Dnsmasq/Api/
+    # SettingsController `*Domain`, 26.7.10; the three searches answer with the rows of the fixtures unbound_search_host_alias / unbound_search_acl /
+    # dnsmasq_search_domain). The alias follows the host override: the narrow privilege knows only the snake_case spelling (issue #7/#8), the broad one
+    # both (`acl_names`, see `_request_acl`); the ACL has no narrow privilege (docs/DESIGN-DNS.md 3.6) and is new, so snake_case only (plan B10).
+    "dns_host_alias": {"body_key": "alias", "base": "/unbound/settings", "add": "addHostAlias", "set": "setHostAlias",
+                       "del": "delHostAlias", "get": "getHostAlias", "search": "searchHostAlias",
+                       "reconfigure": "/unbound/service/reconfigure",
+                       "acl_names": {"add": "add_host_alias", "set": "set_host_alias", "del": "del_host_alias",
+                                     "get": "get_host_alias", "search": "search_host_alias"}},
+    "dns_acl": {"body_key": "acl", "base": "/unbound/settings", "add": "add_acl", "set": "set_acl", "del": "del_acl", "get": "get_acl",
+                "search": "search_acl", "reconfigure": "/unbound/service/reconfigure"},
+    "dnsmasq_domain": {"body_key": "domainoverride", "base": "/dnsmasq/settings", "add": "addDomain", "set": "setDomain", "del": "delDomain",
+                       "get": "getDomain", "search": "searchDomain", "reconfigure": "/dnsmasq/service/reconfigure"},
+    # P2-14: own DHCP options and PXE. Controllers Kea/Api/Dhcpv4Controller (options.option) and Dnsmasq/Api/SettingsController (dhcp_options.option,
+    # dhcp_boot.boot, dhcp_tags.tag), OPNsense 26.7.10; the *search* paths are live-proven (fixtures kea_search_option, dnsmasq_search_option/boot/tag),
+    # the add/set/del/get spellings follow the same snake_case rule as every call since 1.44 (plan B10; the firewall maps them to *Action).
+    # UNCHECKED live until L-B2: the body keys ("option", "boot", "tag") and that a narrow API user may call them.
+    "kea_option": {"body_key": "option", "base": "/kea/dhcpv4", "add": "add_option", "set": "set_option", "del": "del_option",
+                   "get": "get_option", "search": "search_option", "reconfigure": "/kea/service/reconfigure"},
+    "dnsmasq_option": {"body_key": "option", "base": "/dnsmasq/settings", "add": "add_option", "set": "set_option", "del": "del_option",
+                       "get": "get_option", "search": "search_option", "reconfigure": "/dnsmasq/service/reconfigure"},
+    "dnsmasq_boot": {"body_key": "boot", "base": "/dnsmasq/settings", "add": "add_boot", "set": "set_boot", "del": "del_boot",
+                     "get": "get_boot", "search": "search_boot", "reconfigure": "/dnsmasq/service/reconfigure"},
+    "dnsmasq_tag": {"body_key": "tag", "base": "/dnsmasq/settings", "add": "add_tag", "set": "set_tag", "del": "del_tag",
+                    "get": "get_tag", "search": "search_tag", "reconfigure": "/dnsmasq/service/reconfigure"},
+    # P2-18: the DNS blocklist policies of Unbound (Unbound/Api/SettingsController `*Dnsbl`, model `dnsbl.blocklist`; 26.7.10). New calls, so snake_case only
+    # (plan B10; the privilege is the broad "Services: Unbound"). Applied with `service/dnsbl` (it downloads the lists: long timeout), NOT with `reconfigure`.
+    # UNCHECKED live: the body key, the shape of the answer of `service/dnsbl` and its duration (plan P5, live step L-C4).
+    "dns_dnsbl": {"body_key": "blocklist", "base": "/unbound/settings", "add": "add_dnsbl", "set": "set_dnsbl", "del": "del_dnsbl", "get": "get_dnsbl",
+                  "search": "search_dnsbl", "reconfigure": "/unbound/service/dnsbl", "reconfigure_timeout": DNSBL_APPLY_TIMEOUT},
 }
 
 
@@ -1553,6 +1604,42 @@ def _nest(fields: dict) -> dict:
             out.setdefault(head, {})[tail] = value
         else:
             out[key] = value
+    return out
+
+
+def _nest_deep(fields: dict) -> dict:
+    """{"general.interfaces": "lan,opt1", "advanced.logqueries": "1"} -> {"general": {"interfaces": "lan,opt1"}, "advanced": {"logqueries": "1"}}: the
+    wire form of a partial settings set, with a dotted path of any depth (``_nest`` goes one level only, for Kea's option block). Two paths that
+    conflict (one is the parent of the other) raise ``ValueError`` naming the path: they cannot both be sent."""
+    out: dict = {}
+    for key, value in fields.items():
+        node = out
+        *parents, leaf = key.split(".")
+        for part in parents:
+            node = node.setdefault(part, {})
+            if not isinstance(node, dict):
+                raise ValueError(key)       # a value was already set where this path needs a section
+        if isinstance(node.get(leaf), dict):
+            raise ValueError(key)           # this path is the section of paths set before
+        node[leaf] = value
+    return out
+
+
+def _subtree(node: dict, paths) -> dict:
+    """Only the dotted ``paths`` of a nested answer, in the same nesting (a path the answer lacks is left out). Anything else - a secret next to a
+    setting - never leaves this function."""
+    out: dict = {}
+    for path in paths:
+        *parents, leaf = path.split(".")
+        src = node
+        for part in parents:
+            src = src.get(part) if isinstance(src, dict) else None
+        if isinstance(src, dict):
+            if leaf in src:
+                dst = out
+                for part in parents:
+                    dst = dst.setdefault(part, {})
+                dst[leaf] = src[leaf]
     return out
 
 
@@ -1575,13 +1662,37 @@ def _item_paths(api: dict, action: str, uuid: str | None = None) -> tuple[str, .
 
 async def get_network_item(host: OpnsenseHost, kind: str, uuid: str | None) -> dict:
     api = NETWORK_ITEM_APIS[kind]
+    if api.get("singleton"):
+        raise ValueError(f"{kind} is a settings object: use get_settings_item")
     data = await _request_acl(host, "GET", _item_paths(api, "get", uuid), remember_as=_item_key(api, "get"))
     item = data.get(api["body_key"]) if isinstance(data, dict) else None
     return item if isinstance(item, dict) else {}
 
 
+async def get_settings_item(host: OpnsenseHost, kind: str, paths) -> dict:
+    """The settings object of a ``singleton`` kind, reduced to the dotted ``paths`` (the whitelist of the kind), in the nesting the firewall uses
+    (select fields as {option: {value, selected}}). Nothing outside ``paths`` is returned."""
+    api = NETWORK_ITEM_APIS[kind]
+    if not api.get("singleton"):
+        raise ValueError(f"{kind} is not a settings object")
+    data = await _request(host, "GET", api["get_path"])
+    node = data.get(api["root"]) if isinstance(data, dict) else None
+    return _subtree(node, paths) if isinstance(node, dict) else {}
+
+
+async def write_settings_item(host: OpnsenseHost, kind: str, fields: dict) -> dict:
+    """Change the settings of a ``singleton`` kind: POST ``set_path`` with ONLY the named fields, nested by their dotted paths. There is no add and
+    no delete; what the subtree does not name stays as it is."""
+    api = NETWORK_ITEM_APIS[kind]
+    if not api.get("singleton"):
+        raise ValueError(f"{kind} is not a settings object")
+    return _mutation_result(await _request(host, "POST", api["set_path"], json={api["root"]: _nest_deep(fields)}), "Einstellungen ändern", {"saved"})
+
+
 async def write_network_item(host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict) -> dict:
     api = NETWORK_ITEM_APIS[kind]
+    if api.get("singleton"):
+        raise ValueError(f"{kind} is a settings object: use write_settings_item")
     if action == "add":
         return _mutation_result(
             await _request_acl(host, "POST", _item_paths(api, "add"), remember_as=_item_key(api, "add"), json={api["body_key"]: _nest(fields)}),
@@ -1597,12 +1708,16 @@ async def write_network_item(host: OpnsenseHost, kind: str, action: str, uuid: s
 
 async def reconfigure_network(host: OpnsenseHost, kind: str) -> dict:
     await _before_reload(host)
-    return _mutation_result(
-        await _request(host, "POST", NETWORK_ITEM_APIS[kind]["reconfigure"]), "Änderung anwenden", set())
+    api = NETWORK_ITEM_APIS[kind]
+    # an apply that downloads (dnsbl) takes long: only the READ may wait that long, connecting and sending keep the normal limit (L1)
+    extra = {"timeout": httpx.Timeout(runtime_settings.value("opnsense_timeout"), read=api["reconfigure_timeout"])} if api.get("reconfigure_timeout") else {}
+    return _mutation_result(await _request(host, "POST", api["reconfigure"], **extra), "Änderung anwenden", set())
 
 
 async def list_network_item_uuids(host: OpnsenseHost, kind: str) -> list[str]:
     api = NETWORK_ITEM_APIS[kind]
+    if api.get("singleton"):
+        raise ValueError(f"{kind} is a settings object")
     data = await _request_acl(host, "GET", _item_paths(api, "search"), params={"rowCount": -1})
     rows = data.get("rows", []) if isinstance(data, dict) else []
     return [str(r.get("uuid")) for r in rows if isinstance(r, dict) and r.get("uuid")]
@@ -1621,6 +1736,87 @@ async def _search_all(host: OpnsenseHost, *paths: str) -> dict:
 
 async def search_dns_hosts(host: OpnsenseHost) -> dict:
     return await _search_all(host, "/unbound/settings/search_host_override/", "/unbound/settings/searchHostOverride")
+
+
+# ── DNS (1.44) ─────────────────────────────────────────────────────────────
+# Calls of the DNS strand (Unbound): WP-01, 02, 03, 10, 12a, 17 each append their functions at the END of this block
+# (just above the end marker), never in the middle, so parallel branches merge without conflicts. New calls use snake_case
+# paths; `acl_names` only where a narrow privilege exists (plan 1.44, B10). Mock answers come from
+# backend/tests/fixtures/opnsense_26_7/.
+async def unbound_service_status(host: OpnsenseHost) -> dict:
+    """`unbound/service/status` (ServiceController, opnsense/core 26.7.10): {"status": "running"|"stopped"|...}. It sits under the
+    same privilege as `unbound/service/reconfigure` ("Services: Unbound", page-services-unbound; the narrow "Edit Host and Domain
+    Override" privilege lists only settings/*_host_override|*_host_alias|*_domain_override, ACL.xml), so a 403 here means the API
+    user could save an override but not apply it (F-DNS-2). Read-only GET; the answer is not used, only whether it is allowed."""
+    return await _request(host, "GET", "/unbound/service/status")
+
+
+
+
+# DNS inventory (WP-12a), read only. Paths from the OPNsense 26.7.10 source (Unbound/Api/SettingsController, Dnsmasq/Api/SettingsController)
+# and read live on test-fw-1/-3 (fixtures unbound_settings_get / unbound_search_forward / unbound_search_dot / dnsmasq_settings_get).
+async def unbound_settings(host: OpnsenseHost) -> dict:
+    """The whole Unbound model in one answer: `GET /unbound/settings/get` -> {"unbound": {general, advanced, acls, dnsbl, forwarding,
+    dots, hosts, aliases}}. Select fields come as {option: {value, selected}}, an empty array container as []. Can be large (many
+    blocklist URLs) and then breaks under kernel TLS (plan P10); the caller falls back to the single searches. No narrow privilege
+    covers it (a 403 means: use `search_dns_hosts`). The answer is never stored as it is: dns_inventory keeps a whitelist."""
+    return await _request(host, "GET", "/unbound/settings/get")
+
+
+async def unbound_search_forward(host: OpnsenseHost) -> dict:
+    """Forwards of type `forward` only (`searchForward` filters the type; DNS over TLS is `searchDot`)."""
+    return await _search_all(host, "/unbound/settings/search_forward")
+
+
+async def unbound_search_dot(host: OpnsenseHost) -> dict:
+    return await _search_all(host, "/unbound/settings/search_dot")
+
+
+# DNS diagnostics (WP-17), both read only. Paths and answers from the OPNsense 26.7.10 source (Unbound/Api/DiagnosticsController.php,
+# scripts/unbound/wrapper.py, scripts/unbound-dnsbl/dnsbl_match.py) and, for `stats`, read live on test-fw-1 (fixture unbound_diagnostics_stats).
+async def unbound_stats(host: OpnsenseHost) -> dict:
+    """`GET /unbound/diagnostics/stats` -> {"status": "ok", "data": {...}} (`unbound-control stats_noreset`: nothing is reset) or {"status": "failed"}
+    when Unbound does not run. The caller keeps three sums of `data.total.num`; the rest (per-thread numbers, times) is dropped there."""
+    return await _request(host, "GET", "/unbound/diagnostics/stats")
+
+
+async def unbound_test_blocklist(host: OpnsenseHost, domain: str) -> dict:
+    """`POST /unbound/diagnostics/test_blocklist` with {"domain": ...}: matches the name against the blocklist file the firewall already holds
+    (dnsbl_match.py reads /var/unbound/data/dnsbl.json, no lookup, nothing written). `src` stays at its default 127.0.0.1. Answer from the source:
+    {"status": "OK", "action": "Block"|"Pass", "policy": {...}}; read live on a lab firewall without a blocklist file: {"status": "error"} (the shape
+    with a policy is not live-verified: the lab has no blocklist)."""
+    return await _request(host, "POST", "/unbound/diagnostics/test_blocklist", json={"domain": domain}, timeout=DIAGNOSTIC_TIMEOUT)
+# ── end DNS (1.44) ─────────────────────────────────────────────────────────
+
+
+# ── DNS (1.44 P2) ──────────────────────────────────────────────────────────
+# Calls of the DNS packages of phase 2 (P2-12, 16, 17, 18, 21). A package adds its functions below, under a comment line `# P2-xx`, and nothing else
+# in this file; its answers come from tests/fixtures/opnsense_26_7/. Empty until then (P2-00).
+
+# P2-12
+async def unbound_dumpinfra(host: OpnsenseHost) -> dict:
+    """The infra cache of Unbound, `GET /unbound/diagnostics/dumpinfra` -> {"status", "data": [{ip, host, ttl, rtt, lame, ...}]} (keys live, fixture
+    unbound_diagnostics_dumpinfra.json). It lists every server Unbound has talked to; the caller keeps only the configured upstreams. Read only."""
+    return await _request(host, "GET", "/unbound/diagnostics/dumpinfra")
+
+
+async def unbound_listlocaldata(host: OpnsenseHost) -> dict:
+    """The effective local data of Unbound, `GET /unbound/diagnostics/listlocaldata` -> {"status", "data": [{name, ttl, type, rrtype, value}]} (fixture
+    unbound_diagnostics_listlocaldata.json). Can carry the names of DHCP clients (`regdhcp`): the caller filters, cuts, audits and never stores it."""
+    return await _request(host, "GET", "/unbound/diagnostics/listlocaldata")
+
+
+# P2-16
+
+
+# P2-17
+
+
+# P2-18
+
+
+# P2-21
+# ── end DNS (1.44 P2) ──────────────────────────────────────────────────────
 
 
 async def search_dhcp_hosts(host: OpnsenseHost) -> dict:
@@ -1719,3 +1915,168 @@ async def ping_job_stop(host: OpnsenseHost, job: str) -> None:
 
 async def ping_job_remove(host: OpnsenseHost, job: str) -> None:
     await _request(host, "POST", f"/diagnostics/ping/remove/{job}")
+
+
+# ── DHCP (1.44) ────────────────────────────────────────────────────────────
+# Calls of the DHCP strand (dnsmasq, Kea, ISC read-only): WP-08, 10, 11, 14 each append their functions at the END of this block
+# (end of the file), never in the middle. Never read or return secrets (Kea DDNS key, HA-sync password); leases are never stored.
+# Mock answers come from backend/tests/fixtures/opnsense_26_7/.
+
+
+async def search_dhcp_ranges(host: OpnsenseHost) -> dict:
+    """dnsmasq DHCP ranges (WP-08). Row shape live on 26.7.10 (fixture dnsmasq_search_range.json); snake_case path as in plan B10,
+    both spellings reach the same action (DESIGN-DHCP 1.2). dnsmasq has no narrow read privilege, so no `acl_names` variant."""
+    return await _search_all(host, "/dnsmasq/settings/search_range")
+
+
+async def dnsmasq_settings(host: OpnsenseHost) -> dict:
+    """dnsmasq settings, `GET /dnsmasq/settings/get` -> {"dnsmasq": {...}}; shape in fixture dnsmasq_settings_get.json. The one reader for the
+    DHCP side (WP-11: `enable`, `dhcp_ranges`) and the DNS side (WP-12a: `enable`, `port`, `regdhcp`, `regdhcpstatic`). It returns the raw
+    answer and does not filter: callers read named fields only (a whitelist each), never the whole model. dnsmasq has no narrow read privilege."""
+    return await _request(host, "GET", "/dnsmasq/settings/get")
+
+
+async def kea_dhcpv4_settings(host: OpnsenseHost) -> dict:
+    """Kea DHCPv4 settings (WP-11), `GET /kea/dhcpv4/get`; shape in fixture kea_dhcpv4_get.json. Callers read `general` only,
+    never the DDNS key."""
+    return await _request(host, "GET", "/kea/dhcpv4/get")
+
+
+async def isc_leases(host: OpnsenseHost, *, row_count: int = -1) -> dict:
+    """ISC dhcpd leases of the plugin os-isc-dhcp (WP-11), `GET /dhcpv4/leases/search_lease`. 404 = plugin not installed, 403 = no
+    privilege. The rows carry MAC addresses and host names: callers must not store or log them (detection asks for one row only)."""
+    return await _request(host, "GET", "/dhcpv4/leases/search_lease", params={"rowCount": row_count})
+
+
+async def dnsmasq_leases(host: OpnsenseHost, *, row_count: int = -1) -> dict:
+    """dnsmasq leases (WP-14), `GET /dnsmasq/leases/search` -> {"rows": [...], "interfaces": {...}} (envelope live, row keys from the
+    OPNsense 26.7.10 source: fixture dnsmasq_leases_search.json). Rows carry MAC addresses and host names: never stored, never logged.
+    Whether `rowCount` is honoured is unchecked (the caller caps the rows again)."""
+    return await _request(host, "GET", "/dnsmasq/leases/search", params={"rowCount": row_count})
+
+
+async def kea_leases4(host: OpnsenseHost, *, row_count: int = -1) -> dict:
+    """Kea DHCPv4 leases (WP-14), `GET /kea/leases4/search` (NOT `/kea/leases/search`, which answers 404) -> {"rows", "stats", "interfaces"}
+    (fixture kea_leases4_search.json, row keys from the 26.7.10 source). Same rules as `dnsmasq_leases`."""
+    return await _request(host, "GET", "/kea/leases4/search", params={"rowCount": row_count})
+
+
+# ── DHCP (1.44 P2) ─────────────────────────────────────────────────────────
+# Calls of the DHCP packages of phase 2 (P2-07 to P2-15, P2-20). A package adds its functions below, under a comment line `# P2-xx`, and nothing else
+# in this file; its answers come from tests/fixtures/opnsense_26_7/. Empty until then (P2-00).
+
+# P2-07
+
+
+# P2-08
+
+
+# P2-09
+async def kea_search_peers(host: OpnsenseHost) -> dict:
+    """The HA peers of Kea DHCPv4, `GET /kea/dhcpv4/searchPeer` (the spelling the lab capture used; `ha_peers.peer`: name, role primary/standby, url; fixture kea_search_peer.json,
+    rows derived from the 26.7.10 model: the lab has none). The caller keeps name, role, host and port of the URL, nothing else. The HA settings
+    themselves (`ha.*`) come from `kea_dhcpv4_settings`. OPNsense has no call for the running HA state (no status-get): this is configuration only."""
+    return await _search_all(host, "/kea/dhcpv4/searchPeer", "/kea/dhcpv4/search_peer")
+
+
+
+# P2-10
+# Read-only inventory of the services OPNexus does not manage. Action names from the OPNsense 26.7.10 source (camelCase, like the peer search); UNCHECKED
+# live: `searchDest` (the lab has no relay). The Kea DDNS secrets never leave this file: whitelists below, applied before the answer is returned.
+KEA_DDNS_ROW_KEYS = ("subnet", "pools", "interface", "%interface", "description", "ddns_forward_zone", "ddns_reverse_zone", "ddns_dns_server", "ddns_dns_port")
+
+
+KEA_IF_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,64}")      # an interface key as OPNsense names them (lan, opt1, vlan0.10); anything else is dropped
+KEA_MAX_IFACES = 32
+
+
+def _kea_v6_subnet_rows(answer) -> dict:
+    """Subnet rows of Kea (v6 and v4 have the same DDNS fields) reduced to KEA_DDNS_ROW_KEYS: the key name, algorithm and `ddns_domain_key_secret` are dropped."""
+    rows = answer.get("rows") if isinstance(answer, dict) else None
+    if not isinstance(rows, list):
+        return {"rows": []}
+    return {"rows": [{k: r[k] for k in KEA_DDNS_ROW_KEYS if k in r} for r in rows if isinstance(r, dict)]}
+
+
+def _node(answer, *path):
+    """`answer[path[0]][path[1]]...`, None when any step is no object."""
+    for key in path:
+        answer = answer.get(key) if isinstance(answer, dict) else None
+    return answer
+
+
+def _kea_ddns_general(answer) -> dict:
+    """`ddns.general` of the Kea DHCP-DDNS daemon: enabled, server_ip, server_port. The TSIG keys (`ddns.tsig_keys`) are not read."""
+    general = _node(answer, "ddns", "general")
+    if not isinstance(general, dict):
+        return {}
+    return {k: general.get(k) for k in ("enabled", "server_ip", "server_port")}
+
+
+def _kea_v6_general(answer) -> dict:
+    """`dhcpv6.general` of Kea: enabled and the selected interfaces (keys). Nothing else."""
+    general = _node(answer, "dhcpv6", "general")
+    if not isinstance(general, dict):
+        return {}
+    options = general.get("interfaces")
+    selected = sorted(k for k, v in options.items() if isinstance(k, str) and KEA_IF_KEY.fullmatch(k) and isinstance(v, dict) and v.get("selected") in (1, "1", True)) \
+        if isinstance(options, dict) else []
+    return {"enabled": general.get("enabled"), "interfaces": selected[:KEA_MAX_IFACES]}
+
+
+async def radvd_search_entries(host: OpnsenseHost) -> dict:
+    """Router advertisements (radvd), `GET /radvd/settings/searchEntry` (fixture radvd_search_entry.json: envelope live, rows from the model)."""
+    return await _search_all(host, "/radvd/settings/searchEntry")
+
+
+async def dhcrelay_search_relays(host: OpnsenseHost) -> dict:
+    """DHCP relay entries, `GET /dhcrelay/settings/searchRelay` (fixture dhcrelay_search_relay.json)."""
+    return await _search_all(host, "/dhcrelay/settings/searchRelay")
+
+
+async def dhcrelay_search_destinations(host: OpnsenseHost) -> dict:
+    """DHCP relay destinations, `GET /dhcrelay/settings/searchDest`. UNCHECKED live (fixture dhcrelay_search_dest.json is derived from the model)."""
+    return await _search_all(host, "/dhcrelay/settings/searchDest")
+
+
+async def kea_dhcpv6_search_subnets(host: OpnsenseHost) -> dict:
+    """Kea DHCPv6 subnets, `GET /kea/dhcpv6/searchSubnet`, reduced to KEA_DDNS_ROW_KEYS (no DDNS key)."""
+    return _kea_v6_subnet_rows(await _search_all(host, "/kea/dhcpv6/searchSubnet"))
+
+
+async def kea_search_subnet_ddns(host: OpnsenseHost) -> dict:
+    """Kea DHCPv4 subnets for their DDNS zones, `GET /kea/dhcpv4/searchSubnet`, reduced to KEA_DDNS_ROW_KEYS (the rows carry `ddns_domain_key_secret`)."""
+    return _kea_v6_subnet_rows(await _search_all(host, "/kea/dhcpv4/searchSubnet"))
+
+
+async def kea_dhcpv6_settings(host: OpnsenseHost) -> dict:
+    """Kea DHCPv6 on/off and interfaces, `GET /kea/dhcpv6/get`, reduced to `enabled` and `interfaces` (fixture kea_dhcpv6_get.json, derived)."""
+    return _kea_v6_general(await _request(host, "GET", "/kea/dhcpv6/get"))
+
+
+async def kea_ddns_settings(host: OpnsenseHost) -> dict:
+    """Kea DHCP-DDNS on/off and server address, `GET /kea/ddns/get`, reduced to `enabled`, `server_ip`, `server_port` (no TSIG key)."""
+    return _kea_ddns_general(await _request(host, "GET", "/kea/ddns/get"))
+
+
+# P2-13
+
+
+# P2-14
+
+
+# P2-15
+
+
+# P2-20
+
+
+# P2-06
+# Whether a service the batch change just applied runs (read-only GET `<service>/service/status`, the inherited ServiceController::statusAction:
+# {"status": "running"|"stopped"|...}). Paths from the OPNsense 26.7.10 source; read live on the firewalls only for Unbound (fixture
+# unbound_service_status.json), UNCHECKED live for Kea and dnsmasq (the live step of the package does it).
+SERVICE_STATUS_PATHS = {"unbound": "/unbound/service/status", "dnsmasq": "/dnsmasq/service/status", "kea": "/kea/service/status"}
+
+
+async def service_status(host: OpnsenseHost, service: str) -> dict:
+    return await _request(host, "GET", SERVICE_STATUS_PATHS[service])

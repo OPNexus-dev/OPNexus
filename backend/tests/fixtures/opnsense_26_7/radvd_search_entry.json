@@ -1,0 +1,44 @@
+{
+  "_fixture": {
+    "source": "live+derived",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "answer envelope live, the lab has no row; rows rebuilt from Radvd.xml entries.entry (code, not live)"
+  },
+  "rows": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000691",
+      "enabled": "1",
+      "interface": "lan",
+      "%interface": "LAN",
+      "Base6Interface": "",
+      "mode": "stateless",
+      "%mode": "stateless",
+      "DeprecatePrefix": "",
+      "RemoveAdvOnExit": "",
+      "RemoveRoute": "",
+      "routes": "",
+      "RDNSS": "2001:db8:1::53",
+      "DNSSL": "example.test",
+      "dns": "1",
+      "MinRtrAdvInterval": "200",
+      "MaxRtrAdvInterval": "600",
+      "AdvDNSSLLifetime": "",
+      "AdvDefaultLifetime": "",
+      "AdvLinkMTU": "",
+      "AdvPreferredLifetime": "",
+      "AdvRASrcAddress": "",
+      "AdvRDNSSLifetime": "",
+      "AdvRouteLifetime": "",
+      "AdvValidLifetime": "",
+      "AdvDefaultPreference": "medium",
+      "nat64prefix": "",
+      "nat64prefixLifetime": "",
+      "AdvCurHopLimit": "64"
+    }
+  ],
+  "rowCount": 1,
+  "total": 1,
+  "current": 1
+}

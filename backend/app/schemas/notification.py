@@ -21,6 +21,8 @@ ProblemType = Literal[
     "ha_standby_down", "ha_replication_lag", "ha_slot_retention", "ha_sync_stale", "ha_split_brain", "ha_agent_down",
     "approval_pending", "approvals_disabled",
     "rule_review_due", "rule_expiring", "rule_expiry_problem",
+    "network_batch_partial",
+    "dhcp_pool_exhausted",
 ]
 ChannelType = Literal["ntfy", "gotify", "telegram", "teams", "matrix"]
 

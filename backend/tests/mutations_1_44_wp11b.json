@@ -1,0 +1,65 @@
+[
+ {
+  "name": "dhcp notice blocks instead of warning",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            warnings.append(_risk(\"dhcp_ha_sync_target\"",
+  "new": "            blocks.append(_risk(\"dhcp_ha_sync_target\"",
+  "tests": "tests/test_network_changes.py -k test_dhcp_change_on_the_sync_receiver_warns"
+ },
+ {
+  "name": "source gets the notice too",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        if dhcp_sync is not None and dhcp_sync.role == \"receiver\":",
+  "new": "        if dhcp_sync is not None and dhcp_sync.role in (\"receiver\", \"source\"):",
+  "tests": "tests/test_network_changes.py -k test_dhcp_change_on_the_sync_source_carries_no_sync_notice"
+ },
+ {
+  "name": "unreadable partner gets the notice",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        elif dhcp_sync is not None and dhcp_sync.role == \"receiver\":",
+  "new": "        elif dhcp_sync is not None and dhcp_sync.role in (\"receiver\", \"unknown\"):",
+  "tests": "tests/test_network_changes.py -k \"test_an_unreadable_partner_gives_no_dhcp_notice_and_no_block\""
+ },
+ {
+  "name": "dnsmasq looks at the Unbound item",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "DHCP_SYNC_ITEMS = {\"dnsmasq\": ha_sync_service.DNSMASQ",
+  "new": "DHCP_SYNC_ITEMS = {\"dnsmasq\": ha_sync_service.UNBOUND",
+  "tests": "tests/test_network_changes.py -k test_the_notice_follows_the_item_of_the_dhcp_service"
+ },
+ {
+  "name": "kea looks at the dnsmasq item",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"kea\": ha_sync_service.KEA}",
+  "new": "\"kea\": ha_sync_service.DNSMASQ}",
+  "tests": "tests/test_network_changes.py -k test_the_notice_follows_the_item_of_the_dhcp_service"
+ },
+ {
+  "name": "role is never read",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "context[\"dhcp_ha_sync\"] = await ha_sync_service.sync_role(db, host, DHCP_SYNC_ITEMS[DHCP_KINDS[kind]])",
+  "new": "context[\"dhcp_ha_sync\"] = None",
+  "tests": "tests/test_network_changes.py -k test_dhcp_change_on_the_sync_receiver_warns"
+ },
+ {
+  "name": "source host name dropped",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "_risk(\"dhcp_ha_sync_target\", service=DHCP_KINDS[kind], source=dhcp_sync.source_host))",
+  "new": "_risk(\"dhcp_ha_sync_target\", service=DHCP_KINDS[kind], source=None))",
+  "tests": "tests/test_network_changes.py -k test_dhcp_change_on_the_sync_receiver_warns"
+ },
+ {
+  "name": "service name of the notice is the wrong one",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "_risk(\"dhcp_ha_sync_target\", service=DHCP_KINDS[kind], source=dhcp_sync.source_host)",
+  "new": "_risk(\"dhcp_ha_sync_target\", service=\"kea\", source=dhcp_sync.source_host)",
+  "tests": "tests/test_network_changes.py -k \"test_dhcp_change_on_the_sync_receiver_warns\""
+ },
+ {
+  "name": "role read for every kind",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if kind not in DHCP_KINDS:\n        return {}\n",
+  "new": "if False:\n        return {}\n",
+  "tests": "tests/test_network_changes.py -k 'test_a_dhcp_change_on_a_host_without_cluster or test_the_dhcp_notice_is_only_for_dhcp_kinds'"
+ }
+]

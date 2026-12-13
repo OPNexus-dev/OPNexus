@@ -1,0 +1,457 @@
+[
+ {
+  "name": "the marker check never compares the executed change with the counter-change",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if not match:\n        raise api_error(422, ErrorCode.NETWORK_UNDO_REFUSED, reason=\"marker_mismatch\")",
+  "new": "    if False and not match:\n        raise api_error(422, ErrorCode.NETWORK_UNDO_REFUSED, reason=\"marker_mismatch\")",
+  "tests": "tests/test_g4fix.py -k \"partial_counter or changed_value or any_change or re_created or must_be_the_delete\""
+ },
+ {
+  "name": "a field more than the entry changed passes for a set",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if not extras and set(sent) != set(wanted):\n        return False",
+  "new": "    if False:\n        return False",
+  "tests": "tests/test_g4fix.py -k \"partial_counter or changed_value or any_change or re_created or must_be_the_delete\""
+ },
+ {
+  "name": "a set may carry extra fields like an add",
+  "file": "app/services/network_undo_service.py",
+  "old": "extras=expected[0][\"action\"] == \"add\"",
+  "new": "extras=True",
+  "tests": "tests/test_g4fix.py -k \"partial_counter or changed_value or any_change or re_created or must_be_the_delete\""
+ },
+ {
+  "name": "the values are not compared, only the field names",
+  "file": "app/services/network_undo_service.py",
+  "old": "    return all(k in sent and ncs._same_value(kind, k, v, sent[k]) for k, v in wanted.items())",
+  "new": "    return all(k in sent for k in wanted)",
+  "tests": "tests/test_g4fix.py -k \"partial_counter or changed_value or any_change or re_created or must_be_the_delete\""
+ },
+ {
+  "name": "the object of the change is not compared",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if kind not in SINGLETON_KINDS and (given.get(\"uuid\") or None) != expected[\"uuid\"]:\n        return False",
+  "new": "    if False:\n        return False",
+  "tests": "tests/test_g4fix.py -k \"partial_counter or changed_value or any_change or re_created or must_be_the_delete\""
+ },
+ {
+  "name": "the kind and the action are not compared",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if given.get(\"kind\") != expected[\"kind\"] or given.get(\"action\") != expected[\"action\"]:\n        return False",
+  "new": "    if False:\n        return False",
+  "tests": "tests/test_g4fix.py -k \"partial_counter or changed_value or any_change or re_created or must_be_the_delete or the_kind_and_the_action_are_compared\""
+ },
+ {
+  "name": "a delete is compared by its fields",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if expected[\"action\"] == \"del\":\n        return True",
+  "new": "    if False:\n        return True",
+  "tests": "tests/test_g4fix.py -k \"list_field_is_the_same\""
+ },
+ {
+  "name": "a single change always passes the marker check",
+  "file": "app/services/network_undo_service.py",
+  "old": "        match = change is not None and len(expected) == 1 and",
+  "new": "        match = True or change is not None and len(expected) == 1 and",
+  "tests": "tests/test_g4fix.py -k \"partial_counter or changed_value or any_change or re_created or must_be_the_delete\""
+ },
+ {
+  "name": "a batch marker does not need every row",
+  "file": "app/services/network_undo_service.py",
+  "old": "        match = items is not None and len(items) == len(expected) and all(",
+  "new": "        match = items is not None and all(",
+  "tests": "tests/test_g4fix.py -k \"batch_marker or single_change_cannot_mark\""
+ },
+ {
+  "name": "a batch row of another kind passes the marker check",
+  "file": "app/services/network_undo_service.py",
+  "old": "            _is_the_counter_change(want[\"kind\"], want, got, extras=False) for want, got in zip(expected, items))",
+  "new": "            True for want, got in zip(expected, items))",
+  "tests": "tests/test_g4fix.py -k \"batch_marker or single_change_cannot_mark\""
+ },
+ {
+  "name": "the second query of undone_by asks every kind of entry",
+  "file": "app/services/network_undo_service.py",
+  "old": "AuditEvent.status.in_(UNDOABLE_STATUS), AuditEvent.kind.in_((\"network\", \"network_batch\"))))).all()}",
+  "new": "AuditEvent.status.in_(UNDOABLE_STATUS)))).all()}",
+  "tests": "tests/test_g4fix.py -k \"foreign_entry\""
+ },
+ {
+  "name": "the plan route does not ask for hosts.prepare",
+  "file": "app/routers/network_undo.py",
+  "old": "for needed in (\"hosts.read\", \"hosts.prepare\"):",
+  "new": "for needed in (\"hosts.read\",):",
+  "tests": "tests/test_g4fix.py -k \"plan_needs_hosts_prepare\""
+ },
+ {
+  "name": "a single plan is not throttled",
+  "file": "app/services/network_undo_service.py",
+  "old": "\"undo_plan\", CHECK_INTERVAL, account=account)",
+  "new": "\"undo_plan\", 0, account=account)",
+  "tests": "tests/test_g4fix.py -k \"single_plan_is_throttled\""
+ },
+ {
+  "name": "an approval with a marker is not checked when it is asked for",
+  "file": "app/services/approval_service.py",
+  "old": "    if route.kind in (\"network\", \"network_batch\") and body and body.get(\"undo_of\"):",
+  "new": "    if False and route.kind in (\"network\", \"network_batch\") and body and body.get(\"undo_of\"):",
+  "tests": "tests/test_g4fix.py -k \"approval\""
+ },
+ {
+  "name": "the stored marker of an approval is not validated",
+  "file": "app/services/approval_service.py",
+  "old": "        if not isinstance(clean[\"undo_of\"], str) or not _UNDO_OF.match(clean[\"undo_of\"]):",
+  "new": "        if False:",
+  "tests": "tests/test_g4fix.py -k \"stored_call_of_a_network_change or wrong_marker_fails\""
+ },
+ {
+  "name": "the DHCP overview is readable through MCP",
+  "file": "app/routers/mcp.py",
+  "old": "r\"^/api/hosts/[^/]+/dhcp/?$\",",
+  "new": "r\"^/api/hosts/[^/]+/dhcp/xx$\",",
+  "tests": "tests/test_mcp.py -k \"dhcp_overview or personal_routes or documented\""
+ },
+ {
+  "name": "the DHCP overview with a trailing slash is readable through MCP",
+  "file": "app/routers/mcp.py",
+  "old": "r\"^/api/hosts/[^/]+/dhcp/?$\",",
+  "new": "r\"^/api/hosts/[^/]+/dhcp$\",",
+  "tests": "tests/test_mcp.py -k \"dhcp_overview or documented\""
+ },
+ {
+  "name": "the overview with ISC assignments is not audited",
+  "file": "app/routers/dhcp.py",
+  "old": "    if isc is not None and not isc.staticmaps_hidden:",
+  "new": "    if False and isc is not None and not isc.staticmaps_hidden:",
+  "tests": "tests/test_dhcp_leases.py -k \"overview_with_isc_assignments\""
+ },
+ {
+  "name": "the audit of the overview counts no rows",
+  "file": "app/routers/dhcp.py",
+  "old": "rows=assigned, services=[\"isc\"]",
+  "new": "rows=0, services=[\"isc\"]",
+  "tests": "tests/test_dhcp_leases.py -k \"overview_with_isc_assignments\""
+ },
+ {
+  "name": "an allow island is not looked at",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    cells = [network, *sorted(inside, key=lambda n: (n.prefixlen, int(n.network_address)))]",
+  "new": "    cells = [network]",
+  "tests": "tests/test_dns_write.py -k \"allow_island or smaller_rules_cover or only_part_of_a_network\""
+ },
+ {
+  "name": "a cell covered by smaller rules still counts",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        if _own_addresses(cell, smaller):\n            return True\n    return False",
+  "new": "        if True:\n            return True\n    return False",
+  "tests": "tests/test_dns_write.py -k \"smaller_rules_cover\""
+ },
+ {
+  "name": "the smaller rules are not subtracted from the cell",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        smaller = [other for other in cells[n + 1:] if other.subnet_of(cell)]",
+  "new": "        smaller = []",
+  "tests": "tests/test_dns_write.py -k \"smaller_rules_cover\""
+ },
+ {
+  "name": "only the rules of the old list make cells",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    inside = {r.network for r in (*rules_before, *rules_after)\n",
+  "new": "    inside = {r.network for r in rules_before\n",
+  "tests": "tests/test_dns_write.py -k \"allow_island or blocked_parts_inside or smaller_rules_cover\""
+ },
+ {
+  "name": "a very long list is not judged on the strict side",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        if len(pieces) > MAX_RESIDUAL_PIECES:\n            return True",
+  "new": "        if len(pieces) > MAX_RESIDUAL_PIECES:\n            return False",
+  "tests": "tests/test_dns_write.py -k \"very_many_pieces\""
+ },
+ {
+  "name": "a cell that blocked before is judged as if it answered",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        if effective_action(cell, default_before, rules_before) not in ALLOWING or",
+  "new": "        if effective_action(cell, default_before, rules_before) in ALLOWING or",
+  "tests": "tests/test_dns_write.py -k \"allow_island or smaller_rules_cover or cut_unless or blocked_parts_inside\""
+ },
+ {
+  "name": "dnsmasq host clashes are not blocked",
+  "file": "app/services/network_batch_service.py",
+  "old": "            if clash:\n                _add_block(rows[index], \"batch_duplicate_dhcp_host\"",
+  "new": "            if False:\n                _add_block(rows[index], \"batch_duplicate_dhcp_host\"",
+  "tests": "tests/test_network_batch.py -k \"dnsmasq_host\""
+ },
+ {
+  "name": "a name clash of dnsmasq hosts is not looked at",
+  "file": "app/services/network_batch_service.py",
+  "old": "clash = (new_name is not None and other_name == new_name) or",
+  "new": "clash = (False and other_name == new_name) or",
+  "tests": "tests/test_network_batch.py -k \"dnsmasq_host\""
+ },
+ {
+  "name": "an address clash of dnsmasq hosts is not looked at",
+  "file": "app/services/network_batch_service.py",
+  "old": "or bool(new_ips & other_ips)",
+  "new": "or False",
+  "tests": "tests/test_network_batch.py -k \"dnsmasq_host\""
+ },
+ {
+  "name": "a delete does not free the name and address of a dnsmasq host",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if row[\"action\"] == \"del\":\n            state.pop(key, None)\n            continue\n        effect = _row_effect(row)",
+  "new": "        if row[\"action\"] == \"del\":\n            continue\n        effect = _row_effect(row)",
+  "tests": "tests/test_network_batch.py -k \"dnsmasq_host\""
+ },
+ {
+  "name": "a duplicate that is on the firewall already blocks an edit of another field",
+  "file": "app/services/network_batch_service.py",
+  "old": "(name if name != old_name else None), (ips - old_ips)",
+  "new": "name, ips",
+  "tests": "tests/test_network_batch.py -k \"dnsmasq_host or a_duplicate_that_is_on_the_firewall\""
+ },
+ {
+  "name": "two spellings of one address are two addresses",
+  "file": "app/services/network_batch_service.py",
+  "old": "                out.add(str(ipaddress.ip_address(part)))",
+  "new": "                out.add(part)",
+  "tests": "tests/test_network_csv.py -k \"another_spelling\""
+ },
+ {
+  "name": "the CSV parse compares the typed address, not the entry that holds it",
+  "file": "app/services/network_csv.py",
+  "old": "sorted(network_batch_service._ips_of(values[\"ip\"]) - (",
+  "new": "sorted(({values[\"ip\"].strip()} if values[\"ip\"].strip() else set()) - (",
+  "tests": "tests/test_network_csv.py -k \"another_spelling\""
+ },
+ {
+  "name": "a stopped but set up ISC is not asked for when Kea is switched on",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "            elif services.isc.installed is True:",
+  "new": "            elif False:",
+  "tests": "tests/test_kea_settings.py -k \"stopped_but_set_up\""
+ },
+ {
+  "name": "the stopped ISC risk is never added to the Kea verdict",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "    if ctx.get(\"isc_idle\") and not any(",
+  "new": "    if False and ctx.get(\"isc_idle\") and not any(",
+  "tests": "tests/test_kea_settings.py -k \"stopped_but_set_up\""
+ },
+ {
+  "name": "the ISC section is read twice for one preview",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "        if not isc_read:",
+  "new": "        if True:",
+  "tests": "tests/test_kea_settings.py -k \"isc_that_is_installed_but_stopped\""
+ },
+ {
+  "name": "the stopped ISC check also asks a running or absent ISC",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    if services.isc.installed is not True or services.isc.enabled is not False:\n        return []",
+  "new": "    if False:\n        return []",
+  "tests": "tests/test_network_changes.py -k \"real_isc_idle\""
+ },
+ {
+  "name": "a dnsmasq range next to a stopped but set up ISC is no risk",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            elif isc is False and idle:",
+  "new": "            elif False and idle:",
+  "tests": "tests/test_network_changes.py -k \"stopped_but_set_up\""
+ },
+ {
+  "name": "an unreadable ISC set-up next to a dnsmasq range is no risk",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            if isc is False and idle is None:",
+  "new": "            if False:",
+  "tests": "tests/test_network_changes.py -k \"stopped_but_set_up\""
+ },
+ {
+  "name": "domains added to the rebind exemption are not named",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if exempt:",
+  "new": "    if False:",
+  "tests": "tests/test_unbound_settings.py -k \"rebind_exemption\""
+ },
+ {
+  "name": "domains added to the DNSSEC exemption are not named",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if unsigned:",
+  "new": "    if False:",
+  "tests": "tests/test_unbound_settings.py -k \"rebind_exemption\""
+ },
+ {
+  "name": "every listed domain counts as added",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    old = {_norm(e) for e in _entries(before.get(key, \"\"))}\n    return [e for e in dict.fromkeys",
+  "new": "    old = set()\n    return [e for e in dict.fromkeys",
+  "tests": "tests/test_unbound_settings.py -k \"rebind_exemption\""
+ },
+ {
+  "name": "switching the DNSSEC hardening off is not named",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "for key in (\"general.dnssec\", \"advanced.dnssecstripped\") if before.get(key) == \"1\"",
+  "new": "for key in (\"general.dnssec\",) if before.get(key) == \"1\"",
+  "tests": "tests/test_unbound_settings.py -k \"dnssec_or_its_hardening\""
+ },
+ {
+  "name": "switching DNSSEC off while it was off is named",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if before.get(key) == \"1\" and after.get(key) == \"0\"]",
+  "new": "if after.get(key) == \"0\"]",
+  "tests": "tests/test_unbound_settings.py -k \"dnssec_or_its_hardening\""
+ },
+ {
+  "name": "an infra port with a Unicode digit raises",
+  "file": "app/services/dns_e8_service.py",
+  "old": "port.isascii() and port.isdecimal() and",
+  "new": "port.isdigit() and",
+  "tests": "tests/test_g4fix.py -k \"infra_port\""
+ },
+ {
+  "name": "a pool alarm closed by the sampler switch is announced",
+  "file": "app/services/notification_service.py",
+  "old": "    return problem.problem_type == \"dhcp_pool_exhausted\" and not runtime_settings.value(\"naming_sampler_enabled\")",
+  "new": "    return False",
+  "tests": "tests/test_notification_parallel.py -k \"pool_alarm_closed\""
+ },
+ {
+  "name": "every resolved pool alarm is silent",
+  "file": "app/services/notification_service.py",
+  "old": "problem.problem_type == \"dhcp_pool_exhausted\" and not runtime_settings",
+  "new": "problem.problem_type == \"dhcp_pool_exhausted\" and runtime_settings",
+  "tests": "tests/test_notification_parallel.py -k \"pool_alarm_closed\""
+ },
+ {
+  "name": "LE-1: a timeout with a normal rto counts as a silent upstream",
+  "file": "app/services/dns_e8_service.py",
+  "old": "(_int(row.get(\"rto\")) or 0) >= UNBOUND_BACKOFF_RTO_MS else 0",
+  "new": "(_int(row.get(\"rto\")) or 0) >= 0 else 0",
+  "tests": "tests/test_dns_e8.py -k \"an_upstream_that_never_answers_is_not_ok\""
+ },
+ {
+  "name": "LE-1: the backoff limit is out of reach",
+  "file": "app/services/dns_e8_service.py",
+  "old": "UNBOUND_BACKOFF_RTO_MS = 12000 ",
+  "new": "UNBOUND_BACKOFF_RTO_MS = 12000000 ",
+  "tests": "tests/test_dns_e8.py -k \"an_upstream_that_never_answers_is_not_ok\""
+ },
+ {
+  "name": "LE-1: AAAA and other timeouts are not counted",
+  "file": "app/services/dns_e8_service.py",
+  "old": "for key in (\"tA\", \"tAAAA\", \"tother\"))",
+  "new": "for key in (\"tA\",))",
+  "tests": "tests/test_dns_e8.py -k \"an_upstream_that_never_answers_is_not_ok\""
+ },
+ {
+  "name": "LE-1: one answering zone entry does not rescue the upstream",
+  "file": "app/services/dns_e8_service.py",
+  "old": "silent = all(timed_out)",
+  "new": "silent = any(timed_out)",
+  "tests": "tests/test_dns_e8.py -k \"an_upstream_that_never_answers_is_not_ok\""
+ },
+ {
+  "name": "LE-1: a silent upstream is not named",
+  "file": "app/services/dns_e8_service.py",
+  "old": "state=\"timeout\" if silent else \"lame\" if any(_lame(r) for r in known) else \"ok\",",
+  "new": "state=\"lame\" if any(_lame(r) for r in known) else \"ok\",",
+  "tests": "tests/test_dns_e8.py -k \"an_upstream_that_never_answers_is_not_ok\""
+ },
+ {
+  "name": "LE-1: the number of timed-out queries is dropped",
+  "file": "app/services/dns_e8_service.py",
+  "old": "timeouts=sum(timed_out) if silent else 0,",
+  "new": "timeouts=0,",
+  "tests": "tests/test_dns_e8.py -k \"an_upstream_that_never_answers_is_not_ok\""
+ },
+ {
+  "name": "LE-2: Kea on reads the cached service state",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "detect(host, fresh=fresh or switching_on)",
+  "new": "detect(host, fresh=fresh)",
+  "tests": "tests/test_kea_settings.py -k \"read_fresh_when_kea_is_switched_on\""
+ },
+ {
+  "name": "LE-2: every settings preview reads fresh",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "detect(host, fresh=fresh or switching_on)",
+  "new": "detect(host, fresh=True)",
+  "tests": "tests/test_kea_settings.py -k \"read_fresh_when_kea_is_switched_on\""
+ },
+ {
+  "name": "LE-5: a single DHCP change keeps the cached service state",
+  "file": "app/routers/network.py",
+  "old": "        dhcp_service.forget(host.id)                                          # LE-2",
+  "new": "        pass                                          # LE-2",
+  "tests": "tests/test_g4fix.py -k \"dhcp_change_drops or dns_change_leaves or batch_with_a_dhcp_row or refresh_after_a_dhcp_change\""
+ },
+ {
+  "name": "LE-5: a single DHCP change does not read the DHCP copy again",
+  "file": "app/routers/network.py",
+  "old": "        background.add_task(dhcp_inventory.refresh_after_change, host.id)    # LE-5",
+  "new": "        pass    # LE-5",
+  "tests": "tests/test_g4fix.py -k \"dhcp_change_drops or dns_change_leaves or batch_with_a_dhcp_row or refresh_after_a_dhcp_change\""
+ },
+ {
+  "name": "LE-5: every single change drops the DHCP state",
+  "file": "app/routers/network.py",
+  "old": "    if payload.kind in DHCP_KINDS:",
+  "new": "    if True:",
+  "tests": "tests/test_g4fix.py -k \"dhcp_change_drops or dns_change_leaves or batch_with_a_dhcp_row or refresh_after_a_dhcp_change\""
+ },
+ {
+  "name": "LE-5: a batch with a DHCP row keeps the cached service state",
+  "file": "app/routers/network_batch.py",
+  "old": "        if any(item.kind in DHCP_KINDS for item in payload.items):",
+  "new": "        if False and any(item.kind in DHCP_KINDS for item in payload.items):",
+  "tests": "tests/test_g4fix.py -k \"dhcp_change_drops or dns_change_leaves or batch_with_a_dhcp_row or refresh_after_a_dhcp_change\""
+ },
+ {
+  "name": "LE-5: every batch drops the DHCP state",
+  "file": "app/routers/network_batch.py",
+  "old": "        if any(item.kind in DHCP_KINDS for item in payload.items):",
+  "new": "        if True:",
+  "tests": "tests/test_g4fix.py -k \"dhcp_change_drops or dns_change_leaves or batch_with_a_dhcp_row or refresh_after_a_dhcp_change\""
+ },
+ {
+  "name": "LE-5: the refresh does not forget the service state first",
+  "file": "app/services/dhcp_inventory.py",
+  "old": "    dhcp_service.forget(host_id)\n    try:\n        async with SessionLocal() as db:",
+  "new": "    try:\n        async with SessionLocal() as db:",
+  "tests": "tests/test_g4fix.py -k \"dhcp_change_drops or dns_change_leaves or batch_with_a_dhcp_row or refresh_after_a_dhcp_change\""
+ },
+ {
+  "name": "LE-4: next_server is not checked",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        if fields.get(name, \"\").strip() and not _ipv4_text(fields[name]):",
+  "new": "        if False and fields.get(name, \"\").strip() and not _ipv4_text(fields[name]):",
+  "tests": "tests/test_dhcp_options.py -k \"next_server\""
+ },
+ {
+  "name": "LE-4: an octet above 255 passes",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "all(int(part) <= 255 for part in text.split(\".\"))",
+  "new": "all(True for part in text.split(\".\"))",
+  "tests": "tests/test_dhcp_options.py -k \"next_server\""
+ },
+ {
+  "name": "LE-4: only the subnet is checked",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "IPV4_FIELDS = {\"kea_subnet\": (\"next_server\",), \"kea_reservation\": (\"next_server\",)}",
+  "new": "IPV4_FIELDS = {\"kea_subnet\": (\"next_server\",)}",
+  "tests": "tests/test_dhcp_options.py -k \"next_server\""
+ },
+ {
+  "name": "LE-4: a non-ASCII digit passes",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "_IPV4_TEXT = re.compile(r\"[0-9]{1,3}(?:\\.[0-9]{1,3}){3}\")",
+  "new": "_IPV4_TEXT = re.compile(r\"\\d{1,3}(?:\\.\\d{1,3}){3}\")",
+  "tests": "tests/test_dhcp_options.py -k \"next_server\""
+ },
+ {
+  "name": "LE-4: an empty next_server is refused",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        if fields.get(name, \"\").strip() and not _ipv4_text(fields[name]):",
+  "new": "        if not _ipv4_text(fields.get(name, \"\")):",
+  "tests": "tests/test_dhcp_options.py -k \"next_server\""
+ }
+]

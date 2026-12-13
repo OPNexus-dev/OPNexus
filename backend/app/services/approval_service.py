@@ -18,6 +18,7 @@ import asyncio
 import copy
 import json
 import logging
+import re
 import secrets
 import time
 import uuid
@@ -154,7 +155,7 @@ async def _targets(db: AsyncSession, route: registry.Route, params: dict[str, uu
         host = await db.get(OpnsenseHost, params[route.host_param])
         if host is None:
             raise api_error(404, ErrorCode.HOST_NICHT_GEFUNDEN)
-    return [Target(route, obj, host, body if route.kind in ("network", "rule_order") else None)]
+    return [Target(route, obj, host, body if route.kind in registry.HOST_KINDS else None)]
 
 
 def _row_params(row: ApprovalRequest) -> tuple[registry.Route, dict[str, uuid.UUID]]:
@@ -208,6 +209,9 @@ async def _must_ask(db: AsyncSession, hosts, settings, held) -> list[OpnsenseHos
 
 # ── Asking ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+_UNDO_OF = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")       # as `undo_of` of the execute schemas
+
+
 def _clean_call(route: registry.Route, query: dict | None, body: dict | None, comment: str) -> tuple[dict, dict | None]:
     """Only the fields the register allows survive; the acknowledgements are taken out (the approver gives them, 4.3). The comment of a
     deploy call is the comment of the request. Everything is validated the way the endpoint would validate it."""
@@ -242,6 +246,9 @@ def _clean_call(route: registry.Route, query: dict | None, body: dict | None, co
         clean["comment"] = comment[:CALL_COMMENT_LIMIT] or None
         if clean["comment"] is None:
             del clean["comment"]
+    if route.kind in ("network", "network_batch") and "undo_of" in clean:
+        if not isinstance(clean["undo_of"], str) or not _UNDO_OF.match(clean["undo_of"]):
+            raise _bad("body")                 # the same pattern as the execute schemas: nothing else is stored
     if route.kind == "network":
         from app.schemas.network import NetworkChangeRequest
         try:
@@ -249,6 +256,15 @@ def _clean_call(route: registry.Route, query: dict | None, body: dict | None, co
         except (ValidationError, TypeError):
             raise _bad("body") from None
         clean.setdefault("fields", {})
+    elif route.kind == "network_batch":
+        # The batch's own rules (rows, kinds, references, 150 000 characters), so every batch that previews can also be stored: the structured 422 stands.
+        from app.schemas.network_batch import NetworkBatchRequest
+        from app.services import network_batch_service
+        try:
+            parsed = NetworkBatchRequest(**{k: clean[k] for k in ("items", "source", "label", "planned_at") if k in clean})
+        except (ValidationError, TypeError):
+            raise _bad("body") from None
+        network_batch_service.validate_request(parsed)
     elif route.kind == "rule_order":
         from app.schemas.rule_order import MoveRequest
         try:
@@ -270,8 +286,8 @@ def _split_secrets(route: registry.Route, body: dict | None) -> tuple[dict | Non
     """A network change keeps its secret fields out of the database: (body without them, {"fields": secrets}). Other calls have none."""
     if route.kind != "network" or body is None:
         return body, None
-    from app.services.network_change_service import SECRET_FIELDS
-    names = SECRET_FIELDS.get(body.get("kind"), set())
+    from app.services.network_change_service import vault_fields
+    names = vault_fields(body.get("kind"))
     fields = body.get("fields") or {}
     kept = {k: v for k, v in fields.items() if k not in names}
     return {**body, "fields": kept}, {"fields": {k: v for k, v in fields.items() if k in names}}
@@ -291,9 +307,11 @@ async def _preflight(db: AsyncSession, t: Target, body: dict | None) -> dict:
     given = (body or {}).get("preview_token") if not route.bulk else None
     if given is not None and plan.get("token") not in (None, given):
         raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
-    if route.kind == "network":
+    if route.kind in ("network", "network_batch"):
         if plan.get("blocks"):
-            raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=", ".join(b["code"] for b in plan["blocks"]))
+            raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=", ".join(sorted({b["code"] for b in plan["blocks"]})))
+        if route.kind == "network_batch" and plan.get("token") is None:
+            raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons="row_error")      # a row that cannot be planned: the preview shows which
         if not plan.get("can_execute", True):
             raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons="nothing_to_change")
     elif plan.get("can_deploy") is False and route.action == "deploy":
@@ -302,16 +320,19 @@ async def _preflight(db: AsyncSession, t: Target, body: dict | None) -> dict:
 
 
 def _picture(plans: list[dict], route: registry.Route, targets: list[Target]) -> dict:
-    data = {"items": [{"object": registry.object_name(t.obj) if t.route.kind not in ("network", "rule_order") else t.obj.name,
+    data = {"items": [{"object": registry.object_name(t.obj) if t.route.kind not in registry.HOST_KINDS else t.obj.name,
                        "preview": p} for t, p in zip(targets, plans)]} if route.bulk else plans[0]
     return redaction.scrub(json.loads(json.dumps(data, default=str)))
 
 
-def _summary(route: registry.Route, targets: list[Target]) -> dict:
+def _summary(route: registry.Route, targets: list[Target], plans: list[dict] | None = None) -> dict:
     if route.bulk:
         return {"code": f"approvals.summary.{route.key}", "params": {"count": len(targets), "name": registry.object_name(targets[0].obj)}}
     t = targets[0]
-    return registry.summary_of(route, t.obj, t.host, t.payload)
+    summary = registry.summary_of(route, t.obj, t.host, t.payload)
+    if route.kind == "network_batch" and plans:
+        summary["params"]["risks"] = len(plans[0].get("risks") or [])      # the approver sees at once whether there is something to confirm
+    return summary
 
 
 def _like_actor(user: AdminUser, token_name: str | None) -> str:
@@ -354,17 +375,31 @@ async def create(db: AsyncSession, *, user: AdminUser, held, token_id: uuid.UUID
     query, body = _clean_call(route, query, body, comment)
     stored_body, secret = _split_secrets(route, body)
     targets = await _targets(db, route, params, body)
+    if route.kind in ("network", "network_batch") and body and body.get("undo_of"):
+        # G4 fix (L-7): a marker that names no entry, an entry that was taken back already, or a change that is not its counter-change fails NOW, not after
+        # somebody approved it (the execute checks it again).
+        from app.services import network_undo_service
+        await network_undo_service.check_marker(db, targets[0].obj, body["undo_of"], change=body if route.kind == "network" else None,
+                                                items=body.get("items") if route.kind == "network_batch" else None)
     hosts = await _affected(db, targets)
     if not await _must_ask(db, hosts, settings, held):
         raise api_error(409, ErrorCode.APPROVAL_NOT_APPLICABLE)
-    plans = [await _preflight(db, t, body if not route.bulk else None) for t in targets]
-    if route.bulk:   # the tokens the requester saw, per rule
-        for plan, item in zip(plans, body["items"]):
-            if item.get("preview_token") not in (None, plan.get("token")):
-                raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
-    items = [{"position": i, "object_kind": t.route.kind, "object_id": registry.object_id(t.route, t.obj), "action": t.route.action,
-              "host_id": registry.item_host_id(t.route, t.obj, t.host), "fingerprint": await _fingerprint(db, t)}
-             for i, t in enumerate(targets)]
+    if route.kind == "network_batch":
+        # A request for the same firewall that is open already is found before the batch is read from the firewall (the read is the expensive part).
+        early = [{"object_kind": t.route.kind, "object_id": registry.object_id(t.route, t.obj), "action": t.route.action,
+                  "host_id": registry.item_host_id(t.route, t.obj, t.host)} for t in targets]
+        found = await _find_open(db, early)
+        if found is not None:
+            raise api_error(409, ErrorCode.APPROVAL_ALREADY_OPEN, id=str(found))
+    with registry.batch_preview_memo(display=True):     # a batch preview is read once for the picture AND the fingerprint
+        plans = [await _preflight(db, t, body if not route.bulk else None) for t in targets]
+        if route.bulk:   # the tokens the requester saw, per rule
+            for plan, item in zip(plans, body["items"]):
+                if item.get("preview_token") not in (None, plan.get("token")):
+                    raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
+        items = [{"position": i, "object_kind": t.route.kind, "object_id": registry.object_id(t.route, t.obj), "action": t.route.action,
+                  "host_id": registry.item_host_id(t.route, t.obj, t.host), "fingerprint": await _fingerprint(db, t)}
+                 for i, t in enumerate(targets)]
     already = await _find_open(db, items)
     if already is not None:
         raise api_error(409, ErrorCode.APPROVAL_ALREADY_OPEN, id=str(already))
@@ -373,7 +408,7 @@ async def create(db: AsyncSession, *, user: AdminUser, held, token_id: uuid.UUID
     now = _now()
     row = ApprovalRequest(
         status="open", route_key=route.key, call_method=route.method, call_path=path, call_query=query, call_body=stored_body,
-        host_ids=sorted(str(h.id) for h in hosts), summary=_summary(route, targets), preview=_picture(plans, route, targets), comment=comment,
+        host_ids=sorted(str(h.id) for h in hosts), summary=_summary(route, targets, plans), preview=_picture(plans, route, targets), comment=comment,
         requested_by_id=user.id, requested_by_name=actor[:150], requested_via_token_id=token_id, requested_at=now,
         expires_at=now + timedelta(hours=settings.expiry_hours), result={}, correlation_id=str(_ctx().get("id") or uuid.uuid4())[:36])
     db.add(row)
@@ -478,9 +513,10 @@ async def _secret_of(route: registry.Route, row: ApprovalRequest) -> dict | None
     return approval_secret_store.load(row.id) if route.kind == "network" else None
 
 
-async def _verify(db: AsyncSession, row: ApprovalRequest) -> tuple[registry.Route, list[Target], dict[int, str], dict | None]:
+async def _verify(db: AsyncSession, row: ApprovalRequest) -> tuple[registry.Route, list[Target], dict[int, str], dict | None, dict[int, list[str]]]:
     """The stored call against the world as it is now: every item's fingerprint must be the one stored. Raises APPROVAL_STALE (the object
-    is gone, or the fingerprint differs) or APPROVAL_SECRET_MISSING; the caller closes the request."""
+    is gone, or the fingerprint differs) or APPROVAL_SECRET_MISSING; the caller closes the request. The last element: per item of a route that
+    takes ``acknowledged_risks`` (a network change), the codes of the risks the preview shows NOW - the list the approver confirms (Q7-03)."""
     route, params = _row_params(row)
     secret = await _secret_of(route, row)
     if route.kind == "network" and secret is None:
@@ -495,12 +531,17 @@ async def _verify(db: AsyncSession, row: ApprovalRequest) -> tuple[registry.Rout
     if len(stored) != len(targets):
         raise api_error(409, ErrorCode.APPROVAL_STALE)
     tokens: dict[int, str] = {}
+    risks: dict[int, list[str]] = {}
     for position, (item, t) in enumerate(zip(stored, targets)):
-        if (item.object_kind, item.object_id, item.action, item.host_id) != _identity(t) or item.fingerprint != await _fingerprint(db, t):
-            raise api_error(409, ErrorCode.APPROVAL_STALE)
-        if route.bulk or "preview_token" in route.body:
-            tokens[position] = (await registry.preview_of(t.route, db, t.obj, host=t.host, payload=t.payload))["token"]
-    return route, targets, tokens, secret
+        with registry.batch_preview_memo():
+            if (item.object_kind, item.object_id, item.action, item.host_id) != _identity(t) or item.fingerprint != await _fingerprint(db, t):
+                raise api_error(409, ErrorCode.APPROVAL_STALE)
+            if route.bulk or "preview_token" in route.body:
+                preview = await registry.preview_of(t.route, db, t.obj, host=t.host, payload=t.payload)
+                tokens[position] = preview["token"]
+                if "acknowledged_risks" in route.ack:
+                    risks[position] = sorted({r["code"] for r in preview.get("risks") or []})
+    return route, targets, tokens, secret, risks
 
 
 async def approve(db: AsyncSession, approval_id: uuid.UUID, user: AdminUser, held, *, app, cookie: str, comment: str,
@@ -537,7 +578,7 @@ async def approve(db: AsyncSession, approval_id: uuid.UUID, user: AdminUser, hel
         raise api_error(403, ErrorCode.APPROVAL_SELF_FORBIDDEN)
     self_approved = row.requested_by_id == user.id
     try:
-        route, targets, tokens, secret = await _verify(db, row)
+        route, targets, tokens, secret, risks = await _verify(db, row)
     except HTTPException as exc:
         code = exc.detail.get("code") if isinstance(exc.detail, dict) else None
         if code == ErrorCode.APPROVAL_STALE.value:
@@ -556,7 +597,7 @@ async def approve(db: AsyncSession, approval_id: uuid.UUID, user: AdminUser, hel
     db.add(_event(row, "approve", "started", decision_comment=row.decision_comment, self_approved=self_approved,
                   acknowledged={"management": acknowledge_management, "network": acknowledge_network}))
     call = executor.build_call(route, row, acknowledge_management=acknowledge_management, acknowledge_network=acknowledge_network,
-                               tokens=tokens, secrets=secret)
+                               tokens=tokens, secrets=secret, risks=risks)
     claim = f"{row.id}.{key}"
     await db.commit()    # nothing is locked while the call runs (T21)
     # The call and its bookkeeping run to the end even when the browser goes away: a half-recorded roll-out is worse than a late answer.
@@ -673,7 +714,7 @@ async def sweep(db: AsyncSession, *, force: bool = False) -> dict:
                 if problem is not None:
                     await _end(db, row, "withdrawn", action="withdraw", audit_status="success", close_reason=problem[1], commit=False, reason=problem[0])
                     counts["withdrawn"] += 1
-                elif route.kind not in ("network", "rule_order") and checked < STALE_CHECKS_PER_SWEEP:
+                elif route.kind not in registry.HOST_KINDS and checked < STALE_CHECKS_PER_SWEEP:
                     checked += 1
                     try:
                         await _verify(db, row)
@@ -762,9 +803,10 @@ async def live_view(db: AsyncSession, row: ApprovalRequest) -> dict:
         stored = await items_of(db, row)
         plans, stale = [], len(stored) != len(targets)
         for item, t in zip(stored, targets):
-            plans.append(await registry.preview_of(t.route, db, t.obj, host=t.host, payload=t.payload))
-            stale = stale or item.fingerprint != await _fingerprint(db, t)
-        data = {"items": [{"object": registry.object_name(t.obj) if t.route.kind not in ("network", "rule_order") else t.obj.name, "preview": p}
+            with registry.batch_preview_memo(display=True):
+                plans.append(await registry.preview_of(t.route, db, t.obj, host=t.host, payload=t.payload))
+                stale = stale or item.fingerprint != await _fingerprint(db, t)
+        data = {"items": [{"object": registry.object_name(t.obj) if t.route.kind not in registry.HOST_KINDS else t.obj.name, "preview": p}
                           for t, p in zip(targets, plans)]} if route.bulk else (plans[0] if plans else None)
         out["live_preview"] = redaction.scrub(json.loads(json.dumps(data, default=str)))
         out["stale"] = stale

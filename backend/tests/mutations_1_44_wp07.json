@@ -1,0 +1,72 @@
+[
+ {
+  "name": "host kind missing",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "DHCP_KINDS = {\"dhcp_host\": \"dnsmasq\", \"dhcp_range\"",
+  "new": "DHCP_KINDS = {\"dhcp_range\"",
+  "tests": "tests/test_network_changes.py -k 'test_every_dhcp_kind_warns_about_the_restart or test_the_dhcp_kinds_are_the_four'"
+ },
+ {
+  "name": "range kind missing",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"dhcp_range\": \"dnsmasq\", \"kea_subnet\"",
+  "new": "\"kea_subnet\"",
+  "tests": "tests/test_network_changes.py -k 'test_every_dhcp_kind_warns_about_the_restart or test_the_dhcp_kinds_are_the_four'"
+ },
+ {
+  "name": "kea subnet kind missing",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"dhcp_range\": \"dnsmasq\", \"kea_subnet\": \"kea\", \"kea_reservation\": \"kea\",",
+  "new": "\"dhcp_range\": \"dnsmasq\", \"kea_reservation\": \"kea\",",
+  "tests": "tests/test_network_changes.py -k 'test_every_dhcp_kind_warns_about_the_restart or test_the_dhcp_kinds_are_the_four'"
+ },
+ {
+  "name": "kea reservation kind missing",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"dhcp_range\": \"dnsmasq\", \"kea_subnet\": \"kea\", \"kea_reservation\": \"kea\",",
+  "new": "\"dhcp_range\": \"dnsmasq\", \"kea_subnet\": \"kea\",",
+  "tests": "tests/test_network_changes.py -k 'test_every_dhcp_kind_warns_about_the_restart or test_the_dhcp_kinds_are_the_four'"
+ },
+ {
+  "name": "wrong service for kea",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"dhcp_range\": \"dnsmasq\", \"kea_subnet\": \"kea\", \"kea_reservation\": \"kea\",",
+  "new": "\"dhcp_range\": \"dnsmasq\", \"kea_subnet\": \"dnsmasq\", \"kea_reservation\": \"kea\",",
+  "tests": "tests/test_network_changes.py -k test_every_dhcp_kind_warns_about_the_restart"
+ },
+ {
+  "name": "dns and filter note for kea too",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        if DHCP_KINDS[kind] == \"dnsmasq\":",
+  "new": "        if True:",
+  "tests": "tests/test_network_changes.py -k test_every_dhcp_kind_warns_about_the_restart"
+ },
+ {
+  "name": "dns and filter note dropped",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            warnings.append(_risk(\"dhcp_dnsmasq_reloads_dns_and_filter\"))",
+  "new": "            pass",
+  "tests": "tests/test_network_changes.py -k test_every_dhcp_kind_warns_about_the_restart"
+ },
+ {
+  "name": "notice becomes a risk needing acknowledgement",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        warnings.append(_risk(\"dhcp_service_restart\", service=DHCP_KINDS[kind]))",
+  "new": "        risks.append(_risk(\"dhcp_service_restart\", service=DHCP_KINDS[kind]))",
+  "tests": "tests/test_network_changes.py -k test_the_restart_warning_needs_no_acknowledgement"
+ },
+ {
+  "name": "notice only on add",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    if kind in DHCP_KINDS:\n        warnings",
+  "new": "    if kind in DHCP_KINDS and action == \"add\":\n        warnings",
+  "tests": "tests/test_network_changes.py -k test_the_restart_notice_is_also_shown_for_edits_and_deletes"
+ },
+ {
+  "name": "notice for DNS kinds too",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    if kind in DHCP_KINDS:\n        warnings",
+  "new": "    if kind in DHCP_KINDS or kind in DNS_KINDS:\n        warnings",
+  "tests": "tests/test_network_changes.py -k test_other_kinds_carry_no_restart_notice"
+ }
+]

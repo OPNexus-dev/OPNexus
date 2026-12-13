@@ -1,135 +1,86 @@
 [
  {
-  "name": "middleware: confirm not session-only",
-  "file": "app/services/api_token_service.py",
-  "old": "|^/api/hosts/[^/]+/rule-cleanup/[^/]+/confirm/?$\")",
-  "new": "\")",
+  "name": "route table: confirm not session-only",
+  "file": "app/route_permissions.py",
+  "old": "('POST', '/api/hosts/{host_id}/rule-cleanup/{op_id}/confirm', 'policy.write', 's')",
+  "new": "('POST', '/api/hosts/{host_id}/rule-cleanup/{op_id}/confirm', 'policy.write', '')",
   "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
  },
  {
-  "name": "middleware: retry not admin-only",
-  "file": "app/services/api_token_service.py",
-  "old": "(deploy|retry)|items",
-  "new": "(deploy)|items",
+  "name": "route table: retry not admin-only",
+  "file": "app/route_permissions.py",
+  "old": "('POST', '/api/hosts/{host_id}/rule-cleanup/{op_id}/retry', 'policy.cleanup', '')",
+  "new": "('POST', '/api/hosts/{host_id}/rule-cleanup/{op_id}/retry', 'policy.write', '')",
   "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
  },
  {
-  "name": "middleware: restore not admin-only",
-  "file": "app/services/api_token_service.py",
-  "old": "|items/[^/]+/restore)/?$\")",
-  "new": ")/?$\")",
+  "name": "route table: restore not admin-only",
+  "file": "app/route_permissions.py",
+  "old": "('POST', '/api/hosts/{host_id}/rule-cleanup/items/{item_id}/restore', 'policy.cleanup', '')",
+  "new": "('POST', '/api/hosts/{host_id}/rule-cleanup/items/{item_id}/restore', 'policy.write', '')",
   "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
  },
  {
-  "name": "middleware: deploy-scope token passes admin-only cleanup routes",
-  "file": "app/services/api_token_service.py",
-  "old": "if scope == \"deploy\" and (_ADMIN_ONLY_WRITES.match(path) or _ADMIN_ONLY_CLEANUP.match(path)):",
-  "new": "if scope == \"deploy\" and (_ADMIN_ONLY_WRITES.match(path)):",
+  "name": "deploy-scope token holds the admin tier",
+  "file": "app/permissions.py",
+  "old": "    if scope == \"deploy\":\n        return _names((\"read\", \"prepare\", \"deploy\"), secret=False)",
+  "new": "    if scope == \"deploy\":\n        return _names((\"read\", \"prepare\", \"deploy\", \"admin\"), secret=False)",
   "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
  },
  {
-  "name": "middleware: operator passes admin-only cleanup routes",
-  "file": "app/services/api_token_service.py",
-  "old": "        _ADMIN_ONLY_WRITES.match(path) or _ADMIN_ONLY_CLEANUP.match(path))",
-  "new": "        _ADMIN_ONLY_WRITES.match(path))",
+  "name": "operator holds the admin tier",
+  "file": "app/permissions.py",
+  "old": "return _names((\"read\", \"prepare\", \"deploy\") if operators_may_deploy else (\"read\", \"prepare\"), admin_only=False)",
+  "new": "return _names((\"read\", \"prepare\", \"deploy\", \"admin\") if operators_may_deploy else (\"read\", \"prepare\", \"admin\"))",
   "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
  },
  {
-  "name": "middleware: revert not a rollout (operators_may_deploy ignored)",
-  "file": "app/services/api_token_service.py",
-  "old": "r\"|rule-cleanup/[^/]+/(revert|retry)\"",
-  "new": "r\"|rule-cleanup/[^/]+/(retry)\"",
+  "name": "route table: revert needs no deploy right (operators_may_deploy ignored)",
+  "file": "app/route_permissions.py",
+  "old": "('POST', '/api/hosts/{host_id}/rule-cleanup/{op_id}/revert', 'policy.deploy', '')",
+  "new": "('POST', '/api/hosts/{host_id}/rule-cleanup/{op_id}/revert', 'policy.write', '')",
   "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
  },
  {
-  "name": "middleware: retry not a rollout",
-  "file": "app/services/api_token_service.py",
-  "old": "r\"|rule-cleanup/[^/]+/(revert|retry)\"",
-  "new": "r\"|rule-cleanup/[^/]+/(revert)\"",
+  "name": "route table: deploy only needs a writer",
+  "file": "app/route_permissions.py",
+  "old": "('POST', '/api/hosts/{host_id}/rule-cleanup/{op_id}/deploy', 'policy.cleanup', '')",
+  "new": "('POST', '/api/hosts/{host_id}/rule-cleanup/{op_id}/deploy', 'policy.write', '')",
   "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
  },
  {
-  "name": "router: deploy only needs a writer",
-  "file": "app/routers/rule_cleanup.py",
-  "old": "    _admin_only(user, request)\n    host = await _host(db, host_id)\n    return await _one(db, await service.deploy(",
-  "new": "    _writer(user, request)\n    host = await _host(db, host_id)\n    return await _one(db, await service.deploy(",
+  "name": "the admin role does not hold the admin tier",
+  "file": "app/permissions.py",
+  "old": "    if role == \"admin\":\n        return ALL\n    if role == \"operator\":",
+  "new": "    if role == \"admin\":\n        return _names((\"read\", \"prepare\", \"deploy\"), admin_only=False)\n    if role == \"operator\":",
   "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
  },
  {
-  "name": "router: retry only needs a writer",
-  "file": "app/routers/rule_cleanup.py",
-  "old": "    _admin_only(user, request)\n    host = await _host(db, host_id)\n    return await _one(db, await service.retry(",
-  "new": "    _writer(user, request)\n    host = await _host(db, host_id)\n    return await _one(db, await service.retry(",
+  "name": "operator revert ignores operators_may_deploy",
+  "file": "app/permissions.py",
+  "old": "return _names((\"read\", \"prepare\", \"deploy\") if operators_may_deploy else (\"read\", \"prepare\"), admin_only=False)",
+  "new": "return _names((\"read\", \"prepare\", \"deploy\"), admin_only=False)",
   "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
  },
  {
-  "name": "router: restore only needs a writer",
-  "file": "app/routers/rule_cleanup.py",
-  "old": "    _admin_only(user, request)\n    host = await _host(db, host_id)\n    return await _one(db, await service.restore_item(",
-  "new": "    _writer(user, request)\n    host = await _host(db, host_id)\n    return await _one(db, await service.restore_item(",
+  "name": "read-only account may write",
+  "file": "app/permissions.py",
+  "old": "        return _names((\"read\",), admin_only=False)",
+  "new": "        return _names((\"read\", \"prepare\"), admin_only=False)",
   "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
  },
  {
-  "name": "router: confirm only needs a writer (tokens may confirm)",
-  "file": "app/routers/rule_cleanup.py",
-  "old": "    _session_only(user, request)\n",
-  "new": "    _writer(user, request)\n",
-  "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
+  "name": "read-scope token may write",
+  "file": "app/permissions.py",
+  "old": "    if scope == \"read\":\n        return _names((\"read\",), secret=False)",
+  "new": "    if scope == \"read\":\n        return _names((\"read\", \"prepare\"), secret=False)",
+  "tests": "tests/test_rule_cleanup_api.py tests/test_rule_lifecycle.py -k \"every_route_for_every_caller or pattern_table or the_new_permission_is_in_the_catalogue\""
  },
  {
-  "name": "router: revert needs no deployer",
-  "file": "app/routers/rule_cleanup.py",
-  "old": "    await _deployer(user, request, db)\n",
-  "new": "    _writer(user, request)\n",
-  "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
- },
- {
-  "name": "router: admin role not checked",
-  "file": "app/routers/rule_cleanup.py",
-  "old": "    if user.role != \"admin\":\n        raise api_error(403, ErrorCode.ADMIN_REQUIRED)\n    token = _token(request)",
-  "new": "    if False:\n        raise api_error(403, ErrorCode.ADMIN_REQUIRED)\n    token = _token(request)",
-  "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
- },
- {
-  "name": "router: admin token scope not checked",
-  "file": "app/routers/rule_cleanup.py",
-  "old": "    if token is not None and token.scope != \"admin\":",
-  "new": "    if False:",
-  "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
- },
- {
-  "name": "router: session-only token check removed",
-  "file": "app/routers/rule_cleanup.py",
-  "old": "    if token is not None:\n        raise api_error(403, ErrorCode.API_TOKEN_SCOPE_FORBIDDEN, scope=token.scope)",
-  "new": "    if False:\n        raise api_error(403, ErrorCode.API_TOKEN_SCOPE_FORBIDDEN, scope=token.scope)",
-  "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
- },
- {
-  "name": "router: operator revert ignores operators_may_deploy",
-  "file": "app/routers/rule_cleanup.py",
-  "old": "if user.role == \"operator\" and (await governance.get_settings(db)).operators_may_deploy:",
-  "new": "if user.role == \"operator\":",
-  "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
- },
- {
-  "name": "router: read-only account may write",
-  "file": "app/routers/rule_cleanup.py",
-  "old": "    if user.role == \"read_only\":\n        raise api_error(403, ErrorCode.READ_ONLY_ACCESS)",
-  "new": "    if False:\n        raise api_error(403, ErrorCode.READ_ONLY_ACCESS)",
-  "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
- },
- {
-  "name": "router: read-scope token may write",
-  "file": "app/routers/rule_cleanup.py",
-  "old": "    if token is not None and token.scope == \"read\":",
-  "new": "    if False:",
-  "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
- },
- {
-  "name": "router: preview needs no writer",
-  "file": "app/routers/rule_cleanup.py",
-  "old": "    user = await resolve_user(request, db)\n    _writer(user, request)\n    host = await _host(db, host_id)\n    kind, uuids",
-  "new": "    user = await resolve_user(request, db)\n    host = await _host(db, host_id)\n    kind, uuids",
+  "name": "route table: preview needs no writer",
+  "file": "app/route_permissions.py",
+  "old": "('POST', '/api/hosts/{host_id}/rule-cleanup/preview', 'policy.write', '')",
+  "new": "('POST', '/api/hosts/{host_id}/rule-cleanup/preview', 'policy.read', '')",
   "tests": "tests/test_rule_cleanup_api.py -k 'every_route_for_every_caller or pattern_table or governance_settings_are_admin'"
  },
  {
@@ -140,10 +91,10 @@
   "tests": "tests/test_rule_cleanup_api.py -k 'preview_belongs_to_its_actor or shapes_and_audit'"
  },
  {
-  "name": "settings: any role may write",
-  "file": "app/routers/governance.py",
-  "old": "    if user.role != \"admin\":\n        raise api_error(403, ErrorCode.ADMIN_REQUIRED)\n    row = await get_settings(db)\n    changes",
-  "new": "    if False:\n        raise api_error(403, ErrorCode.ADMIN_REQUIRED)\n    row = await get_settings(db)\n    changes",
+  "name": "route table: governance settings writable without the settings right",
+  "file": "app/route_permissions.py",
+  "old": "('PUT', '/api/settings/governance', 'settings.write', '')",
+  "new": "('PUT', '/api/settings/governance', 'settings.read', '')",
   "tests": "tests/test_rule_cleanup_api.py -k only_an_admin_writes"
  },
  {
@@ -177,7 +128,7 @@
  {
   "name": "settings: sources shown to everybody",
   "file": "app/routers/governance.py",
-  "old": "cleanup_management_sources=sources if user.role == \"admin\" else [],",
+  "old": "cleanup_management_sources=sources if administrator else [],",
   "new": "cleanup_management_sources=sources,",
   "tests": "tests/test_rule_cleanup_api.py -k 'cleanup_settings or management_sources or only_see_whether'"
  },
@@ -226,8 +177,8 @@
  {
   "name": "lock: host delete ignores a cleanup",
   "file": "app/routers/hosts.py",
-  "old": "    await ensure_no_open_cleanup(db, [host])\n    # Both deployment tables FK",
-  "new": "    # Both deployment tables FK",
+  "old": "    await ensure_no_open_cleanup(db, [host])\n    from app.services.blueprint_service import ensure_host_free",
+  "new": "    from app.services.blueprint_service import ensure_host_free",
   "tests": "tests/test_rule_cleanup_api.py -k 'open_cleanup_blocks_other or covers_the_cluster or host_delete_and_readdressing or rule_deletion_and_removal or hierarchy_rule_deletion or former_hierarchy or adopting_a_rule or confirmed_cleanup_blocks_nothing'"
  },
  {

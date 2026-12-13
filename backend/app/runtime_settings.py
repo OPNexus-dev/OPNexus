@@ -39,8 +39,8 @@ _MAX_PEM = 65536
 @dataclass(frozen=True)
 class Spec:
     key: str
-    group: str            # security | operation | monitoring | integrations (UI sections)
-    kind: str             # int | float | secret_url | pem
+    group: str            # security | operation | monitoring | notifications | integrations (UI sections)
+    kind: str             # int | float | bool | secret_url | pem
     attr: str             # attribute of app.config.settings holding the default (and the env value, via pydantic)
     unit: str = ""        # shown next to the field: seconds | minutes | hours | days | count
     minimum: float | None = None
@@ -61,6 +61,9 @@ SPECS: list[Spec] = [
     Spec("opnsense_timeout", "operation", "float", "opnsense_timeout", "seconds", 5, 120),
     Spec("migration_backup_keep", "operation", "int", "migration_backup_keep", "count", 1, 50),
     Spec("capacity_warn_percent", "operation", "int", "capacity_warn_percent", "percent", 50, 99),
+    # P2-08: the sampler of DHCP pool usage and Unbound sums (default on) and the fill level that raises the alarm `dhcp_pool_exhausted`
+    Spec("naming_sampler_enabled", "monitoring", "bool", "naming_sampler_enabled"),
+    Spec("dhcp_pool_alarm_percent", "monitoring", "int", "dhcp_pool_alarm_percent", "percent", 50, 99),
     # Monitoring
     Spec("resource_poll_interval_seconds", "monitoring", "int", "resource_poll_interval_seconds", "seconds", 30, 3600),
     Spec("resource_sample_retention_days", "monitoring", "int", "resource_sample_retention_days", "days", 1, 365),
@@ -69,6 +72,8 @@ SPECS: list[Spec] = [
     # parse an empty value, and a rollback runs that backend with the new compose file), so the variable cannot tell
     # "set by the admin" from "default". It stays the default; the web interface may override it.
     Spec("update_check_interval_hours", "monitoring", "int", "update_check_interval_hours", "hours", 1, 168),
+    # Notifications (Settings > Notifications)
+    Spec("network_sync_grace_hours", "notifications", "int", "network_sync_grace_hours", "hours", 1, 168),
     # Integrations
     Spec("heartbeat_url", "integrations", "secret_url", "heartbeat_url", env="HEARTBEAT_URL"),
     Spec("smtp_ca_pem", "integrations", "pem", "smtp_ca_file", env="SMTP_CA_FILE"),
@@ -125,12 +130,18 @@ def value(key: str) -> Any:
         return int(raw) * spec.scale
     if spec.kind == "float":
         return float(raw) * spec.scale
+    if spec.kind == "bool":
+        return raw is True
     return raw
 
 
 # ── validation ───────────────────────────────────────────────────────────
 
 def validate(spec: Spec, raw: Any) -> Any:
+    if spec.kind == "bool":
+        if not isinstance(raw, bool):
+            raise SettingError(spec.key, "Bitte Ja oder Nein angeben")
+        return raw
     if spec.kind in ("int", "float"):
         if isinstance(raw, bool) or not isinstance(raw, (int, float)):
             raise SettingError(spec.key, "Bitte eine Zahl angeben")

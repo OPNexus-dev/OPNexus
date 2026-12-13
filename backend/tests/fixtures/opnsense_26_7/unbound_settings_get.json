@@ -1,0 +1,302 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "read-only GET, anonymised"
+  },
+  "unbound": {
+    "general": {
+      "enabled": "1",
+      "port": "53",
+      "stats": "0",
+      "active_interface": {
+        "lan": {
+          "value": "LAN",
+          "selected": 0
+        },
+        "wan": {
+          "value": "WAN",
+          "selected": 0
+        }
+      },
+      "dnssec": "0",
+      "dns64": "0",
+      "dns64prefix": "",
+      "noarecords": "0",
+      "regdhcp": "0",
+      "regdhcpdomain": "",
+      "regdhcpstatic": "0",
+      "noreglladdr6": "0",
+      "noregrecords": "0",
+      "txtsupport": "0",
+      "cacheflush": "0",
+      "safesearch": "0",
+      "local_zone_type": {
+        "transparent": {
+          "value": "transparent",
+          "selected": 1
+        },
+        "always_nxdomain": {
+          "value": "always_nxdomain",
+          "selected": 0
+        },
+        "always_refuse": {
+          "value": "always_refuse",
+          "selected": 0
+        },
+        "always_transparent": {
+          "value": "always_transparent",
+          "selected": 0
+        },
+        "deny": {
+          "value": "deny",
+          "selected": 0
+        },
+        "inform": {
+          "value": "inform",
+          "selected": 0
+        },
+        "inform_deny": {
+          "value": "inform_deny",
+          "selected": 0
+        },
+        "nodefault": {
+          "value": "nodefault",
+          "selected": 0
+        },
+        "refuse": {
+          "value": "refuse",
+          "selected": 0
+        },
+        "static": {
+          "value": "static",
+          "selected": 0
+        },
+        "typetransparent": {
+          "value": "typetransparent",
+          "selected": 0
+        }
+      },
+      "outgoing_interface": {
+        "lan": {
+          "value": "LAN",
+          "selected": 0
+        },
+        "wan": {
+          "value": "WAN",
+          "selected": 0
+        }
+      },
+      "enable_wpad": "0"
+    },
+    "advanced": {
+      "hideidentity": "0",
+      "hideversion": "0",
+      "prefetch": "0",
+      "prefetchkey": "0",
+      "dnssecstripped": "0",
+      "belownxdomain": "1",
+      "aggressivensec": "1",
+      "serveexpired": "0",
+      "serveexpiredreplyttl": "",
+      "serveexpiredttl": "",
+      "serveexpiredttlreset": "0",
+      "serveexpiredclienttimeout": "",
+      "qnameminstrict": "0",
+      "extendedstatistics": "0",
+      "logqueries": "0",
+      "logreplies": "0",
+      "logtagqueryreply": "0",
+      "logservfail": "0",
+      "loglocalactions": "0",
+      "logverbosity": [
+        {
+          "value": "Level 0",
+          "selected": 0
+        },
+        {
+          "value": "Level 1 (Default)",
+          "selected": 1
+        },
+        {
+          "value": "Level 2",
+          "selected": 0
+        },
+        {
+          "value": "Level 3",
+          "selected": 0
+        },
+        {
+          "value": "Level 4",
+          "selected": 0
+        },
+        {
+          "value": "Level 5",
+          "selected": 0
+        }
+      ],
+      "valloglevel": [
+        {
+          "value": "Level 0 (Default)",
+          "selected": 1
+        },
+        {
+          "value": "Level 1",
+          "selected": 0
+        },
+        {
+          "value": "Level 2",
+          "selected": 0
+        }
+      ],
+      "privatedomain": {
+        "": {
+          "value": "",
+          "selected": 1
+        }
+      },
+      "privateaddress": {
+        "0.0.0.0/8": {
+          "value": "0.0.0.0/8",
+          "selected": 1
+        },
+        "10.0.0.0/8": {
+          "value": "10.0.0.0/8",
+          "selected": 1
+        },
+        "100.64.0.0/10": {
+          "value": "100.64.0.0/10",
+          "selected": 1
+        },
+        "169.254.0.0/16": {
+          "value": "169.254.0.0/16",
+          "selected": 1
+        },
+        "172.16.0.0/12": {
+          "value": "172.16.0.0/12",
+          "selected": 1
+        },
+        "192.0.2.0/24": {
+          "value": "192.0.2.0/24",
+          "selected": 1
+        },
+        "192.168.0.0/16": {
+          "value": "192.168.0.0/16",
+          "selected": 1
+        },
+        "198.18.0.0/15": {
+          "value": "198.18.0.0/15",
+          "selected": 1
+        },
+        "198.51.100.0/24": {
+          "value": "198.51.100.0/24",
+          "selected": 1
+        },
+        "203.0.113.0/24": {
+          "value": "203.0.113.0/24",
+          "selected": 1
+        },
+        "233.252.0.0/24": {
+          "value": "233.252.0.0/24",
+          "selected": 1
+        },
+        "::1/128": {
+          "value": "::1/128",
+          "selected": 1
+        },
+        "2001:db8::/32": {
+          "value": "2001:db8::/32",
+          "selected": 1
+        },
+        "fc00::/8": {
+          "value": "fc00::/8",
+          "selected": 1
+        },
+        "fd00::/8": {
+          "value": "fd00::/8",
+          "selected": 1
+        },
+        "fe80::/10": {
+          "value": "fe80::/10",
+          "selected": 1
+        }
+      },
+      "insecuredomain": {
+        "": {
+          "value": "",
+          "selected": 1
+        }
+      },
+      "msgcachesize": "",
+      "rrsetcachesize": "",
+      "outgoingnumtcp": "",
+      "incomingnumtcp": "",
+      "numqueriesperthread": "",
+      "outgoingrange": "",
+      "jostletimeout": "",
+      "discardtimeout": "",
+      "cachemaxttl": "",
+      "cachemaxnegativettl": "",
+      "cacheminttl": "",
+      "infrahostttl": "",
+      "infrakeepprobing": "0",
+      "infracachenumhosts": "",
+      "unwantedreplythreshold": ""
+    },
+    "acls": {
+      "default_action": {
+        "allow": {
+          "value": "Allow",
+          "selected": 1
+        },
+        "deny": {
+          "value": "Deny",
+          "selected": 0
+        },
+        "refuse": {
+          "value": "Refuse",
+          "selected": 0
+        }
+      },
+      "acl": []
+    },
+    "dnsbl": {
+      "blocklist": []
+    },
+    "forwarding": {
+      "enabled": "0"
+    },
+    "dots": {
+      "dot": {
+        "00000000-0000-4000-8000-000000000001": {
+          "enabled": "1",
+          "type": {
+            "dot": {
+              "value": "DNS over TLS",
+              "selected": 0
+            },
+            "forward": {
+              "value": "Forward",
+              "selected": 1
+            }
+          },
+          "domain": "internal",
+          "server": "127.0.0.1",
+          "port": "53053",
+          "verify": "",
+          "forward_tcp_upstream": "0",
+          "forward_first": "0",
+          "description": "Forward default domain to Dnsmasq DHCP"
+        }
+      }
+    },
+    "hosts": {
+      "host": []
+    },
+    "aliases": {
+      "alias": []
+    }
+  }
+}

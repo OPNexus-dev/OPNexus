@@ -1,0 +1,30 @@
+[
+ {
+  "name": "mcp search asks for every category (dns included)",
+  "file": "app/routers/mcp.py",
+  "old": "    query.update(tool.get(\"fixed_query\", {}))\n",
+  "new": "",
+  "tests": "tests/test_mcp.py -k test_mcp_search_leaves_out_the_dns_group"
+ },
+ {
+  "name": "dns is on the mcp whitelist",
+  "file": "app/routers/mcp.py",
+  "old": "\"groups\", \"policy-hierarchy\")\n",
+  "new": "\"groups\", \"policy-hierarchy\", \"dns\")\n",
+  "tests": "tests/test_mcp.py -k 'test_mcp_search_leaves_out_the_dns_group or test_every_search_category'"
+ },
+ {
+  "name": "search route ignores the category whitelist",
+  "file": "app/routers/search.py",
+  "old": "    return hits if wanted is None else [h for h in hits if h.category in wanted]",
+  "new": "    return hits",
+  "tests": "tests/test_search.py -k test_search_categories_param_is_a_whitelist"
+ },
+ {
+  "name": "whitelist filter inverted (browser search loses dns)",
+  "file": "app/routers/search.py",
+  "old": "    wanted = {c.strip() for c in categories.split(\",\") if c.strip()} or None",
+  "new": "    wanted = {c.strip() for c in categories.split(\",\") if c.strip()} or {\"hosts\"}",
+  "tests": "tests/test_search.py -k test_search_finds_an_override_on_both_nodes"
+ }
+]

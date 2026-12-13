@@ -14,6 +14,7 @@ import { StatusDot } from "@/components/ui/StatusDot";
 import { useToast } from "@/components/ui/Toast";
 import { api, ApiError, Host, HostCreate, HostUpdate, PolicyHierarchyGroup } from "@/lib/api";
 import { useCan } from "@/lib/usePermissions";
+import { mayRead } from "@/lib/mayRead";
 import { ExternalLink, Network, Pencil, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -56,7 +57,9 @@ export default function HostsPage() {
 
   async function load() {
     try {
-      const [hostList, groupList] = await Promise.all([api.listHosts(), api.listPolicyHierarchyGroups()]);
+      // The hierarchy groups are only a column and a form field here (policy.read): a role that may read hosts but not the policy must
+      // still see its firewalls, so the groups are not asked without the right (their 403 used to fail the whole page).
+      const [hostList, groupList] = await Promise.all([api.listHosts(), mayRead("policy.read").then((may) => (may ? api.listPolicyHierarchyGroups() : []))]);
       setHosts(hostList);
       setHierarchyGroups(groupList);
       setError(null);

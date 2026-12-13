@@ -1,0 +1,121 @@
+[
+ {
+  "name": "exit code 5 (nothing collected) counts as a kill again",
+  "file": "tests/mutation_check.py",
+  "old": "if returncode in (1, 2):",
+  "new": "if returncode in (1, 2, 5):",
+  "tests": "tests/test_mutation_check.py"
+ },
+ {
+  "name": "a failed pytest call (exit code 4) counts as a kill",
+  "file": "tests/mutation_check.py",
+  "old": "if returncode in (1, 2):",
+  "new": "if returncode in (1, 2, 4):",
+  "tests": "tests/test_mutation_check.py"
+ },
+ {
+  "name": "passing tests no longer let a mutation survive",
+  "file": "tests/mutation_check.py",
+  "old": "if returncode == 0:\n        return SURVIVED",
+  "new": "if returncode == 0:\n        return KILLED",
+  "tests": "tests/test_mutation_check.py"
+ },
+ {
+  "name": "a missing anchor counts as a kill",
+  "file": "tests/mutation_check.py",
+  "old": "return ERROR, f\"anchor not unique/found",
+  "new": "return KILLED, f\"anchor not unique/found",
+  "tests": "tests/test_mutation_check.py"
+ },
+ {
+  "name": "the DNS check is never called by the flow",
+  "file": "app/services/network_change_service.py",
+  "old": "assess_dns(kind, action, before, after, context, risks, warnings, blocks)",
+  "new": "pass",
+  "tests": "tests/test_network_kinds_split.py tests/test_network_changes.py -k \"assess_order or test_dns_preview_blocks_when_the_apply_right_is_missing\""
+ },
+ {
+  "name": "the DHCP check is never called by the flow",
+  "file": "app/services/network_change_service.py",
+  "old": "assess_dhcp(kind, action, before, after, context, risks, warnings, blocks)",
+  "new": "pass",
+  "tests": "tests/test_network_kinds_split.py tests/test_network_changes.py -k \"assess_order or test_reservation_of_the_opnexus_address_needs_ack\""
+ },
+ {
+  "name": "the DNS reads are not merged into the context",
+  "file": "app/services/network_change_service.py",
+  "old": "context.update(await dns_context(db, host, kind, action, uuid, fields, net=net))",
+  "new": "pass",
+  "tests": "tests/test_network_changes.py -k test_dns_preview_blocks_when_the_apply_right_is_missing"
+ },
+ {
+  "name": "the DHCP reads are not merged into the context",
+  "file": "app/services/network_change_service.py",
+  "old": "context.update(await dhcp_context(db, host, kind, action, uuid, fields, fresh=fresh, net=net))",
+  "new": "pass",
+  "tests": "tests/test_network_changes.py -k test_reservation_of_the_opnexus_address_needs_ack"
+ },
+ {
+  "name": "the DHCP fields are missing from the merged table",
+  "file": "app/services/network_change_service.py",
+  "old": "**network_kinds_dns.FIELDS, **network_kinds_dhcp.FIELDS}",
+  "new": "**network_kinds_dns.FIELDS}",
+  "tests": "tests/test_network_kinds_split.py -k tables"
+ },
+ {
+  "name": "the DNS columns are missing from the merged object columns",
+  "file": "app/services/network_change_service.py",
+  "old": "**network_kinds_dns.OBJECT_COLUMNS, **network_kinds_dhcp.OBJECT_COLUMNS}",
+  "new": "**network_kinds_dhcp.OBJECT_COLUMNS}",
+  "tests": "tests/test_network_kinds_split.py -k tables"
+ },
+ {
+  "name": "the DNS check runs for every kind",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if kind not in DNS_KINDS:\n        return\n",
+  "new": "if False:\n        return\n",
+  "tests": "tests/test_network_kinds_split.py -k assess_order"
+ },
+ {
+  "name": "the DHCP lock-out guard is skipped",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "_assess_dhcp_lockout(kind, before, after, context.get(\"dhcp_guard\"), risks, warnings)",
+  "new": "pass",
+  "tests": "tests/test_network_kinds_split.py -k assess_order"
+ },
+ {
+  "name": "the router of the address overview is not mounted",
+  "file": "app/main.py",
+  "old": "app.include_router(addresses_router.router, prefix=\"/api\")",
+  "new": "pass",
+  "tests": "tests/test_p2_scaffold.py"
+ },
+ {
+  "name": "the batch router is not mounted",
+  "file": "app/main.py",
+  "old": "app.include_router(network_batch_router.router, prefix=\"/api\")",
+  "new": "pass",
+  "tests": "tests/test_p2_scaffold.py"
+ },
+ {
+  "name": "the section of the CSV routes is gone from the route table",
+  "file": "app/route_permissions.py",
+  "old": "    # ── network-csv\n",
+  "new": "",
+  "tests": "tests/test_p2_scaffold.py"
+ },
+ {
+  "name": "the marker of a package is gone from the DHCP section",
+  "file": "app/route_permissions.py",
+  "old": "    # P2-09\n",
+  "new": "",
+  "tests": "tests/test_p2_scaffold.py"
+ },
+ {
+  "name": "the CARP password canary is returned by the inventory",
+  "file": "app/services/network_service.py",
+  "old": "mode=_text(row.get(\"mode\")),",
+  "new": "mode=_text(row.get(\"password\")) or _text(row.get(\"mode\")),",
+  "tests": "tests/test_opnsense_fixtures.py -k the_vip_password_field"
+ }
+]

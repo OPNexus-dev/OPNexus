@@ -109,9 +109,14 @@ async def test_a_token_cannot_make_a_second_approver_while_the_duty_is_on(client
     (dict(mode="selected", hosts=["a", "b"]), dict(mode="selected", hosts=["a"]), ["hosts_removed"]),
     (dict(mode="all", hosts=[]), dict(mode="all", hosts=[], applies_to="non_approvers"), ["non_approvers"]),
     (dict(mode="all", hosts=[]), dict(mode="all", hosts=[], allow_self_approval=True), ["self_approval"]),
+    (dict(mode="selected", hosts=["a"]), dict(mode="selected", hosts=["a"], allow_self_approval=True), ["self_approval"]),
     (dict(mode="off", hosts=[]), dict(mode="off", hosts=[], applies_to="non_approvers", allow_self_approval=True), ["non_approvers", "self_approval"]),
     # stronger or unchanged is no weakening
     (dict(mode="off", hosts=[]), dict(mode="all", hosts=[]), []),
+    # live 1.44 (LD-3): switching the duty ON takes nothing away, whatever is set with it
+    (dict(mode="off", hosts=[]), dict(mode="selected", hosts=["a"], allow_self_approval=True), []),
+    (dict(mode="off", hosts=[]), dict(mode="all", hosts=[], applies_to="non_approvers", allow_self_approval=True), []),
+    (dict(mode="selected", hosts=[]), dict(mode="selected", hosts=["a"], applies_to="non_approvers"), []),
     (dict(mode="selected", hosts=["a"]), dict(mode="selected", hosts=["a", "b"]), []),
     (dict(mode="selected", hosts=[]), dict(mode="off", hosts=[]), []),
     (dict(mode="selected", hosts=["a"]), dict(mode="all", hosts=[]), []),
@@ -151,6 +156,24 @@ async def test_every_weakening_is_an_audit_entry_and_the_off_ones_withdraw_what_
     last = entries[-1]
     assert last.details["switched_off"] is True and last.message == "Freigabepflicht ausgeschaltet" and last.details["withdrawn"] == [str(waiting)]
     assert entries[-4].message == "Freigabepflicht abgeschwächt" and entries[-4].details["switched_off"] is False
+
+
+@pytest.mark.asyncio
+async def test_switching_the_duty_on_with_self_approval_raises_no_notice_but_allowing_it_later_does(client, respx_mock):
+    """Live 1.44 (LD-3): off -> selected with self-approval raised "approval duty switched off", for a duty that had just become stronger."""
+    from app.services import notification_checks
+    host = await _fw(client, respx_mock, "fw-ld3")
+    assert (await _settings(client, mode="selected", host_ids=[host["id"]], allow_self_approval=True)).status_code == 200
+    first = (await _settings_audit())[-1]
+    assert first.details["weakened"] == [] and first.message == "Einstellungen der Freigabepflicht geändert"
+    async with SessionLocal() as db:
+        assert await notification_checks.check_approvals_disabled(db) == {}
+    assert (await _settings(client, allow_self_approval=False)).status_code == 200
+    assert (await _settings(client, allow_self_approval=True)).status_code == 200      # the duty stays on: now it is a weakening
+    last = (await _settings_audit())[-1]
+    assert last.details["weakened"] == ["self_approval"]
+    async with SessionLocal() as db:
+        assert [p["weakened"] for p in (await notification_checks.check_approvals_disabled(db)).values()] == [["self_approval"]]
 
 
 @pytest.mark.asyncio

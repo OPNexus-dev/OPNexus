@@ -10,7 +10,7 @@ in this process for the duration of the call.
 
 * 2xx                                          executed
 * 409 APPROVAL_STALE                           stale
-* a retryable 409 (RETRYABLE), or a refusal    the request goes back to open (nothing was written: every one of these
+* a retryable 409 (RETRYABLE), a 429 "not now" (RETRY_LATER), or a refusal    the request goes back to open (nothing was written: every one of these
   of the middleware (MIDDLEWARE_DENIALS)       checks runs before the first write), the attempt stays in the audit log
 * anything else, a failure of the call itself  failed (look at the firewall; a new request is needed)
 """
@@ -31,17 +31,22 @@ logger = logging.getLogger(__name__)
 CLAIM_HEADER = "X-OPNexus-Approval"
 
 # Answers of the endpoint after which the request is open again: a temporary block (maintenance, restore, cleanup, an open
-# confirmation window) or an acknowledgement the approver has not given yet. Each of them is raised before anything is written
+# confirmation window, a blocklist apply still running on the firewall) or an acknowledgement the approver has not given yet. Each of them is raised before anything is written
 # (tests/test_approval_execute.py proves that for every entry).
 RETRYABLE: frozenset[str] = frozenset({
     ErrorCode.MANAGEMENT_PATH_AT_RISK.value,
     ErrorCode.NETWORK_ACK_REQUIRED.value,
+    ErrorCode.NETWORK_ACK_STALE.value,
+    ErrorCode.NETWORK_CHANGE_RUNNING.value,
     ErrorCode.OPEN_HOST_MAINTENANCE_BLOCKS_DEPLOY.value,
     ErrorCode.OPEN_RESTORE_BLOCKS_DEPLOY.value,
     ErrorCode.OPEN_CLEANUP_BLOCKS_DEPLOY.value,
     ErrorCode.OPEN_ORDER_CHANGE_BLOCKS_DEPLOY.value,
     ErrorCode.OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN.value,
 })
+# Refusals with 429 that come before anything is written and say "not now": the batch's read gate is busy, or the last call for the firewall
+# had a wrong token (NETWORK_BATCH_THROTTLED). The request goes back to open and the approver tries again.
+RETRY_LATER: frozenset[str] = frozenset({ErrorCode.NETWORK_BATCH_THROTTLED.value})
 # What the authentication middleware answers (401/403) when the approver's session or rights are gone. The gate's own
 # APPROVAL_CLAIM_INVALID is also a 403 and is NOT in this list: a refused claim is a failure.
 MIDDLEWARE_DENIALS: frozenset[str] = frozenset({
@@ -55,7 +60,7 @@ MIDDLEWARE_DENIALS: frozenset[str] = frozenset({
     ErrorCode.CROSS_SITE_REQUEST_BLOCKED.value,
 })
 STALE = ErrorCode.APPROVAL_STALE.value
-RESULT_KEYS = ("status", "uuid", "verified", "mismatches", "backup_id", "deployed", "attention", "failed", "skipped", "confirmed")
+RESULT_KEYS = ("status", "uuid", "verified", "mismatches", "backup_id", "batch_id", "deployed", "attention", "failed", "skipped", "confirmed")
 
 
 @dataclass(frozen=True)
@@ -75,9 +80,11 @@ class Outcome:
 
 
 def build_call(route: registry.Route, row, *, acknowledge_management: bool, acknowledge_network: bool,
-               tokens: dict[int, str], secrets: dict | None) -> Call:
+               tokens: dict[int, str], secrets: dict | None, risks: dict[int, list[str]] | None = None) -> Call:
     """The stored call with what the approver adds: the acknowledgements (the stored call has none, 4.3), the current preview token of
-    each object (the gate has just proved it equals the approved state) and the secrets of a network change."""
+    each object (the gate has just proved it equals the approved state) and the secrets of a network change. A network change also gets
+    ``acknowledged_risks``: with the network acknowledgement the approver confirms exactly the risks the preview shows now (``risks``, position 0),
+    so the endpoint's check "what was confirmed = what is found" (NETWORK_ACK_STALE) holds for this call (Q7-03)."""
     body = copy.deepcopy(row.call_body) if row.call_body is not None else None
     query = dict(row.call_query or {})
     if route.bulk:
@@ -92,6 +99,11 @@ def build_call(route: registry.Route, row, *, acknowledge_management: bool, ackn
             body = body if isinstance(body, dict) else {}
             body["preview_token"] = tokens[0]
         for name in sorted(route.ack):
+            if name == "acknowledged_risks":
+                if acknowledge_network and risks is not None and 0 in risks:
+                    body = body if isinstance(body, dict) else {}
+                    body[name] = list(risks[0])
+                continue
             if name == "acknowledge":
                 value = acknowledge_network
             elif "management" in name:
@@ -161,6 +173,8 @@ def classify(response: httpx.Response) -> Outcome:
     if code == 409 and error["code"] == STALE:
         return Outcome("stale", code, error)
     if code == 409 and error["code"] in RETRYABLE:
+        return Outcome("open", code, error)
+    if code == 429 and error["code"] in RETRY_LATER:
         return Outcome("open", code, error)
     if code in (401, 403) and error["code"] in MIDDLEWARE_DENIALS:
         return Outcome("open", code, error)

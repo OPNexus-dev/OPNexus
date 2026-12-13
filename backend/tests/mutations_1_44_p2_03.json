@@ -1,0 +1,226 @@
+[
+ {
+  "name": "a list that covers only a part of the risks is accepted",
+  "file": "app/services/network_change_service.py",
+  "old": "        if seen != now:",
+  "new": "        if not set(seen) <= set(now):",
+  "tests": "tests/test_network_changes.py -k test_ack_list_must_match_the_risks_at_execute"
+ },
+ {
+  "name": "a list that covers more than the risks is accepted",
+  "file": "app/services/network_change_service.py",
+  "old": "        if seen != now:",
+  "new": "        if not set(now) <= set(seen):",
+  "tests": "tests/test_network_changes.py -k test_ack_list_must_match_the_risks_at_execute"
+ },
+ {
+  "name": "the list is never compared",
+  "file": "app/services/network_change_service.py",
+  "old": "        if seen != now:",
+  "new": "        if False:",
+  "tests": "tests/test_network_changes.py -k test_ack_list_must_match_the_risks_at_execute"
+ },
+ {
+  "name": "an empty list counts as no list",
+  "file": "app/services/network_change_service.py",
+  "old": "    if acknowledged_risks is not None:\n        seen, now",
+  "new": "    if acknowledged_risks:\n        seen, now",
+  "tests": "tests/test_network_changes.py -k test_ack_list_must_match_the_risks_at_execute"
+ },
+ {
+  "name": "an empty list is not compared with a risk-free change (a list is ignored when there is no risk)",
+  "file": "app/services/network_change_service.py",
+  "old": "    if acknowledged_risks is not None:\n        seen, now",
+  "new": "    if acknowledged_risks is not None and plan[\"risks\"]:\n        seen, now",
+  "tests": "tests/test_network_changes.py -k test_a_risk_free_change_takes_only_an_empty_list"
+ },
+ {
+  "name": "a stale list answers with the wrong code",
+  "file": "app/services/network_change_service.py",
+  "old": "raise api_error(409, ErrorCode.NETWORK_ACK_STALE, seen=\", \".join(seen),",
+  "new": "raise api_error(409, ErrorCode.NETWORK_ACK_REQUIRED, seen=\", \".join(seen),",
+  "tests": "tests/test_network_changes.py -k test_ack_list_must_match_the_risks_at_execute"
+ },
+ {
+  "name": "the risks that apply now are not named when there are none",
+  "file": "app/services/network_change_service.py",
+  "old": "now=\", \".join(now) or \"none\")",
+  "new": "now=\", \".join(now) or \"\")",
+  "tests": "tests/test_network_changes.py -k test_a_risk_free_change_takes_only_an_empty_list"
+ },
+ {
+  "name": "the audit entry does not name the confirmed risks",
+  "file": "app/services/network_change_service.py",
+  "old": "        details[\"acknowledged_risks\"] = sorted(set(acknowledged_risks))",
+  "new": "        pass",
+  "tests": "tests/test_network_changes.py -k test_ack_list_must_match_the_risks_at_execute"
+ },
+ {
+  "name": "the flag is no longer needed when the list matches",
+  "file": "app/services/network_change_service.py",
+  "old": "    if plan[\"requires_acknowledgement\"] and not acknowledged:",
+  "new": "    if plan[\"requires_acknowledgement\"] and not acknowledged and acknowledged_risks is None:",
+  "tests": "tests/test_network_changes.py -k test_the_list_does_not_replace_the_acknowledgement_flag"
+ },
+ {
+  "name": "the router drops the list",
+  "file": "app/routers/network.py",
+  "old": "acknowledged_risks=payload.acknowledged_risks, undo_of=payload.undo_of))",
+  "new": "acknowledged_risks=None, undo_of=payload.undo_of))",
+  "tests": "tests/test_network_changes.py -k test_ack_list_must_match_the_risks_at_execute"
+ },
+ {
+  "name": "the schema accepts any code shape",
+  "file": "app/schemas/network.py",
+  "old": "pattern=r\"^[a-z0-9_]{1,64}$\"",
+  "new": "pattern=r\"^.{1,640}$\"",
+  "tests": "tests/test_network_changes.py -k test_the_list_is_checked_in_shape_and_size"
+ },
+ {
+  "name": "the schema accepts a long list",
+  "file": "app/schemas/network.py",
+  "old": "Field(default=None, max_length=32)",
+  "new": "Field(default=None, max_length=320)",
+  "tests": "tests/test_network_changes.py -k test_the_list_is_checked_in_shape_and_size"
+ },
+ {
+  "name": "the register does not list the field as an acknowledgement",
+  "file": "app/services/approval_registry.py",
+  "old": "ack={\"acknowledge\", \"acknowledged_risks\"}",
+  "new": "ack={\"acknowledge\"}",
+  "tests": "tests/test_approval_registry.py -k test_the_network_route_takes_the_risk_list"
+ },
+ {
+  "name": "the register does not let the field into the body",
+  "file": "app/services/approval_registry.py",
+  "old": "\"preview_token\", \"acknowledge\", \"acknowledged_risks\", \"undo_of\"}, ack=",
+  "new": "\"preview_token\", \"acknowledge\", \"undo_of\"}, ack=",
+  "tests": "tests/test_approval_registry.py -k test_the_network_route_takes_the_risk_list"
+ },
+ {
+  "name": "the fingerprint binds the list",
+  "file": "app/services/approval_fingerprints.py",
+  "old": "        return digest(ident, basis, _host_state(obj))\n\n    if kind == \"rule_order\"",
+  "new": "        return digest(ident, basis, _host_state(obj), body.get(\"acknowledged_risks\"))\n\n    if kind == \"rule_order\"",
+  "tests": "tests/test_approval_fingerprints.py -k test_network_fingerprint_ignores_acknowledged_risks"
+ },
+ {
+  "name": "the approver gives the list without the acknowledgement",
+  "file": "app/services/approval_executor.py",
+  "old": "if acknowledge_network and risks is not None and 0 in risks:",
+  "new": "if risks is not None and 0 in risks:",
+  "tests": "tests/test_approval_execute.py -k \"test_build_call_gives_the_risk_list or test_without_the_network_acknowledgement\""
+ },
+ {
+  "name": "the approver confirms nothing",
+  "file": "app/services/approval_executor.py",
+  "old": "body[name] = list(risks[0])",
+  "new": "body[name] = []",
+  "tests": "tests/test_approval_execute.py -k test_approved_request_carries_the_approvers_risk_list"
+ },
+ {
+  "name": "the risks of the preview are not read at the approval",
+  "file": "app/services/approval_service.py",
+  "old": "risks[position] = sorted({r[\"code\"] for r in preview.get(\"risks\") or []})",
+  "new": "risks[position] = []",
+  "tests": "tests/test_approval_execute.py -k test_approved_request_carries_the_approvers_risk_list"
+ },
+ {
+  "name": "a stale confirmation is a failure of the request, not a retry",
+  "file": "app/services/approval_executor.py",
+  "old": "    ErrorCode.NETWORK_ACK_STALE.value,\n",
+  "new": "",
+  "tests": "tests/test_approval_execute.py -k \"test_the_retryable_refusals_are_exactly_the_documented_ones\""
+ },
+ {
+  "name": "the throttle of the guard is kept after a change went through",
+  "file": "app/services/network_change_service.py",
+  "old": "    release_guard_throttle(host)      # H-2",
+  "new": "    pass      # H-2",
+  "tests": "tests/test_network_changes.py -k test_the_guard_throttle_is_released_after_a_change_went_through"
+ },
+ {
+  "name": "the guard's throttle release does nothing",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    dhcp_leases.release(host.id, \"guard_leases\")",
+  "new": "    pass",
+  "tests": "tests/test_network_changes.py -k test_the_guard_throttle_is_released_after_a_change_went_through"
+ },
+ {
+  "name": "the release gives back another kind of read",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "dhcp_leases.release(host.id, \"guard_leases\")",
+  "new": "dhcp_leases.release(host.id, \"leases\")",
+  "tests": "tests/test_network_changes.py -k test_the_guard_throttle_is_released_after_a_change_went_through"
+ },
+ {
+  "name": "release forgets nothing",
+  "file": "app/services/dhcp_leases.py",
+  "old": "    _last_read.pop((str(host_id), what), None)",
+  "new": "    pass",
+  "tests": "tests/test_network_changes.py -k test_the_guard_throttle_is_released_after_a_change_went_through"
+ },
+ {
+  "name": "the throttle is released for every preview too",
+  "file": "app/services/dhcp_leases.py",
+  "old": "    _last_read[key] = now\n    return 0",
+  "new": "    return 0",
+  "tests": "tests/test_network_changes.py -k test_the_guard_throttle_is_kept_when_nothing_went_through"
+ },
+ {
+  "name": "the subnet is named by its UUID again",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "known = {s.uuid: s.subnet for s in net.kea_subnets if s.subnet}",
+  "new": "known = {s.uuid: s.uuid for s in net.kea_subnets if s.subnet}",
+  "tests": "tests/test_network_changes.py -k test_a_kea_reservation_preview_names_the_subnet_by_its_network"
+ },
+ {
+  "name": "an id the firewall does not list gets a name",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if value in known}",
+  "new": "if True}",
+  "tests": "tests/test_network_changes.py -k test_a_kea_reservation_preview_names_the_subnet_by_its_network"
+ },
+ {
+  "name": "the labels are not part of the preview",
+  "file": "app/services/network_change_service.py",
+  "old": "\"labels\": {**change_labels(kind, changes, net, context), **dns_change_labels(kind, changes, context)}, ",
+  "new": "\"labels\": {}, ",
+  "tests": "tests/test_network_changes.py -k test_a_kea_reservation_preview_names_the_subnet_by_its_network"
+ },
+ {
+  "name": "a stale confirmation keeps the throttle (the person goes round in circles)",
+  "file": "app/services/network_change_service.py",
+  "old": "            release_guard_throttle(host)\n            raise api_error(409, ErrorCode.NETWORK_ACK_STALE",
+  "new": "            raise api_error(409, ErrorCode.NETWORK_ACK_STALE",
+  "tests": "tests/test_network_changes.py -k \"test_a_stale_confirmation_gives_the_throttle_back\""
+ },
+ {
+  "name": "the throttle is given back before the token is checked",
+  "file": "app/services/network_change_service.py",
+  "old": "    if plan[\"token\"] != token:\n",
+  "new": "    release_guard_throttle(host)\n    if plan[\"token\"] != token:\n",
+  "tests": "tests/test_network_changes.py -k \"test_an_execute_that_did_not_go_through_keeps_the_throttle\""
+ },
+ {
+  "name": "the throttle is given back when the confirmation is missing",
+  "file": "app/services/network_change_service.py",
+  "old": "        raise api_error(409, ErrorCode.NETWORK_ACK_REQUIRED, reasons=",
+  "new": "        release_guard_throttle(host)\n        raise api_error(409, ErrorCode.NETWORK_ACK_REQUIRED, reasons=",
+  "tests": "tests/test_network_changes.py -k \"test_an_execute_that_did_not_go_through_keeps_the_throttle\""
+ },
+ {
+  "name": "the throttle is given back before the write",
+  "file": "app/services/network_change_service.py",
+  "old": "    await audit_service.persist(**audit, status=\"started\", message=None, details=details)\n",
+  "new": "    await audit_service.persist(**audit, status=\"started\", message=None, details=details)\n    release_guard_throttle(host)\n",
+  "tests": "tests/test_network_changes.py -k \"test_an_execute_that_did_not_go_through_keeps_the_throttle\""
+ },
+ {
+  "name": "the throttle is given back before the change is applied",
+  "file": "app/services/network_change_service.py",
+  "old": "    carp_live = kind == \"vip\" and action != \"del\" and expected.get(\"mode\") == \"carp\" and not cosmetic\n",
+  "new": "    carp_live = kind == \"vip\" and action != \"del\" and expected.get(\"mode\") == \"carp\" and not cosmetic\n    release_guard_throttle(host)\n",
+  "tests": "tests/test_network_changes.py -k \"test_an_execute_that_did_not_go_through_keeps_the_throttle\""
+ }
+]

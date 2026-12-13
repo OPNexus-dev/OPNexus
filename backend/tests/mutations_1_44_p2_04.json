@@ -1,0 +1,170 @@
+[
+ {
+  "name": "the leases pattern is missing",
+  "file": "app/routers/mcp.py",
+  "old": "    r\"^/api/hosts/[^/]+/dhcp/leases(?:/|$)\",\n",
+  "new": "",
+  "tests": "tests/test_mcp.py -k \"refuses_personal_routes and leases\""
+ },
+ {
+  "name": "the csv pattern is missing",
+  "file": "app/routers/mcp.py",
+  "old": "    r\"^/api/hosts/[^/]+/csv(?:/|$)\",\n",
+  "new": "",
+  "tests": "tests/test_mcp.py -k \"refuses_personal_routes and csv\""
+ },
+ {
+  "name": "the addresses pattern is missing",
+  "file": "app/routers/mcp.py",
+  "old": "    r\"^/api/addresses\",\n",
+  "new": "",
+  "tests": "tests/test_mcp.py -k \"refuses_personal_routes and addresses\""
+ },
+ {
+  "name": "the localdata pattern is missing",
+  "file": "app/routers/mcp.py",
+  "old": "    r\"^/api/hosts/[^/]+/dns/localdata\",\n",
+  "new": "",
+  "tests": "tests/test_mcp.py -k \"refuses_personal_routes and localdata\""
+ },
+ {
+  "name": "the leases pattern matches only the exact path",
+  "file": "app/routers/mcp.py",
+  "old": "dhcp/leases(?:/|$)\",",
+  "new": "dhcp/leases$\",",
+  "tests": "tests/test_mcp.py -k \"refuses_personal_routes and leases\""
+ },
+ {
+  "name": "the csv pattern matches only the exact path",
+  "file": "app/routers/mcp.py",
+  "old": "csv(?:/|$)\",",
+  "new": "csv$\",",
+  "tests": "tests/test_mcp.py -k \"refuses_personal_routes and csv\""
+ },
+ {
+  "name": "the path is not decoded",
+  "file": "app/routers/mcp.py",
+  "old": "    plain = _decoded(path)\n    if not plain.startswith",
+  "new": "    plain = path\n    if not plain.startswith",
+  "tests": "tests/test_mcp.py -k \"refuses_personal_routes or percent_encoded\""
+ },
+ {
+  "name": "the path is decoded only once",
+  "file": "app/routers/mcp.py",
+  "old": "    for _ in range(3):\n        plain = unquote(path)",
+  "new": "    for _ in range(1):\n        plain = unquote(path)",
+  "tests": "tests/test_mcp.py -k \"refuses_personal_routes or percent_encoded\""
+ },
+ {
+  "name": "a dot segment is allowed",
+  "file": "app/routers/mcp.py",
+  "old": " or \".\" in plain.split(\"/\"):",
+  "new": ":",
+  "tests": "tests/test_mcp.py -k \"refuses_personal_routes\""
+ },
+ {
+  "name": "a question mark in the decoded path is allowed",
+  "file": "app/routers/mcp.py",
+  "old": "or \"?\" in plain or \"#\" in plain",
+  "new": "or \"#\" in plain",
+  "tests": "tests/test_mcp.py -k \"refuses_personal_routes or percent_encoded\""
+ },
+ {
+  "name": "the credential prefixes are checked on the raw path",
+  "file": "app/routers/mcp.py",
+  "old": "return plain.startswith(_BLOCKED_PREFIXES) or any",
+  "new": "return path.startswith(_BLOCKED_PREFIXES) or any",
+  "tests": "tests/test_mcp.py -k \"percent_encoded\""
+ },
+ {
+  "name": "the personal patterns are not checked",
+  "file": "app/routers/mcp.py",
+  "old": "or any(pattern.search(plain) for pattern in _PERSONAL_PATTERNS)",
+  "new": "",
+  "tests": "tests/test_mcp.py -k \"refuses_personal_routes\""
+ },
+ {
+  "name": "the generic reader does not ask refused()",
+  "file": "app/routers/mcp.py",
+  "old": "    if refused(path):",
+  "new": "    if False:",
+  "tests": "tests/test_mcp.py -k \"refuses_personal_routes or percent_encoded or credentials\""
+ },
+ {
+  "name": "the lease view is not audited",
+  "file": "app/routers/dhcp.py",
+  "old": "    await dhcp_leases.audit_personal_view(\"leases.view\", host, rows=len(listed.rows), services=dhcp_leases.read_services(services, listed))\n",
+  "new": "",
+  "tests": "tests/test_dhcp_leases.py -k viewing_leases_is_audited"
+ },
+ {
+  "name": "the audit action has another name",
+  "file": "app/routers/dhcp.py",
+  "old": "audit_personal_view(\"leases.view\"",
+  "new": "audit_personal_view(\"leases.show\"",
+  "tests": "tests/test_dhcp_leases.py -k viewing_leases_is_audited"
+ },
+ {
+  "name": "the audit entry has the wrong kind",
+  "file": "app/services/dhcp_leases.py",
+  "old": "persist(kind=\"dhcp\", action=action",
+  "new": "persist(kind=\"host\", action=action",
+  "tests": "tests/test_dhcp_leases.py -k viewing_leases_is_audited"
+ },
+ {
+  "name": "the audit entry has no firewall",
+  "file": "app/services/dhcp_leases.py",
+  "old": "host_id=str(host.id), host_name=host.name, status=\"ok\", details=details",
+  "new": "host_id=None, host_name=None, status=\"ok\", details=details",
+  "tests": "tests/test_dhcp_leases.py -k viewing_leases_is_audited"
+ },
+ {
+  "name": "the audit entry carries no row count",
+  "file": "app/services/dhcp_leases.py",
+  "old": "details: dict = {\"rows\": int(rows)}",
+  "new": "details: dict = {\"rows\": 0}",
+  "tests": "tests/test_dhcp_leases.py -k viewing_leases_is_audited"
+ },
+ {
+  "name": "the audit entry leaves out the services",
+  "file": "app/services/dhcp_leases.py",
+  "old": "    if services is not None:\n        details[",
+  "new": "    if False:\n        details[",
+  "tests": "tests/test_dhcp_leases.py -k viewing_leases_is_audited"
+ },
+ {
+  "name": "the audit entry takes service names as they come",
+  "file": "app/services/dhcp_leases.py",
+  "old": "details[\"services\"] = [name for name in BACKENDS if name in services]",
+  "new": "details[\"services\"] = list(services)",
+  "tests": "tests/test_dhcp_leases.py -k audit_personal_view_records"
+ },
+ {
+  "name": "the audit entry carries a name",
+  "file": "app/services/dhcp_leases.py",
+  "old": "details: dict = {\"rows\": int(rows)}",
+  "new": "details: dict = {\"rows\": int(rows), \"name\": host.name}",
+  "tests": "tests/test_dhcp_leases.py -k viewing_leases_is_audited"
+ },
+ {
+  "name": "a service that did not answer counts as read",
+  "file": "app/services/dhcp_leases.py",
+  "old": "and name not in listed.unavailable]",
+  "new": "]",
+  "tests": "tests/test_dhcp_leases.py -k did_not_answer_is_not_listed"
+ },
+ {
+  "name": "a service that is switched off counts as read",
+  "file": "app/services/dhcp_leases.py",
+  "old": "and getattr(services, name).enabled is not False ",
+  "new": "",
+  "tests": "tests/test_dhcp_leases.py -k installed_switched_on_and_answered"
+ },
+ {
+  "name": "a view is audited before the read throttle",
+  "file": "app/routers/dhcp.py",
+  "old": "    wait = dhcp_leases.claim(host.id, \"leases\", dhcp_leases.THROTTLE_SECONDS, account=dhcp_leases.account_key(request))\n    if wait:\n        raise api_error(429, ErrorCode.DHCP_LEASES_THROTTLED, wait=wait)\n    services = await dhcp_service.detect(host)\n",
+  "new": "    await dhcp_leases.audit_personal_view(\"leases.view\", host, rows=0)\n    wait = dhcp_leases.claim(host.id, \"leases\", dhcp_leases.THROTTLE_SECONDS, account=dhcp_leases.account_key(request))\n    if wait:\n        raise api_error(429, ErrorCode.DHCP_LEASES_THROTTLED, wait=wait)\n    services = await dhcp_service.detect(host)\n",
+  "tests": "tests/test_dhcp_leases.py -k viewing_leases_is_audited"
+ }
+]

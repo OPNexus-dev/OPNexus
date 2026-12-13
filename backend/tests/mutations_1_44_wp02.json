@@ -1,0 +1,51 @@
+[
+ {
+  "name": "403 only warns instead of blocking",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "blocks.append(risk(\"dns_apply_right_missing\"))",
+  "new": "warnings.append(risk(\"dns_apply_right_missing\"))",
+  "tests": "tests/test_network_changes.py -k 'test_dns_preview_blocks_when_the_apply_right_is_missing or test_dns_execute_with_missing_apply_right_writes_nothing'"
+ },
+ {
+  "name": "refusal not recognised as False",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    except OpnsenseForbiddenError:\n        return False\n",
+  "new": "    except OpnsenseForbiddenError:\n        return None\n",
+  "tests": "tests/test_network_changes.py -k test_dns_preview_blocks_when_the_apply_right_is_missing"
+ },
+ {
+  "name": "any status error blocks",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    except OpnsenseAPIError:\n        return None\n    return True",
+  "new": "    except OpnsenseAPIError:\n        return False\n    return True",
+  "tests": "tests/test_network_changes.py -k test_dns_preview_status_that_is_not_a_refusal_does_not_block"
+ },
+ {
+  "name": "check for all kinds",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if kind not in DNS_KINDS:\n        return {}\n",
+  "new": "if False:\n        return {}\n",
+  "tests": "tests/test_network_changes.py -k test_non_dns_kinds_do_not_read_the_unbound_status"
+ },
+ {
+  "name": "check skipped for forwards",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if kind not in DNS_KINDS:\n        return {}\n",
+  "new": "if kind != \"dns_host\":\n        return {}\n",
+  "tests": "tests/test_network_changes.py -k test_dns_preview_blocks_when_the_apply_right_is_missing"
+ },
+ {
+  "name": "block ignored by execute",
+  "file": "app/services/network_change_service.py",
+  "old": "    if plan[\"blocks\"]:\n        raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=\", \".join(b[\"code\"] for b in plan[\"blocks\"]))",
+  "new": "    if False:\n        raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=\", \".join(b[\"code\"] for b in plan[\"blocks\"]))",
+  "tests": "tests/test_network_changes.py -k test_dns_execute_with_missing_apply_right_writes_nothing"
+ },
+ {
+  "name": "status read from the wrong path",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"GET\", \"/unbound/service/status\")",
+  "new": "\"GET\", \"/unbound/service/reconfigure\")",
+  "tests": "tests/test_network_changes.py -k test_dns_preview_blocks_when_the_apply_right_is_missing"
+ }
+]

@@ -101,7 +101,9 @@ async def _verify_claim(route: registry.Route, db: AsyncSession, obj, host: Opns
     item = next((i for i in items if (i.object_kind, i.object_id, i.action, i.host_id) == wanted), None)
     if item is None:
         raise await _claim_invalid(route, "other_object", entity)
-    if item.fingerprint != await fingerprints.compute(route, db, obj, host=host, payload=payload):
+    with registry.batch_preview_memo(gate=True):       # the replay of an approved call is not turned away by the read gate (a 429 would end it)
+        current = await fingerprints.compute(route, db, obj, host=host, payload=payload)
+    if item.fingerprint != current:
         raise api_error(409, ErrorCode.APPROVAL_STALE)
     ctx = audit_service.context.get()
     if ctx is not None:

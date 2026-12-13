@@ -1,0 +1,149 @@
+[
+ {
+  "name": "the overview and the checks no longer share one key",
+  "file": "app/services/isc_source.py",
+  "old": "    _isc_shared[key] = (now, config)\n",
+  "new": "    _isc_shared[key + \"x\"] = (now, config)\n",
+  "tests": "tests/test_isc_source.py -k \"share_one_download or copy_for_every_caller\""
+ },
+ {
+  "name": "a backup older than 7 days is used",
+  "file": "app/services/isc_source.py",
+  "old": "    if now - newest[\"created_at\"] > MAX_BACKUP_AGE:",
+  "new": "    if False:",
+  "tests": "tests/test_isc_source.py -k \"older_than_7_days\""
+ },
+ {
+  "name": "the age limit is eight days",
+  "file": "app/services/isc_source.py",
+  "old": "MAX_BACKUP_AGE = timedelta(days=7)",
+  "new": "MAX_BACKUP_AGE = timedelta(days=8)",
+  "tests": "tests/test_isc_source.py -k \"age_limit or older_than_7_days\""
+ },
+ {
+  "name": "the oldest backup is used instead of the newest",
+  "file": "app/services/isc_source.py",
+  "old": "    newest = snapshots[0]\n",
+  "new": "    newest = snapshots[-1]\n",
+  "tests": "tests/test_isc_source.py -k newest_backup"
+ },
+ {
+  "name": "an unusable backup still hands out its time",
+  "file": "app/services/isc_source.py",
+  "old": "    return (config, at) if state == \"ok\" else (None, None)",
+  "new": "    return (config, at)",
+  "tests": "tests/test_isc_source.py -k \"older_than_7_days or unreadable\""
+ },
+ {
+  "name": "an unreadable newest backup is reported as none",
+  "file": "app/services/isc_source.py",
+  "old": "        return None, newest[\"created_at\"], \"unreadable\"\n    try:",
+  "new": "        return None, newest[\"created_at\"], \"none\"\n    try:",
+  "tests": "tests/test_isc_source.py -k unreadable"
+ },
+ {
+  "name": "a firewall without a backup falls back to a download",
+  "file": "app/services/isc_source.py",
+  "old": "    if not snapshots:\n        return None, None, \"none\"",
+  "new": "    if not snapshots:\n        return None, None, \"unreadable\"",
+  "tests": "tests/test_isc_source.py -k no_backup"
+ },
+ {
+  "name": "a section is never cut",
+  "file": "app/services/dhcp_inventory.py",
+  "old": "    if len(rows) > MAX_SECTION_ROWS:",
+  "new": "    if len(rows) > MAX_SECTION_ROWS * 1000:",
+  "tests": "tests/test_dhcp_inventory.py -k \"cut_at_the_row_limit\""
+ },
+ {
+  "name": "CARP addresses are listed as interface addresses",
+  "file": "app/services/dhcp_inventory.py",
+  "old": "for a in i.addresses if not a.vhid and a.address]",
+  "new": "for a in i.addresses if a.address]",
+  "tests": "tests/test_dhcp_inventory.py -k \"configuration_of_the_services\""
+ },
+ {
+  "name": "texts are kept as they come",
+  "file": "app/services/dhcp_inventory.py",
+  "old": "    return text_clean(value if isinstance(value, str) else (\"\" if value is None else str(value)), limit)",
+  "new": "    return \"\" if value is None else str(value)",
+  "tests": "tests/test_dhcp_inventory.py -k \"cleaned_and_cut\""
+ },
+ {
+  "name": "ISC is read for every firewall",
+  "file": "app/services/dhcp_inventory.py",
+  "old": "    if services.isc.installed is True:\n        isc, at, state",
+  "new": "    if True:\n        isc, at, state",
+  "tests": "tests/test_dhcp_inventory.py -k \"configuration_of_the_services or never_holds\""
+ },
+ {
+  "name": "no backup is not told apart from no ISC",
+  "file": "app/services/dhcp_inventory.py",
+  "old": "        state = {\"none\": \"no_backup\"}.get(state, state)\n",
+  "new": "",
+  "tests": "tests/test_dhcp_inventory.py -k \"without_a_usable_backup\""
+ },
+ {
+  "name": "a too large copy is stored",
+  "file": "app/services/dhcp_inventory.py",
+  "old": "if len(json.dumps(payload, separators=(\",\", \":\"))) > MAX_JSON_BYTES:",
+  "new": "if len(json.dumps(payload, separators=(\",\", \":\"))) > MAX_JSON_BYTES * 1000:",
+  "tests": "tests/test_dhcp_inventory.py -k too_large"
+ },
+ {
+  "name": "a failed read wipes the last copy",
+  "file": "app/services/dhcp_inventory.py",
+  "old": "        row.error = _error_code(exc)\n",
+  "new": "        row.error = _error_code(exc)\n        row.data = {}\n",
+  "tests": "tests/test_dhcp_inventory.py -k \"failed_read_keeps\""
+ },
+ {
+  "name": "the 60 second throttle is gone",
+  "file": "app/services/dhcp_inventory.py",
+  "old": "            if row is not None and (recent_read or recent_try):",
+  "new": "            if False:",
+  "tests": "tests/test_dhcp_inventory.py -k \"within_60_seconds\""
+ },
+ {
+  "name": "the job reads switched-off firewalls too",
+  "file": "app/services/dhcp_inventory.py",
+  "old": "    found = (await db.execute(select(OpnsenseHost.id, OpnsenseHost.name).where(OpnsenseHost.enabled.is_(True)).order_by(OpnsenseHost.name))).all()",
+  "new": "    found = (await db.execute(select(OpnsenseHost.id, OpnsenseHost.name).order_by(OpnsenseHost.name))).all()",
+  "tests": "tests/test_dhcp_inventory.py -k \"the_job_reads\""
+ },
+ {
+  "name": "a broken firewall stops the job",
+  "file": "app/services/dhcp_inventory.py",
+  "old": "        except Exception:   # a bug in one firewall's answer must not stop the others\n            logger.exception(\"DHCP inventory of %s failed\", name)\n            await db.rollback()",
+  "new": "        except OpnsenseAPIError:\n            await db.rollback()",
+  "tests": "tests/test_dhcp_inventory.py -k \"the_job_reads\""
+ },
+ {
+  "name": "the Kea HA switch is not read",
+  "file": "app/services/dhcp_inventory.py",
+  "old": "    return _flag(ha.get(\"enabled\")) if isinstance(ha, dict) else None",
+  "new": "    return None",
+  "tests": "tests/test_dhcp_inventory.py -k kea_ha"
+ },
+ {
+  "name": "the loop does not read the DHCP side",
+  "file": "app/main.py",
+  "old": "                await dhcp_inventory.refresh_all(db)     # P2-07: the DHCP side (configuration only, never a lease)\n",
+  "new": "",
+  "tests": "tests/test_dhcp_inventory.py -k \"loop_of_the_network_inventory\""
+ },
+ {
+  "name": "the cache is not removed with its host",
+  "file": "app/models/network_inventory.py",
+  "old": "ForeignKey(\"opnsense_hosts.id\", ondelete=\"CASCADE\")",
+  "new": "ForeignKey(\"opnsense_hosts.id\")",
+  "tests": "tests/test_dhcp_inventory.py -k removed_with_the_host"
+ },
+ {
+  "name": "a failing DNS refresh skips the DHCP side",
+  "file": "app/main.py",
+  "old": "                await dns_inventory.refresh_all(db)\n        except Exception:\n            logger.exception(\"Network inventory refresh failed\")\n        try:     # separate: a failing DNS refresh must not skip the DHCP side\n            async with SessionLocal() as db:\n                await dhcp_inventory.refresh_all(db)     # P2-07: the DHCP side (configuration only, never a lease)\n        except Exception:\n            logger.exception(\"DHCP inventory refresh failed\")\n",
+  "new": "                await dns_inventory.refresh_all(db)\n                await dhcp_inventory.refresh_all(db)     # P2-07: the DHCP side (configuration only, never a lease)\n        except Exception:\n            logger.exception(\"Network inventory refresh failed\")\n",
+  "tests": "tests/test_dhcp_inventory.py -k \"failing_dns_refresh or loop_of_the_network\""
+ }
+]

@@ -1,0 +1,310 @@
+[
+ {
+  "name": "hosts.leases no longer secret (a read token would hold it)",
+  "file": "app/permissions.py",
+  "old": "_p(\"hosts.leases\", \"read\", secret=True)",
+  "new": "_p(\"hosts.leases\", \"read\")",
+  "tests": "tests/test_dhcp_leases.py -k \"read_token_gets_no_leases or permission_is_secret\""
+ },
+ {
+  "name": "hosts.leases moved out of the built-in roles",
+  "file": "app/permissions.py",
+  "old": "_p(\"hosts.leases\", \"read\", secret=True)",
+  "new": "_p(\"hosts.leases\", \"admin\", secret=True)",
+  "tests": "tests/test_dhcp_leases.py -k \"permission_is_secret or built_in_roles_read\""
+ },
+ {
+  "name": "lease route needs only hosts.read",
+  "file": "app/route_permissions.py",
+  "old": "'/api/hosts/{host_id}/dhcp/leases', 'hosts.leases', ''",
+  "new": "'/api/hosts/{host_id}/dhcp/leases', 'hosts.read', ''",
+  "tests": "tests/test_dhcp_leases.py -k leases_need_hosts_leases"
+ },
+ {
+  "name": "lease route needs a different permission nobody holds by default",
+  "file": "app/route_permissions.py",
+  "old": "'/api/hosts/{host_id}/dhcp/leases', 'hosts.leases', ''",
+  "new": "'/api/hosts/{host_id}/dhcp/leases', 'hosts.manage', ''",
+  "tests": "tests/test_dhcp_leases.py -k \"leases_need_hosts_leases or built_in_roles_read\""
+ },
+ {
+  "name": "throttle interval of the leases is zero",
+  "file": "app/services/dhcp_leases.py",
+  "old": "THROTTLE_SECONDS = 10 ",
+  "new": "THROTTLE_SECONDS = 0 ",
+  "tests": "tests/test_dhcp_leases.py -k \"second_read_within_the_interval\""
+ },
+ {
+  "name": "throttle never refuses",
+  "file": "app/services/dhcp_leases.py",
+  "old": "is not None and now - last < span]",
+  "new": "is not None and now - last > span]",
+  "tests": "tests/test_dhcp_leases.py -k \"one_read_per_interval or second_read_within\""
+ },
+ {
+  "name": "throttle never remembers a read",
+  "file": "app/services/dhcp_leases.py",
+  "old": "    _last_read[key] = now\n",
+  "new": "",
+  "tests": "tests/test_dhcp_leases.py -k \"one_read_per_interval or second_read_within\""
+ },
+ {
+  "name": "throttle shared by all firewalls",
+  "file": "app/services/dhcp_leases.py",
+  "old": "keys = [((str(host_id), what), interval)]",
+  "new": "keys = [((\"x\", what), interval)]",
+  "tests": "tests/test_dhcp_leases.py -k \"one_read_per_interval or other_firewalls\""
+ },
+ {
+  "name": "throttle shared by the two kinds of read",
+  "file": "app/services/dhcp_leases.py",
+  "old": "keys = [((str(host_id), what), interval)]",
+  "new": "keys = [((str(host_id), \"x\"), interval)]",
+  "tests": "tests/test_dhcp_leases.py -k \"one_read_per_interval\""
+ },
+ {
+  "name": "router does not refuse a throttled read",
+  "file": "app/routers/dhcp.py",
+  "old": "    if wait:\n        raise api_error(429",
+  "new": "    if False:\n        raise api_error(429",
+  "tests": "tests/test_dhcp_leases.py -k \"second_read_within_the_interval\""
+ },
+ {
+  "name": "row limit raised",
+  "file": "app/services/dhcp_leases.py",
+  "old": "MAX_ROWS = 2000",
+  "new": "MAX_ROWS = 20000",
+  "tests": "tests/test_dhcp_leases.py -k row_limit"
+ },
+ {
+  "name": "rows not cut at the limit",
+  "file": "app/services/dhcp_leases.py",
+  "old": "    rows = rows[:limit]\n",
+  "new": "",
+  "tests": "tests/test_dhcp_leases.py -k row_limit"
+ },
+ {
+  "name": "truncation not reported",
+  "file": "app/services/dhcp_leases.py",
+  "old": "truncated = truncated or len(answer) > limit",
+  "new": "truncated = truncated",
+  "tests": "tests/test_dhcp_leases.py -k row_limit"
+ },
+ {
+  "name": "Kea inactive leases counted as active",
+  "file": "app/services/dhcp_leases.py",
+  "old": "_text(row.get(\"state\"), 8) != \"0\"",
+  "new": "_text(row.get(\"state\"), 8) == \"7\"",
+  "tests": "tests/test_dhcp_leases.py -k kea_counts_only_state_0"
+ },
+ {
+  "name": "state check only for another backend",
+  "file": "app/services/dhcp_leases.py",
+  "old": "if backend == \"kea\" and",
+  "new": "if backend == \"x\" and",
+  "tests": "tests/test_dhcp_leases.py -k kea_counts_only_state_0"
+ },
+ {
+  "name": "a client id leaks into the answer",
+  "file": "app/services/dhcp_leases.py",
+  "old": "reservation_ref=None,",
+  "new": "reservation_ref=_text(row.get(\"client_id\")),",
+  "tests": "tests/test_dhcp_leases.py -k \"dnsmasq_rows_are_normalised or whitelist\""
+ },
+ {
+  "name": "control characters stay in names",
+  "file": "app/services/text_clean.py",
+  "old": "_DROPPED = frozenset({\"Cc\", \"Cf\", \"Cs\", \"Zl\", \"Zp\"})",
+  "new": "_DROPPED = frozenset({\"Cf\", \"Cs\", \"Zl\", \"Zp\"})",
+  "tests": "tests/test_dhcp_leases.py -k text_fields_are_cleaned"
+ },
+ {
+  "name": "any MAC accepted",
+  "file": "app/services/dhcp_leases.py",
+  "old": "return text if _MAC.match(text) else \"\"",
+  "new": "return text",
+  "tests": "tests/test_dhcp_leases.py -k unusual_mac"
+ },
+ {
+  "name": "text not cut",
+  "file": "app/services/text_clean.py",
+  "old": "return kept.strip()[:limit].rstrip()",
+  "new": "return kept.strip().rstrip()",
+  "tests": "tests/test_dhcp_leases.py -k text_fields_are_cleaned"
+ },
+ {
+  "name": "the star of dnsmasq is shown as a name",
+  "file": "app/services/dhcp_leases.py",
+  "old": "hostname=\"\" if hostname == \"*\" else hostname,",
+  "new": "hostname=hostname,",
+  "tests": "tests/test_dhcp_leases.py -k star_of_a_client"
+ },
+ {
+  "name": "rows of one service not sorted",
+  "file": "app/services/dhcp_leases.py",
+  "old": "    leases.sort(key=_sort_key)\n",
+  "new": "",
+  "tests": "tests/test_dhcp_leases.py -k sorted_by_interface"
+ },
+ {
+  "name": "a service that is off is asked",
+  "file": "app/services/dhcp_leases.py",
+  "old": "elif state.installed and state.enabled is not False:",
+  "new": "elif state.installed:",
+  "tests": "tests/test_dhcp_leases.py -k \"off_or_not_installed_are_not_asked\""
+ },
+ {
+  "name": "a service of unknown state is not listed as unavailable",
+  "file": "app/services/dhcp_leases.py",
+  "old": "        if state.installed is None:\n            unavailable.append(name)\n",
+  "new": "        if False:\n            unavailable.append(name)\n",
+  "tests": "tests/test_dhcp_leases.py -k unreadable_service_state"
+ },
+ {
+  "name": "the text of a firewall error goes to the log",
+  "file": "app/services/dhcp_leases.py",
+  "old": "host.name, name, getattr(exc, \"status\", None) or \"-\")",
+  "new": "host.name, name, exc)",
+  "tests": "tests/test_dhcp_leases.py -k \"failing_service_is_listed\""
+ },
+ {
+  "name": "the rows go to the log",
+  "file": "app/services/dhcp_leases.py",
+  "old": "    rows = rows[:limit]\n",
+  "new": "    rows = rows[:limit]\n    logger.info(\"leases %s\", rows)\n",
+  "tests": "tests/test_dhcp_leases.py -k no_lease_data_in_db_audit_or_log"
+ },
+ {
+  "name": "a row that cannot be read is shown in the log",
+  "file": "app/services/dhcp_leases.py",
+  "old": "            skipped += 1\n    leases.sort",
+  "new": "            logger.warning(\"bad row %s\", row)\n            skipped += 1\n    leases.sort",
+  "tests": "tests/test_dhcp_leases.py -k \"no_lease_data\""
+ },
+ {
+  "name": "ISC assignments shown without hosts.leases",
+  "file": "app/routers/dhcp.py",
+  "old": "if config is not None and not permissions.has(request, \"hosts.leases\"):",
+  "new": "if False:",
+  "tests": "tests/test_dhcp_leases.py -k assignments_of_the_isc_section"
+ },
+ {
+  "name": "ISC assignments hidden but not marked",
+  "file": "app/routers/dhcp.py",
+  "old": "config.staticmaps_hidden = True",
+  "new": "config.staticmaps_hidden = False",
+  "tests": "tests/test_dhcp_leases.py -k assignments_of_the_isc_section"
+ },
+ {
+  "name": "ISC assignments marked hidden but still delivered",
+  "file": "app/routers/dhcp.py",
+  "old": "            interface.staticmaps = []\n",
+  "new": "            pass\n",
+  "tests": "tests/test_dhcp_leases.py -k assignments_of_the_isc_section"
+ },
+ {
+  "name": "config.xml downloaded on every page load",
+  "file": "app/services/isc_source.py",
+  "old": "if dhcp_leases.claim(host.id, \"isc_config\", dhcp_leases.CONFIG_THROTTLE_SECONDS, account=account):",
+  "new": "if False:",
+  "tests": "tests/test_dhcp_leases.py -k \"a_download_that_failed_is_not_repeated or not_downloaded_more_often\""
+ },
+ {
+  "name": "config.xml downloaded when the ISC state is unknown",
+  "file": "app/routers/dhcp.py",
+  "old": "if services.isc.installed is True else",
+  "new": "if services.isc.installed is not False else",
+  "tests": "tests/test_dhcp_leases.py -k \"unknown_isc_state or without_isc_plugin\""
+ },
+ {
+  "name": "a broken config.xml is a server error",
+  "file": "app/services/isc_source.py",
+  "old": "config = await asyncio.to_thread(isc_dhcp_config.parse, xml)\n    except (OpnsenseAPIError, isc_dhcp_config.IscConfigError):",
+  "new": "config = await asyncio.to_thread(isc_dhcp_config.parse, xml)\n    except OpnsenseAPIError:",
+  "tests": "tests/test_dhcp_leases.py -k unreadable_config"
+ },
+ {
+  "name": "a broken newest backup is a server error, not 'unreadable'",
+  "file": "app/services/isc_source.py",
+  "old": "except isc_dhcp_config.IscConfigError:\n        return None, newest[\"created_at\"], \"unreadable\"",
+  "new": "except AssertionError:\n        return None, newest[\"created_at\"], \"unreadable\"",
+  "tests": "tests/test_isc_source.py -k unreadable"
+ },
+ {
+  "name": "ISC parser without a size limit",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": " or len(xml_bytes) > MAX_CONFIG_BYTES",
+  "new": "",
+  "tests": "tests/test_isc_dhcp_config.py -k oversized"
+ },
+ {
+  "name": "ISC parser with the unsafe XML parser",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "import defusedxml.ElementTree as safe_ET",
+  "new": "import xml.etree.ElementTree as safe_ET",
+  "tests": "tests/test_isc_dhcp_config.py -k entity_tricks"
+ },
+ {
+  "name": "ISC parser accepts any root",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "if root.tag != \"opnsense\":",
+  "new": "if False:",
+  "tests": "tests/test_isc_dhcp_config.py -k only_takes_an_opnsense_config"
+ },
+ {
+  "name": "ISC parser: the file is quoted in the error",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "        raise IscConfigError(\"config.xml cannot be read\") from None\n    if root.tag",
+  "new": "        raise IscConfigError(\"config.xml cannot be read: \" + xml_bytes.decode(errors=\"replace\"))\n    if root.tag",
+  "tests": "tests/test_isc_dhcp_config.py -k never_quotes"
+ },
+ {
+  "name": "ISC parser: text not cut",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "return text_clean(text or \"\", limit)",
+  "new": "return text_clean(text or \"\", 4096)",
+  "tests": "tests/test_isc_dhcp_config.py -k text_is_cleaned_and_cut"
+ },
+ {
+  "name": "ISC parser: assignments not bounded",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "allowed = min(MAX_STATICMAPS, budget[0]) if budget is not None else MAX_STATICMAPS",
+  "new": "allowed = len(entries)",
+  "tests": "tests/test_isc_dhcp_config.py -k lists_are_bounded"
+ },
+ {
+  "name": "ISC parser: interfaces not bounded",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "list(section)[:MAX_INTERFACES]",
+  "new": "list(section)",
+  "tests": "tests/test_isc_dhcp_config.py -k lists_are_bounded"
+ },
+ {
+  "name": "ISC parser: an interface with enable 0 is on",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "not in (\"0\", \"false\", \"no\", \"off\")",
+  "new": "not in ()",
+  "tests": "tests/test_isc_dhcp_config.py -k enable_element"
+ },
+ {
+  "name": "ISC parser: own DNS server not noticed",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "own_dns=bool(_text(entry, \"dnsserver\", 64))",
+  "new": "own_dns=False",
+  "tests": "tests/test_isc_dhcp_config.py -k own_dns"
+ },
+ {
+  "name": "ISC parser: takes more of the file than named fields",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "domain=_text(node, \"domain\", 253)",
+  "new": "domain=_text(node, \"secretkey\", 253)",
+  "tests": "tests/test_isc_dhcp_config.py -k \"named_fields or reads_ranges\""
+ },
+ {
+  "name": "Kea leases read from the abstract path",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"/kea/leases4/search\"",
+  "new": "\"/kea/leases/search\"",
+  "tests": "tests/test_dhcp_leases.py -k \"all_three_services or abstract_path\""
+ }
+]

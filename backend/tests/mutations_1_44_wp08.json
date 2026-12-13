@@ -1,0 +1,86 @@
+[
+ {
+  "name": "nosync filter removed",
+  "file": "app/services/network_drift_service.py",
+  "old": "        if not r.nosync:\n",
+  "new": "        if True:\n",
+  "tests": "tests/test_network_drift.py -k test_a_nosync_range_is_never_compared"
+ },
+ {
+  "name": "lease time and domain not part of the signature",
+  "file": "app/services/network_drift_service.py",
+  "old": "= f\"{r.lease_time}|{r.domain}\"",
+  "new": "= \"\"",
+  "tests": "tests/test_network_drift.py -k different_lease_time_or_domain"
+ },
+ {
+  "name": "interface not part of the range key",
+  "file": "app/services/network_drift_service.py",
+  "old": "f\"{r.interface}|{r.start_addr}|{r.end_addr}\"",
+  "new": "f\"{r.start_addr}|{r.end_addr}\"",
+  "tests": "tests/test_network_drift.py -k another_interface"
+ },
+ {
+  "name": "end address not part of the range key",
+  "file": "app/services/network_drift_service.py",
+  "old": "f\"{r.interface}|{r.start_addr}|{r.end_addr}\"",
+  "new": "f\"{r.interface}|{r.start_addr}\"",
+  "tests": "tests/test_network_drift.py -k another_interface"
+ },
+ {
+  "name": "range category not compared",
+  "file": "app/services/network_drift_service.py",
+  "old": "\"kea_reservations\", \"dhcp_ranges\", \"dns_forwards\"",
+  "new": "\"kea_reservations\", \"dns_forwards\"",
+  "tests": "tests/test_network_drift.py -k dhcp_range"
+ },
+ {
+  "name": "unreadable range list reported as a difference",
+  "file": "app/services/network_service.py",
+  "old": "_optional(\"dhcp_ranges\", opnsense_client.search_dhcp_ranges(host), unavailable)",
+  "new": "_optional(\"dhcp_range\", opnsense_client.search_dhcp_ranges(host), unavailable)",
+  "tests": "tests/test_network.py tests/test_network_drift.py -k \"range_list_the_firewall_cannot_deliver or skipped_when_a_node\""
+ },
+ {
+  "name": "nosync read as always false",
+  "file": "app/services/network_service.py",
+  "old": "nosync=_flag(row.get(\"nosync\"))",
+  "new": "nosync=False",
+  "tests": "tests/test_network.py tests/test_network_drift.py -k \"marked_nosync or never_compared\""
+ },
+ {
+  "name": "ranges not part of the inventory",
+  "file": "app/services/network_service.py",
+  "old": "dhcp_ranges=[_dhcp_range(r) for r in dhcp_range_rows],",
+  "new": "dhcp_ranges=[],",
+  "tests": "tests/test_network.py -k part_of_the_inventory"
+ },
+ {
+  "name": "whole row passed on instead of named fields",
+  "file": "app/services/network_service.py",
+  "old": "domain=_text(row.get(\"domain\")), nosync",
+  "new": "domain=_text(row.get(\"domain\")) or _text(row.get(\"ra_mode\")), nosync",
+  "tests": "tests/test_network.py -k part_of_the_inventory"
+ },
+ {
+  "name": "German alarm label changed",
+  "file": "app/services/notification_checks.py",
+  "old": "\"dhcp_ranges\": \"DHCP-Bereich\",",
+  "new": "\"dhcp_ranges\": \"DHCP-Range\",",
+  "tests": "tests/test_network_drift.py -k alarm_names_the_dhcp_range"
+ },
+ {
+  "name": "English alarm label missing",
+  "file": "app/services/notification_i18n.py",
+  "old": "\"DHCP-Bereich\": \"DHCP range\",",
+  "new": "\"DHCP-Bereich\": \"DHCP-Bereich\",",
+  "tests": "tests/test_notification_i18n.py -k network_deviation_object"
+ },
+ {
+  "name": "range search on a camelCase path",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"/dnsmasq/settings/search_range\")",
+  "new": "\"/dnsmasq/settings/searchRange\")",
+  "tests": "tests/test_network.py -k part_of_the_inventory"
+ }
+]

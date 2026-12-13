@@ -23,8 +23,8 @@
  {
   "name": "AP1 cookie: plain name falls back even with __Host-",
   "file": "app/routers/auth.py",
-  "old": "        return request.cookies.get(SECURE_COOKIE_NAME) or request.cookies.get(COOKIE_NAME, \"\")",
-  "new": "        return request.cookies.get(COOKIE_NAME) or request.cookies.get(SECURE_COOKIE_NAME, \"\")",
+  "old": "    return request.cookies.get(session_cookie_name(), \"\")",
+  "new": "    return request.cookies.get(session_cookie_name()) or request.cookies.get(COOKIE_NAME, \"\")",
   "tests": "tests/test_session_hardening.py"
  },
  {
@@ -70,10 +70,10 @@
   "tests": "tests/test_gui_access.py"
  },
  {
-  "name": "AP2 revalidate: role not rechecked",
+  "name": "AP2 revalidate: the gui permission of the role is not rechecked",
   "file": "app/services/gui_ticket_service.py",
-  "old": "    if user is None or user.role != \"admin\":",
-  "new": "    if user is None:",
+  "old": "    if user is None or \"hosts.gui\" not in await permission_service.role_permissions(db, user.role):\n        return \"role\", user, None",
+  "new": "    if user is None:\n        return \"role\", user, None",
   "tests": "tests/test_gui_access.py"
  },
  {

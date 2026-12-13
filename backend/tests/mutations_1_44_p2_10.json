@@ -1,0 +1,135 @@
+[
+ {
+  "name": "more rows than the limit are not cut",
+  "file": "app/services/dhcp_more_service.py",
+  "old": "return [r for r in rows if isinstance(r, dict)][:MAX_ROWS]",
+  "new": "return [r for r in rows if isinstance(r, dict)]",
+  "tests": "tests/test_dhcp_more.py -k \"more_rows_than_the_limit\""
+ },
+ {
+  "name": "RA enabled flag turned round",
+  "file": "app/services/dhcp_more_service.py",
+  "old": "MoreRa(enabled=_flag(r.get(\"enabled\"))",
+  "new": "MoreRa(enabled=not _flag(r.get(\"enabled\"))",
+  "tests": "tests/test_dhcp_more.py -k \"ra_entries_keep\""
+ },
+ {
+  "name": "relay destination servers split at the wrong character",
+  "file": "app/services/dhcp_more_service.py",
+  "old": "str(r.get(\"server\") or \"\").split(\",\")",
+  "new": "str(r.get(\"server\") or \"\").split(\";\")",
+  "tests": "tests/test_dhcp_more.py -k \"relays_resolve\""
+ },
+ {
+  "name": "a subnet without any DDNS field gets an empty zone",
+  "file": "app/services/dhcp_more_service.py",
+  "old": "return zone if zone.forward_zone or zone.reverse_zone or zone.dns_server else None",
+  "new": "return zone",
+  "tests": "tests/test_dhcp_more.py -k \"a_subnet_without_ddns\""
+ },
+ {
+  "name": "every Kea v4 subnet is listed for DDNS",
+  "file": "app/services/dhcp_more_service.py",
+  "old": "        if zone is not None:\n            out.append(MoreV4Ddns",
+  "new": "        if True:\n            out.append(MoreV4Ddns",
+  "tests": "tests/test_dhcp_more.py -k \"a_subnet_without_ddns\""
+ },
+ {
+  "name": "dnsmasq: plain ranges are listed too",
+  "file": "app/services/dhcp_more_service.py",
+  "old": "if not (ra or constructor or _ipv6(r.get(\"start_addr\"))):",
+  "new": "if False:",
+  "tests": "tests/test_dhcp_more.py -k \"dnsmasq_ranges_list_only\""
+ },
+ {
+  "name": "dnsmasq: IPv4 counted as IPv6",
+  "file": "app/services/dhcp_more_service.py",
+  "old": "isinstance(ipaddress.ip_address(part.strip()), ipaddress.IPv6Address)",
+  "new": "isinstance(ipaddress.ip_address(part.strip()), ipaddress.IPv4Address)",
+  "tests": "tests/test_dhcp_more.py -k \"dnsmasq_ranges_list_only\""
+ },
+ {
+  "name": "relay is ok when one of its two lists is",
+  "file": "app/services/dhcp_more_service.py",
+  "old": "relay_ready = relay_ok and dest_ok",
+  "new": "relay_ready = relay_ok or dest_ok",
+  "tests": "tests/test_dhcp_more.py -k \"refused_or_missing_section\""
+ },
+ {
+  "name": "an unusable v6 settings answer reads as off",
+  "file": "app/services/dhcp_more_service.py",
+  "old": "v6_ready = v6s_ok and v6_ok and bool(v6)",
+  "new": "v6_ready = v6s_ok and v6_ok",
+  "tests": "tests/test_dhcp_more.py -k \"unusable_settings_answer\""
+ },
+ {
+  "name": "an unusable DDNS answer reads as off",
+  "file": "app/services/dhcp_more_service.py",
+  "old": "ddns_ok = ddns_ok and bool(ddns)",
+  "new": "ddns_ok = ddns_ok",
+  "tests": "tests/test_dhcp_more.py -k \"unusable_settings_answer\""
+ },
+ {
+  "name": "DDNS key secret in the whitelist",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"ddns_forward_zone\", \"ddns_reverse_zone\", \"ddns_dns_server\", \"ddns_dns_port\")",
+  "new": "\"ddns_forward_zone\", \"ddns_reverse_zone\", \"ddns_dns_server\", \"ddns_dns_port\", \"ddns_domain_key_secret\")",
+  "tests": "tests/test_dhcp_more.py -k \"ddns_secret_never_leaves or cut_the_answer_down\""
+ },
+ {
+  "name": "Kea v4 subnets returned unreduced",
+  "file": "app/services/opnsense_client.py",
+  "old": "return _kea_v6_subnet_rows(await _search_all(host, \"/kea/dhcpv4/searchSubnet\"))",
+  "new": "return await _search_all(host, \"/kea/dhcpv4/searchSubnet\")",
+  "tests": "tests/test_dhcp_more.py -k \"cut_the_answer_down\""
+ },
+ {
+  "name": "Kea v6 subnets returned unreduced",
+  "file": "app/services/opnsense_client.py",
+  "old": "return _kea_v6_subnet_rows(await _search_all(host, \"/kea/dhcpv6/searchSubnet\"))",
+  "new": "return await _search_all(host, \"/kea/dhcpv6/searchSubnet\")",
+  "tests": "tests/test_dhcp_more.py -k \"cut_the_answer_down\""
+ },
+ {
+  "name": "the whole DDNS general block is returned",
+  "file": "app/services/opnsense_client.py",
+  "old": "return {k: general.get(k) for k in (\"enabled\", \"server_ip\", \"server_port\")}",
+  "new": "return dict(general)",
+  "tests": "tests/test_dhcp_more.py -k \"ddns_secret_never_leaves\""
+ },
+ {
+  "name": "every interface of Kea v6 counts as selected",
+  "file": "app/services/opnsense_client.py",
+  "old": "v.get(\"selected\") in (1, \"1\", True)",
+  "new": "v.get(\"selected\") is not None",
+  "tests": "tests/test_dhcp_more.py -k \"kea_v6_settings_are\""
+ },
+ {
+  "name": "relay destinations read from the wrong path",
+  "file": "app/services/opnsense_client.py",
+  "old": "return await _search_all(host, \"/dhcrelay/settings/searchDest\")",
+  "new": "return await _search_all(host, \"/dhcrelay/settings/searchDests\")",
+  "tests": "tests/test_dhcp_more.py -k \"the_route_gives_every_section\""
+ },
+ {
+  "name": "the route is open to a firewall that is switched off",
+  "file": "app/routers/dhcp.py",
+  "old": "return await dhcp_more_service.read(await _live_host(db, host_id))",
+  "new": "return await dhcp_more_service.read(await db.get(OpnsenseHost, host_id))",
+  "tests": "tests/test_dhcp_more.py -k \"unknown_host_is_404\""
+ },
+ {
+  "name": "the Kea v6 interface keys are not cleaned",
+  "file": "app/services/opnsense_client.py",
+  "old": "isinstance(k, str) and KEA_IF_KEY.fullmatch(k) and ",
+  "new": "",
+  "tests": "tests/test_dhcp_more.py -k \"interface_keys_are_cleaned\""
+ },
+ {
+  "name": "the Kea v6 interface list is not capped",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"interfaces\": selected[:KEA_MAX_IFACES]}",
+  "new": "\"interfaces\": selected}",
+  "tests": "tests/test_dhcp_more.py -k \"interface_keys_are_cleaned\""
+ }
+]

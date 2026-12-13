@@ -11,7 +11,8 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
 import { api, ComplianceFinding, ComplianceHost, RuleHit, Severity } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
-import { useReadOnly } from "@/lib/useReadOnly";
+import { securityFixHref } from "@/lib/dnsSecurityFix";
+import { useReadOnly, useReadOnlyFor } from "@/lib/useReadOnly";
 import { ArrowRight, CheckCircle2, CircleHelp, FileText, Info, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -193,6 +194,8 @@ function FindingRow({ finding, hostId }: { finding: ComplianceFinding; hostId: s
   const note = failed && finding.severity === "info";
   const Icon = finding.passed === null ? CircleHelp : note ? Info : failed ? XCircle : CheckCircle2;
   const color = finding.passed === null || note ? "text-slate-400" : failed ? "text-red-600" : "text-emerald-600";
+  const readOnlyForDns = useReadOnlyFor("hosts.prepare", "hosts.operate");
+  const fixHref = failed && !readOnlyForDns ? securityFixHref(finding.id, hostId) : null;
   const { examples = [], count = 0, reason, protocol, age_days } = finding.params;
   const vars = { count, reason: reason ? t(`security.reason.${reason}`) : "", protocol: protocol ?? "", days: age_days ?? "" };
   return (
@@ -212,6 +215,12 @@ function FindingRow({ finding, hostId }: { finding: ComplianceFinding; hostId: s
           </ul>
         )}
         {failed && <p className="mt-1 text-sm text-slate-500">{t(`security.checks.${finding.id}.fix`)}</p>}
+        {fixHref && (
+          <Link href={fixHref} className="mt-1 inline-flex items-center gap-1 text-sm text-brand-600 hover:underline" data-testid={`fix-${finding.id}`}>
+            {t("security.fixLink")}
+            <ArrowRight size={14} aria-hidden="true" />
+          </Link>
+        )}
         {failed && CLEANUP_FINDINGS.has(finding.id) && (
           <Link href={`/analysis?tab=cleanup&host=${hostId}`} className="mt-1 inline-flex items-center gap-1 text-sm text-brand-600 hover:underline">
             {t("security.cleanupLink")}

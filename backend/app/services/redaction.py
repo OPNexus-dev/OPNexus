@@ -36,6 +36,10 @@ _SECRET_KEY_IN_VALIDATIONS = re.compile(
     r"pass|secret|psk|pre_?shared|private|prv|token|api_?key|apikey|credential|\bkey\b|_key|key_|tls_?key",
     re.IGNORECASE,
 )
+# Fields of Unbound whose NAME contains "private" but which hold a list of address ranges / domains, not a secret ("advanced.privateaddress"):
+# the firewall's validation text for them ("A value is required.") is what the user needs to read (LBC-6).
+_NO_MATCH = re.compile(r"(?!)")
+_NOT_SECRET_VALIDATION_FIELDS = {"privateaddress", "privatedomain"}
 
 
 def _scrub_json(value: Any, key: str = "", in_validations: bool = False) -> Any:
@@ -45,6 +49,8 @@ def _scrub_json(value: Any, key: str = "", in_validations: bool = False) -> Any:
     if isinstance(value, list):
         return [_scrub_json(v, key, in_validations) for v in value]
     pattern = _SECRET_KEY_IN_VALIDATIONS if in_validations else _SECRET_KEY
+    if in_validations and key.rsplit(".", 1)[-1].lower() in _NOT_SECRET_VALIDATION_FIELDS:
+        pattern = _NO_MATCH
     if isinstance(value, str) and key and pattern.search(key):
         return _REDACTED
     if isinstance(value, str):

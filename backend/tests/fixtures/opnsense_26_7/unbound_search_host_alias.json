@@ -1,0 +1,23 @@
+{
+  "_fixture": {
+    "source": "live+derived",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "answer envelope live, the lab has no row; rows rebuilt from Unbound.xml aliases.alias (code, not live)"
+  },
+  "rows": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000702",
+      "enabled": "1",
+      "host": "00000000-0000-4000-8000-000000000701",
+      "%host": "host-a.example.test",
+      "hostname": "host-b",
+      "domain": "example.test",
+      "description": ""
+    }
+  ],
+  "rowCount": 1,
+  "total": 1,
+  "current": 1
+}

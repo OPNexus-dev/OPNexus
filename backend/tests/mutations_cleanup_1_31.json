@@ -247,7 +247,7 @@
  {
   "name": "R3 management ports shown to non-admins",
   "file": "app/routers/governance.py",
-  "old": "        cleanup_management_ports=ports if user.role == \"admin\" else [],",
+  "old": "        cleanup_management_ports=ports if administrator else [],",
   "new": "        cleanup_management_ports=ports,",
   "tests": "tests/test_rule_cleanup_api.py::test_management_ports_are_validated_normalised_audited_and_hidden"
  },
@@ -338,15 +338,15 @@
  {
   "name": "R8 read token of an admin sees everything",
   "file": "app/routers/audit.py",
-  "old": "    return getattr(user, \"role\", None) == \"admin\" and (token is None or token.scope == \"admin\")",
-  "new": "    return getattr(user, \"role\", None) == \"admin\"",
+  "old": "    return permissions.has(request, \"settings.write\")",
+  "new": "    return permissions.has(request, \"settings.read\")",
   "tests": "tests/test_rule_cleanup_api.py::test_sources_and_firewall_addresses_are_for_admins_only tests/test_rule_cleanup_protection.py::test_redacted_plan_names_no_source_port_or_firewall_address"
  },
  {
   "name": "R8 base_url kept in plan",
   "file": "app/services/rule_cleanup_service.py",
-  "old": "    out[\"nodes\"] = [{**{k: v for k, v in n.items() if k != \"base_url\"},",
-  "new": "    out[\"nodes\"] = [{**{k: v for k, v in n.items()},",
+  "old": "out[\"nodes\"] = [{**{k: v for k, v in n.items() if k not in (\"base_url\", \"opnexus_source\")},",
+  "new": "out[\"nodes\"] = [{**{k: v for k, v in n.items() if k not in (\"opnexus_source\",)},",
   "tests": "tests/test_rule_cleanup_api.py::test_sources_and_firewall_addresses_are_for_admins_only tests/test_rule_cleanup_protection.py::test_redacted_plan_names_no_source_port_or_firewall_address"
  },
  {

@@ -1,9 +1,8 @@
 """Rule cleanup API (1.31, package 6): router, rights, locks in both directions, notification, settings.
 
-Who may do what is enforced by TWO layers (AuthMiddleware via the route table, and the router itself).
-The role matrix therefore runs three times: with both layers, with the middleware's rights checks switched off (the
-router alone must refuse) and with the router's checks switched off (the middleware alone must refuse). A mutation
-of either layer is then caught by one of the variants (tests/mutations_cleanup_1_31_api.json).
+Who may do what is decided in ONE place since R29: the route table (app/route_permissions.py) and the permissions of the roles and token scopes
+(app/permissions.py), enforced by the middleware. The router has no rights checks of its own. The role matrix runs every route for every caller; the
+mutations (tests/mutations_cleanup_1_31_api.json) change a row of the table or a tier of a role/scope.
 Addresses: documentation/private ranges only."""
 import uuid as uuid_lib
 from datetime import timedelta

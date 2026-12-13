@@ -1,0 +1,331 @@
+[
+ {
+  "name": "text_clean keeps format characters (bidi, zero-width)",
+  "file": "app/services/text_clean.py",
+  "old": "frozenset({\"Cc\", \"Cf\", \"Cs\", \"Zl\", \"Zp\"})",
+  "new": "frozenset({\"Cc\", \"Cs\", \"Zl\", \"Zp\"})",
+  "tests": "tests/test_text_clean.py"
+ },
+ {
+  "name": "text_clean keeps control characters",
+  "file": "app/services/text_clean.py",
+  "old": "frozenset({\"Cc\", \"Cf\", \"Cs\", \"Zl\", \"Zp\"})",
+  "new": "frozenset({\"Cf\", \"Cs\", \"Zl\", \"Zp\"})",
+  "tests": "tests/test_text_clean.py"
+ },
+ {
+  "name": "text_clean no longer strips",
+  "file": "app/services/text_clean.py",
+  "old": "return kept.strip()[:limit].rstrip()",
+  "new": "return kept[:limit]",
+  "tests": "tests/test_text_clean.py"
+ },
+ {
+  "name": "text_clean leaves a blank at the cut",
+  "file": "app/services/text_clean.py",
+  "old": "return kept.strip()[:limit].rstrip()",
+  "new": "return kept.strip()[:limit]",
+  "tests": "tests/test_text_clean.py"
+ },
+ {
+  "name": "text_clean takes numbers as text",
+  "file": "app/services/text_clean.py",
+  "old": "if not isinstance(value, str):\n        return \"\"",
+  "new": "if not isinstance(value, (str, int)):\n        return \"\"\n    value = str(value)",
+  "tests": "tests/test_text_clean.py"
+ },
+ {
+  "name": "lease names are not cleaned of invisible characters",
+  "file": "app/services/dhcp_leases.py",
+  "old": "return text_clean(str(value), limit)",
+  "new": "return str(value).strip()[:limit]",
+  "tests": "tests/test_dhcp_leases.py -k \"invisible_or_direction or text_fields_are_cleaned\""
+ },
+ {
+  "name": "ISC names are not cleaned of invisible characters",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "return text_clean(text or \"\", limit)",
+  "new": "return (text or \"\").strip()[:limit]",
+  "tests": "tests/test_isc_dhcp_config.py -k \"invisible or cleaned_and_cut\""
+ },
+ {
+  "name": "inventory names are not cleaned",
+  "file": "app/services/dns_inventory.py",
+  "old": "text_clean(str(value), limit)",
+  "new": "str(value)[:limit]",
+  "tests": "tests/test_dns_inventory.py -k texts_from_the_firewall"
+ },
+ {
+  "name": "inventory descriptions get the name limit",
+  "file": "app/services/dns_inventory.py",
+  "old": "return _one(value, TEXT_LIMIT)",
+  "new": "return _one(value)",
+  "tests": "tests/test_dns_inventory.py -k texts_from_the_firewall"
+ },
+ {
+  "name": "a section is cut at one row more than the limit",
+  "file": "app/services/dns_inventory.py",
+  "old": "if len(rows) > MAX_SECTION_ROWS:",
+  "new": "if len(rows) > MAX_SECTION_ROWS + 1:",
+  "tests": "tests/test_dns_inventory.py -k 5000_rows"
+ },
+ {
+  "name": "a section at exactly the limit counts as cut",
+  "file": "app/services/dns_inventory.py",
+  "old": "if len(rows) > MAX_SECTION_ROWS:",
+  "new": "if len(rows) >= MAX_SECTION_ROWS:",
+  "tests": "tests/test_dns_inventory.py -k 5000_rows"
+ },
+ {
+  "name": "the overrides are not cut",
+  "file": "app/services/dns_inventory.py",
+  "old": "_cap(_rows(model.get(\"hosts\"), \"host\"), \"overrides\", truncated)",
+  "new": "_rows(model.get(\"hosts\"), \"host\")",
+  "tests": "tests/test_dns_inventory.py -k 5000_rows"
+ },
+ {
+  "name": "a cut section is not named",
+  "file": "app/services/dns_inventory.py",
+  "old": "        if section not in truncated:\n            truncated.append(section)\n",
+  "new": "        pass\n",
+  "tests": "tests/test_dns_inventory.py -k 5000_rows"
+ },
+ {
+  "name": "a too big inventory is stored",
+  "file": "app/services/dns_inventory.py",
+  "old": "if len(json.dumps(payload, separators=(\",\", \":\"))) > MAX_JSON_BYTES:",
+  "new": "if False:",
+  "tests": "tests/test_dns_inventory.py -k too_big"
+ },
+ {
+  "name": "a too big inventory is reported as invalid answer",
+  "file": "app/services/dns_inventory.py",
+  "old": "    if isinstance(exc, TooLarge):\n        return \"too_large\"",
+  "new": "    if isinstance(exc, TooLarge):\n        return \"invalid_answer\"",
+  "tests": "tests/test_dns_inventory.py -k too_big"
+ },
+ {
+  "name": "the job stops at the first unexpected error",
+  "file": "app/services/dns_inventory.py",
+  "old": "            logger.exception(\"DNS inventory of %s failed\", name)\n            await db.rollback()",
+  "new": "            logger.exception(\"DNS inventory of %s failed\", name)\n            raise",
+  "tests": "tests/test_dns_inventory.py -k unexpected_error_in_one_firewall"
+ },
+ {
+  "name": "the job reads a firewall that was switched off meanwhile",
+  "file": "app/services/dns_inventory.py",
+  "old": "if host is None or not host.enabled:       # removed or switched off while the job ran",
+  "new": "if host is None:",
+  "tests": "tests/test_dns_inventory.py -k switched_off_while_the_job_runs"
+ },
+ {
+  "name": "the slim copy is never rebuilt",
+  "file": "app/services/dns_inventory.py",
+  "old": "if known is None or known.fetched_at != row.fetched_at:",
+  "new": "if known is None:",
+  "tests": "tests/test_dns_inventory.py -k search_parses_each_stored_copy_once"
+ },
+ {
+  "name": "the slim copy is rebuilt on every search",
+  "file": "app/services/dns_inventory.py",
+  "old": "if known is None or known.fetched_at != row.fetched_at:",
+  "new": "if True:",
+  "tests": "tests/test_dns_inventory.py -k search_parses_each_stored_copy_once"
+ },
+ {
+  "name": "TXT text is not searched in the table",
+  "file": "app/services/dns_inventory.py",
+  "old": "override.description, override.txtdata,",
+  "new": "override.description,",
+  "tests": "tests/test_dns_inventory.py -k search_parses_each_stored_copy_once"
+ },
+ {
+  "name": "the slim copies of switched-off firewalls are kept",
+  "file": "app/services/dns_inventory.py",
+  "old": "    entries = await _cached(db)\n    _prune(entries)\n    return records(entries, q)",
+  "new": "    entries = await _cached(db)\n    return records(entries, q)",
+  "tests": "tests/test_dns_inventory.py -k search_parses_each_stored_copy_once"
+ },
+ {
+  "name": "a DNS change does not trigger a new read",
+  "file": "app/routers/network.py",
+  "old": "background.add_task(dns_inventory.refresh_after_change, host.id)",
+  "new": "pass",
+  "tests": "tests/test_dns_inventory.py -k makes_opnexus_read_the_firewall_again"
+ },
+ {
+  "name": "the read after a DNS change keeps the 60-second pause",
+  "file": "app/services/dns_inventory.py",
+  "old": "            if host is not None and host.enabled:\n                await refresh_host(db, host, force=True)",
+  "new": "            if host is not None and host.enabled:\n                await refresh_host(db, host)",
+  "tests": "tests/test_dns_inventory.py -k makes_opnexus_read_the_firewall_again"
+ },
+ {
+  "name": "a blocklist test counts as a write",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"/firewall/alias_util/findReferences\", \"/unbound/diagnostics/test_blocklist\")",
+  "new": "\"/firewall/alias_util/findReferences\")",
+  "tests": "tests/test_diagnostics.py -k is_no_write_to_the_firewall"
+ },
+ {
+  "name": "blocklist test without state check",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "if inventory.fetched_at is None or inventory.source == \"search_fallback\" or \"blocklists\" in inventory.unavailable:",
+  "new": "if False:",
+  "tests": "tests/test_diagnostics.py -k policies_are_not_known"
+ },
+ {
+  "name": "blocklist test of a never read firewall says no policy",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "if inventory.fetched_at is None or inventory.source",
+  "new": "if inventory.source",
+  "tests": "tests/test_diagnostics.py -k policies_are_not_known"
+ },
+ {
+  "name": "name test has no per-account allowance",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "_claim_all((\"resolve\", RESOLVE_PER_MINUTE), (f\"resolve:{account}\", RESOLVE_PER_ACCOUNT))",
+  "new": "_claim_all((\"resolve\", RESOLVE_PER_MINUTE))",
+  "tests": "tests/test_diagnostics.py -k name_test_allowance"
+ },
+ {
+  "name": "name test has no total",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "_claim_all((\"resolve\", RESOLVE_PER_MINUTE), (f\"resolve:{account}\", RESOLVE_PER_ACCOUNT))",
+  "new": "_claim_all((f\"resolve:{account}\", RESOLVE_PER_ACCOUNT))",
+  "tests": "tests/test_diagnostics.py -k name_test_allowance"
+ },
+ {
+  "name": "blocklist test has no per-account allowance",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "_claim_all((f\"blocklist:{host.id}\", BLOCKLIST_PER_MINUTE), (f\"blocklist:{host.id}:{account}\", BLOCKLIST_PER_ACCOUNT))",
+  "new": "_claim_all((f\"blocklist:{host.id}\", BLOCKLIST_PER_MINUTE))",
+  "tests": "tests/test_diagnostics.py -k blocklist_test_allowance"
+ },
+ {
+  "name": "blocklist test has no total per firewall",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "_claim_all((f\"blocklist:{host.id}\", BLOCKLIST_PER_MINUTE), (f\"blocklist:{host.id}:{account}\", BLOCKLIST_PER_ACCOUNT))",
+  "new": "_claim_all((f\"blocklist:{host.id}:{account}\", BLOCKLIST_PER_ACCOUNT))",
+  "tests": "tests/test_diagnostics.py -k blocklist_test_allowance"
+ },
+ {
+  "name": "a refused claim still counts for the other allowance",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "    if waits:\n        _calls.update(windows)\n        return max(waits)\n",
+  "new": "    if waits:\n        for key, recent in windows.items():\n            recent.append(now)\n        _calls.update(windows)\n        return max(waits)\n",
+  "tests": "tests/test_diagnostics.py -k claimed_together_or_not_at_all"
+ },
+ {
+  "name": "a failed statistics read is not remembered",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "    else:\n        _stats_failed[key] = (time.monotonic(), out)\n",
+  "new": "    else:\n        pass\n",
+  "tests": "tests/test_diagnostics.py -k failed_statistics_read_is_remembered"
+ },
+ {
+  "name": "a failed statistics read is remembered for no time",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "STATS_ERROR_TTL_SECONDS = 30 ",
+  "new": "STATS_ERROR_TTL_SECONDS = 0 ",
+  "tests": "tests/test_diagnostics.py -k failed_statistics_read_is_remembered"
+ },
+ {
+  "name": "all accounts are one account",
+  "file": "app/services/dhcp_leases.py",
+  "old": "return str(getattr(user, \"id\", \"\") or \"anonymous\")",
+  "new": "return \"anonymous\"",
+  "tests": "tests/test_dhcp_leases.py tests/test_diagnostics.py -k \"does_not_lock_the_others_out or per_account_read or name_test_allowance\""
+ },
+ {
+  "name": "the firewall-wide ceiling is as long as the account interval",
+  "file": "app/services/dhcp_leases.py",
+  "old": "-(-interval // GLOBAL_SHARE)",
+  "new": "interval",
+  "tests": "tests/test_dhcp_leases.py -k \"does_not_lock_the_others_out or per_account_read\""
+ },
+ {
+  "name": "the firewall-wide ceiling is missing",
+  "file": "app/services/dhcp_leases.py",
+  "old": "((str(host_id), what), -(-interval // GLOBAL_SHARE))]",
+  "new": "]",
+  "tests": "tests/test_dhcp_leases.py -k \"does_not_lock_the_others_out or per_account_read\""
+ },
+ {
+  "name": "the per-account key is the shared key",
+  "file": "app/services/dhcp_leases.py",
+  "old": "keys = [((str(host_id), f\"{what}:{account}\"), interval),",
+  "new": "keys = [((str(host_id), what), interval),",
+  "tests": "tests/test_dhcp_leases.py -k \"does_not_lock_the_others_out or per_account_read\""
+ },
+ {
+  "name": "fresh is never throttled",
+  "file": "app/routers/dhcp.py",
+  "old": "if fresh and dhcp_leases.claim(host.id, \"dhcp_fresh\", dhcp_leases.FRESH_THROTTLE_SECONDS):",
+  "new": "if False:",
+  "tests": "tests/test_dhcp_leases.py -k fresh_reads_the_services"
+ },
+ {
+  "name": "fresh throttle of no time",
+  "file": "app/services/dhcp_leases.py",
+  "old": "FRESH_THROTTLE_SECONDS = 30 ",
+  "new": "FRESH_THROTTLE_SECONDS = 0 ",
+  "tests": "tests/test_dhcp_leases.py -k fresh_reads_the_services"
+ },
+ {
+  "name": "a switched-off firewall is asked by the DHCP routes",
+  "file": "app/routers/dhcp.py",
+  "old": "    if not host.enabled:\n        raise api_error(409, ErrorCode.HOST_IST_DEAKTIVIERT)",
+  "new": "    if False:\n        raise api_error(409, ErrorCode.HOST_IST_DEAKTIVIERT)",
+  "tests": "tests/test_dhcp_leases.py -k switched_off_firewall"
+ },
+ {
+  "name": "a switched-off firewall is asked by the DNS routes",
+  "file": "app/routers/dns.py",
+  "old": "    if not host.enabled:\n        raise api_error(409, ErrorCode.HOST_IST_DEAKTIVIERT)\n    return host",
+  "new": "    if False:\n        raise api_error(409, ErrorCode.HOST_IST_DEAKTIVIERT)\n    return host",
+  "tests": "tests/test_diagnostics.py -k routes_that_ask_the_firewall_refuse"
+ },
+ {
+  "name": "a switched-off firewall with no copy is read live by the DNS page",
+  "file": "app/routers/dns.py",
+  "old": "if not host.enabled and not await dns_inventory.has_copy(db, host):",
+  "new": "if False:",
+  "tests": "tests/test_diagnostics.py -k routes_that_ask_the_firewall_refuse"
+ },
+ {
+  "name": "a switched-off firewall hides its stored DNS copy",
+  "file": "app/routers/dns.py",
+  "old": "if not host.enabled and not await dns_inventory.has_copy(db, host):",
+  "new": "if not host.enabled:",
+  "tests": "tests/test_diagnostics.py -k routes_that_ask_the_firewall_refuse"
+ },
+ {
+  "name": "overview and checks do not share the downloaded config",
+  "file": "app/services/isc_source.py",
+  "old": "    if key in _isc_shared:\n        return _isc_shared[key][1].model_copy(deep=True), \"ok\"\n",
+  "new": "    if False:\n        return _isc_shared[key][1].model_copy(deep=True), \"ok\"\n",
+  "tests": "tests/test_dhcp_checks.py tests/test_dhcp_leases.py -k \"share_one_download or not_downloaded_more_often\""
+ },
+ {
+  "name": "the shared config is handed out without a copy",
+  "file": "app/services/isc_source.py",
+  "old": "        return _isc_shared[key][1].model_copy(deep=True), \"ok\"\n",
+  "new": "        return _isc_shared[key][1], \"ok\"\n",
+  "tests": "tests/test_dhcp_leases.py -k assignments_of_the_isc_section_need"
+ },
+ {
+  "name": "the first read hands out the stored config itself",
+  "file": "app/services/isc_source.py",
+  "old": "    return config.model_copy(deep=True), \"ok\"",
+  "new": "    return config, \"ok\"",
+  "tests": "tests/test_dhcp_leases.py -k assignments_of_the_isc_section_need"
+ },
+ {
+  "name": "the shared config never expires",
+  "file": "app/services/isc_source.py",
+  "old": "if now - at >= dhcp_leases.CONFIG_THROTTLE_SECONDS]:",
+  "new": "if False]:",
+  "tests": "tests/test_dhcp_leases.py -k shared_copy_of_the_isc_section"
+ }
+]

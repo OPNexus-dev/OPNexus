@@ -111,6 +111,11 @@ const sys = (version: string, value: number) => ({
   settings: [{ key: "poll_x", group: "operation", kind: "int", unit: "", min: 1, max: 100, value, default: 5, source: "ui", env: null }],
 });
 
+const syncGrace = (version: string, value: number) => ({
+  version,
+  settings: [{ key: "network_sync_grace_hours", group: "notifications", kind: "int", unit: "hours", min: 1, max: 168, value, default: 24, source: "ui", env: null }],
+});
+
 beforeEach(() => {
   Object.values(m).forEach((fn) => fn.mockReset());
   m.listRoles.mockResolvedValue([]);
@@ -149,6 +154,12 @@ describe("Settings forms send their version and report a conflict (R23)", () => 
   it("System settings", () => runScenario({
     ui: <SystemSettingsSection groups={["operation"]} />, field: () => screen.getAllByRole("spinbutton")[0], typed: "42", fresh: "7",
     get: m.systemSettings, update: m.saveSystemSettings, first: sys("v1", 5), second: sys("v2", 7), ok: sys("v3", 42),
+    version: (c) => c[1],
+  }));
+
+  it("System settings: grace period of a pending HA sync (Settings > Notifications, P2-02)", () => runScenario({
+    ui: <SystemSettingsSection groups={["notifications"]} />, field: () => screen.getByRole("spinbutton"), typed: "48", fresh: "36",
+    get: m.systemSettings, update: m.saveSystemSettings, first: syncGrace("v1", 24), second: syncGrace("v2", 36), ok: syncGrace("v3", 48),
     version: (c) => c[1],
   }));
 

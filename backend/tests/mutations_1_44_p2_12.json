@@ -1,0 +1,212 @@
+[
+ {
+  "name": "live check compares nothing: always matches",
+  "file": "app/services/dns_e8_service.py",
+  "old": "check.match = address in answers",
+  "new": "check.match = True",
+  "tests": "tests/test_dns_e8.py -k \"never_changes_verified\""
+ },
+ {
+  "name": "a failed lookup (error message) reads as a different answer",
+  "file": "app/services/dns_e8_service.py",
+  "old": "    if result.get(\"error\"):\n        return check\n",
+  "new": "",
+  "tests": "tests/test_dns_e8.py -k \"never_changes_verified\""
+ },
+ {
+  "name": "a switched-off entry is looked up",
+  "file": "app/services/dns_e8_service.py",
+  "old": "    if str(expected.get(\"enabled\", \"1\")) != \"1\":\n        return None\n",
+  "new": "    if False:\n        return None\n",
+  "tests": "tests/test_dns_e8.py -k \"what_a_change_should\""
+ },
+ {
+  "name": "a wildcard is looked up",
+  "file": "app/services/dns_e8_service.py",
+  "old": "if rr not in LIVE_CHECK_TYPES or not hostname or \"*\" in hostname or address is None:",
+  "new": "if rr not in LIVE_CHECK_TYPES or not hostname or address is None:",
+  "tests": "tests/test_dns_e8.py -k \"what_a_change_should\""
+ },
+ {
+  "name": "an IPv4 address is accepted in an AAAA record",
+  "file": "app/services/dns_e8_service.py",
+  "old": "    if (rr == \"A\") != (ipaddress.ip_address(address).version == 4):\n        return None\n",
+  "new": "",
+  "tests": "tests/test_dns_e8.py -k \"what_a_change_should\""
+ },
+ {
+  "name": "a delete is looked up",
+  "file": "app/services/dns_e8_service.py",
+  "old": "action not in (\"add\", \"set\")",
+  "new": "action not in (\"add\", \"set\", \"del\")",
+  "tests": "tests/test_dns_e8.py -k \"what_a_change_should\""
+ },
+ {
+  "name": "a disabled forward is listed as upstream",
+  "file": "app/services/dns_e8_service.py",
+  "old": "for f in dns.forwards if f.enabled and _address(f.server)]",
+  "new": "for f in dns.forwards if _address(f.server)]",
+  "tests": "tests/test_dns_e8.py -k \"disabled_forward\""
+ },
+ {
+  "name": "lame is never reported",
+  "file": "app/services/dns_e8_service.py",
+  "old": "else \"lame\" if any(_lame(r) for r in known) else \"ok\"",
+  "new": "else \"ok\"",
+  "tests": "tests/test_dns_e8.py -k \"dumpinfra_keeps_only\""
+ },
+ {
+  "name": "the worst round trip instead of the best",
+  "file": "app/services/dns_e8_service.py",
+  "old": "rtt_ms=min(rtts) if rtts else None",
+  "new": "rtt_ms=max(rtts) if rtts else None",
+  "tests": "tests/test_dns_e8.py -k \"dumpinfra_keeps_only\""
+ },
+ {
+  "name": "an address that is not in the cache is shown as known",
+  "file": "app/services/dns_e8_service.py",
+  "old": "        if not known:\n            out.append(DnsUpstream(address=text_clean(server, 64), kind=kind, domain=text_clean(domain, 255)))\n            continue\n",
+  "new": "",
+  "tests": "tests/test_dns_e8.py -k \"dumpinfra_keeps_only or broken_infra\""
+ },
+ {
+  "name": "an unreadable inventory reads as no upstreams",
+  "file": "app/services/dns_e8_service.py",
+  "old": "status=\"unavailable\" if dns.error and not dns.forwards else \"none\"",
+  "new": "status=\"none\"",
+  "tests": "tests/test_dns_e8.py -k \"unreadable_inventory\""
+ },
+ {
+  "name": "local data search is case sensitive",
+  "file": "app/services/dns_e8_service.py",
+  "old": "needle = (q or \"\").strip().lower()",
+  "new": "needle = (q or \"\").strip()",
+  "tests": "tests/test_dns_e8.py -k \"localdata_is_filtered\""
+ },
+ {
+  "name": "local data matches the name only",
+  "file": "app/services/dns_e8_service.py",
+  "old": " and needle not in value.lower()",
+  "new": "",
+  "tests": "tests/test_dns_e8.py -k \"localdata_is_filtered\""
+ },
+ {
+  "name": "local data is not cut",
+  "file": "app/services/dns_e8_service.py",
+  "old": "matched[:LOCALDATA_MAX_ROWS]",
+  "new": "matched",
+  "tests": "tests/test_dns_e8.py -k \"localdata_is_filtered\""
+ },
+ {
+  "name": "the audit entry of the local data view has another action",
+  "file": "app/services/dns_e8_service.py",
+  "old": "action=\"localdata.view\"",
+  "new": "action=\"localdata.seen\"",
+  "tests": "tests/test_dns_e8.py -k \"localdata_needs_hosts_leases\""
+ },
+ {
+  "name": "the audit entry carries the search text",
+  "file": "app/services/dns_e8_service.py",
+  "old": "\"filtered\": bool((q or \"\").strip())",
+  "new": "\"filtered\": (q or \"\").strip()",
+  "tests": "tests/test_dns_e8.py -k \"localdata_needs_hosts_leases or localdata_filters\""
+ },
+ {
+  "name": "local data is not throttled",
+  "file": "app/services/dns_e8_service.py",
+  "old": "LOCALDATA_THROTTLE_SECONDS = 10",
+  "new": "LOCALDATA_THROTTLE_SECONDS = 0",
+  "tests": "tests/test_dns_e8.py -k \"localdata_needs_hosts_leases\""
+ },
+ {
+  "name": "local data needs only hosts.read",
+  "file": "app/route_permissions.py",
+  "old": "('GET', '/api/hosts/{host_id}/dns/localdata', 'hosts.leases', '')",
+  "new": "('GET', '/api/hosts/{host_id}/dns/localdata', 'hosts.read', '')",
+  "tests": "tests/test_dns_e8.py -k \"localdata_needs_hosts_leases\""
+ },
+ {
+  "name": "a failed live check turns the verdict into not verified",
+  "file": "app/services/network_change_service.py",
+  "old": "    live_check = await dns_e8_service.live_check(host, kind, action, expected)\n",
+  "new": "    live_check = await dns_e8_service.live_check(host, kind, action, expected)\n    verified = verified and not (live_check and live_check.match is not True)\n",
+  "tests": "tests/test_dns_e8.py -k \"never_changes_verified\""
+ },
+ {
+  "name": "the live check is not part of the result",
+  "file": "app/services/network_change_service.py",
+  "old": "\"live_check\": live_check.model_dump() if live_check else None}",
+  "new": "\"live_check\": None}",
+  "tests": "tests/test_dns_e8.py -k \"never_changes_verified\""
+ },
+ {
+  "name": "the infra cache is read from the wrong path",
+  "file": "app/services/opnsense_client.py",
+  "old": "return await _request(host, \"GET\", \"/unbound/diagnostics/dumpinfra\")",
+  "new": "return await _request(host, \"GET\", \"/unbound/diagnostics/dump_infra\")",
+  "tests": "tests/test_dns_e8.py -k \"upstreams_route\""
+ },
+ {
+  "name": "the live check waits for a probe slot",
+  "file": "app/services/dns_e8_service.py",
+  "old": "    if not diagnostics_service.slot_free():",
+  "new": "    if False:",
+  "tests": "tests/test_dns_e8.py -k \"busy_probe_slot\""
+ },
+ {
+  "name": "the live check may take 20 seconds again",
+  "file": "app/services/dns_e8_service.py",
+  "old": "LIVE_CHECK_SECONDS = 4 ",
+  "new": "LIVE_CHECK_SECONDS = 20 ",
+  "tests": "tests/test_dns_e8.py -k \"live_check_is_short\""
+ },
+ {
+  "name": "a slow lookup is not cut",
+  "file": "app/services/dns_e8_service.py",
+  "old": "await asyncio.wait_for(diagnostics_service.dns_lookup(host, name, LOCAL_RESOLVER), left)",
+  "new": "await asyncio.wait_for(diagnostics_service.dns_lookup(host, name, LOCAL_RESOLVER), 10)",
+  "tests": "tests/test_dns_e8.py -k \"slow_lookup_is_cut or cut_live_check\""
+ },
+ {
+  "name": "the live check table is ignored",
+  "file": "app/services/dns_e8_service.py",
+  "old": "    target = LIVE_CHECK_KINDS.get(kind)\n    if target is None or action",
+  "new": "    target = _host_override_target if kind == \"dns_host\" else None\n    if target is None or action",
+  "tests": "tests/test_dns_e8.py -k \"registering_in_the_table or registered_kind\""
+ },
+ {
+  "name": "the upstreams are read on every view",
+  "file": "app/services/dns_e8_service.py",
+  "old": "    if hit is not None and time.monotonic() - hit[0] < UPSTREAMS_CACHE_SECONDS:",
+  "new": "    if False:",
+  "tests": "tests/test_dns_e8.py -k \"upstreams_are_cached or remembered_too\""
+ },
+ {
+  "name": "the upstreams cache never expires",
+  "file": "app/services/dns_e8_service.py",
+  "old": "time.monotonic() - hit[0] < UPSTREAMS_CACHE_SECONDS",
+  "new": "time.monotonic() - hit[0] < 10**9",
+  "tests": "tests/test_dns_e8.py -k \"upstreams_are_cached\""
+ },
+ {
+  "name": "the upstreams cache is shared by all firewalls",
+  "file": "app/services/dns_e8_service.py",
+  "old": "    key = str(host.id)\n    hit = _upstreams_cache",
+  "new": "    key = \"all\"\n    hit = _upstreams_cache",
+  "tests": "tests/test_dns_e8.py -k \"upstreams_are_cached\""
+ },
+ {
+  "name": "the infra rows are not capped",
+  "file": "app/services/dns_e8_service.py",
+  "old": "rows[:MAX_INFRA_ROWS]",
+  "new": "rows",
+  "tests": "tests/test_dns_e8.py -k \"infra_rows_looked_at\""
+ },
+ {
+  "name": "the upstreams are not capped",
+  "file": "app/services/dns_e8_service.py",
+  "old": "if f.enabled and _address(f.server)][:MAX_UPSTREAMS]",
+  "new": "if f.enabled and _address(f.server)]",
+  "tests": "tests/test_dns_e8.py -k \"number_of_upstreams\""
+ }
+]

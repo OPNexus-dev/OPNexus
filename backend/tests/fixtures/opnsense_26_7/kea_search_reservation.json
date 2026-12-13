@@ -1,0 +1,24 @@
+{
+  "_fixture": {
+    "source": "derived",
+    "host": "test-fw-3",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "derived from the shape of kea_search_option.json and the Kea reservation row of the inventory tests: `subnet` is the UUID of the subnet, `%subnet` its label (code, not live: the lab has no reservation)"
+  },
+  "rows": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000801",
+      "subnet": "00000000-0000-4000-8000-000000000791",
+      "%subnet": "192.0.2.0/24",
+      "ip_address": "192.0.2.50",
+      "hw_address": "00:00:5e:00:53:21",
+      "client_id": "",
+      "hostname": "host-a",
+      "description": "printer"
+    }
+  ],
+  "rowCount": 1,
+  "total": 1,
+  "current": 1
+}

@@ -432,3 +432,292 @@ async def test_one_truncated_config_does_not_stop_the_others(client, respx_mock)
     assert resp.status_code == 200, resp.text
     by_name = {h["host_name"]: h for h in resp.json()}
     assert by_name["a-bad"]["error"] == "invalid_config" and by_name["b-good"]["score"] is not None
+
+
+# ── DNS and DHCP findings (1.44, WP-15) ─────────────────────────────────────
+# Config excerpts: the Unbound section is the live one of the lab firewall (fixtures), the rest is built here.
+from tests.opnsense_fixtures import FIXTURE_DIR  # noqa: E402
+
+_UNBOUND_LAB = (FIXTURE_DIR / "config_unboundplus.xml").read_text(encoding="utf-8")
+_WAN_IFACES = ('<wan><if>vtnet0</if><ipaddr>203.0.113.60</ipaddr><subnet>24</subnet></wan>'
+               '<lan><if>vtnet1</if><ipaddr>192.0.2.1</ipaddr><subnet>24</subnet></lan>')
+
+
+def _unbound(*, enabled="1", active="", default="allow", acls="", privateaddress=None, hideidentity="0", hideversion="0",
+             dnssec="0", logqueries="0", dots=""):
+    private = "<privateaddress>0.0.0.0/8,10.0.0.0/8</privateaddress>" if privateaddress is None else privateaddress
+    return (f"<unboundplus><general><enabled>{enabled}</enabled><active_interface>{active}</active_interface><dnssec>{dnssec}</dnssec></general>"
+            f"<advanced><hideidentity>{hideidentity}</hideidentity><hideversion>{hideversion}</hideversion><logqueries>{logqueries}</logqueries>"
+            f"{private}</advanced><acls><default_action>{default}</default_action>{acls}</acls><dots>{dots}</dots></unboundplus>")
+
+
+def _full(*, unbound="", rules="", extra="", opn="", interfaces=_WAN_IFACES):
+    return (f"<opnsense><system><webgui><protocol>https</protocol></webgui><timeservers>x</timeservers></system>"
+            f"<interfaces>{interfaces}</interfaces>{extra}<OPNsense><Firewall><Filter><rules>{rules}</rules></Filter></Firewall>"
+            f"{unbound}{opn}</OPNsense></opnsense>").encode()
+
+
+def _dns_rule(**kw):
+    kw = {"interface": "wan", "protocol": "UDP", "dst": "(self)", "dport": "53", "descr": "dns in", **kw}
+    return _mvc_rule(**kw)
+
+
+def _acl(action, networks, enabled="1"):
+    return f"<acl><enabled>{enabled}</enabled><name>x</name><action>{action}</action><networks>{networks}</networks></acl>"
+
+
+DNS_IDS = ("dns_open_resolver", "dns_rebind_protection", "dns_dot_verify", "dns_identity", "dns_dnssec", "dns_query_logging")
+DHCP_IDS = ("dhcp_on_wan", "dhcp_huge_lease")
+
+
+def test_no_dns_checks_when_unbound_is_off():
+    by_id = _run(_full(unbound=_unbound(enabled="0")))
+    assert not set(DNS_IDS) & set(by_id)
+    assert not set(DNS_IDS) & set(_run(_full()))  # no Unbound section at all
+    assert set(DNS_IDS) <= set(_run(_full(unbound=_unbound())))
+
+
+def test_the_live_lab_config_is_a_note_without_points_not_a_finding_when_no_rule_on_the_wan_comes_into_question():
+    # test-fw-1 as the fixture has it: listens everywhere, default action allow, no rule from the WAN in this excerpt: the factory settings of Unbound.
+    by_id = _run(_UNBOUND_LAB.encode())
+    finding = by_id["dns_open_resolver"]
+    assert (finding["passed"], finding["severity"], finding["params"]["certainty"]) == (False, "info", "none_found")
+    assert finding["params"]["reason"] == "open_resolver_no_rule" and finding["params"]["count"] == 0 and cs.PENALTY[finding["severity"]] == 0
+    assert by_id["dns_rebind_protection"]["passed"] is True and by_id["dns_dot_verify"]["passed"] is True
+    assert by_id["dns_identity"]["passed"] is False and by_id["dns_dnssec"]["passed"] is False
+    assert by_id["dns_query_logging"]["passed"] is True
+
+
+def test_the_factory_settings_of_unbound_cost_no_points_for_the_open_resolver_note():
+    findings = cs.evaluate(_full(unbound=_unbound()), firmware_status="none", newest_backup_age_s=1)
+    by_id = {f["id"]: f for f in findings}
+    assert by_id["dns_open_resolver"]["severity"] == "info" and by_id["dns_open_resolver"]["passed"] is False
+    lost = {f["id"]: cs.PENALTY[f["severity"]] for f in findings if f["passed"] is False}
+    assert "dns_open_resolver" in lost and lost["dns_open_resolver"] == 0
+    assert cs.score(findings) == 100 - sum(lost.values())
+
+
+def test_open_resolver_is_high_only_with_a_wan_rule_to_port_53():
+    sure = _run(_full(unbound=_unbound(), rules=_dns_rule()))["dns_open_resolver"]
+    assert (sure["passed"], sure["severity"], sure["params"]["certainty"]) == (False, "high", "sure")
+    assert sure["params"]["examples"] == ["dns in"] and sure["params"]["reason"] == "open_resolver_sure"
+    for rule in (_dns_rule(protocol="TCP/UDP"), _dns_rule(protocol="any", dport=""), _dns_rule(dst="any", dport="1-1024"),
+                 _dns_rule(dst="wanip"), _dns_rule(dst="203.0.113.60")):
+        found = _run(_full(unbound=_unbound(), rules=rule))["dns_open_resolver"]
+        assert (found["severity"], found["params"]["certainty"]) == ("high", "sure"), rule
+    # a rule that does not let DNS reach the firewall decides nothing: no rule comes into question, the finding is a note without points
+    for rule in (_dns_rule(dport="443"), _dns_rule(protocol="ICMP"), _dns_rule(dst="lan"), _dns_rule(dst="192.0.2.77"),
+                 _dns_rule(src="192.0.2.9"), _dns_rule(interface="lan"), _dns_rule(action="block"), _dns_rule(enabled="0"),
+                 _dns_rule(direction="out")):
+        found = _run(_full(unbound=_unbound(), rules=rule))["dns_open_resolver"]
+        assert (found["severity"], found["params"]["certainty"], found["params"]["count"]) == ("info", "none_found", 0), rule
+
+
+def test_open_resolver_is_medium_when_the_wan_rule_uses_an_alias():
+    for rule in (_dns_rule(dport="DnsPorts"), _dns_rule(dst="FirewallAddrs"), _dns_rule(src="AllowedClients"), _dns_rule(src_not="1", src="lan"),
+                 _dns_rule(extra="<sched>office</sched>")):
+        found = _run(_full(unbound=_unbound(), rules=rule))["dns_open_resolver"]
+        assert (found["passed"], found["severity"], found["params"]["certainty"]) == (False, "medium", "possible"), rule
+        assert found["params"]["examples"] == ["dns in"]
+
+
+def test_open_resolver_needs_listening_on_the_wan_and_an_allowing_acl():
+    rules = _dns_rule()
+    # listens only on the LAN, or the WAN is not among the chosen interfaces
+    assert _run(_full(unbound=_unbound(active="lan"), rules=rules))["dns_open_resolver"]["passed"] is True
+    assert _run(_full(unbound=_unbound(active="lan,wan"), rules=rules))["dns_open_resolver"]["severity"] == "high"
+    # deny by default, only private nets allowed: the prod-like list (six entries, documentation ranges here)
+    acls = "".join(_acl("allow", net) for net in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/25", "192.0.2.128/25", "2001:db8::/32", "fd00::/8"))
+    assert _run(_full(unbound=_unbound(default="deny", acls=acls), rules=rules))["dns_open_resolver"]["passed"] is True
+    assert _run(_full(unbound=_unbound(default="refuse", acls=acls), rules=rules))["dns_open_resolver"]["passed"] is True
+    # an enabled allow entry for the whole address space opens it again; a disabled one, a deny one and "any v6 only" are read as written
+    for net, expected in (("0.0.0.0/0", False), ("::/0", False), ("0.0.0.0/0,192.0.2.0/24", False)):
+        assert _run(_full(unbound=_unbound(default="deny", acls=_acl("allow", net)), rules=rules))["dns_open_resolver"]["passed"] is expected
+    assert _run(_full(unbound=_unbound(default="deny", acls=_acl("allow", "0.0.0.0/0", enabled="0")), rules=rules))["dns_open_resolver"]["passed"] is True
+    assert _run(_full(unbound=_unbound(default="deny", acls=_acl("deny", "0.0.0.0/0")), rules=rules))["dns_open_resolver"]["passed"] is True
+    assert _run(_full(unbound=_unbound(default="deny", acls=_acl("allow_snoop", "::/0")), rules=rules))["dns_open_resolver"]["passed"] is False
+
+
+def test_a_missing_default_action_is_the_model_default_allow():
+    # The field is Required with default "allow": a config.xml that lacks it is as open as one that says so.
+    xml = _full(unbound=_unbound().replace("<default_action>allow</default_action>", ""), rules=_dns_rule())
+    assert _run(xml)["dns_open_resolver"]["params"]["certainty"] == "sure"
+    assert _run(_full(unbound=_unbound(default="deny").replace("<default_action>deny</default_action>", ""), rules=_dns_rule()))["dns_open_resolver"]["passed"] is False
+
+
+def test_prod_like_config_has_no_open_resolver():
+    # default action deny plus six allow entries, one net each; a pass rule for DNS from outside would not matter
+    acls = "".join(_acl("allow", net) for net in ("192.0.2.0/25", "192.0.2.128/26", "198.51.100.0/24", "203.0.113.0/26", "2001:db8:1::/48", "fd00::/48"))
+    by_id = _run(_full(unbound=_unbound(default="deny", acls=acls, privateaddress="<privateaddress>10.0.0.0/8</privateaddress>",
+                                        hideidentity="1", hideversion="1", dnssec="1"), rules=_dns_rule()))
+    assert by_id["dns_open_resolver"]["passed"] is True
+    assert all(by_id[i]["passed"] for i in DNS_IDS)
+
+
+def test_rebind_protection_fails_only_with_an_empty_address_list():
+    assert _run(_full(unbound=_unbound(privateaddress="<privateaddress/>")))["dns_rebind_protection"]["passed"] is False
+    assert _run(_full(unbound=_unbound(privateaddress="<privateaddress>  </privateaddress>")))["dns_rebind_protection"]["passed"] is False
+    finding = _run(_full(unbound=_unbound(privateaddress="<privateaddress>10.0.0.0/8</privateaddress>")))["dns_rebind_protection"]
+    assert (finding["passed"], finding["severity"]) == (True, "medium")
+    # field not in the config at all = the model default (the private ranges) is in force
+    assert _run(_full(unbound=_unbound(privateaddress=" ")))["dns_rebind_protection"]["passed"] is True
+
+
+def _dot(domain="d.example.test", *, type_="dot", verify="", enabled="1", server="192.0.2.53"):
+    return (f"<dot><enabled>{enabled}</enabled><type>{type_}</type><domain>{domain}</domain><server>{server}</server>"
+            f"<verify>{verify}</verify></dot>")
+
+
+def test_dot_without_verify_is_flagged_only_for_active_dot_rows():
+    check = lambda dots: _run(_full(unbound=_unbound(dots=dots)))["dns_dot_verify"]  # noqa: E731
+    assert check("")["passed"] is True
+    assert check(_dot(verify="dns.example.test"))["passed"] is True
+    failed = check(_dot() + _dot("e.example.test", verify="dns.example.test") + _dot(domain="", server="192.0.2.99"))
+    assert (failed["passed"], failed["severity"], failed["params"]["count"]) == (False, "medium", 2)
+    assert failed["params"]["examples"] == ["d.example.test", "192.0.2.99"]
+    assert check(_dot(type_="forward"))["passed"] is True  # a plain forward has no TLS and so nothing to verify
+    assert check(_dot(enabled="0"))["passed"] is True
+    assert check(_dot().replace("<type>dot</type>", ""))["passed"] is False  # no type = the model default, DNS over TLS
+
+
+def test_identity_dnssec_and_query_logging():
+    by_id = _run(_full(unbound=_unbound(hideidentity="1", hideversion="0")))
+    assert by_id["dns_identity"]["passed"] is False and by_id["dns_identity"]["severity"] == "low"
+    assert _run(_full(unbound=_unbound(hideidentity="1", hideversion="1")))["dns_identity"]["passed"] is True
+    dnssec = _run(_full(unbound=_unbound(dnssec="0")))["dns_dnssec"]
+    assert (dnssec["passed"], dnssec["severity"]) == (False, "info")
+    assert _run(_full(unbound=_unbound(dnssec="1")))["dns_dnssec"]["passed"] is True
+    logging = _run(_full(unbound=_unbound(logqueries="1")))["dns_query_logging"]
+    assert (logging["passed"], logging["severity"]) == (False, "info")
+    assert _run(_full(unbound=_unbound(logqueries="0")))["dns_query_logging"]["passed"] is True
+
+
+def test_dns_notes_cost_no_points_and_the_new_penalties_follow_the_severity():
+    findings = cs.evaluate(_full(unbound=_unbound(), rules=_dns_rule()), firmware_status="none", newest_backup_age_s=1)
+    by_id = {f["id"]: f for f in findings}
+    lost = sum(cs.PENALTY[f["severity"]] for f in findings if f["passed"] is False)
+    assert cs.score(findings) == 100 - lost
+    assert by_id["dns_open_resolver"]["severity"] == "high" and cs.PENALTY["high"] == 15
+    assert by_id["dns_dnssec"]["passed"] is False and by_id["dns_query_logging"]["passed"] is True
+    assert {"dns_open_resolver", "dns_identity", "dns_dnssec"} <= {f["id"] for f in findings if f["passed"] is False}
+
+
+_ISC = (FIXTURE_DIR / "config_isc_dhcp.xml").read_text(encoding="utf-8")
+
+
+def _isc(wan="0", lan="1", lease=""):
+    return (f"<dhcpd><lan>{'<enable>1</enable>' if lan == '1' else ''}{lease}</lan>"
+            f"<wan>{'<enable>1</enable>' if wan == '1' else ''}</wan></dhcpd>")
+
+
+def _dnsmasq(*, interface="lan", enable="1", lease="", start="192.0.2.100"):
+    return (f"<dnsmasq><enable>{enable}</enable><dhcp_ranges uuid='a'><interface>{interface}</interface><start_addr>{start}</start_addr>"
+            f"<end_addr>192.0.2.199</end_addr><lease_time>{lease}</lease_time></dhcp_ranges></dnsmasq>")
+
+
+def _kea(*, interfaces="lan", enabled="1", lifetime="4000", subnet_lifetime=""):
+    return (f"<Kea><dhcp4><general><enabled>{enabled}</enabled><interfaces>{interfaces}</interfaces><valid_lifetime>{lifetime}</valid_lifetime>"
+            f"</general><subnets><subnet4 uuid='s'><subnet>192.0.2.0/24</subnet><valid_lifetime>{subnet_lifetime}</valid_lifetime></subnet4></subnets></dhcp4></Kea>")
+
+
+def test_no_dhcp_checks_without_an_active_dhcp_server():
+    assert not set(DHCP_IDS) & set(_run(_full()))
+    assert not set(DHCP_IDS) & set(_run(_full(extra=_dnsmasq(enable="0"))))
+    assert not set(DHCP_IDS) & set(_run(_full(extra=_isc(lan="0"))))
+    assert not set(DHCP_IDS) & set(_run(_full(opn=_kea(enabled="0"))))
+    assert set(DHCP_IDS) <= set(_run(_full(extra=_dnsmasq())))
+
+
+def test_dhcp_on_wan_for_each_service():
+    cases = {
+        "ISC DHCP (wan)": _full(extra=_isc(wan="1")),
+        "dnsmasq (wan)": _full(extra=_dnsmasq(interface="wan")),
+        "Kea (wan)": _full(opn=_kea(interfaces="lan,wan")),
+    }
+    for expected, xml in cases.items():
+        finding = _run(xml)["dhcp_on_wan"]
+        assert (finding["passed"], finding["severity"]) == (False, "high"), expected
+        assert finding["params"]["examples"] == [expected]
+    for xml in (_full(extra=_isc()), _full(extra=_dnsmasq()), _full(opn=_kea())):
+        assert _run(xml)["dhcp_on_wan"]["passed"] is True
+    # a disabled server on the WAN is nothing to report
+    assert _run(_full(extra=_isc(wan="0", lan="1")))["dhcp_on_wan"]["passed"] is True
+    assert _run(_full(opn=_kea(interfaces="wan", enabled="0"), extra=_dnsmasq()))["dhcp_on_wan"]["passed"] is True
+    # the ISC enable element is what counts, not its text "0"
+    assert _run(_full(extra=_isc().replace("<wan></wan>", "<wan><enable>0</enable></wan>")))["dhcp_on_wan"]["passed"] is True
+
+
+def test_dnsmasq_range_without_an_interface_counts_as_wan_when_its_addresses_are_in_the_wan_net():
+    assert _run(_full(extra=_dnsmasq(interface="", start="203.0.113.100")))["dhcp_on_wan"]["passed"] is False
+    assert _run(_full(extra=_dnsmasq(interface="", start="192.0.2.100")))["dhcp_on_wan"]["passed"] is True
+    assert _run(_full(extra=_dnsmasq(interface="", start="::1000")))["dhcp_on_wan"]["passed"] is True
+
+
+def test_the_lab_isc_fixture_serves_the_lan_only():
+    by_id = _run(_ISC.encode())
+    assert by_id["dhcp_on_wan"]["passed"] is True and by_id["dhcp_huge_lease"]["passed"] is True
+
+
+def test_lease_of_exactly_seven_days_is_not_huge():
+    week = 7 * 86400
+    for xml_ok, xml_bad in (
+        (_full(extra=_isc(lease=f"<defaultleasetime>{week}</defaultleasetime><maxleasetime>{week}</maxleasetime>")),
+         _full(extra=_isc(lease=f"<defaultleasetime>3600</defaultleasetime><maxleasetime>{week + 1}</maxleasetime>"))),
+        (_full(extra=_dnsmasq(lease=str(week))), _full(extra=_dnsmasq(lease=str(week + 1)))),
+        (_full(opn=_kea(lifetime=str(week))), _full(opn=_kea(lifetime=str(week + 1)))),
+        (_full(opn=_kea(subnet_lifetime=str(week))), _full(opn=_kea(subnet_lifetime=str(week + 1)))),
+    ):
+        assert _run(xml_ok)["dhcp_huge_lease"]["passed"] is True
+        bad = _run(xml_bad)["dhcp_huge_lease"]
+        assert (bad["passed"], bad["severity"], bad["params"]["count"]) == (False, "info", 1)
+
+
+def test_infinite_dnsmasq_lease_and_the_example_text():
+    finding = _run(_full(extra=_dnsmasq(lease="0")))["dhcp_huge_lease"]
+    assert finding["passed"] is False and finding["params"]["examples"] == ["dnsmasq (lan): ∞"]
+    assert _run(_full(extra=_dnsmasq(lease="")))["dhcp_huge_lease"]["passed"] is True  # unset = the default of a day
+    month = _run(_full(extra=_dnsmasq(lease=str(30 * 86400))))["dhcp_huge_lease"]
+    assert month["params"]["examples"] == ["dnsmasq (lan): 30 d"]
+    # Kea 0 is not "infinite" and a lease time that is not a number is ignored
+    assert _run(_full(opn=_kea(lifetime="0")))["dhcp_huge_lease"]["passed"] is True
+    assert _run(_full(opn=_kea(lifetime="abc")))["dhcp_huge_lease"]["passed"] is True
+
+
+def test_dhcp_notes_cost_no_points_but_dhcp_on_wan_does():
+    findings = cs.evaluate(_full(extra=_dnsmasq(interface="wan", lease="0")), firmware_status="none", newest_backup_age_s=1)
+    lost = {f["id"]: cs.PENALTY[f["severity"]] for f in findings if f["passed"] is False}
+    assert lost["dhcp_on_wan"] == 15 and lost["dhcp_huge_lease"] == 0
+
+
+def test_new_findings_have_titles_for_notifications():
+    assert set(DNS_IDS) | set(DHCP_IDS) <= set(cs.TITLES_DE)  # the texts of the page itself are checked by scripts/check_i18n.py
+
+
+def test_dns_and_dhcp_findings_carry_no_secrets_of_the_section():
+    xml = _full(unbound=_unbound(), extra=_dnsmasq().replace("</dnsmasq>", "<secret>HUNTER2</secret></dnsmasq>")
+                + "<OPNsense2><Kea><dhcp4><ddns><tsig_secret>TSIG123</tsig_secret></ddns></dhcp4></Kea></OPNsense2>")
+    text = repr(cs.evaluate(xml, firmware_status=None, newest_backup_age_s=None))
+    assert "HUNTER2" not in text and "TSIG123" not in text
+
+
+# Unicode digits and overlong numbers from the firewall must not crash the security score of the host (review Q7-05)
+@pytest.mark.parametrize("value", ["²", "٣٦٠٠", "３６００", "3 600", "-5", "9" * 5000])
+def test_a_lease_time_that_is_no_plain_number_is_ignored_for_every_service(value):
+    week = 7 * 86400
+    for xml in (_full(extra=_isc(lease=f"<defaultleasetime>{value}</defaultleasetime><maxleasetime>{value}</maxleasetime>")),
+                _full(extra=_dnsmasq(lease=value)), _full(opn=_kea(lifetime=value, subnet_lifetime=value))):
+        found = _run(xml)["dhcp_huge_lease"]
+        assert found["passed"] is True, (value, found)      # an unreadable lease time is "not set", never a crash and never "huge"
+    assert cs._lease_seconds(" 3600 ", zero_is_infinite=False) == 3600 and cs._lease_seconds(str(week), zero_is_infinite=True) == week
+
+
+@pytest.mark.parametrize("value", ["²", "٥٣", "9" * 5000, "53-" + "9" * 5000])
+def test_a_port_that_is_no_plain_number_does_not_crash_and_never_counts_as_port_53(value):
+    found = _run(_full(unbound=_unbound(), rules=_dns_rule(dport=value)))["dns_open_resolver"]
+    assert found["params"]["certainty"] != "sure"
+
+
+def test_a_wan_prefix_that_is_no_plain_number_is_no_wan_net():
+    odd = ('<wan><if>vtnet0</if><ipaddr>203.0.113.60</ipaddr><subnet>²</subnet></wan>'
+           '<lan><if>vtnet1</if><ipaddr>192.0.2.1</ipaddr><subnet>24</subnet></lan>')
+    assert _run(_full(extra=_dnsmasq(interface="", start="203.0.113.100"), interfaces=odd))["dhcp_on_wan"]["passed"] is True

@@ -158,6 +158,8 @@ async def check_nat_drift(db: AsyncSession) -> dict[str, dict]:
 _NETWORK_LABELS = {
     "interfaces": "Schnittstelle", "vlans": "VLAN", "vips": "Virtuelle IP", "gateways": "Gateway", "routes": "Route",
     "dns_hosts": "DNS-Eintrag", "dhcp_hosts": "DHCP-Host", "kea_subnets": "DHCP-Subnetz", "kea_reservations": "DHCP-Reservierung",
+    "dhcp_ranges": "DHCP-Bereich", "dhcp_service": "DHCP-Dienst", "dns_forwards": "DNS-Weiterleitung",
+    "kea_ha": "Kea-HA",
 }
 
 
@@ -169,20 +171,29 @@ async def check_network_drift(db: AsyncSession) -> dict[str, dict]:
             by_cluster[host.cluster_name].append(host)
 
     problems = Problems()
+    grace_hours = int(network_drift_service.grace_period().total_seconds() // 3600)
+    # The comparison state (P2-02) belongs to clusters that still have two active nodes; the state of every other cluster is dropped.
+    await network_drift_service.purge_clusters(db, {name for name, members in by_cluster.items() if len(members) >= 2})
     for cluster_name, cluster_hosts in by_cluster.items():
         if len(cluster_hosts) < 2:
             continue
-        differences, compared, _unreachable = await network_drift_service.compute_cluster(cluster_hosts)
+        differences, compared, _unreachable = await network_drift_service.compute_cluster(cluster_hosts, db, persist=True)
         if len(compared) < 2:
             # Not evaluable right now (a node is down, which check_host_offline reports): keep what is open.
             problems.preserve_prefixes.add(f"{cluster_name}:")
             continue
         for row in differences:
+            if row["status"] == "sync_pending":
+                continue   # only on a node that receives this section by HA sync: the next sync evens it out, no alarm (WP-10)
             key = f"{cluster_name}:{row['category']}:{row['key']}"
+            if row["status"] == "sync_overdue":
+                status = f"Sync steht seit über {grace_hours} h aus"   # Q7-04: the sync did not even it out within the grace period
+            else:
+                status = "fehlt auf einem Knoten" if row["status"] == "missing" else "Einstellungen weichen ab"
             problems[key] = {
                 "cluster_name": cluster_name,
                 "object": f"{_NETWORK_LABELS.get(row['category'], row['category'])} {row['key']}",
-                "status": "fehlt auf einem Knoten" if row["status"] == "missing" else "Einstellungen weichen ab",
+                "status": status,
                 "present_on": row["present_on"],
                 "missing_from": row["missing_from"],
             }
@@ -704,4 +715,91 @@ async def check_rule_expiry_problem(db: AsyncSession) -> dict[str, dict]:
             "rule_id": str(row.rule_id), "name": _plain(description), "state": row.expiry_state, "reason": code, "hosts": hosts or None,
             "expires_at": row.expires_at.isoformat(timespec="seconds") if row.expires_at else None, "attempts": row.expiry_attempts or None,
             "gave_up": True if isinstance(detail, dict) and detail.get("gave_up") else None, "owner": _plain(row.owner, 60)}
+    return problems
+
+
+# ── Batch changes (1.44 Phase 2, P2-06) ─────────────────────────────────────────────────────────────────────────────────────────
+NETWORK_BATCH_WINDOW = timedelta(days=3)
+
+
+async def check_network_batch_problems(db: AsyncSession) -> dict[str, dict]:
+    """One problem per batch change of the last three days that did NOT end cleanly: written but not provably applied (``apply_uncertain``), taken
+    back only in part (``partial``: what is left sits in the firewall's configuration and goes live with the next apply of that service, by anyone),
+    or never ended (``interrupted``, also found here before anybody ran another batch: a ``started`` row older than twice the budget). Event style:
+    it closes by itself after the window, with no "resolved" message. Key: the batch id. Context: no field values, only where and what."""
+    from app.models.audit import AuditEvent
+    from app.services import network_batch_service as batches
+    now = datetime.now(timezone.utc)
+    events = (await db.scalars(select(AuditEvent).where(AuditEvent.kind == "network_batch", AuditEvent.created_at >= now - NETWORK_BATCH_WINDOW)
+                               .order_by(AuditEvent.created_at))).all()
+    started: dict[str, AuditEvent] = {}
+    ended: dict[str, AuditEvent] = {}
+    for event in events:
+        if event.status == "started":
+            started[event.entity_id] = event
+        elif event.status in batches.TERMINAL:
+            ended[event.entity_id] = event
+    problems: dict[str, dict] = {}
+    for batch_id in {*started, *ended}:
+        end, begin = ended.get(batch_id), started.get(batch_id)
+        if end is not None and end.status in batches.BAD_ENDS:
+            reason, row = end.status, end
+        elif end is None and begin is not None and (now - begin.created_at).total_seconds() > batches.INTERRUPTED_AFTER:
+            reason, row = "interrupted", begin
+        else:
+            continue
+        details = row.details or {}
+        problems[batch_id] = {"host_id": row.host_id, "host_name": row.host_name, "batch_id": batch_id, "reason": reason,
+                              "backup_id": details.get("backup_id") or ((begin.details or {}).get("backup_id") if begin is not None else None)}
+    return problems
+
+
+
+# ── DHCP pool full (1.44 Phase 2, P2-08) ────────────────────────────────────────────────────────────────────────────────────────────
+DHCP_POOL_WINDOW = timedelta(hours=6)      # how far back the samples are looked at (a firewall that is silent for longer no longer holds an alarm open)
+DHCP_POOL_FRESH = timedelta(minutes=20)    # a pool with a sample this young is "current" (the sampler runs every five minutes)
+_DHCP_POOL_HINT = ("Der Adressbereich ist fast voll: neue Geräte bekommen bald keine Adresse mehr. "
+                   "Den Bereich vergrößern, einen weiteren anlegen oder die alten Leases prüfen.")
+
+
+async def check_dhcp_pool_exhausted(db: AsyncSession) -> dict[str, dict]:
+    """A DHCP pool is full: the last TWO samples of the name sampler are at or above the threshold (Settings › Operation, default 90 %). The problem
+    closes only when the newest sample is five points below the threshold (hysteresis). Key: firewall and pool. Only numbers are in the context.
+    While the sampler is switched off there is nothing to judge and every problem closes. A firewall that has stopped answering (no current sample of
+    any pool) keeps an open problem for up to six hours; a pool that disappeared from a firewall that still answers closes it."""
+    from app import runtime_settings
+    from app.models.notification import NotificationProblem
+    from app.services import naming_sampler
+    problems = Problems()
+    if not runtime_settings.value("naming_sampler_enabled"):
+        return problems
+    threshold = int(runtime_settings.value("dhcp_pool_alarm_percent"))
+    now = datetime.now(timezone.utc)
+    hosts = {host.id: host for host in await _enabled_hosts(db)}
+    samples = await naming_sampler.recent_pool_samples(db, now - DHCP_POOL_WINDOW)          # newest first
+    open_keys = set((await db.scalars(select(NotificationProblem.dedup_key).where(
+        NotificationProblem.problem_type == "dhcp_pool_exhausted", NotificationProblem.status == "open"))).all())
+    by_pool: dict[tuple, list] = defaultdict(list)
+    for row in samples:
+        by_pool[(row.host_id, row.key)].append(row)
+    answering = {host_id for (host_id, _), rows in by_pool.items() if now - rows[0].sampled_at <= DHCP_POOL_FRESH}
+    for (host_id, key), rows in by_pool.items():
+        host = hosts.get(host_id)
+        dedup = f"{host_id}:{key}|"          # ends with a mark: the cycle matches the preserved keys by prefix, and one pool key can be the start of another
+        if host is None:
+            continue
+        was_open = dedup in open_keys
+        if now - rows[0].sampled_at > DHCP_POOL_FRESH:
+            if was_open and host_id not in answering:
+                problems.preserve_prefixes.add(dedup)       # the firewall is silent: leave the alarm as it is
+            continue
+        verdict = naming_sampler.pool_verdict(rows, threshold, was_open)
+        if verdict is None and was_open:
+            problems.preserve_prefixes.add(dedup)           # the newest sample was not counted: neither open nor close
+        if verdict:
+            row = rows[0]
+            problems[dedup] = {
+                "host_id": str(host_id), "host_name": host.name, "service": key.split(":", 1)[0], "pool": key, "used": row.used, "size": row.size,
+                "used_percent": round(row.used * 100 / row.size, 1) if row.size else None, "schwelle_prozent": threshold, "hinweis": _DHCP_POOL_HINT,
+            }
     return problems

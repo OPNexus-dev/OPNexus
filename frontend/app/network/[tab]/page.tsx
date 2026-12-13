@@ -6,30 +6,31 @@ import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Column, DataTable } from "@/components/ui/DataTable";
-import { MenuAction } from "@/components/ui/ActionMenu";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { NetworkChangeModal } from "@/components/NetworkChangeModal";
 import { NetworkCompare } from "@/components/NetworkCompare";
 import { NetworkObjectSection } from "@/components/NetworkObjectSection";
 import { Button } from "@/components/ui/Button";
-import { api, Host, HostNetwork, NetworkAction, NetworkKind } from "@/lib/api";
+import { DhcpPanel } from "@/components/network/DhcpPanel";
+import { DnsFleet, DnsScopeToggle } from "@/components/network/DnsFleet";
+import { DnsPanel } from "@/components/network/DnsPanel";
+import { Change, Empty, TableProps, dash, objectActions } from "@/components/network/shared";
+import { api, Host, HostNetwork, NetworkKind } from "@/lib/api";
+import type { DnsScope } from "@/lib/dns";
+import { NETWORK_CHANGED_EVENT } from "@/lib/events";
+import { securityFix } from "@/lib/dnsSecurityFix";
 import { useReadOnlyFor } from "@/lib/useReadOnly";
-import { AlertTriangle, Cable, Pencil, Plus, Trash2 } from "lucide-react";
-import { useParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, Cable, Plus } from "lucide-react";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
 
 type Section = "interfaces" | "vlans" | "vips" | "gateways" | "routes" | "dns" | "dhcp" | "devices" | "compare";
-// hostId/hostName are set when the dialog targets another node than the one on screen (transfer to a cluster partner).
-type Change = { kind: NetworkKind; action: NetworkAction; uuid?: string; preset?: Record<string, string>; hostId?: string; hostName?: string };
-type OpenChange = (change: Change) => void;
 
 const HOST_KEY = "opnexus-network-host";
 
 // Extra generic object lists shown below the main table of a page (and the whole "devices" page).
 const EXTRA_SECTIONS: Partial<Record<Section, { kind: NetworkKind; titleKey: string }[]>> = {
   gateways: [{ kind: "gateway_group", titleKey: "network.kinds.gateway_group" }],
-  dns: [{ kind: "dns_forward", titleKey: "network.kinds.dns_forward" }],
-  dhcp: [{ kind: "dhcp_range", titleKey: "network.kinds.dhcp_range" }],
   devices: [
     { kind: "lagg", titleKey: "network.kinds.lagg" },
     { kind: "bridge", titleKey: "network.kinds.bridge" },
@@ -40,7 +41,7 @@ const EXTRA_SECTIONS: Partial<Record<Section, { kind: NetworkKind; titleKey: str
   ],
 };
 
-const SECTION_KIND: Partial<Record<Section, NetworkKind>> = { interfaces: "interface", vlans: "vlan", vips: "vip", gateways: "gateway", routes: "route", dns: "dns_host" };
+const SECTION_KIND: Partial<Record<Section, NetworkKind>> = { interfaces: "interface", vlans: "vlan", vips: "vip", gateways: "gateway", routes: "route" };
 
 function statusTone(status: string): BadgeTone {
   const s = status.toLowerCase();
@@ -49,8 +50,22 @@ function statusTone(status: string): BadgeTone {
   return "neutral";
 }
 
+// useSearchParams needs a Suspense boundary: the global search opens a page with ?host=<firewall id> (and ?q=, read by the DNS panel).
 export default function NetworkPage() {
+  return (
+    <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+      <NetworkContent />
+    </Suspense>
+  );
+}
+
+function NetworkContent() {
   const { t, errorMessage } = useLanguage();
+  const params = useSearchParams();
+  const urlHost = params.get("host") ?? "";   // a link from the global search names its firewall; it wins over the remembered one
+  const fixId = params.get("fix") ?? "";    // "Fix in OPNexus" of the security view: opens the dialog once, with the value that clears the finding
+  const urlHostRef = useRef(urlHost);
+  urlHostRef.current = urlHost;
   const [hosts, setHosts] = useState<Host[] | null>(null);
   const [hostId, setHostId] = useState<string>("");
   const [network, setNetwork] = useState<HostNetwork | null>(null);
@@ -62,6 +77,17 @@ export default function NetworkPage() {
   const readOnly = useReadOnlyFor("hosts.prepare", "hosts.operate");
   const [reloadKey, setReloadKey] = useState(0);
   const shownHost = useRef("");
+  const fixOpened = useRef("");
+  // Netzwerk › DNS: one firewall in detail or the fleet (1.44, WP-12b); the DNS panel carries its own add button and the forward lists.
+  const [dnsScope, setDnsScope] = useState<DnsScope>("host");
+  const fleet = section === "dns" && dnsScope === "fleet";
+
+  // A change that was applied by a card of its own (the CSV import, P2-19) asks for the inventory to be read again.
+  useEffect(() => {
+    const again = () => setReloadKey((k) => k + 1);
+    window.addEventListener(NETWORK_CHANGED_EVENT, again);
+    return () => window.removeEventListener(NETWORK_CHANGED_EVENT, again);
+  }, []);
 
   useEffect(() => {
     api
@@ -71,13 +97,20 @@ export default function NetworkPage() {
         // The chosen firewall survives switching between the sub-pages.
         let remembered = "";
         try { remembered = sessionStorage.getItem(HOST_KEY) ?? ""; } catch { /* storage may be blocked */ }
-        setHostId(list.find((h) => h.id === remembered)?.id ?? list[0]?.id ?? "");
+        setHostId(list.find((h) => h.id === (urlHostRef.current || remembered))?.id ?? list.find((h) => h.id === remembered)?.id ?? list[0]?.id ?? "");
       })
       .catch((e) => setError(errorMessage(e, "network.loadFailed")));
   }, [errorMessage]);
 
+  // The page stays mounted when the global search opens it for another firewall.
   useEffect(() => {
-    if (!hostId || section === "compare") return;
+    if (!urlHost || !hosts?.some((h) => h.id === urlHost)) return;
+    setHostId(urlHost);
+    try { sessionStorage.setItem(HOST_KEY, urlHost); } catch { /* ignore */ }
+  }, [urlHost, hosts]);
+
+  useEffect(() => {
+    if (!hostId || section === "compare" || fleet) return;
     let cancelled = false;
     setError(null);
     // Switching host clears the view; a reload after a change keeps it so an open dialog is not torn down.
@@ -92,7 +125,14 @@ export default function NetworkPage() {
     return () => {
       cancelled = true;
     };
-  }, [hostId, errorMessage, reloadKey, section]);
+  }, [hostId, errorMessage, reloadKey, section, fleet]);
+
+  useEffect(() => {
+    const fix = securityFix(fixId);
+    if (!fix || readOnly || !network || section !== "dns" || network.host_id !== urlHost || fixOpened.current === fixId + urlHost) return;
+    fixOpened.current = fixId + urlHost;
+    setChange({ kind: fix.kind, action: "set", preset: fix.preset });
+  }, [fixId, urlHost, network, section, readOnly]);
 
   if (section === "compare") {
     return (
@@ -124,30 +164,50 @@ export default function NetworkPage() {
       <PageHeader
         title={t(`nav.items.network-${section}`)}
         actions={hosts ? (
-          <label className="flex items-center gap-2 text-sm text-slate-600">
-            {t("network.host")}
-            <select
-              value={hostId}
-              onChange={(e) => {
-                setHostId(e.target.value);
-                try { sessionStorage.setItem(HOST_KEY, e.target.value); } catch { /* ignore */ }
-              }}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
-            >
-              {hosts.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <>
+            {section === "dns" && <DnsScopeToggle value={dnsScope} onChange={setDnsScope} />}
+            {!fleet && (
+              <label className="flex items-center gap-2 text-sm text-slate-600">
+                {t("network.host")}
+                <select
+                  value={hostId}
+                  onChange={(e) => {
+                    setHostId(e.target.value);
+                    try { sessionStorage.setItem(HOST_KEY, e.target.value); } catch { /* ignore */ }
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+                >
+                  {hosts.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </>
         ) : undefined}
       />
 
-      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
-      {!network && !error && <Skeleton className="h-64 w-full" />}
+      {fleet && (
+        <DnsFleet
+          onOpenHost={(id) => {
+            setHostId(id);
+            try { sessionStorage.setItem(HOST_KEY, id); } catch { /* ignore */ }
+            setDnsScope("host");
+          }}
+        />
+      )}
+      {!fleet && error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+      {!fleet && !network && !error && <Skeleton className="h-64 w-full" />}
 
-      {network && (
+      {!fleet && network && section === "dns" && (
+        <>
+          <Notices network={network} />
+          <DnsPanel network={network} onChange={setChange} readOnly={readOnly} reloadKey={reloadKey} />
+        </>
+      )}
+      {!fleet && network && section !== "dns" && (
         <>
           <Notices network={network} />
           {SECTION_KIND[section] && (section !== "interfaces" || network.can_configure_interfaces) && (
@@ -167,8 +227,7 @@ export default function NetworkPage() {
             {section === "vips" && <VipsTable network={network} onChange={setChange} readOnly={readOnly} />}
             {section === "gateways" && <GatewaysTable network={network} onChange={setChange} readOnly={readOnly} />}
             {section === "routes" && <RoutesTable network={network} onChange={setChange} readOnly={readOnly} />}
-            {section === "dns" && <DnsTable network={network} onChange={setChange} readOnly={readOnly} />}
-            {section === "dhcp" && <DhcpSections network={network} onChange={setChange} readOnly={readOnly} />}
+            {section === "dhcp" && <DhcpPanel network={network} onChange={setChange} readOnly={readOnly} reloadKey={reloadKey} />}
             {(EXTRA_SECTIONS[section] ?? []).map((extra) => (
               <NetworkObjectSection
                 key={extra.kind}
@@ -227,21 +286,6 @@ function Notices({ network }: { network: HostNetwork }) {
     </div>
   );
 }
-
-/** Edit (shown) and delete (in the menu) of one object; write actions are disabled for read-only accounts. */
-function objectActions(kind: NetworkKind, onChange: OpenChange, readOnly: boolean, t: (key: string) => string) {
-  return (uuid: string): MenuAction[] => [
-    { key: "edit", label: t("network.rowEdit"), icon: Pencil, onSelect: () => onChange({ kind, action: "set", uuid }), disabled: readOnly },
-    { key: "delete", label: t("network.rowDelete"), icon: Trash2, tone: "danger", onSelect: () => onChange({ kind, action: "del", uuid }), disabled: readOnly },
-  ];
-}
-
-function Empty({ text }: { text: string }) {
-  return <p className="px-5 py-6 text-sm text-slate-500">{text}</p>;
-}
-
-type TableProps = { network: HostNetwork; onChange: OpenChange; readOnly: boolean };
-const dash = "–";
 
 function InterfacesTable({ network, onChange, readOnly }: TableProps) {
   const { t } = useLanguage();
@@ -342,73 +386,4 @@ function RoutesTable({ network, onChange, readOnly }: TableProps) {
     { key: "description", header: t("common.description"), priority: "medium", cell: (r) => r.description || dash },
   ];
   return <DataTable bare label={t("nav.items.network-routes")} rows={network.routes} rowKey={(r) => r.uuid} columns={columns} actions={(r) => edit(r.uuid)} />;
-}
-
-function DnsTable({ network, onChange, readOnly }: TableProps) {
-  const { t } = useLanguage();
-  type Row = HostNetwork["dns_hosts"][number];
-  if (network.dns_hosts.length === 0) return <Empty text={t("network.empty")} />;
-  const edit = objectActions("dns_host", onChange, readOnly, t);
-  const columns: Column<Row>[] = [
-    {
-      key: "hostname", header: t("network.field.hostname"), priority: "primary", isTitle: true,
-      cell: (d) => (<>{d.hostname}{!d.enabled && <Badge tone="neutral" className="ml-2">{t("common.statusDisabled")}</Badge>}</>),
-    },
-    { key: "domain", header: t("network.field.domain"), priority: "high", cell: (d) => d.domain },
-    { key: "rr", header: t("network.field.rr"), priority: "medium", cell: (d) => d.record_type },
-    { key: "server", header: t("network.field.server"), priority: "high", mono: true, cell: (d) => d.server || dash },
-    { key: "description", header: t("common.description"), priority: "medium", cell: (d) => d.description || dash },
-  ];
-  return <DataTable bare label={t("nav.items.network-dns")} rows={network.dns_hosts} rowKey={(d) => d.uuid} columns={columns} actions={(d) => edit(d.uuid)} />;
-}
-
-function SubHeader({ title, kind, onChange, readOnly }: { title: string; kind: NetworkKind; onChange: OpenChange; readOnly: boolean }) {
-  const { t } = useLanguage();
-  return (
-    <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
-      <h2 className="text-sm font-semibold text-slate-700">{title}</h2>
-      <Button variant="outline" disabled={readOnly} onClick={() => onChange({ kind, action: "add" })}>
-        <Plus size={16} />
-        {t("network.rowAdd")}
-      </Button>
-    </div>
-  );
-}
-
-function DhcpSections({ network, onChange, readOnly }: TableProps) {
-  const { t } = useLanguage();
-  const hostEdit = objectActions("dhcp_host", onChange, readOnly, t);
-  const subnetEdit = objectActions("kea_subnet", onChange, readOnly, t);
-  const reservationEdit = objectActions("kea_reservation", onChange, readOnly, t);
-  type Host = HostNetwork["dhcp_hosts"][number];
-  type Subnet = HostNetwork["kea_subnets"][number];
-  type Reservation = HostNetwork["kea_reservations"][number];
-  const hostColumns: Column<Host>[] = [
-    { key: "host", header: t("network.field.host"), priority: "primary", isTitle: true, cell: (h) => `${h.host}${h.domain ? `.${h.domain}` : ""}` },
-    { key: "ip", header: t("network.field.ip"), priority: "primary", mono: true, cell: (h) => h.ip || dash },
-    { key: "hwaddr", header: t("network.field.hwaddr"), priority: "high", mono: true, cell: (h) => h.hwaddr || dash },
-    { key: "description", header: t("common.description"), priority: "medium", cell: (h) => h.description || dash },
-  ];
-  const subnetColumns: Column<Subnet>[] = [
-    { key: "subnet", header: t("network.field.subnet"), priority: "primary", isTitle: true, mono: true, cell: (s) => s.subnet },
-    { key: "pools", header: t("network.field.pools"), priority: "high", mono: true, cell: (s) => s.pools || dash },
-    { key: "routers", header: t("network.field.option_data.routers"), priority: "high", mono: true, cell: (s) => s.routers || dash },
-    { key: "description", header: t("common.description"), priority: "medium", cell: (s) => s.description || dash },
-  ];
-  const reservationColumns: Column<Reservation>[] = [
-    { key: "ip", header: t("network.field.ip_address"), priority: "primary", isTitle: true, mono: true, cell: (r) => r.ip_address },
-    { key: "hw", header: t("network.field.hw_address"), priority: "high", mono: true, cell: (r) => r.hw_address || dash },
-    { key: "hostname", header: t("network.field.hostname"), priority: "high", cell: (r) => r.hostname || dash },
-    { key: "subnet", header: t("network.field.subnet"), priority: "medium", mono: true, cell: (r) => r.subnet },
-  ];
-  return (
-    <div>
-      <SubHeader title={t("network.dhcp.dnsmasq")} kind="dhcp_host" onChange={onChange} readOnly={readOnly} />
-      {network.dhcp_hosts.length === 0 ? <Empty text={t("network.empty")} /> : <DataTable bare label={t("network.dhcp.dnsmasq")} rows={network.dhcp_hosts} rowKey={(h) => h.uuid} columns={hostColumns} actions={(h) => hostEdit(h.uuid)} />}
-      <SubHeader title={t("network.dhcp.keaSubnets")} kind="kea_subnet" onChange={onChange} readOnly={readOnly} />
-      {network.kea_subnets.length === 0 ? <Empty text={t("network.empty")} /> : <DataTable bare label={t("network.dhcp.keaSubnets")} rows={network.kea_subnets} rowKey={(s) => s.uuid} columns={subnetColumns} actions={(s) => subnetEdit(s.uuid)} />}
-      <SubHeader title={t("network.dhcp.keaReservations")} kind="kea_reservation" onChange={onChange} readOnly={readOnly} />
-      {network.kea_reservations.length === 0 ? <Empty text={t("network.empty")} /> : <DataTable bare label={t("network.dhcp.keaReservations")} rows={network.kea_reservations} rowKey={(r) => r.uuid} columns={reservationColumns} actions={(r) => reservationEdit(r.uuid)} />}
-    </div>
-  );
 }

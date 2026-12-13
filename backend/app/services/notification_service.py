@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.notification import NotificationChannel, NotificationProblem, NotificationSettings
 from app.services import ha_checks, monitor_checks, notification_channels, notification_checks, notification_dedup, notification_delivery, notification_i18n
-from app.services import notification_settings_service
+from app.services import network_drift_service, notification_settings_service
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,8 @@ _CHECKS = [
     ("ha_sync_stale", "ha_alerts_enabled", ha_checks.check_sync_stale),
     ("ha_split_brain", "ha_alerts_enabled", ha_checks.check_split_brain),
     ("ha_agent_down", "ha_alerts_enabled", ha_checks.check_agent_down),
+    ("network_batch_partial", "revert_failed_enabled", notification_checks.check_network_batch_problems),   # P2-06: a batch that did not end cleanly
+    ("dhcp_pool_exhausted", ALWAYS, notification_checks.check_dhcp_pool_exhausted),   # P2-08: a DHCP pool is full (the sampler setting is its switch)
     ("approval_pending", "approval_requests_enabled", notification_checks.check_approval_pending),
     ("approvals_disabled", ALWAYS, notification_checks.check_approvals_disabled),   # a weakened duty is always announced (F2, 1.43)
     ("rule_review_due", "rule_lifecycle_enabled", notification_checks.check_rule_review_due),
@@ -65,7 +67,7 @@ _CHECKS = [
 
 # Event-like problems: when they drop out of the window nothing was "fixed", so no
 # "behoben" message goes out for them.
-_NO_RESOLVED_NOTICE = {"scheduled_maintenance_failed", "rollout_start_failed", "approvals_disabled"}
+_NO_RESOLVED_NOTICE = {"scheduled_maintenance_failed", "rollout_start_failed", "approvals_disabled", "network_batch_partial"}
 
 
 # Delivery limits (1.29): a hanging channel must neither delay the others nor hold up the check loop.
@@ -97,6 +99,12 @@ async def _attempt(label: str, make_call, gate: asyncio.Semaphore | None = None,
         logger.warning("%s delivery failed unexpectedly (%s)", label, type(exc).__name__)
 
 
+def _closed_by_switch(problem: NotificationProblem) -> bool:
+    """A DHCP pool alarm closes when the sampler is switched off (nothing is measured any more): nothing was fixed, so no "resolved" message (G4 fix, L-8)."""
+    from app import runtime_settings
+    return problem.problem_type == "dhcp_pool_exhausted" and not runtime_settings.value("naming_sampler_enabled")
+
+
 async def _deliver(
     settings_row: NotificationSettings, problem: NotificationProblem, transition: str, channels: list[NotificationChannel] = (),
     gate: asyncio.Semaphore | None = None,
@@ -105,7 +113,7 @@ async def _deliver(
     never retried, even on failure — avoids retry-storming a broken webhook
     URL or SMTP relay every poll cycle. Webhook, e-mail and every channel are
     served in parallel, each with its own timeout (the order has no meaning)."""
-    if transition == "resolved" and problem.problem_type in _NO_RESOLVED_NOTICE:
+    if transition == "resolved" and (problem.problem_type in _NO_RESOLVED_NOTICE or _closed_by_switch(problem)):
         problem.resolved_notified_at = _now()
         return
     where = f"{problem.problem_type}/{problem.dedup_key}"
@@ -164,6 +172,10 @@ async def run_notification_checks(db: AsyncSession) -> dict:
             # untouched rather than auto-resolving them — disabling a
             # check just stops new notifications, it isn't a claim that
             # the underlying problem went away.
+            if problem_type == "network_drift":
+                # The comparison state (P2-02) is only kept up to date by the check: while it is off the state would age (no false
+                # "overdue" or "deleted on the source" after switching it on again), so it is dropped.
+                await network_drift_service.purge_clusters(db, set())
             continue
         try:
             current = await check_fn(db)

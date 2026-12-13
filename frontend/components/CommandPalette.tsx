@@ -6,7 +6,7 @@ import { useLanguage } from "@/components/LanguageProvider";
 import { api, Host, SearchHit } from "@/lib/api";
 import { OPEN_COMMAND_PALETTE_EVENT } from "@/lib/events";
 import clsx from "clsx";
-import { CornerDownLeft, Loader2, Network, Search, Shield, Tag, Waypoints, KeyRound, GitBranch, Layers, Rocket } from "lucide-react";
+import { CornerDownLeft, Loader2, Network, Search, Shield, Tag, Waypoints, KeyRound, GitBranch, Layers, Rocket, Globe } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -30,6 +30,8 @@ const CATEGORY_ICONS: Record<string, typeof Network> = {
   certificates: KeyRound,
   groups: Layers,
   "policy-hierarchy": GitBranch,
+  dns: Globe,
+  addresses: Network,
 };
 
 const SEARCH_MIN_LENGTH = 2;
@@ -202,11 +204,11 @@ export function CommandPalette() {
         key: `${hit.category}:${hit.id}`,
         href: hit.href,
         label: hit.title,
-        hint: hit.subtitle ?? undefined,
+        hint: [hit.subtitle, hit.source ? t(`addresses.source.${hit.source}`) : null].filter(Boolean).join(" · ") || undefined,
         icon: CATEGORY_ICONS[hit.category] ?? Search,
         category: hit.category,
       })),
-    [remoteHits]
+    [remoteHits, t]
   );
 
   // Grouped by category (navigation, then hosts, then whatever the backend

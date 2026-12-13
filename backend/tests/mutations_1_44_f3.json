@@ -1,0 +1,394 @@
+[
+ {
+  "name": "a running ISC is not noticed when Kea is switched on",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "            if services.isc.enabled is True:\n                isc_exclusive = True",
+  "new": "            if False:\n                isc_exclusive = True",
+  "tests": "tests/test_kea_settings.py -k \"isc_runs_on_any or isc_on_the_interface or isc_that_cannot or the_verdicts or verdict\""
+ },
+ {
+  "name": "an ISC that cannot be told is not a risk when Kea is switched on",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "            elif services.isc.enabled is None:\n                unknown.append(\"ISC\")",
+  "new": "            elif False:\n                unknown.append(\"ISC\")",
+  "tests": "tests/test_kea_settings.py -k \"isc_that_cannot\""
+ },
+ {
+  "name": "the ISC verdict does not reach the assessment",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "\"isc_exclusive\": isc_exclusive is True, ",
+  "new": "\"isc_exclusive\": False, ",
+  "tests": "tests/test_kea_settings.py -k \"isc_runs_on_any or isc_on_the_interface or isc_that_cannot or the_verdicts or verdict\""
+ },
+ {
+  "name": "the ISC port conflict is not a block",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "        blocks.append(_risk(\"kea_blocked_by_isc\"))",
+  "new": "        pass",
+  "tests": "tests/test_kea_settings.py -k \"isc_runs_on_any or isc_on_the_interface or isc_that_cannot or the_verdicts or verdict\""
+ },
+ {
+  "name": "the ISC port conflict is added next to the interface conflict of the same cause",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "if ctx.get(\"isc_exclusive\") and not any(c[\"service\"] == \"ISC\" for c in ctx[\"conflicts\"]):",
+  "new": "if ctx.get(\"isc_exclusive\"):",
+  "tests": "tests/test_kea_settings.py -k \"isc_on_the_interface or verdict\""
+ },
+ {
+  "name": "another service's interface conflict hides the ISC port conflict",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "not any(c[\"service\"] == \"ISC\" for c in ctx[\"conflicts\"]):",
+  "new": "not any(c[\"service\"] == \"dnsmasq\" for c in ctx[\"conflicts\"]):",
+  "tests": "tests/test_kea_settings.py -k \"isc_on_the_interface or verdict\""
+ },
+ {
+  "name": "ISC is judged for every change of Kea, not only the switch",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "        if switching_on:\n            if dnsmasq.enabled is True:",
+  "new": "        if True:\n            if dnsmasq.enabled is True:",
+  "tests": "tests/test_kea_settings.py -k \"only_the_interfaces_that_come_in or isc_that_cannot\""
+ },
+ {
+  "name": "a running ISC does not block a dnsmasq range",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            if isc is True:\n                blocks.append(_risk(\"dnsmasq_blocked_by_isc\"))",
+  "new": "            if False:\n                blocks.append(_risk(\"dnsmasq_blocked_by_isc\"))",
+  "tests": "tests/test_network_changes.py -k \"isc_runs_on_any or isc_that_cannot or kea_off_is_free\""
+ },
+ {
+  "name": "an ISC that cannot be read is not a risk for a dnsmasq range",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            elif isc is None:\n                risks.append(_risk(\"dhcp_isc_state_unknown\"))",
+  "new": "            elif False:\n                risks.append(_risk(\"dhcp_isc_state_unknown\"))",
+  "tests": "tests/test_network_changes.py -k \"isc_runs_on_any or isc_that_cannot or kea_off_is_free\""
+ },
+ {
+  "name": "ISC is not read for a new dnsmasq range",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        context[\"isc_running\"] = await _isc_running(host)",
+  "new": "        context[\"isc_running\"] = False",
+  "tests": "tests/test_network_changes.py -k \"isc_runs_on_any or isc_that_cannot or kea_off_is_free\""
+ },
+ {
+  "name": "a dnsmasq range edit or delete is judged for ISC as well",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "isc = context.get(\"isc_running\", False)",
+  "new": "isc = context.get(\"isc_running\", True)",
+  "tests": "tests/test_network_changes.py -k \"isc_runs_on_any or isc_that_cannot or kea_off_is_free\""
+ },
+ {
+  "name": "the ISC state is the Kea state",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    return (await _services_now(host)).isc.enabled",
+  "new": "    return (await _services_now(host)).kea.enabled",
+  "tests": "tests/test_network_changes.py -k \"the_real_reads\""
+ },
+ {
+  "name": "the own address is looked for once at execute",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    for _ in range(2 if retry else 1):",
+  "new": "    for _ in range(1):",
+  "tests": "tests/test_network_changes.py -k \"looked_for_twice or looks_twice\""
+ },
+ {
+  "name": "the own address is looked for twice even when the first look told it",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        if text:\n            break\n",
+  "new": "        if False:\n            break\n",
+  "tests": "tests/test_network_changes.py -k \"looked_for_twice\""
+ },
+ {
+  "name": "a lost own address is not remembered",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            _own_lost.add(key)",
+  "new": "            pass",
+  "tests": "tests/test_network_changes.py -k \"looked_for_twice or stale_answer\""
+ },
+ {
+  "name": "an address that was never known counts as lost",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        if now - _own_seen.get(key, -_OWN_SEEN_SECONDS) < _OWN_SEEN_SECONDS:\n            _own_lost.add(key)",
+  "new": "        _own_lost.add(key)",
+  "tests": "tests/test_network_changes.py -k \"looked_for_twice\""
+ },
+ {
+  "name": "a preview that could not tell is forgotten as not known",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        _own_seen.pop(key, None)",
+  "new": "        pass",
+  "tests": "tests/test_network_changes.py -k \"looked_for_twice or stale_answer\""
+ },
+ {
+  "name": "the preview forgets nothing it saw",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        _own_seen[key] = now",
+  "new": "        pass",
+  "tests": "tests/test_network_changes.py -k \"looked_for_twice or stale_answer\""
+ },
+ {
+  "name": "the guard of a DHCP change looks once at execute",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    own = await _own_address(host, retry=fresh)",
+  "new": "    own = await _own_address(host)",
+  "tests": "tests/test_network_changes.py -k \"looks_twice\""
+ },
+ {
+  "name": "the Kea settings guard looks once at execute",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "own_address=lambda h: _own_address(h, retry=fresh), lease_read",
+  "new": "own_address=lambda h: _own_address(h), lease_read",
+  "tests": "tests/test_kea_settings.py -k \"looks_twice\""
+ },
+ {
+  "name": "a host name with a blank is accepted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "_HOSTNAME_BAD = re.compile(r\"\\s|\\.\\.|^\\.\")",
+  "new": "_HOSTNAME_BAD = re.compile(r\"\\.\\.|^\\.\")",
+  "tests": "tests/test_dhcp_options.py -k \"host_name\""
+ },
+ {
+  "name": "a host name with an empty label is accepted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "_HOSTNAME_BAD = re.compile(r\"\\s|\\.\\.|^\\.\")",
+  "new": "_HOSTNAME_BAD = re.compile(r\"\\s|^\\.\")",
+  "tests": "tests/test_dhcp_options.py -k \"host_name\""
+ },
+ {
+  "name": "a host name that starts with a dot is accepted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "_HOSTNAME_BAD = re.compile(r\"\\s|\\.\\.|^\\.\")",
+  "new": "_HOSTNAME_BAD = re.compile(r\"\\s|\\.\\.\")",
+  "tests": "tests/test_dhcp_options.py -k \"host_name\""
+ },
+ {
+  "name": "the host name of a Kea reservation is not judged",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "HOSTNAME_FIELDS = {\"kea_reservation\": (\"hostname\",), ",
+  "new": "HOSTNAME_FIELDS = {\"kea_reservation\": (\"hostnamex\",), ",
+  "tests": "tests/test_dhcp_options.py -k \"host_name\""
+ },
+ {
+  "name": "the host name of a dnsmasq host is not judged",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"dhcp_host\": (\"host\",)}\n_HOSTNAME_BAD",
+  "new": "\"dhcp_host\": (\"hostx\",)}\n_HOSTNAME_BAD",
+  "tests": "tests/test_dhcp_options.py -k \"host_name\""
+ },
+ {
+  "name": "no host name is judged",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    for name in HOSTNAME_FIELDS.get(kind, ()):",
+  "new": "    for name in ():",
+  "tests": "tests/test_dhcp_options.py -k \"host_name\""
+ },
+ {
+  "name": "the lost address of execute is not asked for",
+  "file": "app/services/network_change_service.py",
+  "old": "    address_lost = network_kinds_dhcp.own_address_lost(host)      # taken back at every execute",
+  "new": "    address_lost = False",
+  "tests": "tests/test_network_changes.py -k \"stale_answer\""
+ },
+ {
+  "name": "a lost address is answered with the bare confirmation",
+  "file": "app/services/network_change_service.py",
+  "old": "raise api_error(409, ErrorCode.NETWORK_ACK_STALE, seen=\"none\", now=\", \".join(codes))",
+  "new": "raise api_error(409, ErrorCode.NETWORK_ACK_REQUIRED, reasons=\", \".join(codes))",
+  "tests": "tests/test_network_changes.py -k \"stale_answer\""
+ },
+ {
+  "name": "every refusal for a missing confirmation is stale",
+  "file": "app/services/network_change_service.py",
+  "old": "if address_lost and acknowledged_risks is None and \"dhcp_opnexus_address_unknown\" in codes:",
+  "new": "if acknowledged_risks is None:",
+  "tests": "tests/test_network_changes.py -k \"stale_answer or unknown_own_address\""
+ },
+ {
+  "name": "a reservation address that another reservation holds is not noticed",
+  "file": "app/services/network_csv.py",
+  "old": "            if ip != held and [e for e in addresses.get(ip, []) if current is None or e[\"_uuid\"] != current[\"_uuid\"]]:",
+  "new": "            if False:",
+  "tests": "tests/test_network_csv.py -k \"address_that_another_reservation\""
+ },
+ {
+  "name": "the addresses of the Kea reservations are not collected",
+  "file": "app/services/network_csv.py",
+  "old": "        if kind == \"kea_reservation\" and _ip_text(entry[\"ip_address\"]):",
+  "new": "        if False:",
+  "tests": "tests/test_network_csv.py -k \"address_that_another_reservation\""
+ },
+ {
+  "name": "a reservation is refused for its own address",
+  "file": "app/services/network_csv.py",
+  "old": "if ip != held and [e for e in addresses.get(ip, []) if current is None or e[\"_uuid\"] != current[\"_uuid\"]]:",
+  "new": "if [e for e in addresses.get(ip, []) if current is None or e[\"_uuid\"] != current[\"_uuid\"]]:",
+  "tests": "tests/test_network_csv.py -k \"address_that_another_reservation\""
+ },
+ {
+  "name": "two spellings of one address are two addresses",
+  "file": "app/services/network_csv.py",
+  "old": "        return str(ipaddress.ip_address(value.strip())) if value and value.strip() else None",
+  "new": "        return value.strip() or None",
+  "tests": "tests/test_network_csv.py -k \"address_that_another_reservation\""
+ },
+ {
+  "name": "the restart of Unbound is announced for a preview without changes",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if any(value != before.get(key) for key, value in after.items()):",
+  "new": "    if True:",
+  "tests": "tests/test_unbound_settings.py -k \"nothing_to_change or says_that_unbound_restarts\""
+ },
+ {
+  "name": "the restart of Unbound is announced only when every value changes",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if any(value != before.get(key) for key, value in after.items()):",
+  "new": "    if all(value != before.get(key) for key, value in after.items()):",
+  "tests": "tests/test_unbound_settings.py -k \"nothing_to_change\""
+ },
+ {
+  "name": "switching the duty on counts as a weakening",
+  "file": "app/services/approval_policy.py",
+  "old": "    switched_on = before == 0 and after > 0",
+  "new": "    switched_on = False",
+  "tests": "tests/test_approval_fixa.py -k \"test_weakenings or switching_the_duty_on\""
+ },
+ {
+  "name": "a duty that stays off counts as switched on",
+  "file": "app/services/approval_policy.py",
+  "old": "    switched_on = before == 0 and after > 0",
+  "new": "    switched_on = before == 0",
+  "tests": "tests/test_approval_fixa.py -k \"test_weakenings or switching_the_duty_on\""
+ },
+ {
+  "name": "non-approvers only is no weakening ever",
+  "file": "app/services/approval_policy.py",
+  "old": "and old[\"applies_to\"] != \"non_approvers\" and not switched_on:",
+  "new": "and old[\"applies_to\"] != \"non_approvers\" and False:",
+  "tests": "tests/test_approval_fixa.py -k \"test_weakenings or switching_the_duty_on\""
+ },
+ {
+  "name": "self-approval is no weakening ever",
+  "file": "app/services/approval_policy.py",
+  "old": "if new[\"allow_self_approval\"] and not old[\"allow_self_approval\"] and not switched_on:",
+  "new": "if new[\"allow_self_approval\"] and not old[\"allow_self_approval\"] and True:",
+  "tests": "tests/test_approval_fixa.py -k \"test_weakenings or switching_the_duty_on\""
+ },
+ {
+  "name": "self-approval counts as a weakening when the duty is switched on",
+  "file": "app/services/approval_policy.py",
+  "old": "if new[\"allow_self_approval\"] and not old[\"allow_self_approval\"] and not switched_on:",
+  "new": "if new[\"allow_self_approval\"] and not old[\"allow_self_approval\"]:",
+  "tests": "tests/test_approval_fixa.py -k \"test_weakenings or switching_the_duty_on\""
+ },
+ {
+  "name": "non-approvers only counts as a weakening when the duty is switched on",
+  "file": "app/services/approval_policy.py",
+  "old": "and old[\"applies_to\"] != \"non_approvers\" and not switched_on:",
+  "new": "and old[\"applies_to\"] != \"non_approvers\":",
+  "tests": "tests/test_approval_fixa.py -k \"test_weakenings or switching_the_duty_on\""
+ },
+ {
+  "name": "ISC next to Kea is not found",
+  "file": "app/services/dhcp_checks.py",
+  "old": "        items = [{\"service\": \"isc\", \"with\": name} for name, state in others if state is not None and state.enabled is True]",
+  "new": "        items = []",
+  "tests": "tests/test_dhcp_checks.py -k \"isc_next_to or isc_alone or isc_and_another or severities or empty_firewall\""
+ },
+ {
+  "name": "an unknown other service counts as on",
+  "file": "app/services/dhcp_checks.py",
+  "old": "for name, state in others if state is not None and state.enabled is True]",
+  "new": "for name, state in others if state is not None and state.enabled is not False]",
+  "tests": "tests/test_dhcp_checks.py -k \"isc_next_to or isc_alone or isc_and_another or severities or empty_firewall\""
+ },
+ {
+  "name": "an unknown other service next to ISC is not undecided",
+  "file": "app/services/dhcp_checks.py",
+  "old": "        return [], any(state is None or state.enabled is None for _, state in others)",
+  "new": "        return [], False",
+  "tests": "tests/test_dhcp_checks.py -k \"isc_next_to or isc_alone or isc_and_another or severities or empty_firewall\""
+ },
+ {
+  "name": "an unknown ISC next to another service is not undecided",
+  "file": "app/services/dhcp_checks.py",
+  "old": "    return [], (isc is None or isc.enabled is None) and other_on",
+  "new": "    return [], False",
+  "tests": "tests/test_dhcp_checks.py -k \"isc_next_to or isc_alone or isc_and_another or severities or empty_firewall\""
+ },
+ {
+  "name": "an unknown ISC is undecided without another service",
+  "file": "app/services/dhcp_checks.py",
+  "old": "    return [], (isc is None or isc.enabled is None) and other_on",
+  "new": "    return [], isc is None or isc.enabled is None",
+  "tests": "tests/test_dhcp_checks.py -k \"isc_next_to or isc_alone or isc_and_another or severities or empty_firewall\""
+ },
+ {
+  "name": "the ISC check is not a finding",
+  "file": "app/services/dhcp_checks.py",
+  "old": "        out.append(_finding(w, IDS[16], \"error\", with_isc, ()))",
+  "new": "        pass",
+  "tests": "tests/test_dhcp_checks.py -k \"isc_next_to or isc_alone or isc_and_another or severities or empty_firewall\""
+ },
+ {
+  "name": "the ISC check is a warning",
+  "file": "app/services/dhcp_checks.py",
+  "old": "        out.append(_finding(w, IDS[16], \"error\", with_isc, ()))",
+  "new": "        out.append(_finding(w, IDS[16], \"warning\", with_isc, ()))",
+  "tests": "tests/test_dhcp_checks.py -k \"isc_next_to or isc_alone or isc_and_another or severities or empty_firewall\""
+ },
+ {
+  "name": "ISC on several interfaces is not a note of the report",
+  "file": "app/services/isc_migration.py",
+  "old": "    if len(enabled) > 1:\n        notes.append(\"isc_other_interfaces\")",
+  "new": "    if len(enabled) > 99:\n        notes.append(\"isc_other_interfaces\")",
+  "tests": "tests/test_isc_migration.py -k \"more_than_one_interface\""
+ },
+ {
+  "name": "an interface that is not enabled in ISC counts for the note",
+  "file": "app/services/isc_migration.py",
+  "old": "    if len(enabled) > 1:\n        notes.append(\"isc_other_interfaces\")",
+  "new": "    if len(isc.interfaces) > 1:\n        notes.append(\"isc_other_interfaces\")",
+  "tests": "tests/test_isc_migration.py -k \"more_than_one_interface\""
+ },
+ {
+  "name": "the option note is given without an option",
+  "file": "app/services/isc_migration.py",
+  "old": "    if target == \"kea\" and any(t.kind == \"kea_option\" for i in interfaces for item in i.items for t in item.targets):",
+  "new": "    if target == \"kea\":",
+  "tests": "tests/test_isc_migration.py -k \"own_kea_options\""
+ },
+ {
+  "name": "the option note is given for dnsmasq as well",
+  "file": "app/services/isc_migration.py",
+  "old": "    if target == \"kea\" and any(t.kind == \"kea_option\" for i in interfaces for item in i.items for t in item.targets):",
+  "new": "    if any(t.kind != \"nothing\" for i in interfaces for item in i.items for t in item.targets):",
+  "tests": "tests/test_isc_migration.py -k \"own_kea_options\""
+ },
+ {
+  "name": "the batch does not name the other ISC interfaces",
+  "file": "app/services/isc_migration.py",
+  "old": "    if any(i.enabled and i.key != interface for i in report.interfaces):\n        notes.append(\"isc_other_interfaces\")",
+  "new": "    if False:\n        notes.append(\"isc_other_interfaces\")",
+  "tests": "tests/test_isc_migration_batch.py -k \"other_interfaces_that_isc\""
+ },
+ {
+  "name": "the batch counts the migrated interface as another one",
+  "file": "app/services/isc_migration.py",
+  "old": "    if any(i.enabled and i.key != interface for i in report.interfaces):",
+  "new": "    if any(i.enabled for i in report.interfaces):",
+  "tests": "tests/test_isc_migration_batch.py -k \"other_interfaces_that_isc\""
+ },
+ {
+  "name": "the batch counts an interface that is off in ISC",
+  "file": "app/services/isc_migration.py",
+  "old": "    if any(i.enabled and i.key != interface for i in report.interfaces):",
+  "new": "    if any(i.key != interface for i in report.interfaces):",
+  "tests": "tests/test_isc_migration_batch.py -k \"other_interfaces_that_isc\""
+ },
+ {
+  "name": "the batch names the options without one",
+  "file": "app/services/isc_migration.py",
+  "old": "    if options:\n        notes.append(\"kea_options_unrequested\")",
+  "new": "    if True:\n        notes.append(\"kea_options_unrequested\")",
+  "tests": "tests/test_isc_migration_batch.py -k \"other_interfaces_that_isc\""
+ }
+]

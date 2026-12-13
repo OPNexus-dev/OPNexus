@@ -1,0 +1,28 @@
+{
+  "_fixture": {
+    "source": "live+derived",
+    "host": "test-fw-3",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "answer envelope live, the lab has no row; rows rebuilt from KeaDhcpv4.xml ha_peers.peer (code, not live)"
+  },
+  "rows": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000671",
+      "name": "host-a",
+      "role": "primary",
+      "%role": "Primary",
+      "url": "http://192.0.2.2:8000/"
+    },
+    {
+      "uuid": "00000000-0000-4000-8000-000000000672",
+      "name": "host-b",
+      "role": "standby",
+      "%role": "Standby",
+      "url": "http://192.0.2.3:8000/"
+    }
+  ],
+  "rowCount": 2,
+  "total": 2,
+  "current": 1
+}

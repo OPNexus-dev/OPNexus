@@ -22,11 +22,11 @@ VPN_INTERRUPTED = (
 
 
 @asynccontextmanager
-async def resource_lease(kind: str, resource_id: uuid.UUID):
+async def resource_lease(kind: str, resource_id: uuid.UUID, busy: ErrorCode = ErrorCode.VPN_DEPLOY_LAEUFT_BEREITS):
     params = {"a": zlib.crc32(kind.encode()) & 0x7FFFFFFF, "b": resource_id.int & 0x7FFFFFFF}
     async with engine.connect() as conn:
         if not await conn.scalar(text("SELECT pg_try_advisory_lock(:a, :b)"), params):
-            raise api_error(409, ErrorCode.VPN_DEPLOY_LAEUFT_BEREITS)
+            raise api_error(409, busy)
         try:
             yield
         finally:

@@ -1,0 +1,1283 @@
+[
+ {
+  "name": "a double quote is allowed in a Kea text field",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if '\"' in fields.get(name, \"\") or \"\\\\\" in fields.get(name, \"\"):",
+  "new": "if \"\\\\\" in fields.get(name, \"\"):",
+  "tests": "tests/test_dhcp_options.py -k quote_backslash"
+ },
+ {
+  "name": "a backslash is allowed in a Kea text field",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if '\"' in fields.get(name, \"\") or \"\\\\\" in fields.get(name, \"\"):",
+  "new": "if '\"' in fields.get(name, \"\"):",
+  "tests": "tests/test_dhcp_options.py -k quote_backslash"
+ },
+ {
+  "name": "the character check forgets the option data",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"kea_option\": {\"data\", \"match_data\"},",
+  "new": "\"kea_option\": {\"match_data\"},",
+  "tests": "tests/test_dhcp_options.py -k quote_backslash"
+ },
+ {
+  "name": "the character check forgets the boot file of a reservation",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"kea_reservation\": {\"option_data.domain_search\", \"option_data.tftp_server_name\", \"option_data.boot_file_name\", \"option_data.domain_name\"},",
+  "new": "\"kea_reservation\": {\"option_data.domain_search\", \"option_data.tftp_server_name\", \"option_data.domain_name\"},",
+  "tests": "tests/test_dhcp_options.py -k quote_backslash"
+ },
+ {
+  "name": "the character check forgets the search domains of a subnet",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"kea_subnet\": {\"option_data.domain_search\", \"option_data.tftp_server_name\", \"option_data.boot_file_name\", \"option_data.domain_name\"},",
+  "new": "\"kea_subnet\": {\"option_data.tftp_server_name\", \"option_data.boot_file_name\", \"option_data.domain_name\"},",
+  "tests": "tests/test_dhcp_options.py -k quote_backslash"
+ },
+ {
+  "name": "an add without the required value is sent on",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "(action == \"add\" and not fields.get(name, \"\").strip())",
+  "new": "(False and not fields.get(name, \"\").strip())",
+  "tests": "tests/test_dhcp_options.py -k required_field"
+ },
+ {
+  "name": "an edit may empty the required value",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "(action == \"set\" and name in fields and not fields[name].strip())",
+  "new": "(False and name in fields and not fields[name].strip())",
+  "tests": "tests/test_dhcp_options.py -k required_field"
+ },
+ {
+  "name": "an edit is asked for a value it does not touch",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "(action == \"set\" and name in fields and not fields[name].strip())",
+  "new": "(action == \"set\" and not fields.get(name, \"\").strip())",
+  "tests": "tests/test_dhcp_options.py -k 'required_field or does_not_touch'"
+ },
+ {
+  "name": "the kea option needs no description",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {\"kea_option\": (\"code\", \"description\"),",
+  "new": "REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {\"kea_option\": (\"code\",),",
+  "tests": "tests/test_dhcp_options.py -k required_field"
+ },
+ {
+  "name": "the boot entry needs no file name",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"dnsmasq_boot\": (\"filename\",), \"dnsmasq_tag\": (\"tag\",)}",
+  "new": "\"dnsmasq_boot\": (), \"dnsmasq_tag\": (\"tag\",)}",
+  "tests": "tests/test_dhcp_options.py -k required_field"
+ },
+ {
+  "name": "the DDNS fields of a subnet become writable",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"option_data.classless_static_route\", \"option_data.static_routes\", \"match-client-id\", \"ping_check\", \"option\"},",
+  "new": "\"option_data.classless_static_route\", \"option_data.static_routes\", \"match-client-id\", \"ping_check\", \"option\", \"ddns_key_secret\"},",
+  "tests": "tests/test_dhcp_options.py -k 'ddns or named'"
+ },
+ {
+  "name": "a reservation may set the ping check",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"option_data.classless_static_route\", \"option_data.static_routes\", \"option\"},",
+  "new": "\"option_data.classless_static_route\", \"option_data.static_routes\", \"option\", \"ping_check\"},",
+  "tests": "tests/test_dhcp_options.py -k a_reservation_has_the_option_block"
+ },
+ {
+  "name": "the options of a reservation lose the time servers",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"option_data.domain_search\", \"option_data.time_servers\", \"option_data.tftp_server_name\", \"option_data.boot_file_name\",\n                        \"option_data.classless_static_route\"",
+  "new": "\"option_data.domain_search\", \"option_data.tftp_server_name\", \"option_data.boot_file_name\",\n                        \"option_data.classless_static_route\"",
+  "tests": "tests/test_dhcp_options.py -k a_reservation_has_the_option_block"
+ },
+ {
+  "name": "the kinds are not all in the table of the restarting kinds",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"dnsmasq_tag\": \"dnsmasq\",\n",
+  "new": "",
+  "tests": "tests/test_dhcp_options.py -k 'registered or receiver'"
+ },
+ {
+  "name": "a second tag with the same name is allowed",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "UNIQUE_FIELDS: dict[str, str] = {\"kea_option\": \"description\", \"dnsmasq_tag\": \"tag\"}",
+  "new": "UNIQUE_FIELDS: dict[str, str] = {\"kea_option\": \"description\"}",
+  "tests": "tests/test_dhcp_options.py -k 'same_description or keep_its_own'"
+ },
+ {
+  "name": "an edit collides with itself",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": ".strip() == value and str(r.get(\"uuid\", \"\")) != (uuid or \"\") for r in rows)",
+  "new": ".strip() == value for r in rows)",
+  "tests": "tests/test_dhcp_options.py -k keep_its_own_value"
+ },
+ {
+  "name": "the duplicate check ignores the value (any other object blocks)",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if any(str(r.get(name, \"\")).strip() == value and str(r.get(\"uuid\", \"\")) != (uuid or \"\") for r in rows):",
+  "new": "if any(str(r.get(\"uuid\", \"\")) != (uuid or \"\") for r in rows):",
+  "tests": "tests/test_dhcp_options.py -k 'same_description or keep_its_own or nobody_holds'"
+ },
+ {
+  "name": "an unreadable list blocks as a duplicate",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    except OpnsenseAPIError:\n        return None\n    if any(str(r.get(name, \"\")).strip() == value",
+  "new": "    except OpnsenseAPIError:\n        return name, value[:80]\n    if any(str(r.get(name, \"\")).strip() == value",
+  "tests": "tests/test_dhcp_options.py -k cannot_be_read_gives_no_duplicate"
+ },
+ {
+  "name": "the option kinds ask the lock-out guard",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if kind in RESERVATION_FIELDS or kind in RANGE_KINDS:      # the option kinds",
+  "new": "if True:      # the option kinds",
+  "tests": "tests/test_dhcp_options.py -k lock_out_guard"
+ },
+ {
+  "name": "the users are also read on an edit",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if kind in dhcp_option_refs.USERS and action == \"del\" and uuid:",
+  "new": "if kind in dhcp_option_refs.USERS and uuid:",
+  "tests": "tests/test_dhcp_options.py -k 'a_delete_and_reads_nobody or not_a_delete or deleting or delete or deleted'"
+ },
+ {
+  "name": "the users are never read",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if kind in dhcp_option_refs.USERS and action == \"del\" and uuid:",
+  "new": "if False:",
+  "tests": "tests/test_dhcp_options.py -k 'deleting or tag or reservation_that or host_or_range'"
+ },
+ {
+  "name": "a boot change is every change of a subnet",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "or any(f in fields for f in PXE_FIELDS))):\n        context[\"dhcp_boot_clients\"]",
+  "new": "or True)):\n        context[\"dhcp_boot_clients\"]",
+  "tests": "tests/test_dhcp_options.py -k 'not_about_boot or boot_change or another_field'"
+ },
+ {
+  "name": "the leases are not asked for a boot change of a reservation",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "(kind in (\"kea_subnet\", \"kea_reservation\") and (action == \"del\" or any(f in fields for f in PXE_FIELDS)))",
+  "new": "(kind in (\"kea_subnet\",) and (action == \"del\" or any(f in fields for f in PXE_FIELDS)))",
+  "tests": "tests/test_dhcp_options.py -k boot_change_of_a_reservation"
+ },
+ {
+  "name": "the labels are not read for a change of tags",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if kind in REFERENCE_FIELDS and action != \"del\" and any(f in fields for f in REFERENCE_FIELDS[kind]):",
+  "new": "if False:",
+  "tests": "tests/test_dhcp_options.py -k 'named_by_the_firewalls_own_form or label'"
+ },
+ {
+  "name": "a delete of a used option is only a warning",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            blocks.append(_risk(\"dhcp_option_in_use\", count=len(names), names=\", \".join(names[:5])))",
+  "new": "            warnings.append(_risk(\"dhcp_option_in_use\", count=len(names), names=\", \".join(names[:5])))",
+  "tests": "tests/test_dhcp_options.py -k 'blocked or blocks'"
+ },
+ {
+  "name": "the in-use block names no user",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "names=\", \".join(names[:5])",
+  "new": "names=\"\"",
+  "tests": "tests/test_dhcp_options.py -k 'blocked_and_names'"
+ },
+ {
+  "name": "the in-use block counts wrong",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "count=len(names), names",
+  "new": "count=1, names",
+  "tests": "tests/test_dhcp_options.py -k 'tag_that_an_option or host_or_range'"
+ },
+ {
+  "name": "unknown users are no risk",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        elif not complete:\n            risks.append(_risk(\"dhcp_option_refs_unknown\"))",
+  "new": "        elif False:\n            risks.append(_risk(\"dhcp_option_refs_unknown\"))",
+  "tests": "tests/test_dhcp_options.py -k 'cannot_all_be_read or unreadable_list'"
+ },
+ {
+  "name": "unknown users are a block",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            risks.append(_risk(\"dhcp_option_refs_unknown\"))",
+  "new": "            blocks.append(_risk(\"dhcp_option_refs_unknown\"))",
+  "tests": "tests/test_dhcp_options.py -k 'cannot_all_be_read or unreadable_list'"
+ },
+ {
+  "name": "a user that was found does not block when the read was incomplete",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        if names:\n            blocks.append(_risk(\"dhcp_option_in_use\"",
+  "new": "        if names and complete:\n            blocks.append(_risk(\"dhcp_option_in_use\"",
+  "tests": "tests/test_dhcp_options.py -k found_blocks_even_when"
+ },
+ {
+  "name": "a duplicate is not a block",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        blocks.append(_risk(\"dhcp_option_duplicate\", field=duplicate[0], value=duplicate[1]))",
+  "new": "        warnings.append(_risk(\"dhcp_option_duplicate\", field=duplicate[0], value=duplicate[1]))",
+  "tests": "tests/test_dhcp_options.py -k 'same_description or keep_its_own'"
+ },
+ {
+  "name": "the boot warning comes for every change",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        touched = kind == \"dnsmasq_boot\" or any((before.get(f) or \"\") != (after.get(f) or \"\") for f in PXE_FIELDS)",
+  "new": "        touched = True",
+  "tests": "tests/test_dhcp_options.py -k 'another_field or boot_change'"
+ },
+ {
+  "name": "the boot warning never comes for a boot entry",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "touched = kind == \"dnsmasq_boot\" or any(",
+  "new": "touched = any(",
+  "tests": "tests/test_dhcp_options.py -k dnsmasq_boot_entry"
+ },
+ {
+  "name": "the boot warning does not come for an unchanged value",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "any((before.get(f) or \"\") != (after.get(f) or \"\") for f in PXE_FIELDS)",
+  "new": "any((after.get(f) or \"\") for f in PXE_FIELDS)",
+  "tests": "tests/test_dhcp_options.py -k 'sent_again_unchanged or another_field or boot_change'"
+ },
+ {
+  "name": "the boot warning claims clients on an unknown",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "_risk(\"dhcp_boot_change_affects_clients\", known=clients is True)",
+  "new": "_risk(\"dhcp_boot_change_affects_clients\", known=True)",
+  "tests": "tests/test_dhcp_options.py -k 'unknown_leases or boot_change'"
+ },
+ {
+  "name": "the boot warning is a risk that needs an acknowledgement",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            warnings.append(_risk(\"dhcp_boot_change_affects_clients\", known=clients is True))",
+  "new": "            risks.append(_risk(\"dhcp_boot_change_affects_clients\", known=clients is True))",
+  "tests": "tests/test_dhcp_options.py -k boot_change"
+ },
+ {
+  "name": "the lease read ignores the throttle",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if dhcp_leases.claim(host.id, \"option_leases\", dhcp_leases.THROTTLE_SECONDS, force=fresh):",
+  "new": "if dhcp_leases.claim(host.id, \"option_leases\", dhcp_leases.THROTTLE_SECONDS, force=True) and False:",
+  "tests": "tests/test_dhcp_options.py -k throttled"
+ },
+ {
+  "name": "the lease read is always forced",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"option_leases\", dhcp_leases.THROTTLE_SECONDS, force=fresh)",
+  "new": "\"option_leases\", dhcp_leases.THROTTLE_SECONDS, force=True)",
+  "tests": "tests/test_dhcp_options.py -k throttled"
+ },
+ {
+  "name": "the lease read shares the throttle with the lock-out guard",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "claim(host.id, \"option_leases\",",
+  "new": "claim(host.id, \"dhcp_leases\",",
+  "tests": "tests/test_dhcp_options.py -k 'throttle'"
+ },
+ {
+  "name": "the lease read ignores a cut table",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "listed.stats.get(\"truncated\") or backend in listed.unavailable",
+  "new": "backend in listed.unavailable",
+  "tests": "tests/test_dhcp_options.py -k incomplete"
+ },
+ {
+  "name": "the lease read ignores an unavailable service",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "listed.stats.get(\"truncated\") or backend in listed.unavailable",
+  "new": "listed.stats.get(\"truncated\")",
+  "tests": "tests/test_dhcp_options.py -k incomplete"
+ },
+ {
+  "name": "the lease read keeps the leases of the other service",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if lease.backend == backend and (ip := _ip(lease.address)) is not None]",
+  "new": "if (ip := _ip(lease.address)) is not None]",
+  "tests": "tests/test_dhcp_options.py -k 'only_the_addresses'"
+ },
+ {
+  "name": "a failed lease read is an empty list",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    except OpnsenseAPIError:\n        return None\n    found = [ip for lease",
+  "new": "    except OpnsenseAPIError:\n        return []\n    found = [ip for lease",
+  "tests": "tests/test_dhcp_options.py -k 'only_the_addresses or incomplete or unknown_leases'"
+ },
+ {
+  "name": "a boot entry never has clients",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    if kind == \"dnsmasq_boot\":\n        return bool(leases)",
+  "new": "    if kind == \"dnsmasq_boot\":\n        return False",
+  "tests": "tests/test_dhcp_options.py -k dnsmasq_boot_entry"
+ },
+ {
+  "name": "any lease counts as a client of the subnet",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    return any(ip.version == subnet.version and ip in subnet for ip in leases)",
+  "new": "    return bool(leases)",
+  "tests": "tests/test_dhcp_options.py -k 'without_clients or boot_change_with'"
+ },
+ {
+  "name": "a reservation looks at the leases of nothing",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        text = by_id.subnet if by_id else (known.subnet if known else \"\")",
+  "new": "        text = \"\"",
+  "tests": "tests/test_dhcp_options.py -k boot_change_of_a_reservation"
+ },
+ {
+  "name": "a list of ids is named as one id",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "for part in (value or \"\").split(\",\") if part in names}",
+  "new": "for part in [value or \"\"] if part in names}",
+  "tests": "tests/test_dhcp_options.py -k 'change_labels or named_by'"
+ },
+ {
+  "name": "the labels forget the subnet of a reservation",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        if ids:\n            out[\"subnet\"] = {i: known[i] for i in sorted(ids)}",
+  "new": "        if False:\n            out[\"subnet\"] = {i: known[i] for i in sorted(ids)}",
+  "tests": "tests/test_dhcp_options.py -k change_labels"
+ },
+ {
+  "name": "an id that the form does not know gets a name",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if part in names}\n        if ids:\n            out[field]",
+  "new": "}\n        if ids:\n            out[field]",
+  "tests": "tests/test_dhcp_options.py -k change_labels"
+ },
+ {
+  "name": "the form's labels drop their selected value",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "out[name] = {k: str(o.get(\"value\", k)) for k, o in options.items() if k and isinstance(o, dict)}",
+  "new": "out[name] = {k: k for k, o in options.items() if k and isinstance(o, dict)}",
+  "tests": "tests/test_dhcp_options.py -k 'named_by or change_labels'"
+ },
+ {
+  "name": "the text check is skipped",
+  "file": "app/services/network_change_service.py",
+  "old": "    network_kinds_dhcp.check_fields(kind, clean)\n",
+  "new": "",
+  "tests": "tests/test_dhcp_options.py -k quote_backslash"
+ },
+ {
+  "name": "the required check is skipped",
+  "file": "app/services/network_change_service.py",
+  "old": "    network_kinds_dhcp.check_required(kind, action, fields)\n",
+  "new": "",
+  "tests": "tests/test_dhcp_options.py -k required_field"
+ },
+ {
+  "name": "the list shows the id instead of the label",
+  "file": "app/services/network_change_service.py",
+  "old": "value = row.get(f\"%{col}\") if col in labelled and row.get(f\"%{col}\") else row.get(source)",
+  "new": "value = row.get(col)",
+  "tests": "tests/test_dhcp_options.py -k list_of_options_shows"
+ },
+ {
+  "name": "the review gets no labels of the options",
+  "file": "app/services/network_change_service.py",
+  "old": "\"labels\": {**change_labels(kind, changes, net, context), **dns_change_labels(kind, changes, context)}",
+  "new": "\"labels\": {**dns_change_labels(kind, changes, context)}",
+  "tests": "tests/test_dhcp_options.py -k 'named_by or label'"
+ },
+ {
+  "name": "a row that has the field is read again",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "        if all(f in row for f in fields):\n            return dict(row)",
+  "new": "        if False:\n            return dict(row)",
+  "tests": "tests/test_dhcp_options.py -k carries_the_field"
+ },
+ {
+  "name": "a row without the field counts as unused",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "        flat = flatten(kind, node)\n        return {**row, **{f: flat.get(f, \"\") for f in fields}}",
+  "new": "        return {**row, **{f: \"\" for f in fields}}",
+  "tests": "tests/test_dhcp_options.py -k 'on_its_own or users_of or subnet_lists'"
+ },
+ {
+  "name": "the budget of reads has no end",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "            if self.left <= 0:\n                return None",
+  "new": "            if False:\n                return None",
+  "tests": "tests/test_dhcp_options.py -k cap"
+ },
+ {
+  "name": "an object that was not read is still complete",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "    return [g for g in got if g is not None], all(g is not None for g in got)",
+  "new": "    return [g for g in got if g is not None], True",
+  "tests": "tests/test_dhcp_options.py -k 'cap or failed_read'"
+ },
+ {
+  "name": "a failed search is complete",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "    except OpnsenseAPIError:\n        return [], False",
+  "new": "    except OpnsenseAPIError:\n        return [], True",
+  "tests": "tests/test_dhcp_options.py -k 'failed_read or unreadable_list'"
+ },
+ {
+  "name": "the answer is complete whatever a user kind said",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "        complete = complete and ok",
+  "new": "        complete = True",
+  "tests": "tests/test_dhcp_options.py -k 'cap or failed_read'"
+ },
+ {
+  "name": "a selected flag of 0 counts as chosen",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "o.get(\"selected\") in (1, \"1\", True)",
+  "new": "True",
+  "tests": "tests/test_dhcp_options.py -k 'only_a_selected_entry or on_its_own'"
+ },
+ {
+  "name": "a dnsmasq host does not use a tag",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "(\"dhcp_host\", (\"set_tag\",), (\"host\", \"ip\"))",
+  "new": "(\"dhcp_host\", (\"nothing\",), (\"host\", \"ip\"))",
+  "tests": "tests/test_dhcp_options.py -k 'they_set or tags_are_looked_for'"
+ },
+ {
+  "name": "a dnsmasq range does not use a tag",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "(\"dhcp_range\", (\"set_tag\",), (\"start_addr\",)),",
+  "new": "(\"dhcp_range\", (\"nothing\",), (\"start_addr\",)),",
+  "tests": "tests/test_dhcp_options.py -k tags_are_looked_for"
+ },
+ {
+  "name": "a boot entry does not use a tag",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "(\"dnsmasq_boot\", (\"tag\",), (\"filename\",)),",
+  "new": "(\"dnsmasq_boot\", (\"nothing\",), (\"filename\",)),",
+  "tests": "tests/test_dhcp_options.py -k tags_are_looked_for"
+ },
+ {
+  "name": "an option does not use its set tag",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "(\"dnsmasq_option\", (\"tag\", \"set_tag\"), (\"description\", \"option\"))",
+  "new": "(\"dnsmasq_option\", (\"tag\",), (\"description\", \"option\"))",
+  "tests": "tests/test_dhcp_options.py -k 'they_set or tags_are_looked_for'"
+ },
+ {
+  "name": "a reservation does not use an option",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "(\"kea_reservation\", (\"option\",), (\"ip_address\", \"hostname\"))",
+  "new": "(\"kea_reservation\", (\"nothing\",), (\"ip_address\", \"hostname\"))",
+  "tests": "tests/test_dhcp_options.py -k reservation_that_lists"
+ },
+ {
+  "name": "a user is named twice",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "                    if user not in refs.setdefault(ident, []):",
+  "new": "                    if True:\n                        refs.setdefault(ident, [])",
+  "tests": "tests/test_dhcp_options.py -k 'listed_once or subnet_lists or tags_are_looked_for'"
+ },
+ {
+  "name": "the question is not remembered per request",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "@memoized\nasync def users_of",
+  "new": "async def users_of",
+  "tests": "tests/test_dhcp_options.py -k asked_once_per_request"
+ },
+ {
+  "name": "an option that is used is called unused",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "for o in options if str(o.get(\"uuid\", \"\")) not in refs]",
+  "new": "for o in options]",
+  "tests": "tests/test_dhcp_options.py -k 'subnet_lists_is_used or an_option_that'"
+ },
+ {
+  "name": "an unused option is claimed on incomplete reads",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "(found, \"\") if (complete or not found) else (None, \"refs_incomplete\")",
+  "new": "(found, \"\")",
+  "tests": "tests/test_dhcp_options.py -k not_claimed"
+ },
+ {
+  "name": "an unused option is never claimed when something was found",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "(found, \"\") if (complete or not found) else (None, \"refs_incomplete\")",
+  "new": "(found, \"\") if complete else (None, \"refs_incomplete\")",
+  "tests": "tests/test_dhcp_options.py -k 'not_claimed or never_reported'"
+ },
+ {
+  "name": "a boot file with a TFTP server of its own is found",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "if _text(s.get(\"option_data.boot_file_name\")) and not _text(s.get(\"option_data.tftp_server_name\")) and not _text(s.get(\"next_server\")):",
+  "new": "if _text(s.get(\"option_data.boot_file_name\")) and not _text(s.get(\"next_server\")):",
+  "tests": "tests/test_dhcp_options.py -k boot_file_needs"
+ },
+ {
+  "name": "a boot file with a next server is found",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "if _text(s.get(\"option_data.boot_file_name\")) and not _text(s.get(\"option_data.tftp_server_name\")) and not _text(s.get(\"next_server\")):",
+  "new": "if _text(s.get(\"option_data.boot_file_name\")) and not _text(s.get(\"option_data.tftp_server_name\")):",
+  "tests": "tests/test_dhcp_options.py -k boot_file_needs"
+ },
+ {
+  "name": "a reservation does not inherit the server of its subnet",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "(\n                _text(parent.get(\"option_data.tftp_server_name\")) or _text(parent.get(\"next_server\")) if parent else \"\")",
+  "new": "\"\")",
+  "tests": "tests/test_dhcp_options.py -k boot_file_needs"
+ },
+ {
+  "name": "a reservation without a boot file is found",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "            if _text(r.get(\"option_data.boot_file_name\")) and not server:",
+  "new": "            if not server:",
+  "tests": "tests/test_dhcp_options.py -k boot_file_needs"
+ },
+ {
+  "name": "the boot check is complete on a partial read",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "boot, boot_reason = (items, \"\") if (complete_boot or items) else (None, \"refs_incomplete\")",
+  "new": "boot, boot_reason = (items, \"\")",
+  "tests": "tests/test_dhcp_options.py -k 'boot_file_needs or partial_read'"
+ },
+ {
+  "name": "the option checks judge a switched-off Kea",
+  "file": "app/services/dhcp_checks.py",
+  "old": "        if not w.evaluated(\"kea\"):\n            out.append(DhcpFinding(id=id_, severity=\"info\", passed=True, params={\"count\": 0})",
+  "new": "        if False:\n            out.append(DhcpFinding(id=id_, severity=\"info\", passed=True, params={\"count\": 0})",
+  "tests": "tests/test_dhcp_checks.py -k 'switched_off_or_missing or empty_firewall'"
+ },
+ {
+  "name": "the option checks pass without facts",
+  "file": "app/services/dhcp_checks.py",
+  "old": "        elif options is None:\n            out.append(DhcpFinding(id=id_, severity=\"info\", passed=None, params={\"reason\": \"not_read\"}))",
+  "new": "        elif options is None:\n            out.append(DhcpFinding(id=id_, severity=\"info\", passed=True, params={\"count\": 0}))",
+  "tests": "tests/test_dhcp_options.py -k 'catalogue or undecided'"
+ },
+ {
+  "name": "unknown facts pass",
+  "file": "app/services/dhcp_checks.py",
+  "old": "        elif items is None:\n            out.append(DhcpFinding(id=id_, severity=\"info\", passed=None, params={\"reason\": reason or \"unknown\"}))",
+  "new": "        elif items is None:\n            out.append(DhcpFinding(id=id_, severity=\"info\", passed=True, params={\"count\": 0}))",
+  "tests": "tests/test_dhcp_options.py -k could_not_be_read_are_undecided"
+ },
+ {
+  "name": "the reason of an unknown fact is lost",
+  "file": "app/services/dhcp_checks.py",
+  "old": "params={\"reason\": reason or \"unknown\"}",
+  "new": "params={\"reason\": \"unknown\"}",
+  "tests": "tests/test_dhcp_options.py -k could_not_be_read_are_undecided"
+ },
+ {
+  "name": "the unused option check takes the boot facts",
+  "file": "app/services/dhcp_checks.py",
+  "old": "(IDS[13], getattr(options, \"unused\", None), getattr(options, \"unused_reason\", \"\")),",
+  "new": "(IDS[13], getattr(options, \"boot\", None), getattr(options, \"boot_reason\", \"\")),",
+  "tests": "tests/test_dhcp_options.py -k 'findings_come_from'"
+ },
+ {
+  "name": "a found option finding is a warning",
+  "file": "app/services/dhcp_checks.py",
+  "old": "            out.append(_finding(w, id_, \"info\", items, ()))",
+  "new": "            out.append(_finding(w, id_, \"warning\", items, ()))",
+  "tests": "tests/test_dhcp_options.py -k findings_come_from"
+ },
+ {
+  "name": "the route reads the options of a missing Kea",
+  "file": "app/routers/dhcp.py",
+  "old": "if services.kea.installed is True and services.kea.enabled is not False else None",
+  "new": "if services.kea.installed is not False else None",
+  "tests": "tests/test_dhcp_options.py -k route"
+ },
+ {
+  "name": "the route never reads the options",
+  "file": "app/routers/dhcp.py",
+  "old": "options = await dhcp_option_checks.read(host) if services.kea.installed is True and services.kea.enabled is not False else None",
+  "new": "options = None",
+  "tests": "tests/test_dhcp_options.py -k route"
+ },
+ {
+  "name": "the route reads the options of a switched-off Kea",
+  "file": "app/routers/dhcp.py",
+  "old": "and services.kea.enabled is not False else None",
+  "new": " else None",
+  "tests": "tests/test_dhcp_options.py -k route"
+ },
+ {
+  "name": "kea option add uses another action",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"kea_option\": {\"body_key\": \"option\", \"base\": \"/kea/dhcpv4\", \"add\": \"add_option\",",
+  "new": "\"kea_option\": {\"body_key\": \"option\", \"base\": \"/kea/dhcpv4\", \"add\": \"addOption\",",
+  "tests": "tests/test_dhcp_options.py -k 'add_backs_up'"
+ },
+ {
+  "name": "kea option sends the wrong body key",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"kea_option\": {\"body_key\": \"option\",",
+  "new": "\"kea_option\": {\"body_key\": \"options\",",
+  "tests": "tests/test_dhcp_options.py -k 'add_backs_up'"
+ },
+ {
+  "name": "dnsmasq boot sends the wrong body key",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"dnsmasq_boot\": {\"body_key\": \"boot\",",
+  "new": "\"dnsmasq_boot\": {\"body_key\": \"dhcp_boot\",",
+  "tests": "tests/test_dhcp_options.py -k 'add_backs_up'"
+ },
+ {
+  "name": "dnsmasq tag deletes with another action",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"del\": \"del_tag\",",
+  "new": "\"del\": \"delete_tag\",",
+  "tests": "tests/test_dhcp_options.py -k 'delete_removes'"
+ },
+ {
+  "name": "dnsmasq option is applied with the Kea reconfigure",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"dnsmasq_option\": {\"body_key\": \"option\", \"base\": \"/dnsmasq/settings\", \"add\": \"add_option\", \"set\": \"set_option\", \"del\": \"del_option\",\n                       \"get\": \"get_option\", \"search\": \"search_option\", \"reconfigure\": \"/dnsmasq/service/reconfigure\"}",
+  "new": "\"dnsmasq_option\": {\"body_key\": \"option\", \"base\": \"/dnsmasq/settings\", \"add\": \"add_option\", \"set\": \"set_option\", \"del\": \"del_option\",\n                       \"get\": \"get_option\", \"search\": \"search_option\", \"reconfigure\": \"/kea/service/reconfigure\"}",
+  "tests": "tests/test_dhcp_options.py -k 'add_backs_up'"
+ },
+ {
+  "name": "kea option is applied with the dnsmasq reconfigure",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"get\": \"get_option\", \"search\": \"search_option\", \"reconfigure\": \"/kea/service/reconfigure\"},\n    \"dnsmasq_option\"",
+  "new": "\"get\": \"get_option\", \"search\": \"search_option\", \"reconfigure\": \"/dnsmasq/service/reconfigure\"},\n    \"dnsmasq_option\"",
+  "tests": "tests/test_dhcp_options.py -k 'add_backs_up'"
+ },
+ {
+  "name": "the dnsmasq tag cannot be changed",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"dnsmasq_tag\": {\"body_key\": \"tag\", \"base\": \"/dnsmasq/settings\", \"add\": \"add_tag\", \"set\": \"set_tag\",",
+  "new": "\"dnsmasq_tag\": {\"body_key\": \"tag\", \"base\": \"/dnsmasq/settings\", \"add\": \"add_tag\", \"set\": \"set_tags\",",
+  "tests": "tests/test_dhcp_options.py -k 'edit_sends_only'"
+ },
+ {
+  "name": "the dnsmasq tag is not accepted by the schema",
+  "file": "app/schemas/network.py",
+  "old": "\"dnsmasq_boot\", \"dnsmasq_tag\",",
+  "new": "\"dnsmasq_boot\",",
+  "tests": "tests/test_dhcp_options.py -k 'accepted_by_the_one or add_backs_up'"
+ },
+ {
+  "name": "uint8 reaches 256",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"uint8\": (0, 255)",
+  "new": "\"uint8\": (0, 256)",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "uint16 reaches 65536",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"uint16\": (0, 65535)",
+  "new": "\"uint16\": (0, 65536)",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "uint32 reaches 2^32",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"uint32\": (0, 4294967295)",
+  "new": "\"uint32\": (0, 4294967296)",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "int32 goes below its minimum",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"int32\": (-2147483648, 2147483647)",
+  "new": "\"int32\": (-2147483649, 2147483647)",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "int32 goes above its maximum",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"int32\": (-2147483648, 2147483647)",
+  "new": "\"int32\": (-2147483648, 2147483648)",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "an ipv6 address is fine for an ipv4 option",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "version = 4 if encoding == \"ipv4-address\" else 6",
+  "new": "version = 4 if encoding == \"ipv4-address\" else None",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "an ipv4 address is fine for an ipv6 option",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "version = 4 if encoding == \"ipv4-address\" else 6",
+  "new": "version = None",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "a hex of the form 0x.. is accepted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "r\"(?:[0-9a-fA-F]{2})+\"",
+  "new": "r\"(?:0x)?(?:[0-9a-fA-F]{2})+\"",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "a name has no length limit",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "0 < len(name) <= 253",
+  "new": "0 < len(name)",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "a name label may be any length",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?",
+  "new": "[A-Za-z0-9](?:[A-Za-z0-9-]{0,}[A-Za-z0-9])?",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "a name label may start with a hyphen",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "r\"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\")",
+  "new": "r\"[A-Za-z0-9-](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\")",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "a text has no length limit",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "return len(data.encode(\"utf-8\")) <= OPTION_BYTES",
+  "new": "return True",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "the length of a text counts characters",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "len(data.encode(\"utf-8\")) <= OPTION_BYTES",
+  "new": "len(data) <= OPTION_BYTES",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "the match data is not judged",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "OPTION_DATA_PAIRS = ((\"data\", \"encoding\", \"code\"), (\"match_data\", \"match_encoding\", \"match_code\"))",
+  "new": "OPTION_DATA_PAIRS = ((\"data\", \"encoding\", \"code\"),)",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "a comma in a tag name is fine",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "DNSMASQ_WORD_BAD = re.compile(r\"[,\\s]\")",
+  "new": "DNSMASQ_WORD_BAD = re.compile(r\"[\\s]\")",
+  "tests": "tests/test_dhcp_options.py -k 'comma_or_blank or list_of_servers or misfit_is_refused'"
+ },
+ {
+  "name": "a blank in a tag name is fine",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "DNSMASQ_WORD_BAD = re.compile(r\"[,\\s]\")",
+  "new": "DNSMASQ_WORD_BAD = re.compile(r\"[,]\")",
+  "tests": "tests/test_dhcp_options.py -k 'comma_or_blank or list_of_servers or misfit_is_refused'"
+ },
+ {
+  "name": "the file name of a boot entry is not judged",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "((\"filename\", DNSMASQ_WORD_BAD), (\"servername\", DNSMASQ_WORD_BAD))",
+  "new": "((\"servername\", DNSMASQ_WORD_BAD),)",
+  "tests": "tests/test_dhcp_options.py -k 'comma_or_blank or list_of_servers or misfit_is_refused'"
+ },
+ {
+  "name": "the server name of a boot entry is not judged",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "((\"filename\", DNSMASQ_WORD_BAD), (\"servername\", DNSMASQ_WORD_BAD))",
+  "new": "((\"filename\", DNSMASQ_WORD_BAD),)",
+  "tests": "tests/test_dhcp_options.py -k 'comma_or_blank or list_of_servers or misfit_is_refused'"
+ },
+ {
+  "name": "the name of a tag is not judged",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"dnsmasq_tag\": ((\"tag\", DNSMASQ_WORD_BAD),),",
+  "new": "\"dnsmasq_tag\": (),",
+  "tests": "tests/test_dhcp_options.py -k 'comma_or_blank or list_of_servers or misfit_is_refused'"
+ },
+ {
+  "name": "the audit name ignores the description of the change",
+  "file": "app/services/network_change_service.py",
+  "old": "fields.get(\"name\") or fields.get(\"descr\") or fields.get(\"description\") or",
+  "new": "fields.get(\"name\") or fields.get(\"descr\") or",
+  "tests": "tests/test_dhcp_options.py -k 'audit_names'"
+ },
+ {
+  "name": "the audit name ignores the description the object had",
+  "file": "app/services/network_change_service.py",
+  "old": "or before_row.get(\"descr\")\n              or before_row.get(\"description\") or kind)",
+  "new": "or before_row.get(\"descr\")\n              or kind)",
+  "tests": "tests/test_dhcp_options.py -k 'audit_names'"
+ },
+ {
+  "name": "a finished change leaves the cache of the checks",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    dhcp_option_checks.forget(host)     # the objects the cache read are changed now",
+  "new": "    pass",
+  "tests": "tests/test_dhcp_options.py -k 'forgets_the_cache'"
+ },
+ {
+  "name": "the cache of the checks ignores a fresh read",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "if hit and not fresh and now < hit[0]:",
+  "new": "if hit and now < hit[0]:",
+  "tests": "tests/test_dhcp_options.py -k 'read_once_a_minute or ran_out or forgets_the_cache or each_search or share_one_budget or two_checks_share or refused_option_search or budget_are_not_read_again or shorter_time'"
+ },
+ {
+  "name": "the cache of the checks never runs out",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "if hit and not fresh and now < hit[0]:",
+  "new": "if hit and not fresh:",
+  "tests": "tests/test_dhcp_options.py -k 'read_once_a_minute or ran_out or forgets_the_cache or each_search or share_one_budget or two_checks_share or refused_option_search or budget_are_not_read_again or shorter_time'"
+ },
+ {
+  "name": "the cache of the checks is not used",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "if hit and not fresh and now < hit[0]:",
+  "new": "if False:",
+  "tests": "tests/test_dhcp_options.py -k 'read_once_a_minute or ran_out or forgets_the_cache or each_search or share_one_budget or two_checks_share or refused_option_search or budget_are_not_read_again or shorter_time'"
+ },
+ {
+  "name": "an entry that ran out is kept",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "for key in [k for k, (until, _) in _cache.items() if now >= until]:",
+  "new": "for key in []:",
+  "tests": "tests/test_dhcp_options.py -k 'read_once_a_minute or ran_out or forgets_the_cache or each_search or share_one_budget or two_checks_share or refused_option_search or budget_are_not_read_again or shorter_time'"
+ },
+ {
+  "name": "forget does not forget",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "    _cache.pop(str(host.id), None)\n\n\nasync def read",
+  "new": "    pass\n\n\nasync def read",
+  "tests": "tests/test_dhcp_options.py -k 'read_once_a_minute or ran_out or forgets_the_cache or each_search or share_one_budget or two_checks_share or refused_option_search or budget_are_not_read_again or shorter_time'"
+ },
+ {
+  "name": "the two checks read with a budget each",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "refs, complete = await dhcp_option_refs.collect(host, \"kea_option\", reads)",
+  "new": "refs, complete = await dhcp_option_refs.collect(host, \"kea_option\")",
+  "tests": "tests/test_dhcp_options.py -k 'read_once_a_minute or ran_out or forgets_the_cache or each_search or share_one_budget or two_checks_share or refused_option_search or budget_are_not_read_again or shorter_time'"
+ },
+ {
+  "name": "the boot check reads with a budget of its own",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "subnets, ok_subnets = await dhcp_option_refs.rows_with(host, \"kea_subnet\", BOOT, reads)",
+  "new": "subnets, ok_subnets = await dhcp_option_refs.rows_with(host, \"kea_subnet\", BOOT, dhcp_option_refs.Reads(host))",
+  "tests": "tests/test_dhcp_options.py -k 'read_once_a_minute or ran_out or forgets_the_cache or each_search or share_one_budget or two_checks_share or refused_option_search or budget_are_not_read_again or shorter_time'"
+ },
+ {
+  "name": "a search is read again every time",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "        if kind not in self._searches:",
+  "new": "        if True:",
+  "tests": "tests/test_dhcp_options.py -k 'each_search or eight_objects or cap or share_one or two_checks_share'"
+ },
+ {
+  "name": "an object is read again every time",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "        if key not in self._nodes:",
+  "new": "        if True:",
+  "tests": "tests/test_dhcp_options.py -k 'each_search or eight_objects or cap or share_one or two_checks_share'"
+ },
+ {
+  "name": "the reads of objects are not counted",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "            self.left -= 1\n",
+  "new": "            pass\n",
+  "tests": "tests/test_dhcp_options.py -k 'each_search or eight_objects or cap or share_one or two_checks_share'"
+ },
+ {
+  "name": "any number of objects are read at once",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "CONCURRENCY = 8",
+  "new": "CONCURRENCY = 800",
+  "tests": "tests/test_dhcp_options.py -k 'each_search or eight_objects or cap or share_one or two_checks_share'"
+ },
+ {
+  "name": "one object is read at a time",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "CONCURRENCY = 8",
+  "new": "CONCURRENCY = 1",
+  "tests": "tests/test_dhcp_options.py -k 'each_search or eight_objects or cap or share_one or two_checks_share'"
+ },
+ {
+  "name": "an edit is judged only on what is sent",
+  "file": "app/services/network_change_service.py",
+  "old": "{**await network_kinds_dhcp.option_defaults(host, kind, action, fields), **after}",
+  "new": "dict(fields)",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "an add without an encoding gets no default",
+  "file": "app/services/network_change_service.py",
+  "old": "{**await network_kinds_dhcp.option_defaults(host, kind, action, fields), **after}",
+  "new": "dict(after)",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "an unrelated edit of a wrong option is blocked",
+  "file": "app/services/network_change_service.py",
+  "old": "**after},\n                                         set(fields) if action == \"set\" else None)",
+  "new": "**after},\n                                         None)",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "the encoding alone is not judged",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if touched is not None and not touched.intersection((data, encoding, code)):",
+  "new": "if touched is not None and not touched.intersection((data,)):",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "every pair is judged whatever is touched",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if touched is not None and not touched.intersection((data, encoding, code)):",
+  "new": "if False:",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "a delete is judged too",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if kind != \"kea_option\" or action == \"del\":",
+  "new": "if kind != \"kea_option\":",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "another kind is judged",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if kind != \"kea_option\" or action == \"del\":",
+  "new": "if action == \"del\":",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "an empty data is judged",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if not (merged.get(data, \"\").strip() and merged.get(encoding)):",
+  "new": "if not merged.get(encoding):",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "the data is judged without an encoding",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if not (merged.get(data, \"\").strip() and merged.get(encoding)):",
+  "new": "if not merged.get(data, \"\").strip():",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "an edit reads the blank form too",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if kind != \"kea_option\" or action != \"add\":\n        return {}",
+  "new": "if kind != \"kea_option\":\n        return {}",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "the blank form is read although the encoding is sent",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if fields.get(data, \"\").strip() and not fields.get(encoding)]",
+  "new": "if fields.get(data, \"\").strip()]",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "an empty default is a default",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "return {name: blank[name] for name in wanted if blank.get(name)}",
+  "new": "return {name: blank.get(name, \"\") for name in wanted}",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "an unreadable blank form stops the preview",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    except OpnsenseAPIError:\n        return {}\n    return {name: blank[name]",
+  "new": "    except ZeroDivisionError:\n        return {}\n    return {name: blank[name]",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "an integer is refused",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "return _DECIMAL.fullmatch(text) is not None and low <= int(text) <= high",
+  "new": "return False",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "an integer has no range",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "low <= int(text) <= high",
+  "new": "True",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "int8 reaches 128",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"int8\": (-128, 127)",
+  "new": "\"int8\": (-128, 128)",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "int16 goes below its minimum",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"int16\": (-32768, 32767)",
+  "new": "\"int16\": (-32769, 32767)",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "an address with a scope is fine",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if part and \"%\" not in part and \"/\" not in part else None",
+  "new": "if part and \"/\" not in part else None",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "any address family is fine",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if address is None or address.version != version:",
+  "new": "if address is None:",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "a boolean is case sensitive",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "return text.lower() in (\"true\", \"false\", \"0\", \"1\")",
+  "new": "return text in (\"true\", \"false\", \"0\", \"1\")",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "hex of an odd length is fine",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "r\"(?:[0-9a-fA-F]{2})+\"",
+  "new": "r\"[0-9a-fA-F]+\"",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "hex does not have to be hex",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "r\"(?:[0-9a-fA-F]{2})+\"",
+  "new": "r\"(?:[0-9a-zA-Z]{2})+\"",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "a hex with colons is accepted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "r\"(?:[0-9a-fA-F]{2})+\"",
+  "new": "r\"(?:[0-9a-fA-F]{2}:?)+\"",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "hex octets need two digits",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "r\"(?:[0-9a-fA-F]{2})+\"",
+  "new": "r\"(?:[0-9a-fA-F]{1,2})+\"",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "an empty hex is fine",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "r\"(?:[0-9a-fA-F]{2})+\"",
+  "new": "r\"(?:[0-9a-fA-F]{2})*\"",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form or hex_data_is_byte_pairs'"
+ },
+ {
+  "name": "a list of host names is accepted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    if encoding == \"fqdn\":\n        return _fqdn_ok(text)",
+  "new": "    if encoding == \"fqdn\":\n        return all(_fqdn_ok(n.strip()) for n in text.split(\",\"))",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "a host name label may start with a hyphen",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "_FQDN_LABEL = re.compile(r\"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\")",
+  "new": "_FQDN_LABEL = re.compile(r\"[A-Za-z0-9-]{1,63}\")",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "a final dot of a host name is accepted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "for label in name.split(\".\"))",
+  "new": "for label in name.rstrip(\".\").split(\".\"))",
+  "tests": "tests/test_dhcp_options.py -k 'fits_its_encoding or does_not_fit or object_as_it_will_be or no_data_no_encoding or misfit or data_alone or keeps_the_data_valid or without_an_encoding or blank_form'"
+ },
+ {
+  "name": "the tag an option sets is not judged",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"dnsmasq_option\": ((\"set_tag\", DNSMASQ_WORD_BAD),),",
+  "new": "\"dnsmasq_option\": (),",
+  "tests": "tests/test_dhcp_options.py -k 'comma_or_blank or list_of_servers or misfit_is_refused'"
+ },
+ {
+  "name": "an option value may not hold a comma",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"dnsmasq_option\": ((\"set_tag\", DNSMASQ_WORD_BAD),),",
+  "new": "\"dnsmasq_option\": ((\"set_tag\", DNSMASQ_WORD_BAD), (\"value\", DNSMASQ_WORD_BAD)),",
+  "tests": "tests/test_dhcp_options.py -k 'comma_or_blank or list_of_servers or misfit_is_refused'"
+ },
+ {
+  "name": "an option value may not hold a blank",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"dnsmasq_option\": ((\"set_tag\", DNSMASQ_WORD_BAD),),",
+  "new": "\"dnsmasq_option\": ((\"set_tag\", DNSMASQ_WORD_BAD), (\"value\", re.compile(r\"\\s\"))),",
+  "tests": "tests/test_dhcp_options.py -k 'comma_or_blank or list_of_servers or misfit_is_refused'"
+ },
+ {
+  "name": "a change of any kind is checked for a stopped service",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "service = RUNNING_AFTER_APPLY.get(kind)",
+  "new": "service = RUNNING_AFTER_APPLY.get(kind, \"kea\")",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "dnsmasq is not looked at after its own changes",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"dnsmasq_tag\": \"dnsmasq\", \"dhcp_range\": \"dnsmasq\"",
+  "new": "\"dhcp_range\": \"dnsmasq\"",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "Kea is looked at for a dnsmasq change",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "state = services.kea if service == \"kea\" else services.dnsmasq",
+  "new": "state = services.kea",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "dnsmasq is looked at for a Kea change",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "state = services.kea if service == \"kea\" else services.dnsmasq",
+  "new": "state = services.dnsmasq",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "the state of the service is read from the cache",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "services = await dhcp_service.detect(host, fresh=True)",
+  "new": "services = await dhcp_service.detect(host)",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "the service is looked at once",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "for look in range(RECHECK_LOOKS):",
+  "new": "for look in range(1):",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "the looks are cut to two",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "RECHECK_LOOKS = 4 ",
+  "new": "RECHECK_LOOKS = 2 ",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "the looks are made without a pause",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            await asyncio.sleep(RECHECK_SECONDS)\n        services",
+  "new": "            pass\n        services",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "the pause between the looks is shorter",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "RECHECK_SECONDS = 2 ",
+  "new": "RECHECK_SECONDS = 1 ",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "a service that is switched off is down",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if not (state.enabled is True and state.running is False):\n            return False\n    return True",
+  "new": "if not (state.running is False):\n            return False\n    return True",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "a service of which nobody knows is down",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if not (state.enabled is True and state.running is False):\n            return False\n    return True",
+  "new": "if not (state.enabled is True and not state.running):\n            return False\n    return True",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "a service that is not known to be on is checked as on",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if not (state.enabled is True and state.running is False):\n            return False\n    return True",
+  "new": "if not (state.enabled is not False and state.running is False):\n            return False\n    return True",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "the check has no deadline",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "return service if await asyncio.wait_for(_service_stopped(host, service), RECHECK_DEADLINE) else None",
+  "new": "return service if await _service_stopped(host, service) else None",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "a check that ran out is a stopped service",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    except asyncio.TimeoutError:\n        return None\n\n\ndef release",
+  "new": "    except asyncio.TimeoutError:\n        return service\n\n\ndef release",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "the change is verified although the service is down",
+  "file": "app/services/network_change_service.py",
+  "old": "        verified = False\n        mismatches = [*mismatches, f\"{stopped}_not_running\"]",
+  "new": "        mismatches = [*mismatches, f\"{stopped}_not_running\"]",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "the service is never looked at after an apply",
+  "file": "app/services/network_change_service.py",
+  "old": "stopped = None if cosmetic else await network_kinds_dhcp.service_down(host, kind)",
+  "new": "stopped = None",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "the stopped service is not named",
+  "file": "app/services/network_change_service.py",
+  "old": "f\"{stopped}_not_running\"",
+  "new": "\"kea_not_running\"",
+  "tests": "tests/test_dhcp_options.py -k 'service_that_is_on or only_the_kinds or comes_back_within or looks_wait or the_service_does_not_run'"
+ },
+ {
+  "name": "an incomplete answer is not kept",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "CACHE_SECONDS_INCOMPLETE = 20",
+  "new": "CACHE_SECONDS_INCOMPLETE = 0",
+  "tests": "tests/test_dhcp_options.py -k 'read_once_a_minute or ran_out or forgets_the_cache or each_search or share_one_budget or two_checks_share or refused_option_search or budget_are_not_read_again or shorter_time'"
+ },
+ {
+  "name": "an incomplete answer is kept a day",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "CACHE_SECONDS_INCOMPLETE = 20",
+  "new": "CACHE_SECONDS_INCOMPLETE = 86400",
+  "tests": "tests/test_dhcp_options.py -k 'read_once_a_minute or ran_out or forgets_the_cache or each_search or share_one_budget or two_checks_share or refused_option_search or budget_are_not_read_again or shorter_time'"
+ },
+ {
+  "name": "the cache is kept a day",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "CACHE_SECONDS = 60",
+  "new": "CACHE_SECONDS = 86400",
+  "tests": "tests/test_dhcp_options.py -k 'read_once_a_minute or ran_out or forgets_the_cache or each_search or share_one_budget or two_checks_share or refused_option_search or budget_are_not_read_again or shorter_time'"
+ },
+ {
+  "name": "an answer is always kept for a minute",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "now + (CACHE_SECONDS if complete else CACHE_SECONDS_INCOMPLETE)",
+  "new": "now + CACHE_SECONDS",
+  "tests": "tests/test_dhcp_options.py -k 'read_once_a_minute or ran_out or forgets_the_cache or each_search or share_one_budget or two_checks_share or refused_option_search or budget_are_not_read_again or shorter_time'"
+ },
+ {
+  "name": "an answer is always kept for 20 seconds",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "now + (CACHE_SECONDS if complete else CACHE_SECONDS_INCOMPLETE)",
+  "new": "now + CACHE_SECONDS_INCOMPLETE",
+  "tests": "tests/test_dhcp_options.py -k 'read_once_a_minute or ran_out or forgets_the_cache or each_search or share_one_budget or two_checks_share or refused_option_search or budget_are_not_read_again or shorter_time'"
+ },
+ {
+  "name": "an answer that is half complete is complete",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "complete = facts.unused is not None and facts.boot is not None",
+  "new": "complete = facts.unused is not None or facts.boot is not None",
+  "tests": "tests/test_dhcp_options.py -k 'read_once_a_minute or ran_out or forgets_the_cache or each_search or share_one_budget or two_checks_share or refused_option_search or budget_are_not_read_again or shorter_time'"
+ },
+ {
+  "name": "every answer is complete",
+  "file": "app/services/dhcp_option_checks.py",
+  "old": "complete = facts.unused is not None and facts.boot is not None",
+  "new": "complete = True",
+  "tests": "tests/test_dhcp_options.py -k 'read_once_a_minute or ran_out or forgets_the_cache or each_search or share_one_budget or two_checks_share or refused_option_search or budget_are_not_read_again or shorter_time'"
+ },
+ {
+  "name": "the lease read of an execute uses the cached services",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "await dhcp_service.detect(host, fresh=fresh), dhcp_leases.GUARD_MAX_ROWS",
+  "new": "await dhcp_service.detect(host), dhcp_leases.GUARD_MAX_ROWS",
+  "tests": "tests/test_dhcp_options.py -k 'lease_read_of_an_execute'"
+ }
+]

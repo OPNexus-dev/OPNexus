@@ -16,6 +16,9 @@
     "cancel": "Cancel",
     "close": "Close",
     "requestFailed": "Request failed",
+    "authUnreachableTitle": "OPNexus cannot be reached",
+    "authUnreachable": "The sign-in could not be checked just now, for example because the network changed. You are not signed out; this page tries again by itself.",
+    "authRetry": "Try again",
     "loading": "Loading…",
     "moreActions": "More actions",
     "filter": "Filter",
@@ -276,6 +279,7 @@
     },
     "system": {
       "intro": "These values used to live only in the server's .env. A value set there still applies and is locked here. Addresses, TLS and database access deliberately stay in the .env: a wrong value would lock you out of this very interface.",
+      "boolOn": "Switched on",
       "saved": "Settings saved",
       "changed": "changed",
       "fromServer": "from server ({env})",
@@ -289,12 +293,14 @@
         "security": "Sign-in and sessions",
         "operation": "Rollouts and firewall access",
         "monitoring": "Sampling and retention",
+        "notifications": "Alarm timing",
         "integrations": "External monitoring and mail"
       },
       "groupHint": {
         "security": "Protection against guessed passwords and how long sign-ins last.",
         "operation": "The safety net when rolling out and patience with slow firewalls.",
         "monitoring": "How often OPNexus measures and how long it keeps the data. Shorter intervals mean more requests to the firewalls.",
+        "notifications": "How long a difference may wait for the HA sync before OPNexus raises the network alarm.",
         "integrations": "Heartbeat for an external watcher and trust for a mail server with its own CA."
       },
       "unit": {
@@ -342,6 +348,14 @@
           "label": "Warn when tables fill up",
           "hint": "From this share of a firewall's table-entry limit on, the alias preview shows how full the tables get. A hint only; a rollout is refused only when the firewall surely could not load it."
         },
+        "naming_sampler_enabled": {
+          "label": "Measure DHCP pool usage and DNS counters",
+          "hint": "Every five minutes OPNexus counts how many addresses of each DHCP pool are leased and reads the sums of Unbound, firewall after firewall. Only numbers are stored, never a device, a MAC address or a name. Off: nothing is asked and nothing is stored; the alarm \"DHCP pool almost full\" then stays quiet."
+        },
+        "dhcp_pool_alarm_percent": {
+          "label": "Alarm: DHCP pool full from",
+          "hint": "A DHCP pool that is at least this full in two measurements in a row raises the alarm \"DHCP pool almost full\". It closes when the pool is five points below this value."
+        },
         "resource_poll_interval_seconds": {
           "label": "Resource sampling interval",
           "hint": "How often memory, load, disk, gateways and services of the firewalls are measured."
@@ -353,6 +367,10 @@
         "rule_observe_interval_seconds": {
           "label": "Rule history interval",
           "hint": "How often the firewalls' rules and counters are read for the history and the rule analysis."
+        },
+        "network_sync_grace_hours": {
+          "label": "Grace period for a pending sync",
+          "hint": "A difference that only lies on the receiving side of the HA sync is shown as \"sync pending\" and stays silent. If it is still there after this many hours, the alarm \"Network deviation in the cluster\" is raised: the sync probably does not run."
         },
         "update_check_interval_hours": {
           "label": "Version check interval",
@@ -553,6 +571,7 @@
       "tokens": "API tokens",
       "network-devices": "Devices",
       "network-compare": "Compare",
+      "addresses": "Addresses",
       "hostsystem-tunables": "Tunables",
       "hostsystem-cron": "Cron",
       "hostsystem-syslog": "Syslog",
@@ -1317,6 +1336,7 @@
       "protocol_any": "Protocol “any” is not supported",
       "protocol_missing": "Protocol missing",
       "no_redirect": "“No redirect” rule (No RDR)",
+      "pools_too_long": "the pools of the subnet are too long for one field (more than 255 characters): move some ranges by hand",
       "no_target": "No target set",
       "filter_rule_linked": "Creates or is linked to an associated filter rule",
       "negated_source": "Source is inverted (NOT)",
@@ -1680,6 +1700,7 @@
         "delete": "Delete certificate request “{name}”"
       },
       "network": {
+        "batch_execute": "Batch change on {name} ({count} rows, {risks} risks to confirm)",
         "execute": "Network change on {name} ({object}, {change})"
       },
       "generic": "Change ({route})"
@@ -2154,6 +2175,16 @@
     "SICHERUNG_WURDE_SEIT_DER_VORSCHAU_VERAENDERT_ODER_IST_2732C4DD": "The backup changed or disappeared after the preview. Open the preview again.",
     "TLS_HARDENING_IST_AKTIVIERT_ABER_ES_WURDE_NOCH_F53C81DD": "TLS hardening is enabled, but no key material has been stored",
     "TOO_MANY_LOGIN_ATTEMPTS": "Too many failed attempts. Try again in {wait} seconds.",
+    "DHCP_LEASES_THROTTLED": "The leases of this firewall were read a moment ago. Try again in {wait} seconds.",
+    "ADDRESSES_HOST_IDS_INVALID": "The list of firewalls is not valid.",
+    "ADDRESSES_TOO_MANY_HOSTS": "The live lease search reads at most {max} firewalls at a time. Narrow it down.",
+    "ADDRESSES_SUBNET_INVALID": "Enter an IPv4 network such as 192.0.2.0/24.",
+    "ADDRESSES_SUBNET_TOO_LARGE": "The network is too large: use a /{min_prefix} or smaller.",
+    "ADDRESSES_NO_DATA": "The DHCP configuration of this firewall has not been read yet. Try again in a few minutes.",
+    "DNS_DIAGNOSTICS_THROTTLED": "Too many DNS tests in a short time. Try again in {wait} seconds.",
+    "DNS_LOCALDATA_THROTTLED": "The local data of this firewall was read a moment ago. Try again in {wait} seconds.",
+    "DNS_NO_ACTIVE_BLOCKLIST": "No active blocklist policy is known for this firewall, so there is nothing to test.",
+    "DNS_BLOCKLIST_STATE_UNKNOWN": "OPNexus cannot see this firewall's blocklist policies (not read yet, or the API user may not read the Unbound settings). Read the firewall again or give the API user the right, then test.",
     "TUNNEL_HAT_KEINE_ZIEL_HOSTS": "The tunnel has no target hosts",
     "TUNNEL_NICHT_GEFUNDEN": "Tunnel not found",
     "TUNNEL_WURDE_INZWISCHEN_GEAENDERT_NEU_LADEN_UND_AENDERUNGEN_50830F70": "The tunnel changed in the meantime. Reload and review the changes again.",
@@ -2221,11 +2252,28 @@
     "ADOPT_LINK_BUSY": "The object has an open confirmation or rollback. Confirm or resolve it first, then link.",
     "OUTBOUND_MODE_BLOCKS_ADOPT": "{host}: in outbound NAT mode “{mode}” OPNsense does not list manual rules. Switch the mode to Hybrid/Manual in OPNsense itself, then they can be adopted. OPNexus does not change this mode.",
     "NETWORK_ACK_REQUIRED": "This change can cut the connection to the firewall and must be confirmed explicitly ({reasons})",
+    "NETWORK_ACTION_INVALID": "The settings \"{kind}\" exist once per firewall and can only be changed, not created or deleted (action \"{action}\").",
+    "NETWORK_ACK_STALE": "The risks of this change have changed since the preview. They are now: {now}. Check them again. Nothing was changed.",
     "NETWORK_APPLY_UNCERTAIN": "The change was written, but applying it on “{host}” failed or is unclear. Check the firewall; backup: {backup_id}",
+    "NETWORK_CHANGE_RUNNING": "Another change of this firewall is still being applied (a blocklist download can take several minutes). Wait until it has finished, then try again.",
+    "NETWORK_BATCH_INVALID": "The batch is not valid: {reason}. Nothing was changed.",
+    "NETWORK_BATCH_THROTTLED": "A batch check for this firewall was made a moment ago. Wait {wait} seconds and try again.",
+    "NETWORK_UNDO_ENTRY_NOT_FOUND": "This history entry does not exist for this firewall.",
+    "NETWORK_UNDO_REFUSED": "This entry cannot be taken back ({reason}). Nothing was changed.",
+    "NETWORK_BATCH_ROLLED_BACK": "Row {row} could not be written ({reason}). Everything written before it was taken back and nothing was applied. Backup: {backup_id}",
+    "NETWORK_BATCH_PARTIAL": "The batch failed and taking it back is incomplete: {count} object(s) may still be on the firewall. They become active with the next apply of that service. Check the history. Backup: {backup_id}",
+    "NETWORK_BATCH_PLAN_TIMEOUT": "The firewall answered too slowly to check the batch within {seconds} seconds. Nothing was changed. Try again later.",
+    "CSV_INVALID": "The file cannot be read in: {reason}",
+    "CSV_THROTTLED": "The CSV of this firewall was read a moment ago. Wait {wait} seconds and try again.",
+    "CSV_SOURCE_UNAVAILABLE": "The ISC configuration of this firewall cannot be read right now ({reason}). Try again later.",
     "NETWORK_BACKUP_FAILED": "Backup of “{host}” before the change failed – nothing was changed",
     "NETWORK_CHANGE_BLOCKED": "The change is not possible ({reasons})",
     "NETWORK_FIELD_INVALID": "Invalid field: {field}",
     "NETWORK_ITEM_NOT_FOUND": "The object does not exist on the firewall (any more)",
+    "KEA_MAC_OR_CLIENT_ID": "A Kea reservation needs either a MAC address or a client ID, not both and not neither.",
+    "KEA_IP_REQUIRED": "A Kea reservation needs an IP address: OPNsense refuses one without it.",
+    "KEA_IP_OUTSIDE_SUBNET": "The address {ip} is not inside the reservation's subnet {subnet}.",
+    "KEA_POOL_OUTSIDE_SUBNET": "The address pool {pool} is not completely inside the subnet {subnet}.",
     "UPDATER_UNAVAILABLE": "The updater is not enabled or not reachable.",
     "UPDATER_BUSY": "An update or rollback is already running.",
     "UPDATER_REJECTED": "The updater rejected the request ({reason}).",
@@ -2901,7 +2949,9 @@
       "vpn": "VPN",
       "certificates": "Certificates",
       "groups": "Groups",
-      "policy-hierarchy": "Policy hierarchy"
+      "policy-hierarchy": "Policy hierarchy",
+      "dns": "DNS records",
+      "addresses": "Addresses"
     },
     "dialog": "Search",
     "placeholder": "Search pages, hosts, rules, aliases, NAT, VPN …",
@@ -3502,6 +3552,7 @@
     "perm": {
       "hosts": {
         "read": "See the firewalls, their status and their data",
+        "leases": "See the DHCP leases with MAC addresses and device names (personal data: no API token below the admin scope holds it)",
         "prepare": "Edit host variables and similar drafts",
         "operate": "Operate firewalls: services, boot environments, interface and DNS/DHCP changes",
         "manage": "Register, edit and remove firewalls",
@@ -3666,7 +3717,10 @@
     },
     "reason": {
       "root_password": "root may log in over SSH with a password",
-      "password": "SSH accepts password login"
+      "password": "SSH accepts password login",
+      "open_resolver_sure": "A WAN rule lets DNS queries reach the firewall: the resolver is reachable from the internet and can be abused for attacks.",
+      "open_resolver_possible": "Whether a WAN rule lets DNS through could not be determined for sure (alias, schedule or negation in a WAN rule).",
+      "open_resolver_no_rule": "No rule on the WAN lets DNS through, so the default block of the WAN holds. Unbound itself would answer anyone, so it is worth a look at its access list; this note costs no points."
     },
     "checks": {
       "webgui_https": {
@@ -3754,6 +3808,54 @@
         "fail": "{count} rule(s) have matched nothing for at least 30 days.",
         "unknown": "Still collecting data: a rule counts as unused only after 30 days without a hit.",
         "fix": "Check whether the rule is still needed and disable or delete it."
+      },
+      "dns_open_resolver": {
+        "title": "DNS resolver not open to the internet",
+        "ok": "Unbound is not reachable for everyone from the internet: it does not listen on the WAN or only allows your own networks.",
+        "fail": "Unbound listens on the WAN and answers queries from any address. {reason}",
+        "fix": "Under Services › Unbound DNS › Access Lists set the default action to “Deny” and allow only your own networks, or limit the network interfaces under General to the internal ones. You do not need a WAN rule for port 53 for that."
+      },
+      "dns_rebind_protection": {
+        "title": "DNS rebind protection on",
+        "ok": "Unbound removes private addresses from answers for public names.",
+        "fail": "The list of private addresses is empty: a name from the internet may point to addresses in your network (DNS rebinding).",
+        "fix": "Under Services › Unbound DNS › Advanced fill the list “Private Addresses” with your private networks; the default is enough."
+      },
+      "dns_dot_verify": {
+        "title": "DNS over TLS verifies the certificate",
+        "ok": "Every DNS over TLS forward verifies the certificate of the server.",
+        "fail": "{count} DNS over TLS forward(s) without “Verify CN”: the connection is encrypted, but the certificate of the server is not verified.",
+        "fix": "Under Services › Unbound DNS › DNS over TLS enter the name that is in the certificate of the server (field “Verify CN”)."
+      },
+      "dns_identity": {
+        "title": "DNS resolver does not reveal name and version",
+        "ok": "Unbound reveals neither its name nor its version.",
+        "fail": "Unbound reveals its name or its version when asked.",
+        "fix": "Under Services › Unbound DNS › Advanced switch on “Hide Identity” and “Hide Version”."
+      },
+      "dns_dnssec": {
+        "title": "DNSSEC on",
+        "ok": "Unbound checks the DNSSEC signatures of answers.",
+        "fail": "DNSSEC is off: Unbound does not check the signatures of answers. This is a note, not an error: some forwarders and internal zones do not work with it.",
+        "fix": "Under Services › Unbound DNS › General switch on “DNSSEC” if your upstream servers and zones allow it."
+      },
+      "dns_query_logging": {
+        "title": "DNS queries are not logged",
+        "ok": "Unbound does not write the queries of the devices to its log.",
+        "fail": "Unbound logs every DNS query. That shows which device resolves which names (privacy) and fills the log.",
+        "fix": "Under Services › Unbound DNS › Advanced switch off “Log Queries” as soon as you no longer need the logging."
+      },
+      "dhcp_on_wan": {
+        "title": "No DHCP server on the WAN",
+        "ok": "No DHCP server hands out addresses on a WAN interface.",
+        "fail": "{count} DHCP server(s) hand out addresses on a WAN interface: foreign devices in the network of your provider could get addresses from your range.",
+        "fix": "Switch off the DHCP server on the WAN interface or put the range on the right interface."
+      },
+      "dhcp_huge_lease": {
+        "title": "DHCP lease time at most 7 days",
+        "ok": "No lease time is longer than 7 days.",
+        "fail": "{count} lease time(s) over 7 days: addresses of devices that were switched off long ago stay taken for a long time. This is only a note.",
+        "fix": "Shorten the lease time (hours to a few days are usual) unless you need the long time on purpose."
       }
     },
     "hits": {
@@ -3770,7 +3872,8 @@
         "disabled": "disabled"
       }
     },
-    "cleanupLink": "Show the candidates in cleanup"
+    "cleanupLink": "Show the candidates in cleanup",
+    "fixLink": "Fix in OPNexus"
   },
   "tokens": {
     "title": "API tokens",
@@ -3989,7 +4092,8 @@
       "gui_access": "GUI access",
       "rule_order": "Rule order",
       "blueprint": "Blueprints",
-      "blueprint_run": "Blueprint set-up"
+      "blueprint_run": "Blueprint set-up",
+      "dhcp": "DHCP leases"
     },
     "action": {
       "start": "Start",
@@ -4053,7 +4157,9 @@
       "end": "Session ended",
       "relink": "Link repaired",
       "move": "Move",
-      "reassert-ordering": "Reassert order"
+      "reassert-ordering": "Reassert order",
+      "leases": { "view": "Lease table viewed" },
+      "migration": { "view": "ISC move report viewed", "batch": "ISC move change prepared" }
     },
     "status": {
       "requested": "Requested",
@@ -4343,6 +4449,136 @@
     "resetDone": "Two-factor reset for {name}."
   },
   "network": {
+    "csv": {
+      "title": "CSV export and import",
+      "intro": "Download the objects of this firewall as a CSV file, change them in a spreadsheet and read the file back in. The import shows every line first; only then do you check the changes and apply them as a batch.",
+      "noDelete": "The import never deletes anything: objects that are not in the file stay as they are. A file has at most 100 data rows and {limit} KiB; larger changes go in several files. A cell that starts with = + - @ or a tab is refused, because a spreadsheet would run it as a formula.",
+      "kind": {
+        "kea_reservation": "Reservations (Kea)",
+        "dhcp_host": "Hosts (dnsmasq)",
+        "isc_staticmap": "Static assignments (ISC, export only)",
+        "dns_host": "Host overrides (Unbound)"
+      },
+      "download": "Download CSV",
+      "import": "Read in CSV…",
+      "needsLeases": "The export holds MAC addresses and names of devices: it needs the permission for device data (hosts.leases).",
+      "exportFailed": "The file could not be downloaded.",
+      "parseFailed": "The file could not be read.",
+      "summary": "{rows} lines: {new} new, {change} changes, {same} unchanged, {error} with errors",
+      "encodingNote": "The file is not UTF-8: it was read as Windows-1252. Check the umlauts below before you apply it.",
+      "fixFirst": "Fix the lines with errors first (lines {lines}) and read the file in again. Nothing can be applied while one line is wrong.",
+      "nothingToDo": "The file does not change anything on the firewall.",
+      "col": {
+        "object": "Object"
+      },
+      "unchanged": "unchanged",
+      "willAdd": "will be added",
+      "discard": "Discard",
+      "apply": "Check and apply…",
+      "done": "The import was applied.",
+      "cleared": "(cleared)",
+      "truncated": "The file holds only the first {max} lines; the list on the firewall is longer. Do not edit it and read it back in as if it were complete.",
+      "invalid": {
+        "too_large": "The file is larger than {limit} KiB.",
+        "empty": "The file is empty.",
+        "too_many_rows": "The file has more than {limit} data rows. Split it into several files.",
+        "no_rows": "The file has a header line but no data row.",
+        "encoding": "The file is no text OPNexus can read. Save it as a CSV file in UTF-8 (or Windows-1252).",
+        "header": "The first line does not hold the columns of this list. Missing: {missing}. Unknown: {unknown}. Twice: {duplicate}.",
+        "syntax": "The file is not a valid CSV file.",
+        "kind": "This kind of object cannot be read from a file.",
+        "export_only": "This list can only be downloaded, not read in."
+      },
+      "rowError": {
+        "columns_count": "The line has {found} cells instead of {expected}.",
+        "formula": "The cell “{column}” starts with = + - @ or a tab: it is refused so that a spreadsheet cannot run it as a formula. Remove the character.",
+        "duplicate_key": "This object is already in line {first}.",
+        "hidden_character": "The cell “{column}” contains a control or invisible character.",
+        "bool_invalid": "The cell “{column}” must be 1 or 0 (or yes or no).",
+        "rr_invalid": "The record type is not valid.",
+        "mac_invalid": "The cell “{column}” is not a MAC address such as 00:00:5e:00:53:01.",
+        "mac_and_client_id": "Give either a MAC address or a client ID, not both.",
+        "value_required": "The cell “{column}” is empty.",
+        "ip_invalid": "The cell “{column}” is not an IP address.",
+        "subnet_invalid": "The subnet is not a network such as 192.0.2.0/24.",
+        "subnet_unknown": "The firewall has no Kea subnet {subnet}. Create it first.",
+        "key_missing": "The line has no key. A Kea reservation needs the subnet and a MAC address or client ID, a dnsmasq host a MAC address or a host name, a host override host name, domain and record type.",
+        "ambiguous_target": "The firewall holds this object twice, so OPNexus cannot tell which one is meant. Clean it up in OPNsense first.",
+        "field_invalid": "The value of the cell “{column}” is not allowed (too long, wrong characters or wrong format).",
+        "name_taken": "Another host of the firewall already has this name. Change that host (by its MAC address) or use another name.",
+        "ip_taken": "Another host or reservation of the firewall already has this address.",
+        "name_twice": "This name is already used in line {first} of the file.",
+        "ip_twice": "This address is already used in line {first} of the file.",
+        "subnet_ambiguous": "The firewall has two Kea subnets {subnet}, so OPNexus cannot tell which one is meant. Clean it up in OPNsense first.",
+        "target_invalid": "The firewall names this object in a form OPNexus cannot address. Change it in OPNsense.",
+        "unknown": "The line cannot be used ({code})."
+      }
+    },
+    "batch": {
+      "title": "Batch change",
+      "intro": "Up to 100 changes to DNS and DHCP objects of this firewall, checked together and applied in one go.",
+      "checking": "Checking the batch against the firewall…",
+      "previewFailed": "The batch could not be checked.",
+      "applyFailed": "The batch could not be applied.",
+      "summary": "{rows} rows: {new} new, {change} changes, {same} unchanged, {error} with errors",
+      "row": "Row",
+      "col": { "row": "Row", "line": "Line", "object": "Object", "what": "What changes", "state": "State", "result": "Result" },
+      "cleared": "(cleared)",
+      "action": { "add": "Add", "set": "Change", "del": "Delete" },
+      "verdict": { "new": "New", "change": "Change", "same": "Unchanged", "error": "Error" },
+      "refTo": "belongs to the subnet of row {index}",
+      "refTargetError": "Row {index} has an error and this row depends on it.",
+      "unknownError": "The firewall or OPNexus refused this row ({code}).",
+      "blocksTitle": "This batch cannot be applied",
+      "risksTitle": "Please check before you apply",
+      "warningsTitle": "Notes",
+      "rows": "rows {rows}",
+      "lines": "lines {rows}",
+      "noRows": "whole batch",
+      "nothing": "The batch contains nothing that changes the firewall.",
+      "errorsFirst": "Fix the rows with errors first. Nothing can be applied while one row is wrong.",
+      "budget": "The rows are written one after the other (at most about {seconds} seconds), then applied once per service. A backup of the firewall configuration is saved first. If a row fails, everything written before it is taken back and nothing is applied.",
+      "ack": "I have read the risks above and want to apply this batch on {host}.",
+      "apply": "Apply batch",
+      "retryLater": "Wait {wait} seconds and check again.",
+      "applied": "Batch applied.",
+      "doneOk": "Applied and checked",
+      "doneUnverified": "Applied, {count} row(s) read back differently",
+      "doneRows": "{count} row(s) written. Backup before the change: {id}",
+      "unverifiedRows": "Rows that read back differently: {rows}",
+      "restart": "Check again",
+      "result": { "ok": "Checked", "mismatch": "Read back differently", "unchecked": "Not checked" },
+      "undo": "Undo this batch",
+      "undoHint": "Opens the counter-batch for a preview: the rows that were written, last row first. Nothing is written until you confirm it; it needs the same confirmations and approvals as any batch. Names OPNsense deleted together with an object (alias names) do not come back.",
+      "undoBanner": "Counter-batch to the batch you just applied",
+      "undoLabel": "Undo: {label}",
+      "failure": {
+        "refused": "the firewall refused it",
+        "deadline": "the time for writing ran out",
+        "ambiguous": "the firewall's answer was unclear",
+        "ref_unresolved": "the object it refers to was not written",
+        "internal": "an internal error"
+      },
+      "invalid": {
+        "empty": "The batch has no rows.",
+        "too_many": "The batch has more than {limit} rows.",
+        "too_large": "The batch is too large.",
+        "kind_not_allowed": "Row {index}: “{kind}” cannot be changed in a batch.",
+        "uuid_on_add": "Row {index}: a new object cannot have a UUID.",
+        "uuid_missing": "Row {index}: the object to change or delete needs its UUID.",
+        "duplicate_target": "Row {index} changes the same object as row {other}.",
+        "ref_forward": "Row {index}: “{field}” points to row {target}, which does not come before it.",
+        "ref_syntax": "Row {index}: “{field}” is not a valid reference.",
+        "ref_not_add": "Row {index}: “{field}” points to row {target}, which does not add anything.",
+        "ref_kind": "Row {index}: “{field}” points to row {target}, which is the wrong kind of object.",
+        "ref_deleted": "Row {index}: “{field}” points to an object that row {target} deletes.",
+        "ref_field": "Row {index}: a delete row cannot carry a reference in “{field}”.",
+        "bad_characters": "Row {index}: “{field}” contains an invisible or control character.",
+        "plan_time_missing": "The plan of a migration carries no time. Prepare the change again.",
+        "plan_time_future": "The time of the plan is in the future. Check the clock of your computer and prepare the change again.",
+        "plan_stale": "The plan is {age} seconds old (the limit is {limit}): the ISC configuration may have changed since. Prepare the change again."
+      }
+    },
     "host": "Firewall",
     "loadFailed": "Could not load network data.",
     "empty": "No entries.",
@@ -4363,7 +4599,9 @@
       "dns_hosts": "DNS entries",
       "dhcp_hosts": "DHCP hosts",
       "kea_subnets": "DHCP subnets",
-      "kea_reservations": "DHCP reservations"
+      "kea_reservations": "DHCP reservations",
+      "dhcp_ranges": "DHCP ranges",
+      "dns_forwards": "DNS forwards"
     },
     "col": {
       "device": "Device",
@@ -4402,12 +4640,26 @@
       "loopback": "Loopback",
       "gre": "GRE tunnel",
       "dns_forward": "DNS forwards",
+      "dns_dot": "DNS over TLS",
       "dhcp_range": "DHCP ranges (dnsmasq)",
       "gif": "GIF tunnel",
-      "vxlan": "VXLAN"
+      "vxlan": "VXLAN",
+      "dns_host_alias": "DNS alias",
+      "dns_acl": "DNS access list",
+      "dnsmasq_domain": "dnsmasq domain override",
+      "unbound_settings": "Unbound settings",
+      "dnsmasq_settings": "dnsmasq settings",
+      "kea_option": "DHCP option (Kea)",
+      "dnsmasq_option": "DHCP option (dnsmasq)",
+      "dnsmasq_boot": "Network boot (dnsmasq)",
+      "dnsmasq_tag": "DHCP tag (dnsmasq)",
+      "kea_settings": "Kea settings",
+      "dns_dnsbl": "DNS blocklist policy"
     },
     "field": {
       "if": "Parent interface",
+      "unreadable": "could not be read back",
+      "still_present": "still present",
       "tag": "VLAN tag",
       "pcp": "Priority (PCP)",
       "descr": "Description",
@@ -4458,6 +4710,8 @@
       "server": "Target address",
       "mx": "Mail server (MX)",
       "mxprio": "MX priority",
+      "txtdata": "Text content (TXT)",
+      "ttl": "TTL",
       "addptr": "PTR record",
       "addptrHint": "Create the matching PTR record",
       "description": "Description",
@@ -4481,7 +4735,13 @@
         "routers": "Gateway (router)",
         "domain_name_servers": "DNS servers",
         "domain_name": "Domain name",
-        "ntp_servers": "NTP servers"
+        "ntp_servers": "NTP servers",
+        "domain_search": "Domain search list",
+        "time_servers": "Time servers",
+        "classless_static_route": "Static routes (classless, option 121)",
+        "static_routes": "Static routes (option 33)",
+        "tftp_server_name": "TFTP server name (option 66)",
+        "boot_file_name": "Boot file name (option 67)"
       },
       "tunable": "Tunable",
       "value": "Value",
@@ -4525,6 +4785,7 @@
       "tunnel-remote-net": "Tunnel prefix",
       "greif": "Device",
       "type": "Type",
+      "port": "Port",
       "verify": "Verify certificate",
       "forward_tcp_upstream": "TCP to upstream",
       "forward_tcp_upstreamHint": "Forward queries over TCP",
@@ -4541,9 +4802,109 @@
       "vxlanremoteport": "Remote port",
       "vxlangroup": "Multicast group",
       "vxlandev": "Device",
-      "gifif": "Device"
+      "gifif": "Device",
+      "option_data_autocollect": "Collect options automatically",
+      "option_data_autocollectHint": "The firewall sets gateway, DNS servers, NTP servers and domain name itself",
+      "target": "Points to",
+      "action": "Action",
+      "networks": "Networks",
+      "srcip": "Source address",
+      "acls": {
+        "default_action": "Default action for clients without a rule"
+      },
+      "domain_needed": "Domain needed",
+      "domain_neededHint": "Do not forward names without a domain",
+      "no_private_reverse": "Private reverse lookups",
+      "no_private_reverseHint": "Do not forward reverse lookups of private addresses",
+      "strict_order": "Server order",
+      "strict_orderHint": "Ask the upstream servers strictly in the order listed",
+      "dnssec": "DNSSEC",
+      "dnssecHint": "Validate answers with DNSSEC",
+      "regdhcp": "DHCP leases",
+      "regdhcpHint": "Register DHCP leases as names",
+      "regdhcpstatic": "Static DHCP mappings",
+      "regdhcpstaticHint": "Register static DHCP mappings as names",
+      "regdhcpdomain": "Domain for DHCP names",
+      "lists": "Blocklist addresses (URLs)",
+      "allowlists": "Allowed domains",
+      "blocklists": "Blocked domains",
+      "wildcards": "Blocked domains with all subdomains",
+      "source_nets": "Client networks",
+      "address": "Answer address",
+      "nxdomainHint": "Answer blocked names with NXDOMAIN",
+      "cache_ttl": "Cache time (seconds)",
+      "dhcp": {
+        "domain": "Default domain (DHCP)",
+        "authoritative": "Authoritative",
+        "authoritativeHint": "This server is the only DHCP server of its networks",
+        "fqdn": "Fully qualified names",
+        "fqdnHint": "Add the domain to the names of DHCP clients"
+      },
+      "general": {
+        "dnssec": "DNSSEC",
+        "dnssecHint": "Validate answers with DNSSEC",
+        "regdhcp": "DHCP leases",
+        "regdhcpHint": "Register DHCP leases as names",
+        "regdhcpstatic": "Static DHCP mappings",
+        "regdhcpstaticHint": "Register static DHCP mappings as names",
+        "regdhcpdomain": "Domain for DHCP names",
+        "enabled": "Kea switched on",
+        "interfaces": "Networks Kea serves",
+        "valid_lifetime": "Lease time (seconds)",
+        "fwrules": "Firewall rules for DHCP",
+        "enabledHint": "Kea hands out addresses",
+        "fwrulesHint": "OPNsense creates the rules for DHCP traffic"
+      },
+      "advanced": {
+        "hideidentity": "Identity",
+        "hideidentityHint": "Hide the name of the resolver",
+        "hideversion": "Version",
+        "hideversionHint": "Hide the version of the resolver",
+        "prefetch": "Prefetch",
+        "prefetchHint": "Refresh popular names before they expire",
+        "prefetchkey": "Prefetch DNSKEY",
+        "prefetchkeyHint": "Fetch DNSKEY records early",
+        "dnssecstripped": "DNSSEC records",
+        "dnssecstrippedHint": "Remove DNSSEC records from answers",
+        "privateaddress": "Private ranges (rebind protection)",
+        "privatedomain": "Private domains",
+        "insecuredomain": "Domains without DNSSEC",
+        "logqueries": "Query log",
+        "logqueriesHint": "Log every query",
+        "logreplies": "Reply log",
+        "logrepliesHint": "Log every reply"
+      },
+      "forwarding": {
+        "enabled": "Forwarding",
+        "enabledHint": "Ask the system name servers instead of resolving on its own"
+      },
+      "code": "Option number",
+      "encoding": "Value type",
+      "data": "Value",
+      "force": "Always send",
+      "forceHint": "Send the option even if the client did not ask for it",
+      "match_code": "Only if the client sends option",
+      "match_encoding": "Type of the matching value",
+      "match_data": "Matching value",
+      "option": "Option",
+      "ownOptions": "Own options",
+      "option6": "Option (IPv6)",
+      "dhcpTag": "Only for clients with tag",
+      "setTag": "Tag to set",
+      "dhcpTagName": "Tag name",
+      "filename": "Boot file name",
+      "servername": "TFTP server name",
+      "address": "TFTP server address",
+      "match-client-id": "Match client ID",
+      "match-client-idHint": "Recognise clients by their client ID, not only by their MAC address",
+      "ping_check": "Ping check",
+      "ping_checkHint": "Ping an address before it is handed out"
     },
     "risks": {
+      "batch_del_not_restorable": "This delete cannot be taken back completely: the object holds values OPNexus does not read ({fields}). If the batch fails half-way, the object is brought back without them.",
+      "batch_ha_role_unknown": "The HA role of this firewall for {service} could not be read ({hosts}). If it receives {service} from a partner, the sync overwrites this change.",
+      "batch_ha_sync_target": "This firewall receives dnsmasq from {source} by HA sync. A change here is overwritten at the next sync.",
+      "network_batch_unfinished": "An earlier batch change on this firewall did not end cleanly (batch {batch_id}; services: {services}). What it left may become active with the next apply of that service. Check the history first.",
       "management_interface": "This change affects {device}, the interface OPNexus uses to reach the firewall. The connection may drop.",
       "management_address": "The address {address} is the one OPNexus uses to reach the firewall.",
       "management_unknown": "Which interface OPNexus uses to reach this firewall cannot be determined (NAT or a CARP address). The impact cannot be judged.",
@@ -4558,21 +4919,105 @@
       "use_flowid": "Use flow ID",
       "management_member": "{device} is the interface OPNexus uses to reach the firewall, and it is a member of this device. The connection may drop.",
       "hostname_dns": "This firewall is entered by name ({host}). If its own DNS (Unbound) answers that name, a change here can break the way OPNexus reaches it.",
-      "tunable_change": "Tunables change how the whole system behaves; some only apply after a reboot and some can make the firewall unusable."
+      "dhcp_opnexus_address": "This change concerns {address}, the address OPNexus uses to reach this firewall. If it changes, OPNexus can lose the connection.",
+      "dhcp_opnexus_address_unknown": "Which address OPNexus has at this firewall cannot be determined (NAT, a tunnel or a missing right on the state table). So it cannot be ruled out that this address range contains it and the connection drops.",
+      "dhcp_managed_host": "This change concerns {address}, the address OPNexus uses to reach the firewall “{host}”. If it changes, OPNexus can lose the connection to “{host}”.",
+      "tunable_change": "Tunables change how the whole system behaves; some only apply after a reboot and some can make the firewall unusable.",
+      "none": "none",
+      "hostname_dns_unclear": "This firewall is entered by name ({host}). This change can affect how that name is answered, and OPNexus cannot tell from the fields whether it does. If the name stops working, OPNexus no longer reaches the firewall.",
+      "dns_acl_cuts_networks": "After this change Unbound no longer answers the connected networks {networks} ({count}). Clients there lose name resolution.",
+      "dns_acl_cuts_opnexus": "After this change Unbound would no longer answer the address OPNexus asks from ({address}), and the firewall is entered by name: OPNexus could lose its way to the firewall.",
+      "dns_acl_state_unknown": "The access lists of this firewall could not be read, so OPNexus cannot check whether this change cuts off networks. Continue only if you know the current lists.",
+      "dns_rebind_off": "None of the usual private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, ...) is left in the list: answers from outside that name an address inside your network are no longer dropped (DNS rebinding).",
+      "dns_rebind_weakened": "{count} private range(s) are no longer in the list ({ranges}): answers from outside that name an address in them are no longer dropped (DNS rebinding).",
+      "dns_rebind_exempt_domains": "{count} domain(s) are now exempt from the rebind protection ({domains}): they may answer with private addresses, so a name there can point into your network.",
+      "dns_dnssec_exempt_domains": "DNSSEC is no longer checked for {count} domain(s) ({domains}): forged answers for them are accepted.",
+      "dns_dnssec_weakened": "The DNSSEC protection is lowered ({settings}): answers whose signatures are missing or wrong are accepted again.",
+      "dns_dnssec_forwarding": "With DNSSEC, every name goes to one upstream (the system name servers, or a forward without a domain). If that upstream does not pass the signatures on, names stop resolving (SERVFAIL) on every network behind this firewall.",
+      "dns_private_range_public": "{count} range(s) added to the rebind protection are not private ({ranges}). Unbound would drop every answer that names an address in them, so names that really live there stop resolving.",
+      "dns_forwarding_switch": "Switching the forwarding changes who answers unknown names. With the system name servers as the upstream, resolution depends on what the firewall is told by DHCP, PPP or its own setup.",
+      "dhcp_option_refs_unknown": "OPNexus could not read everything that might use this. If something still refers to it, the firewall may fail to apply its configuration.",
+      "dhcp_service_conflict_unknown": "OPNexus could not tell whether {services} already hands out addresses on an interface that Kea would now serve. If it does, two DHCP servers answer on one network.",
+      "kea_disable": "Kea stops handing out addresses in {count} network(s) that have reservations or leases: {subnets}. Devices keep their address until the lease ends, then they have none.",
+      "kea_interface_removed": "Kea stops serving {count} network(s) that have reservations or leases: {subnets}. Devices keep their address until the lease ends, then they have none.",
+      "kea_fwrules_off": "Without the automatic firewall rules, DHCP traffic only gets through with rules of your own. If there are none, clients get no address.",
+      "kea_inventory_unknown": "OPNexus could not read the subnets or reservations of Kea, so it cannot tell which networks lose their DHCP service. Check them before you confirm.",
+      "dhcp_isc_state_unknown": "OPNexus could not tell whether ISC DHCP is running. If it is, dnsmasq cannot start next to it (ISC holds UDP port 67 on every address): the range would take dnsmasq and, where it answers DNS, DNS down with it.",
+      "dhcp_kea_state_unknown": "OPNexus could not tell whether Kea is switched on. If it is, dnsmasq cannot start next to it (both need UDP port 67) and the range would take dnsmasq, and where it answers DNS also DNS, down.",
+      "dhcp_service_conflict_inactive": "{service} is set up for {interfaces} but is not running. If it is started later, two DHCP servers answer on that network.",
+      "dhcp_isc_configured_inactive": "ISC DHCP is set up for {interfaces} but is not running. When it starts again (a reboot, the service page) it takes UDP port 67 on every address, and {service} then gets no socket and hands out no addresses.",
+      "dns_dnsbl_hits_known_name": "After this change the policy blocks {count} name(s) this firewall relies on: {names}. Clients (and possibly OPNexus) could no longer resolve them.",
+      "dns_dnsbl_names_unknown": "The host overrides of this firewall could not be read, so OPNexus cannot check whether your own blocked domains hit a name the firewall relies on. Continue only if you know them."
+    },
+    "service": {
+      "kea": "Kea",
+      "dnsmasq": "dnsmasq"
     },
     "warnings": {
       "carp_change": "CARP changes can trigger a switch between master and backup.",
       "cluster_peers": "This firewall is part of a cluster. The same change may be needed on {hosts} as well. VIPs and gateways are not synchronised automatically.",
+      "dhcp_service_restart": "Applying restarts {service}. Devices without a valid lease wait a few seconds.",
+      "dhcp_dnsmasq_reloads_dns_and_filter": "DNS (dnsmasq) and the packet filter are reloaded as well.",
+      "dhcp_opnexus_address_unknown": "Which address OPNexus has at this firewall cannot be determined. So it cannot be checked whether this reservation concerns it.",
+      "dhcp_opnexus_mac_unknown": "It could not be checked just now whether the address OPNexus reaches this firewall by comes from a lease (the lease table is read at most every 10 seconds, did not answer or is too long). So it cannot be checked whether this reservation concerns that lease's hardware address. Open the preview again in a few seconds; the final check is made when you apply.",
+      "dhcp_ha_sync_target": "This firewall receives {service} settings through the HA sync from {source}. A change made here can be overwritten at the next sync; whether entries marked as not synchronised (nosync) are left alone has not been verified. Change the entry on {source} instead.",
       "core_interface": "{name} is a core interface of the firewall. Changes affect every rule and service on it.",
-      "gateway_group_in_use": "Rules that use this gateway group lose their target."
+      "gateway_group_in_use": "Rules that use this gateway group lose their target.",
+      "dns_host_aliases_deleted": "Together with the entry, OPNsense deletes {count} alias name(s) that belong to it.",
+      "dns_ha_sync_target_unclear": "{source} syncs Unbound to an address that none of the cluster's firewalls has on its interfaces, so OPNexus does not know whether this firewall receives it. Check the sync target in OPNsense (System ▸ High Availability); otherwise the change can be overwritten at the next sync.",
+      "dhcp_ha_sync_target_unclear": "{source} syncs {service} to an address that none of the cluster's firewalls has on its interfaces, so OPNexus does not know whether this firewall receives it. Check the sync target in OPNsense (System ▸ High Availability); otherwise the change can be overwritten at the next sync.",
+      "dns_ha_sync_unknown": "OPNexus could not read the HA sync settings of {hosts} and so does not know whether Unbound is synchronised to this firewall. Check it in OPNsense (System ▸ High Availability); otherwise the change can be overwritten at the next sync.",
+      "kea_ha_sync_unknown": "OPNexus could not read the HA sync of {hosts} and so does not know whether Kea is synchronised to this firewall. Check it in OPNsense (System ▸ High availability); otherwise the change can be overwritten at the next sync.",
+      "kea_autocollect": "This subnet collects its options automatically: the firewall sets gateway, DNS servers and NTP servers itself.",
+      "dns_acl_order": "Overlapping networks with different actions: {names}. The most specific network wins, not the order of the list.",
+      "dns_acl_networks_not_evaluated": "Not checked because they have no fixed address: {interfaces}.",
+      "dns_dnsmasq_restart": "dnsmasq is applied when you confirm. Its DNS and DHCP answers can pause for a moment.",
+      "dns_dnsmasq_domain_loop": "The target {address} is an address of this firewall on port 53. dnsmasq would ask itself (or Unbound, which may ask dnsmasq again): a loop.",
+      "dns_dnsmasq_domain_shadowed": "{count} name(s) in Unbound fall under this domain ({names}). Depending on which service answers first, these names may no longer resolve locally.",
+      "dns_dnssec_upstream": "With DNSSEC the upstream servers must pass the signatures on. Otherwise names fail to resolve (SERVFAIL).",
+      "dns_query_logging_privacy": "Logging queries or replies records who asked for which name. Check your data protection rules before you switch it on. OPNexus never reads these logs.",
+      "dns_regdhcpstatic_applied": "Static DHCP mappings only become resolvable names once Unbound has been applied; new reservations are not resolvable before that.",
+      "dns_unbound_settings_restart": "The settings are applied to Unbound when you confirm. Name resolution can pause for a moment.",
+      "dhcp_boot_change_affects_clients": "Clients of this network may be using the boot values right now (or it could not be checked). They take the new ones at their next lease renewal or boot; wrong values stop a client from booting over the network.",
+      "kea_autocollect_reset": "Saving makes the firewall set router, DNS and NTP servers of {count} network(s) that collect their options automatically to its own address there (expected: the first address of the interface in that network, not verified when it has several): {subnets}. A value you set there by hand is lost.",
+      "kea_leases_unknown": "OPNexus could not count the leases (the table could not be read or was cut), so it assumes there are leases.",
+      "dns_dnsbl_download": "Applying downloads the lists of all active policies ({count} address(es) here: {hosts}). That can take minutes, and Unbound can pause meanwhile. OPNexus does not know what the downloaded lists contain.",
+      "dns_dnsbl_all_clients": "No client network is set, so the policy applies to all clients.",
+      "dns_dnsbl_plain_http": "{count} list address(es) use http:// ({hosts}): the list travels unencrypted and can be changed on the way. Use https:// if the server offers it.",
+      "dns_dnsbl_private_list_host": "{count} list address(es) point to this firewall or to a private network ({hosts}). Check that this is intended: the lists are fetched by the firewall itself.",
+      "migration_kea_running": "Kea is switched on for other interfaces ({interfaces}). The new objects are loaded into the running service; a configuration Kea cannot load stops DHCP on all of them."
     },
     "blocks": {
+      "row_error": "A row of the batch has an error, so nothing can be applied. Check the rows marked with an error.",
+      "batch_add_empty": "This row adds an object without any value. Fill in at least one field or leave the row out.",
+      "batch_duplicate_reservation": "The same address or hardware address is reserved twice in this batch or by an existing reservation (address: {ip}, hardware address: {mac}). Each may be reserved only once.",
+      "batch_duplicate_dhcp_host": "A DHCP host with the same name or address exists on the firewall already or is added twice in this batch (name: {name}, address: {ip}). One name and one address belong to one host; dnsmasq may refuse to start with a duplicate address, which stops DHCP and, where dnsmasq answers it, DNS.",
+      "batch_duplicate_subnet": "Two subnets of this batch, or one of them and an existing one, have the same network ({subnet}).",
+      "batch_del_cascades": "Deleting this host override also deletes its {count} alias name(s), and a take-back could not bring them back. Delete the aliases in their own change first or leave this row out.",
+      "migration_kea_state_unreadable": "The settings of Kea could not be read, so it is not known whether Kea serves the interface or runs on a manual configuration file. Try again later.",
+      "migration_kea_manual": "Kea is set to a manual configuration file: objects created in OPNsense would have no effect. Switch that off first.",
+      "migration_kea_serves_interface": "Kea already serves the interface {interface} that this subnet belongs to: the objects would be handed out at once. Switch Kea off for this interface first.",
+      "migration_kea_sync_unknown": "Whether this firewall receives its Kea configuration from a partner could not be read. A sync could overwrite or delete what this change creates. Try again later.",
+      "migration_kea_overlaps": "This subnet overlaps the Kea subnet {existing} that exists already.",
+      "batch_del_referenced": "Reservations still point to this subnet when this row runs. Delete them in rows before this one, or leave the subnet out.",
       "api_unavailable": "This firewall does not offer an API for this ({section}).",
       "nothing_to_change": "There is nothing to change.",
       "interface_api_unavailable": "This firewall is too old to configure interfaces through its API (possible from OPNsense 26.7.6). Please change it directly in OPNsense or update the firewall.",
       "interface_changes_pending": "Interface changes are already staged on the firewall and waiting to be applied. Check and apply or discard them there first.",
       "interface_locked": "The interface is locked. Remove the lock first, then delete.",
-      "tunable_default_row": "This is a built-in default of the firewall. To change it, create your own entry with “Override”."
+      "tunable_default_row": "This is a built-in default of the firewall. To change it, create your own entry with “Override”.",
+      "dns_apply_right_missing": "The API user may save Unbound entries on this firewall but not apply them (the OPNsense privilege “Services: Unbound” is missing). A change that is saved but not applied would have no effect, so OPNexus writes nothing. Give the user that privilege or change the entry in OPNsense directly.",
+      "dns_ha_sync_target": "This firewall receives Unbound through the HA sync from {source}. A change made here would be overwritten at the next sync. Change the entry on {source} instead.",
+      "kea_ha_sync_target": "This firewall receives Kea through the HA sync from {source}. Kea has no \"do not synchronise\" setting: a change made here would be overwritten at the next sync. Change the entry on {source} instead.",
+      "kea_autocollect_overrides": "This subnet collects its options automatically. Each time the Kea settings are saved, the firewall resets gateway, DNS servers and NTP servers to its own address in this network, so your values ({fields}) would be lost. New subnets have the option switched on unless you say otherwise. Switch off “Collect options automatically” in the same change or leave these fields out.",
+      "dhcp_option_in_use": "This is still used by {count} object(s): {names}. Remove it there first, then delete it.",
+      "dhcp_option_duplicate": "Another entry already uses “{value}”. The value must be unique.",
+      "kea_manual_config": "Kea is configured by hand on this firewall (manual configuration). OPNexus does not change that.",
+      "dhcp_service_conflict": "{service} already hands out addresses on {interfaces}. Two DHCP servers on one network give clients conflicting answers. Switch {service} off for it first.",
+      "kea_blocked_by_dnsmasq": "dnsmasq hands out addresses on this firewall. Kea and dnsmasq both need UDP port 67, so Kea would start without a socket and answer nothing. Switch dnsmasq DHCP off first (remove or disable its DHCP ranges).",
+      "kea_blocked_by_isc": "ISC DHCP is running on this firewall (on at least one interface). ISC holds UDP port 67 on every address, so Kea would start without a socket and answer nobody, even on an interface ISC does not serve. Switch ISC off on all interfaces first (ISC page in OPNsense), then switch Kea on.",
+      "dnsmasq_blocked_by_isc": "ISC DHCP is running on this firewall (on at least one interface). ISC holds UDP port 67 on every address, so dnsmasq could not start (and where it answers DNS, DNS would stop with it). Switch ISC off on all interfaces first.",
+      "dnsmasq_blocked_by_kea": "Kea is switched on on this firewall. Kea and dnsmasq both need UDP port 67, so dnsmasq could not start (and where it answers DNS, DNS would stop with it). Switch Kea off first, or use Kea for DHCP and leave dnsmasq without ranges."
     },
     "change": {
       "title": {
@@ -4595,7 +5040,38 @@
       "applied": "Change applied.",
       "verified": "Applied and checked",
       "notVerified": "Applied, check differs",
+      "liveCheck": {
+        "nothing": "nothing",
+        "works": {
+          "badge": "Works",
+          "text": "{name} now answers {expected} on the firewall."
+        },
+        "differs": {
+          "badge": "Answers differently",
+          "text": "{name} answers {answered} on the firewall, not {expected}. A cache or another entry can be the reason; the check above says whether the change was saved correctly."
+        },
+        "unchecked": {
+          "badge": "Not checked",
+          "text": "The lookup on the firewall did not work. That says nothing about the change itself."
+        }
+      },
       "carpInactive": "The change is saved, but the CARP VIP is not active on the firewall (state is not MASTER/BACKUP). Check Hosts › Status right away and re-apply the VIPs.",
+      "appliedLoading": "Saved and read back, lists requested",
+      "loadingNote": "The change is saved and the firewall was asked to download the lists. OPNexus cannot see whether every download worked: the firewall answers OK even when one failed. If names are not blocked, check the lists and the firewall log.",
+      "blocklistCheck": {
+        "works": {
+          "badge": "Blocked",
+          "text": "{name} is blocked on the firewall now."
+        },
+        "differs": {
+          "badge": "Not blocked yet",
+          "text": "{name} is not blocked on the firewall yet. The lists may still be loading, or a download failed; the check above says whether the change was saved correctly."
+        },
+        "unchecked": {
+          "badge": "Not checked",
+          "text": "The blocklist test on the firewall did not work. That says nothing about the change itself."
+        }
+      },
       "mismatch": "The firewall reports different values: {fields}",
       "backupId": "Backup before the change: {id}",
       "col": {
@@ -4606,20 +5082,691 @@
       "invalidValue": "Invalid value.",
       "unreachable": "The change was applied, but “{host}” no longer answers on its previous address. If the management address was changed, enter the new one under Hosts › Edit. The backup taken before the change is kept.",
       "transferHint": "Apply the same change to the partner in the cluster as well? Backup node first, then the master.",
-      "transfer": "Transfer to {host}"
+      "transfer": "Transfer to {host}",
+      "transferBySync": "This firewall is the sync source for Unbound: the OPNsense HA sync carries the change to {hosts}. OPNexus does not transfer it, and a change made there would be overwritten anyway. OPNsense decides when it synchronises.",
+      "undo": "Undo",
+      "undoHint": "Opens the counter-change for a preview. Nothing is written until you confirm it; it needs the same confirmations and approvals as any other change.",
+      "undoBanner": "Counter-change to your last change",
+      "undoAliases": "The alias names OPNsense deleted together with the entry do not come back with this. Create them again if you need them.",
+      "noChoices": "Nothing to choose yet. Create the entries first.",
+      "keaNotRunning": "The change is saved, but Kea is not running on the firewall yet, or has stopped. Check Services right away and start Kea if it stays down; clients get no address until then.",
+      "dnsmasqNotRunning": "The change is saved, but dnsmasq is not running on the firewall yet, or has stopped. Check Services right away and start dnsmasq if it stays down; clients get no address until then."
+    },
+    "undo": {
+      "button": "Undo this change",
+      "banner": "Counter-change to the change of {when}. It was checked against what the firewall holds now.",
+      "batchBanner": "Counter-batch to the batch of {when}. Every row was checked against what the firewall holds now.",
+      "failed": "The counter-change could not be worked out.",
+      "planTime": "The check was made when this was opened; the preview shows the change as it is now.",
+      "refusedRow": "Row {row}:",
+      "refused": {
+        "wrong_kind": "This entry is not a change of a DNS or DHCP object, so it cannot be taken back here.",
+        "not_applied": "This entry did not end as applied, so there is nothing to take back.",
+        "part_of_batch": "This entry belongs to a batch. Take back the batch as a whole.",
+        "no_object": "The history does not name the object of this change (entries from before this version do not), so it cannot be taken back here.",
+        "no_data": "The history does not hold the values needed to take this change back.",
+        "secret": "This change contained a secret value, which the history does not keep, so it cannot be taken back here.",
+        "too_many": "This batch has more rows than a batch may carry.",
+        "changed_since": "The object was changed after this entry (changed: {fields}). Taking it back could overwrite a newer change, so nothing was prepared. Edit the object by hand if you want it different.",
+        "gone": "The object no longer exists, so there is nothing to take back.",
+        "exists": "The object exists again (or another object with the same address, MAC address or name does), so this cannot be taken back without making a duplicate. Nothing was prepared.",
+        "already_undone": "This change was already taken back, or the object already holds the values it had before it.",
+        "value_taken": "Another object now holds the value this would set back (the same name, address or MAC address). Nothing was prepared.",
+        "referenced": "Reservations still use the subnet this would delete. Nothing was prepared.",
+        "bad_marker": "The entry this change claims to take back does not exist for this firewall or did not finish.",
+        "marker_mismatch": "The change that was sent is not exactly the counter-change of this entry (another object, another field or another value), so the entry was not marked as taken back and nothing was written.",
+        "parent_gone": "An object this change refers to (the host override of an alias, a tag, an option, a subnet) no longer exists, so the old values cannot be set back. Nothing was prepared."
+      }
     },
     "rowAdd": "Add",
     "rowEdit": "Edit",
     "rowDelete": "Delete",
     "hint": {
-      "interfaceDescr": "Letters, digits and underscores only (no spaces or hyphens)."
+      "interfaceDescr": "Letters, digits and underscores only (no spaces or hyphens).",
+      "dnsVerify": "Name in the server's certificate, for example dns.example.org.",
+      "dnsTtl": "Seconds, digits only. Leave empty if you do not want to set a value of your own.",
+      "autocollectLocked": "Locked: with “Collect options automatically” the firewall resets this value each time the Kea settings are saved. Switch the option off if you want to set it yourself.",
+      "dnsAclNetworks": "Networks in CIDR notation, separated by commas (for example 192.0.2.0/24).",
+      "dnsDigits": "Digits only.",
+      "dnsPrivateAddress": "Networks whose addresses are dropped from answers coming from outside, separated by commas. The list must not be empty (the firewall refuses that). Taking the usual private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, ...) out weakens the rebind protection.",
+      "dnsList": "Domain names, separated by commas.",
+      "bootField": "Clients take this at their next lease renewal or boot.",
+      "ownOptions": "Own options (see the list of DHCP options) that this entry sends in addition.",
+      "keaOptionData": "The value as text; with the type Hex a hex string. No quotation marks or backslashes.",
+      "keaInterfaces": "The interfaces on which Kea hands out addresses. A network that dnsmasq or ISC already serves is refused.",
+      "keaFwrules": "OPNsense creates the rules that let DHCP traffic through. Off: you need rules of your own, otherwise clients get no address.",
+      "dnsblType": "Types of the lists the firewall offers, separated by commas (the ids the firewall shows). Leave empty to use only your own lists.",
+      "dnsblLists": "Addresses of lists to download, starting with https:// or http://, separated by commas. At most 200 entries. They are never shown in the preview, the log or the approval, because an address can carry a token.",
+      "dnsblSourceNets": "Client networks in CIDR notation, separated by commas. Empty means all clients.",
+      "dnsblAddress": "Optional IP address that blocked names are answered with."
     },
     "dhcp": {
       "dnsmasq": "Hosts (dnsmasq: static DHCP and DNS)",
       "keaSubnets": "Subnets (Kea)",
-      "keaReservations": "Reservations (Kea)"
+      "keaReservations": "Reservations (Kea)",
+      "dnsmasqRanges": "Ranges (dnsmasq)",
+      "active": "Active DHCP service:",
+      "service": {
+        "dnsmasq": "dnsmasq",
+        "kea": "Kea",
+        "isc": "ISC (plugin, read only)",
+        "dnsmasqShort": "dnsmasq",
+        "keaShort": "Kea",
+        "iscShort": "ISC"
+      },
+      "backendNone": "No DHCP service is active.",
+      "backendUnknown": "The active DHCP service could not be determined.",
+      "detectFailed": "The DHCP service could not be read.",
+      "partlyUnreadable": "Partly unreadable",
+      "serviceOff": "Service off: these entries have no effect.",
+      "more": {
+        "title": "More services",
+        "show": "Show",
+        "hide": "Hide",
+        "hint": "Read only: OPNexus does not manage router advertisements, the DHCP relay, Kea DHCPv6 or Kea DDNS. Change them in OPNsense. What you see here is configuration; no key of the DDNS is read.",
+        "none": "Nothing configured.",
+        "on": "on",
+        "off": "off",
+        "unavailable": "Not available (the firewall did not deliver it)",
+        "v4Unavailable": "The DDNS zones of the Kea IPv4 subnets could not be read.",
+        "loadFailed": "The services could not be loaded.",
+        "constructor": "Constructor: {name}",
+        "ra": {
+          "title": "Router advertisements (IPv6)"
+        },
+        "relay": {
+          "title": "DHCP relay"
+        },
+        "kea_v6": {
+          "title": "Kea DHCPv6"
+        },
+        "kea_ddns": {
+          "title": "Kea DDNS"
+        },
+        "dnsmasq_ra": {
+          "title": "dnsmasq: IPv6 and RA ranges"
+        }
+      },
+      "usage": {
+        "title": "Pool usage",
+        "info": "How many addresses of each pool are leased right now. The numbers come from a measurement every five minutes: only counts are stored, no device. When a pool is {percent} % full or more in two measurements in a row, the alarm \"DHCP pool almost full\" is raised. The measurement and the limit are under Settings › Operation.",
+        "off": "The measurement is switched off (Settings › Operation).",
+        "none": "No measurement yet. The first one follows a few minutes after the firewall was read.",
+        "stale": "Not current",
+        "loadFailed": "Pool usage could not be loaded.",
+        "notMeasurable": "Not measurable (an IPv6 range or one built from an interface).",
+        "notCounted": "Not counted in the last measurement (the service did not answer or holds too many leases).",
+        "numbers": "{used} of {size} addresses leased ({percent} %)",
+        "full": "{percent} % or more",
+        "history": "Last 24 hours",
+        "leases": "{count} active lease(s)"
+      },
+      "keaHa": {
+        "title": "Kea high availability",
+        "hint": "Configuration only: OPNsense offers no way to read the running state of a Kea pair. OPNexus shows what is configured and checks that the settings of the two nodes fit together.",
+        "on": "HA on",
+        "offBadge": "HA off",
+        "off": "Kea HA is switched off on this firewall.",
+        "unavailable": "The Kea HA settings could not be read.",
+        "loadFailed": "The Kea HA settings could not be loaded.",
+        "name": "Name of this node",
+        "nameFallback": "(the field is empty: the host name of the firewall is used)",
+        "peers": "Peers",
+        "noPeers": "No peer configured.",
+        "role": {
+          "primary": "primary",
+          "standby": "standby",
+          "other": "unknown role"
+        },
+        "clusterTitle": "Kea high availability across the nodes",
+        "nFound": "{n} found",
+        "checks": {
+          "single_peer": {
+            "title": "Only one peer",
+            "text": "A hot-standby pair has two peers, a primary and a standby. With one peer Kea cannot work as a pair."
+          },
+          "roles": {
+            "title": "Roles do not fit",
+            "text": "Kea needs exactly one primary and one standby among the peers."
+          },
+          "name_not_in_peers": {
+            "title": "Own name is not a peer name",
+            "text": "The name this node uses (the field or, when it is empty, the host name) is none of the peer names. Kea then does not know which peer it is."
+          },
+          "enabled_without_kea": {
+            "title": "HA on, Kea off",
+            "text": "HA is switched on, but the Kea DHCP service itself is switched off on this firewall."
+          },
+          "same_name": {
+            "title": "Both nodes use the same name",
+            "text": "Two nodes use the same name in the pair, so both act as the same peer. An empty name falls back to the host name; with the config sync both nodes easily end up with the same one."
+          },
+          "peers_differ": {
+            "title": "Peer lists differ",
+            "text": "The nodes list different peers (name, role, address or port). Both nodes need the same list."
+          },
+          "enabled_on_one_node": {
+            "title": "HA on one node only",
+            "text": "HA is switched on on some nodes and off on others."
+          },
+          "url_not_a_node": {
+            "title": "Peer address is no node",
+            "text": "The URL of a peer names an address that belongs to none of the nodes of this cluster."
+          },
+          "lease_skew": {
+            "title": "Leases differ a lot",
+            "text": "The nodes hold very different numbers of active leases (more than 10 % and more than 5). Only a hint: OPNsense does not show the state of the pair."
+          },
+          "not_in_config_sync": {
+            "title": "Kea is not in the config sync",
+            "text": "The peer lists differ and Kea is not part of the OPNsense HA config sync, so nothing evens it out."
+          }
+        },
+        "reason": {
+          "name_unknown": "The name of a node is not known (empty field and no host name delivered).",
+          "ha_off_on_a_node": "HA is switched off on a node: the peer lists cannot be compared.",
+          "kea_state_unknown": "Whether Kea is switched on could not be read.",
+          "addresses_unknown": "The interface list of a node could not be read completely, so the address cannot be matched.",
+          "peer_url_is_name": "A peer URL uses a host name; it cannot be compared with the node addresses.",
+          "no_samples": "No lease counts of both nodes yet (the sampler has not recorded them).",
+          "sync_unknown": "The HA sync settings of a node could not be read.",
+          "unknown": "Could not be decided."
+        },
+        "detail": {
+          "single_peer": "{peers} peer configured.",
+          "roles": "{primary} primary, {standby} standby, {peers} peers in total.",
+          "name_not_in_peers": "The name {name} is none of the peer names.",
+          "same_name": "Name {name} on {nodes}.",
+          "peers_differ": "Peers per node: {nodes}.",
+          "enabled_on_one_node": "HA on: {on}. HA off: {off}.",
+          "url_not_a_node": "Peer {peer} points to {host}.",
+          "lease_skew": "Active leases: {leases}."
+        }
+      },
+      "checks": {
+        "title": "Checks",
+        "allOk": "All fine",
+        "nError": "{n} error(s)",
+        "nWarning": "{n} warning(s)",
+        "nInfo": "{n} note(s)",
+        "undecided": "Open",
+        "ok": "OK",
+        "severity": {
+          "error": "Error",
+          "warning": "Warning",
+          "info": "Note"
+        },
+        "count": "{count} found",
+        "countOf": "{count} of {of}",
+        "more": "and {n} more",
+        "show": "Show",
+        "passedSummary": "{n} checks passed",
+        "loadFailed": "The checks could not be loaded.",
+        "orphanItem": "{service}: {ranges} range(s) or subnet(s), {reservations} reservation(s)",
+        "bothItem": "{a} and {b} are both switched on",
+        "own": {
+          "interface": "address of an interface of the firewall",
+          "vip": "virtual IP of the firewall"
+        },
+        "leaseHeldBy": "held by a lease of {service}",
+        "kind": {
+          "dhcp_range": "dnsmasq range",
+          "dhcp_host": "dnsmasq host",
+          "kea_subnet": "Kea subnet",
+          "kea_reservation": "Kea reservation",
+          "isc_range": "ISC range",
+          "isc_staticmap": "ISC assignment",
+          "kea_option": "Kea option"
+        },
+        "itemReason": {
+          "outside": "outside the network",
+          "no_ipv4": "interface has no IPv4 address"
+        },
+        "reason": {
+          "needs_hosts_leases": "Needs the permission to see leases (hosts.leases).",
+          "throttled": "The leases were read a moment ago. Reload in a few seconds.",
+          "leases_unavailable": "A DHCP service did not deliver its leases.",
+          "leases_truncated": "The lease list was cut at the row limit.",
+          "section_unavailable": "Could not be read: {sections}.",
+          "field_unknown": "The answer of the firewall does not say.",
+          "unknown": "Could not be decided.",
+          "not_read": "Not read.",
+          "refs_incomplete": "Not every subnet and reservation could be read, so it is unclear who uses the options."
+        },
+        "range_outside_interface_net": {
+          "title": "Range outside the network of its interface",
+          "text": "A range or subnet that does not lie completely in the network of its interface hands out addresses the firewall does not route. OPNsense does not check this."
+        },
+        "pool_outside_subnet": {
+          "title": "Pool outside its subnet",
+          "text": "A Kea pool must lie inside its subnet, otherwise it has no effect. OPNsense only checks this for IPv6."
+        },
+        "range_overlap": {
+          "title": "Overlapping ranges",
+          "text": "Two ranges or pools overlap, also across services. The same address could then be handed out twice."
+        },
+        "reservation_outside_subnet": {
+          "title": "Reservation outside every network",
+          "text": "A reservation whose address lies in none of the networks of this firewall never takes effect. Kea checks this itself."
+        },
+        "reservation_in_pool": {
+          "title": "Reservation inside the dynamic range",
+          "text": "A note only: many installations keep reservations inside the range on purpose. Make sure no other device gets that address first."
+        },
+        "reservation_lease_conflict": {
+          "title": "Reserved address leased to another device",
+          "text": "An active lease of the reserved address belongs to a device with a different MAC address. This check needs the permission to see leases."
+        },
+        "duplicate_mac_same_net": {
+          "title": "Same MAC address twice in one network",
+          "text": "The same device is reserved twice in one network. The same MAC address in two different networks is fine and is not reported."
+        },
+        "duplicate_ip": {
+          "title": "Same address reserved twice",
+          "text": "Two reservations name the same address, also across services."
+        },
+        "reservation_collides_interface_or_vip": {
+          "title": "Address of the firewall in a reservation or range",
+          "text": "A reservation or a range contains an interface address or a virtual IP of this firewall."
+        },
+        "reservation_no_ip": {
+          "title": "Reservation without an address",
+          "text": "A reservation that names only a host name. That is fine if you only want the name."
+        },
+        "orphan_config": {
+          "title": "Entries of a switched-off service",
+          "text": "These entries have no effect because their service is off. They are not checked."
+        },
+        "kea_autocollect": {
+          "title": "Subnet collects options automatically",
+          "text": "Each time the Kea settings are saved, the firewall resets gateway, DNS and NTP servers of this subnet to its own address in this network."
+        },
+        "device_holds_other_address": {
+          "title": "Reserved device holds another address",
+          "text": "A device that has a reservation currently holds a lease for a different address of the same network. That is normal for a while after the reservation was made: the device keeps its address until its next renewal. This check needs the permission to see leases."
+        },
+        "option_unused": {
+          "title": "Own option without a user",
+          "text": "An own Kea option that no subnet and no reservation lists. It is never sent. A note only."
+        },
+        "boot_without_tftp": {
+          "title": "Boot file without a server",
+          "text": "A subnet or reservation names a boot file but neither a TFTP server name nor a next server. Clients get a file name and nowhere to fetch it from."
+        },
+        "isc_and_other": {
+          "title": "ISC and Kea or dnsmasq both hand out addresses",
+          "text": "ISC holds UDP port 67 on every address, so Kea or dnsmasq next to it has no socket, even on another interface, and answers nothing. Switch ISC off on all interfaces or the other service off."
+        },
+        "kea_and_dnsmasq": {
+          "title": "Kea and dnsmasq both hand out addresses",
+          "text": "Both services need UDP port 67, so only one of them can run on a firewall. The one that starts second has no socket and answers nothing (dnsmasq then also stops answering DNS where it does that). Switch one of them off."
+        }
+      },
+      "leases": {
+        "title": "Leases",
+        "privacy": "Read live from the firewall and shown only to you. OPNexus does not store or log leases.",
+        "search": "Search address, MAC address or name",
+        "allInterfaces": "All interfaces",
+        "allKinds": "All kinds",
+        "count": "{shown} of {total}",
+        "kind": {
+          "dynamic": "Dynamic",
+          "static": "Static"
+        },
+        "online": "Online",
+        "offline": "Offline",
+        "expired": "expired",
+        "noExpiry": "no expiry",
+        "empty": "No leases.",
+        "noMatch": "No lease matches the filter.",
+        "truncated": "Only the first {limit} leases are shown.",
+        "unavailable": "Could not be read: {services}.",
+        "skipped": "{count} row(s) could not be read and are not shown.",
+        "loadFailed": "The leases could not be loaded.",
+        "adopt": "Take over as reservation",
+        "col": {
+          "address": "Address",
+          "mac": "MAC address",
+          "hostname": "Name",
+          "interface": "Interface",
+          "kind": "Kind",
+          "expires": "Expires",
+          "vendor": "Vendor"
+        }
+      },
+      "isc": {
+        "title": "ISC DHCP (read only)",
+        "readOnly": "Read only",
+        "endOfLife": "OPNexus only reads this section from the configuration and never changes it. The ISC plugin shows an end-of-life notice for OPNsense 27.7.",
+        "throttled": "The configuration was read a moment ago. Reload the page in a few seconds.",
+        "unavailable": "The ISC configuration could not be read.",
+        "none": "No ISC interface is configured.",
+        "staticmaps": "Static assignments",
+        "hidden": "The static assignments (MAC addresses and names) need the permission hosts.leases.",
+        "col": {
+          "interface": "Interface",
+          "range": "Range",
+          "state": "State",
+          "lease": "Lease time (default / max, seconds)",
+          "domain": "Domain",
+          "gateway": "Gateway",
+          "dns": "DNS servers",
+          "ip": "Address",
+          "hostname": "Name",
+          "mac": "MAC address",
+          "ownDns": "Own DNS server"
+        }
+      },
+      "options": {
+        "title": "DHCP options and network boot"
+      },
+      "keaSettings": {
+        "title": "Kea settings",
+        "change": "Change",
+        "on": "On",
+        "off": "Off",
+        "none": "none",
+        "rulesOn": "created by OPNsense",
+        "rulesOff": "your own rules",
+        "loadFailed": "The Kea settings could not be loaded."
+      }
+    },
+    "dns": {
+      "scope": {
+        "label": "View",
+        "host": "This firewall",
+        "fleet": "All firewalls"
+      },
+      "jump": "Jump to a section",
+      "live": {
+        "title": "Upstreams and effective names",
+        "upstreams": {
+          "title": "Upstreams",
+          "none": "No forward or DNS-over-TLS server is configured.",
+          "unavailable": "The firewall did not deliver the state of its upstreams.",
+          "loadFailed": "The upstreams could not be loaded.",
+          "address": "Address",
+          "kind": "Kind",
+          "state": "State",
+          "rtt": "Round trip",
+          "ttl": "TTL",
+          "kinds": {
+            "forward": "Forward",
+            "dot": "DNS over TLS"
+          },
+          "states": {
+            "ok": "Answers",
+            "lame": "Lame",
+            "timeout": "No answer",
+            "unknown": "Not seen"
+          },
+          "timeouts": "{n} queries timed out",
+          "dotNotSeen": "Unbound has not talked to this server yet (it may still be fine).",
+          "ms": "{n} ms",
+          "seconds": "{n} s",
+          "inventoryFailed": "The upstreams are not shown because the DNS data of this firewall could not be read.",
+          "hint": "From the infra cache of Unbound: what it measured so far. A server it has not asked yet shows as not seen; that is no proof that it is down."
+        },
+        "local": {
+          "title": "Effective names",
+          "hint": "What Unbound answers itself (host overrides and, with DHCP registration, names of DHCP clients). Looked up on request; the view is audited and nothing is stored.",
+          "placeholder": "Name or address",
+          "search": "Search",
+          "none": "Nothing found.",
+          "loadFailed": "The names could not be loaded.",
+          "truncated": "Showing {shown} of {total}. Narrow the search."
+        }
+      },
+      "chips": {
+        "entries": "Entries",
+        "forwards": "Forwards",
+        "dot": "DNS over TLS",
+        "acls": "Access lists",
+        "blocklists": "Blocklists",
+        "settings": "Settings",
+        "diagnose": "Diagnostics"
+      },
+      "filter": {
+        "label": "Filter entries",
+        "placeholder": "Name, address or description",
+        "noMatch": "No entry matches the filter."
+      },
+      "usage": {
+        "title": "Course over 24 hours",
+        "stale": "Not current",
+        "queries": "Queries per 15 minutes",
+        "few": "Not enough measurements yet for a course (one every five minutes, shown from the second one on).",
+        "ratio": "Answered from the cache since Unbound started: {percent} %",
+        "loadFailed": "The course could not be loaded."
+      },
+      "diag": {
+        "title": "Diagnostics",
+        "info": "The firewalls run these tests themselves and nothing is changed on them. Name tests and blocklist tests are written to the audit log.",
+        "stats": {
+          "title": "Unbound statistics",
+          "info": "Counters since Unbound started. Reading them resets nothing.",
+          "queries": "Queries",
+          "cacheHits": "Cache hits",
+          "cacheMisses": "Cache misses",
+          "hitRatio": "Hit ratio",
+          "reload": "Read again",
+          "loading": "Reading the statistics…",
+          "reason": {
+            "forbidden": "The API user on this firewall may not read the statistics.",
+            "unreachable": "The firewall did not answer.",
+            "not_running": "Unbound is not running on this firewall.",
+            "invalid_answer": "The firewall's answer could not be read."
+          }
+        },
+        "resolve": {
+          "title": "Resolve a name",
+          "info": "Every selected firewall asks its own DNS service (127.0.0.1) for the name. Differences between firewalls show a split view or a sync that did not run.",
+          "name": "Name",
+          "namePlaceholder": "host-a.example.test",
+          "hosts": "Firewalls",
+          "hostsHint": "Up to {n} firewalls per test.",
+          "selectCluster": "This firewall and its cluster",
+          "selectAll": "All (up to {n})",
+          "selectNone": "None",
+          "tooMany": "That are more than {n} firewalls: only the first {n} are selected.",
+          "run": "Resolve",
+          "running": "Resolving…",
+          "noRight": "You need the right to run tests on firewalls (hosts.prepare).",
+          "col": {
+            "host": "Firewall",
+            "result": "Result",
+            "answers": "Answers",
+            "time": "Time"
+          },
+          "viaServer": "Through the forward {server}",
+          "same": "All firewalls that answered say the same.",
+          "differs": "The answers differ between the firewalls.",
+          "ok": "Answered",
+          "noRecords": "No record",
+          "error": {
+            "disabled": "Switched off in OPNexus",
+            "server_not_forward": "Not a forward of this firewall",
+            "rejected": "Refused by the firewall",
+            "unreachable": "Not reachable",
+            "query_failed": "The query failed"
+          }
+        },
+        "forward": {
+          "title": "Test a forward",
+          "info": "Asks the server of the forward directly from this firewall (port 53), with the name from \"Resolve a name\". A forward that answers here can still be wrong for a domain; compare with the result of the normal lookup.",
+          "needName": "Enter a name above first.",
+          "test": "Test",
+          "none": "This firewall has no forwards.",
+          "blocked": {
+            "dot": "DNS over TLS cannot be tested this way.",
+            "port": "Only forwards on port 53 can be tested this way.",
+            "disabled": "This forward is switched off."
+          }
+        },
+        "blocklist": {
+          "title": "Blocklist test",
+          "info": "Checks whether the blocklists of this firewall would block the name. Nothing is resolved.",
+          "domain": "Domain",
+          "run": "Check",
+          "running": "Checking…",
+          "blocked": "Blocked",
+          "notBlocked": "Not blocked"
+        }
+      },
+      "updated": "Updated {age}",
+      "updatedInfoLabel": "Where does this state come from?",
+      "updatedInfo": "Access lists, blocklists, settings and alias names come from the cache OPNexus keeps, which it reads again every 15 minutes. The entries and the two forwarding lists are read from the firewall when the page opens.",
+      "age": {
+        "justNow": "just now",
+        "seconds": "{n} s ago",
+        "minutes": "{n} min ago",
+        "hours": "{n} h ago",
+        "days": "{n} d ago"
+      },
+      "neverRead": "Not read yet",
+      "refresh": "Refresh now",
+      "refreshed": "Updated.",
+      "throttled": "The firewall was only just read. Reading again works in {s} s; until then you see the stored copy.",
+      "throttledSoon": "The firewall was only just asked. Try again in a minute.",
+      "refreshFailed": "The firewall could not be read ({reason}). You see the older copy.",
+      "readError": {
+        "unreachable": "Firewall not reachable",
+        "forbidden": "Permission missing on the firewall",
+        "invalid_answer": "Answer not readable",
+        "too_large": "Answer too large to store",
+        "unknown": "unknown"
+      },
+      "lastFailed": "Last reading failed",
+      "lastFailedInfo": "The last attempt to read the firewall failed ({reason}). You see the copy from before.",
+      "neverReadReason": "The DNS inventory of this firewall has not been read yet. Reason: {reason}.",
+      "fallback": "Entries only",
+      "fallbackInfo": "The API user of this firewall may not read the Unbound settings (or the answer was too big). OPNexus therefore reads only the host entries; the other sections are missing.",
+      "forbidden": "You do not have the permission to read the DNS inventory.",
+      "loadFailed": "The DNS inventory could not be loaded.",
+      "unavailable": "This firewall does not deliver this (permission or version).",
+      "entries": "DNS entries (host overrides)",
+      "entriesInfo": "The page reads the entries from the firewall directly. Alias names appear under the entry they belong to; OPNexus does not create aliases.",
+      "aliasLine": "Alias: {names}",
+      "acls": "Access lists (ACL)",
+      "aclsInfo": "Display only: OPNexus does not change the access lists. Manage them in OPNsense.",
+      "aclDefault": "Default: {action}",
+      "noAcls": "No access lists defined.",
+      "col": {
+        "action": "Action",
+        "networks": "Networks",
+        "types": "Predefined lists",
+        "customLists": "Own lists",
+        "allowlist": "Allowed",
+        "blocklist": "Blocked",
+        "wildcard": "Wildcards",
+        "sourceNets": "Source networks"
+      },
+      "blocklists": "Blocklists",
+      "blocklistsInfo": "Counts from the cache (OPNexus shows counts, never the addresses or domains of the lists). The policies are changed in the card “Blocklist policies” further down.",
+      "noBlocklists": "No blocklists defined.",
+      "settings": "Settings",
+      "settingsInfo": "Display only: OPNexus does not change these settings.",
+      "setting": {
+        "enabled": "Unbound enabled",
+        "dnssec": "DNSSEC",
+        "dns64": "DNS64",
+        "regdhcp": "Register DHCP leases as names",
+        "regdhcpstatic": "Register static DHCP mappings as names",
+        "hideidentity": "Hide identity",
+        "hideversion": "Hide version",
+        "prefetch": "Prefetch",
+        "rebind_protection": "Rebind protection (private addresses)",
+        "forwarding_system_nameservers": "System nameservers for forwarding",
+        "query_logging": "Log queries",
+        "port": "Port",
+        "active_interfaces": "Active interfaces",
+        "regdhcpdomain": "Domain for DHCP names",
+        "acl_default_action": "ACL default action"
+      },
+      "allInterfaces": "all",
+      "privateRanges": "{n} ranges",
+      "on": "On",
+      "off": "Off",
+      "dnsmasq": "dnsmasq (DNS part)",
+      "fleet": {
+        "title": "Firewalls",
+        "info": "Numbers from the cache OPNexus keeps (read again every 15 minutes). This view does not ask any firewall.",
+        "firewall": "Firewall",
+        "unbound": "Unbound",
+        "unknown": "Unknown",
+        "cluster": "Cluster",
+        "overrides": "Entries",
+        "aliases": "Aliases",
+        "forwards": "Forwards",
+        "dot": "DoT",
+        "acls": "ACL",
+        "blocklists": "Blocklists",
+        "aclDefault": "ACL default",
+        "updated": "Updated",
+        "open": "Open this firewall",
+        "noHosts": "There is no active firewall yet.",
+        "records": "Entries of all firewalls",
+        "recordsInfo": "The search looks at name, alias name, address and description. At most 500 entries are shown, sorted by name.",
+        "search": "Search entries",
+        "searchPlaceholder": "Name, alias, address or description",
+        "recordCount": "{n} entries",
+        "noMatch": "No entries found.",
+        "noRecords": "There are no entries yet.",
+        "limit": "At most {n} entries are shown; narrow the search if you are looking for more.",
+        "name": "Name"
+      },
+      "consistency": {
+        "title": "Consistency",
+        "info": "Hints from comparing the cached DNS entries of all firewalls. They only point at something: a difference can be intended, for example when a name answers differently per site. Nothing is changed. The two nodes of a cluster are never compared with each other. Only the central host aliases of OPNexus are known here, not aliases created on a firewall itself.",
+        "none": "No hints. {n} firewalls checked.",
+        "nothingRead": "No firewall has been read yet, so there is nothing to compare.",
+        "ruleNotChecked": {
+          "override_hits_central_alias": "Not checked: whether an entry hits a central host alias. For that check your role needs the right to view policies (policy.read); the other hints above are complete."
+        },
+        "unchecked": "Not checked because they have not been read yet: {names}",
+        "hint": "Hint",
+        "unknownHost": "a firewall that is no longer listed",
+        "allDomains": "all domains",
+        "finding": {
+          "name_different_targets": "{name} ({rr}) answers different targets on different sites",
+          "duplicate": "{name} ({rr}) is entered twice with the same target on one firewall",
+          "ambiguous_ptr": "More than one name has a PTR record for {name}",
+          "override_under_forward": "{name} sits under a domain that the firewall forwards",
+          "forward_to_dnsmasq_dns_off": "Forward to {name} (dnsmasq), but dnsmasq does not answer DNS",
+          "override_hits_central_alias": "An entry resolves a name that the central alias {name} holds"
+        },
+        "explain": {
+          "name_different_targets": "The same name has different targets on firewalls that are not partners of one cluster. That is intended with split horizon; otherwise one site resolves the name to the wrong place.",
+          "duplicate": "The same name, type and target is entered twice. One of the two can go.",
+          "ambiguous_ptr": "Several entries with PTR point at this address. A reverse lookup can answer with only one of the names.",
+          "override_under_forward": "Local entries win over the forward, so the forwarded server never answers this name. That is often intended; check it once.",
+          "forward_to_dnsmasq_dns_off": "Unbound forwards this domain to the local dnsmasq port, but the DNS part of dnsmasq is off (port 0) or the service is off. Names of this domain do not resolve.",
+          "override_hits_central_alias": "A change of this entry changes what the rules that use the alias allow. The check sees only the central aliases of OPNexus, not aliases created on the firewall itself."
+        },
+        "entry": {
+          "name_different_targets": "{host}: {value}",
+          "duplicate": "{host}: {value}",
+          "ambiguous_ptr": "{host}: {value}",
+          "override_under_forward": "{host}: forward for {value}",
+          "forward_to_dnsmasq_dns_off": "{host}: domain {value}",
+          "override_hits_central_alias": "{host}: entry {value}"
+        }
+      },
+      "writeTitle": {
+        "dns_host_alias": "Host aliases",
+        "dns_acl": "Access lists (edit)",
+        "dnsmasq_domain": "dnsmasq domain overrides",
+        "dns_dnsbl": "Blocklist policies"
+      },
+      "editSettings": "Change settings",
+      "editSettingsInfo": "Unbound and dnsmasq each have one set of settings. The switches of the service itself (on/off, port, interfaces) cannot be changed here on purpose.",
+      "edit": {
+        "dnsmasq_settings": "Change dnsmasq settings",
+        "unbound_settings": "Change Unbound settings"
+      }
     },
     "objectsUnavailable": "This OPNsense version offers no API for this.",
+    "objectsForbidden": "The API user may not read this list on this firewall: the OPNsense privilege for it is missing.",
     "override": "Override",
     "compare": {
       "loadFailed": "Could not load the comparison.",
@@ -4633,7 +5780,19 @@
       "state": "State",
       "missing": "Missing",
       "different": "Differs",
+      "pending": "Sync pending",
+      "pendingHint": "The difference is only on the receiving side of the HA sync ({hosts}). The next sync evens it out. OPNexus does not start it, and no alarm is raised.",
+      "pendingCount": "{count} sync pending",
+      "pendingDeleted": "Sync pending (deleted on the source)",
+      "pendingDeletedHint": "The entry was deleted on the sync source ({source}) and is still on the receiving side ({hosts}). The next sync removes it. OPNexus does not start it, and no alarm is raised until the grace period is over.",
+      "overdue": "Sync overdue",
+      "overdueHint": "This difference has been waiting for the HA sync since {since}, longer than the grace period of {hours} h, and the alarm is raised. Check the HA sync in OPNsense (System ▸ High Availability > Settings). You can change the grace period under Settings > Notifications.",
       "absent": "missing",
+      "dhcpService": {
+        "11": "installed, on",
+        "10": "installed, off",
+        "00": "not installed"
+      },
       "categories": {
         "interfaces": "Interface",
         "vlans": "VLAN",
@@ -4643,7 +5802,11 @@
         "dns_hosts": "DNS entry",
         "dhcp_hosts": "DHCP host",
         "kea_subnets": "DHCP subnet",
-        "kea_reservations": "DHCP reservation"
+        "kea_reservations": "DHCP reservation",
+        "dhcp_ranges": "DHCP range",
+        "dns_forwards": "DNS forward",
+        "dhcp_service": "DHCP service",
+        "kea_ha": "Kea HA"
       }
     }
   },
@@ -6166,5 +7329,315 @@
     "back": "Back",
     "signedInAs": "Signed in as {user}",
     "signOut": "Sign out"
+  },
+  "addresses": {
+    "title": "Addresses",
+    "info": "Search an IP address, network, MAC address or name across all firewalls. The answers come from the stored copies of the firewalls: nothing is asked of a firewall.",
+    "search": {
+      "title": "Search",
+      "label": "Search addresses",
+      "placeholder": "IP address, network (192.0.2.0/24), MAC address or name",
+      "button": "Search"
+    },
+    "searchFailed": "The search failed.",
+    "col": {
+      "address": "Address",
+      "name": "Name",
+      "firewall": "Firewall",
+      "source": "Found in",
+      "mac": "MAC address",
+      "description": "Description"
+    },
+    "central": "central (all firewalls)",
+    "source": {
+      "interface": "Interface",
+      "vip": "Virtual IP",
+      "kea_reservation": "Kea reservation",
+      "dnsmasq_host": "dnsmasq host",
+      "isc_staticmap": "ISC assignment",
+      "dns_override": "DNS override",
+      "nat_target": "NAT target",
+      "firewall": "Firewall address"
+    },
+    "open": "Open",
+    "noPersonal": "MAC addresses and ISC assignments need the permission hosts.leases. They are not shown here, and a MAC address finds nothing.",
+    "stale": "No current copy of: {hosts}. Their addresses may be missing or out of date.",
+    "empty": "Nothing found.",
+    "truncated": "Only the first {limit} hits are shown. Narrow the search.",
+    "sources": "From the stored copies of {count} firewall(s).",
+    "iscFromBackup": "ISC data from backups, the oldest used is from {when}",
+    "leases": {
+      "title": "Live leases",
+      "privacy": "Read from the firewall just now and not stored. That you looked is recorded in the audit log, without the search term.",
+      "search": "Search lease live",
+      "none": "No lease found.",
+      "failed": "The leases could not be read.",
+      "unavailable": "Could not be read completely: {hosts}.",
+      "throttled": "Read a moment ago, try again in a few seconds: {hosts}."
+    },
+    "conflicts": {
+      "title": "Conflicts",
+      "info": "Hints from the stored configuration; OPNexus cannot see the network. The same private network at different sites is no conflict.",
+      "none": "No conflicts found.",
+      "loadFailed": "The conflicts could not be loaded.",
+      "hint": "These are hints, not verdicts. They carry no MAC addresses.",
+      "severity": {
+        "warning": "Check",
+        "info": "Note"
+      },
+      "addr_same_ip_two_macs_on_firewall": "{address} is reserved for different devices on {host}.",
+      "addr_same_ip_two_macs_in_cluster": "{address} is reserved for different devices in cluster {cluster} ({hosts}).",
+      "addr_dhcp_two_servers_same_net": "{hosts} in cluster {cluster} both hand out addresses from {from} to {to} (service: {services}) and are not joined by HA.",
+      "addr_reservation_is_firewall_address": "On {host} the address {address} is reserved, but it belongs to the firewall {firewall}.",
+      "dns_name_collision": "On {host} the name {name} points to {override_address} in DNS but to {reservation_address} in DHCP."
+    },
+    "free": {
+      "title": "Free addresses",
+      "info": "The first free addresses of a network: not in a pool, not used by an interface, virtual IP, reservation or assignment.",
+      "host": "Firewall",
+      "pickHost": "Choose a firewall",
+      "subnet": "Network (IPv4)",
+      "find": "Find",
+      "none": "No free address found.",
+      "failed": "The free addresses could not be determined.",
+      "basis": {
+        "config_only": "Only the configuration is considered, not active leases (that needs the permission hosts.leases).",
+        "with_leases": "The configuration and the active leases of the firewall (read just now) are considered.",
+        "leases_throttled": "The leases were read a moment ago: this time only the configuration is considered.",
+        "leases_unavailable": "The leases could not be read: only the configuration is considered."
+      }
+    }
+  },
+  "dhcp": {
+    "migration": {
+      "title": "Move from ISC to Kea",
+      "info": "A report on what becomes of the ISC DHCP configuration of a firewall when it moves to Kea or dnsmasq. The report only reads: nothing is changed on the firewall. For Kea, the step below it prepares the objects as a change that you check and approve first.",
+      "back": "Back to DHCP",
+      "host": "Firewall",
+      "targetLabel": "Target service",
+      "target": {
+        "kea": "Kea",
+        "dnsmasq": "dnsmasq"
+      },
+      "print": "Print",
+      "loadFailed": "The report could not be loaded.",
+      "status": {
+        "none": "This firewall has no ISC DHCP plugin (or its state could not be read), so there is nothing to move.",
+        "throttled": "The configuration of this firewall was read a moment ago. Try again in a few seconds.",
+        "unavailable": "The ISC configuration could not be read or understood."
+      },
+      "card": {
+        "title": "Move from ISC",
+        "text": "ISC DHCP ends with OPNsense 27.7. See what moves to Kea unchanged and what needs you.",
+        "open": "Open the report"
+      },
+      "printHead": "Move report for {host}, target {service}",
+      "settled": "{percent} % need nothing from you.",
+      "stats": "{interfaces} interfaces switched on, {ranges} ranges, {pools} extra pools, {staticmaps} static assignments.",
+      "staticStats": "{total} assignments: {inPool} inside the range, {withoutIp} without an address, {ownOptions} with options of their own, {clientId} with a client identifier, {otherIf} also on another interface.",
+      "onlyAttention": "Show only what needs attention",
+      "nothingToDo": "Nothing here needs attention.",
+      "noItems": "Nothing configured here.",
+      "noInterfaces": "The ISC configuration has no interfaces.",
+      "tableLabel": "Elements of {name}",
+      "interfaceOff": "ISC is off here",
+      "noNetwork": "no static IPv4 address",
+      "detailsHidden": "The static assignments are shown as numbers only. Names and MAC addresses need the permission to see leases.",
+      "printFilter": "Only the elements that need attention are listed.",
+      "valuesHidden": "This page never shows option values: take them from the ISC configuration. Your account also gets no proposed objects from the API; they need the permission to prepare changes.",
+      "batch": {
+        "title": "Create the Kea objects",
+        "info": "Prepares the Kea objects of one interface as one change: own options, the subnet with its ranges and options, and the reservations. You see every value in the preview, and the change is only made after you approve it. Nothing is switched on: Kea stays off for the interface and ISC keeps serving until you do the steps of the checklist. Taking it back is done with ordinary changes (see the note after the change).",
+        "interface": "Interface",
+        "groupSubnet": "The subnet with its ranges and options",
+        "groupReservations": "The static assignments as reservations",
+        "reservationsHidden": "Your account does not see the static assignments: they are not part of the change.",
+        "prepare": "Prepare the change",
+        "preparing": "Preparing ...",
+        "failed": "The change could not be prepared.",
+        "nothing": "No interface is switched on with a network, so there is nothing to create.",
+        "label": "ISC move {interface}: {rows} objects",
+        "blocked": "The change is not prepared yet. Clear this first:",
+        "alreadyPresent": "{n} assignments are on Kea already",
+        "empty": "Nothing to create for this choice: everything that can move is on the firewall already, or is not selected.",
+        "remaining": "{n} more reservations do not fit into this change (at most 100 objects). Apply this one, then prepare the next.",
+        "unknownSelected": "{n} selected elements are not in the report any more. Refresh the report.",
+        "skipped": "{n} elements are not part of the change",
+        "stale": "The plan is too old: the ISC configuration may have changed since. Prepare it again.",
+        "apply": "Check and apply ({n} objects)",
+        "done": "The objects were created. Continue with the checklist below.",
+        "doneMore": "The objects were created. {n} more reservations are left: prepare the next change.",
+        "undo": "To take the objects back, use “Undo” on the entry of this change in the change history: one counter-change deletes the reservations, then the subnet, then the options (an option can only go after the subnet and reservations that use it). Before you prepare the same interface again, delete leftover options first: a repeated option is refused as a duplicate (dhcp_option_duplicate).",
+        "kind": {
+          "kea_option": "options",
+          "kea_subnet": "subnets",
+          "kea_reservation": "reservations"
+        },
+        "note": {
+          "subnet_exists_items_left_out": "The subnet of this interface exists already (made by hand, or by an earlier run that was taken back half-way): its ranges and options are not changed here. Add what is missing by hand (Network > DHCP), or delete the subnet and prepare it again.",
+          "subnet_without_pools": "A subnet has no range: Kea would not hand out addresses from it until you add one.",
+          "autocollect_filled_on_save": "The routers, DNS and time servers of the subnet are taken from the interface: they stay empty until you save the Kea settings once (see the checklist)."
+        }
+      },
+      "block": {
+        "kea_inventory_unreadable": "The Kea subnets and reservations of the firewall could not be read, so collisions cannot be checked. Try again later.",
+        "kea_not_installed": "The Kea plugin is not installed on this firewall. Install it first.",
+        "kea_state_unreadable": "The Kea settings could not be read. Nothing is prepared while the state is unknown.",
+        "kea_serves_interface": "Kea already serves the interface {interface}: new objects would be handed out at once. Switch Kea off for this interface first, or create the objects by hand.",
+        "kea_manual_config": "Kea is set to a manual configuration file: objects created in OPNsense would have no effect. Switch that off first.",
+        "kea_sync_receiver": "This firewall receives its Kea configuration from {source} by sync: create the objects there.",
+        "interface_unknown": "The interface {interface} is not in the report. Refresh the report.",
+        "report_changed": "The report has changed since you opened it (the ISC configuration or Kea changed). Read the report again and tick your choice again.",
+        "kea_sync_unknown": "Whether this firewall receives its Kea configuration from a partner ({hosts}) could not be read. A sync could overwrite what you create here. Try again later."
+      },
+      "skip": {
+        "not_selected": "not selected",
+        "dependency_missing": "the element it depends on is not part of the change",
+        "incomplete_object": "the object could not be made whole from the selected elements",
+        "no_target": "has nothing to create"
+      },
+      "assignmentsHidden": "{n} static assignments are counted, not listed.",
+      "col": {
+        "item": "Element",
+        "verdict": "Result",
+        "note": "Note"
+      },
+      "verdict": {
+        "direct": "direct",
+        "adapted": "adapted",
+        "manual": "manual",
+        "conflict": "conflict",
+        "not_needed": "not needed"
+      },
+      "category": {
+        "network": "Network",
+        "range": "Range",
+        "pool": "Pool",
+        "lease_time": "Lease time",
+        "option": "Option",
+        "boot": "Network boot",
+        "behaviour": "Behaviour",
+        "failover": "Failover",
+        "ddns": "DDNS",
+        "omapi": "OMAPI",
+        "staticmap": "Assignment",
+        "staticmap_option": "Assignment option",
+        "interface": "Interface"
+      },
+      "note": {
+        "isc_eol": "ISC DHCP reaches its end of life with OPNsense 27.7. Plan the move before the upgrade.",
+        "dnsmasq_no_lease_sync": "dnsmasq does not synchronise leases between two firewalls. For a pair, Kea is the better target.",
+        "conflicts_not_checked": "The objects already on the firewall could not be read, so collisions are not checked.",
+        "assignments_truncated": "The report looked at the first 2000 assignments only; the rest is counted but not assessed.",
+        "isc_other_interfaces": "ISC serves more than one interface. While it runs on any of them, Kea or dnsmasq cannot get a socket, so move all interfaces first, then switch ISC off everywhere and the new service on. An interface that is not moved loses its DHCP when the new service starts.",
+        "kea_options_unrequested": "Own Kea options reach every client of the subnet, also those that did not ask for them. ISC sent an option only when the client asked. After the move clients can receive more than before.",
+        "source_truncated": "A list of the ISC configuration was cut at its limit (64 pools or 64 options per interface); the cut part is not in the report."
+      },
+      "dnsmasqHint": "Kea is the recommended target, above all for an HA pair. dnsmasq is a second choice: it has no lease synchronisation and takes fewer options.",
+      "reasonsTitle": "Why elements need a person",
+      "reason": {
+        "interface_without_ipv4": "The interface has no static IPv4 address, so there is no network to build a subnet from.",
+        "subnet_unknown": "Depends on the interface network, which is unknown.",
+        "interface_disabled": "ISC is switched off on this interface; nothing to move.",
+        "range_incomplete": "The range has only one end.",
+        "range_invalid": "The range is not valid (not an address, or the end is before the start).",
+        "range_outside_interface_net": "The range is not inside the network of the interface; Kea refuses it.",
+        "pool_merged": "Becomes another pool of the same subnet.",
+        "pool_options_lost": "Becomes another pool, but its own options (different from the interface) are lost.",
+        "invalid_value": "The value is not valid for the target.",
+        "kea_no_max_lifetime": "Kea has no maximum lease time; only the default is moved.",
+        "gateway_none": "ISC sends no router; the Kea subnet gets an empty router option.",
+        "invalid_address": "The value is not a valid IPv4 address.",
+        "kea_option": "Becomes an own Kea option.",
+        "unsafe_characters": "The text contains a double quote or a line break, which Kea refuses.",
+        "boot_file_two_values": "Two different boot file names are set; the new service knows one. Choose one by hand.",
+        "arch_specific_boot": "Boot files per client architecture cannot be mapped.",
+        "wpad_value_unknown": "ISC sends a value for WPAD that is not stored in the configuration.",
+        "invalid_option_code": "The option number is not between 1 and 254.",
+        "option_code_duplicate": "Another option with the same number already exists on this interface.",
+        "hex_encoding": "Moves as hexadecimal data.",
+        "boolean_normalised": "The value on/off becomes true/false.",
+        "value_out_of_range": "The number does not fit the option type.",
+        "kea_no_int8_int16": "Kea has no signed 8 or 16 bit option type.",
+        "option_value_hostname": "The option holds a host name; Kea needs an address.",
+        "unknown_option_type": "The option type is not known.",
+        "match_client_id_inverted": "ISC ignores client identifiers; Kea gets match-client-id switched off.",
+        "deny_unknown_clients": "ISC refuses unknown clients; Kea has no such switch here.",
+        "mac_filter": "The MAC allow/deny lists cannot be moved.",
+        "static_arp": "Static ARP entries for all assignments have no counterpart.",
+        "min_secs": "The minimum seconds setting has no counterpart.",
+        "netmask_override": "The netmask override has no counterpart.",
+        "isc_failover": "ISC failover is set. In Kea this is a high-availability setup done in OPNsense.",
+        "ddns_key_required": "DDNS is set. Kea needs the key typed in again; OPNexus never reads the ISC key.",
+        "ddns_not_supported": "dnsmasq does not update DNS zones.",
+        "omapi_not_used": "OMAPI is only used by ISC.",
+        "client_id_ignored": "The assignment also has a client identifier. Kea takes one of the two, so the MAC address is used and the identifier is not (not checked against a live ISC: ISC falls back to the MAC address when the client sends no identifier).",
+        "client_id_unverified": "The assignment has a client identifier and no MAC address. The ISC plugin writes the identifier as quoted text, so ISC compares it as text; the new service expects the bytes in hex. Taking the text over unchanged would never match, so the reservation is not moved. Decide by hand (for example enter the identifier in its hex form).",
+        "isc_other_interfaces": "ISC serves other interfaces than this one. Kea cannot start while ISC runs on any interface, and the interfaces you do not move lose their DHCP when Kea starts: move all interfaces first, then switch ISC off everywhere and Kea on.",
+        "kea_options_unrequested": "Own Kea options reach every client of the subnet, also those that did not ask for them (ISC sent an option only when the client asked).",
+        "autocollect_filled_on_save": "With the automatic collection on, router, DNS and NTP of the subnet stay empty until the Kea settings are saved once more. Save them before the service is switched on.",
+        "dns_default_dnsmasq": "ISC sends the address of the interface as DNS server when none is set. dnsmasq does that only while it listens on port 53, so option 6 gets the interface address explicitly.",
+        "dnsmasq_dns_port": "Next to Unbound, dnsmasq usually does not listen on port 53. Check that the interface address answers DNS queries (not checked live).",
+        "mac_invalid_dropped": "The MAC address of the assignment is not valid and was left out; only the client identifier remains.",
+        "access_control_lost": "ISC limits who may use this range (deny unknown clients, MAC allow or deny list). Neither Kea nor dnsmasq can, so moving it would open the range to every client. Decide by hand.",
+        "subnet_without_pool": "No range or pool of this interface can move, so a Kea subnet would hand out no address. The subnet needs a person.",
+        "netboot_off": "Network booting is switched off for this interface, so ISC does not send this value. It is not moved.",
+        "kea_subnet_overlaps": "A Kea subnet that overlaps this network already exists on the firewall. Kea refuses overlapping subnets; nothing is overwritten.",
+        "gateway_default_interface": "ISC sends the address of the interface as the router when none is set. The subnet gets it explicitly, because the automatic collection is off here (not checked against a live ISC).",
+        "dns_default_interface": "ISC sends the address of the interface as DNS server when none is set (or the DNS servers of the system: not checked against a live ISC). The subnet gets the interface address explicitly.",
+        "isc_default_unchecked": "The default of ISC for an empty value is taken from the plugin's documentation and not checked against a live ISC.",
+        "autocollect_adds_ntp": "Kea's automatic collection also sends the interface address as NTP server; ISC sent none.",
+        "lease_default_differs": "No lease time is set. ISC would hand out 7200 seconds; a Kea subnet without one uses 4000 seconds (not checked against a live Kea).",
+        "wins_node_type": "Clients only use a WINS server when the NetBIOS node type (option 46) is also set. ISC sends none; it is not moved either.",
+        "client_id_not_hex": "The client identifier is plain text, not hexadecimal bytes with colons (ISC compares it as text; Kea expects hex bytes). Convert it by hand.",
+        "invalid_mac": "The MAC address is not valid.",
+        "no_identifier": "The assignment has neither a MAC address nor a client identifier.",
+        "autocollect_same": "The value is the address of the interface itself: the subnet takes it from the interface by itself (the setting that collects router, DNS and NTP servers), so nothing is created.",
+        "reservation_without_ip": "The assignment has no address. OPNsense refuses a Kea reservation without an address, so it is not moved to Kea: give it an address in ISC or create the reservation by hand. A dnsmasq host without an address is moved (MAC address and name only).",
+        "reservation_ip_outside_subnet": "The address is not inside the network of the interface.",
+        "duplicate_ip": "The address is assigned more than once; Kea allows each address once.",
+        "duplicate_mac": "The same MAC address is assigned twice on this interface.",
+        "description_dropped": "The description contains a double quote and is left out.",
+        "reservation_exists_ip": "A reservation with this address already exists on the firewall. It is not overwritten.",
+        "reservation_exists_mac": "A reservation for this MAC address already exists in this subnet. It is not overwritten.",
+        "kea_subnet_exists": "A Kea subnet for this network already exists on the firewall. It is not overwritten.",
+        "staticmap_option_not_mapped": "This option of an assignment has no counterpart in a reservation.",
+        "static_arp_entry": "A static ARP entry for this assignment has no counterpart.",
+        "host_exists_ip": "A dnsmasq host with this address already exists. It is not overwritten.",
+        "host_exists_mac": "A dnsmasq host with this MAC address already exists. It is not overwritten.",
+        "range_exists": "A dnsmasq range overlapping this one already exists on the interface. It is not overwritten.",
+        "dnsmasq_no_subnet_object": "dnsmasq has no subnet object; the interface network only sets the netmask of the ranges.",
+        "dnsmasq_needs_range": "dnsmasq applies this to a range, and there is none.",
+        "dnsmasq_no_max_lifetime": "dnsmasq has no maximum lease time.",
+        "domain_search_encoding": "Moves as option 119; check the encoding after the move.",
+        "dnsmasq_option": "Becomes a dnsmasq option with the DHCP option number.",
+        "boot_filename_missing": "A boot file name is needed for dnsmasq to use this.",
+        "dnsmasq_option_encoding": "dnsmasq cannot encode this option type here.",
+        "dnsmasq_ignore_clid_global": "dnsmasq can only ignore client identifiers for the whole server.",
+        "in_pool": "Inside the dynamic range (allowed in Kea).",
+        "autocollect_off": "The option values differ from the interface address, so Kea's automatic collection is switched off for this subnet.",
+        "mac_on_several_interfaces": "The same device is also assigned on another interface.",
+        "filename_also_set": "Both boot file fields are set to the same name."
+      },
+      "checklistTitle": "Switching over: the checklist",
+      "checklistInfo": "A preview. OPNexus does none of these steps for you, and this report changes nothing on the firewall.",
+      "checklist": {
+        "backup_single": "Back up the firewall (the OPNsense configuration backup) before you change anything.",
+        "backup_pair": "Back up both firewalls of the pair before you change anything.",
+        "create_single": "Create the {service} objects in OPNsense: the subnets or ranges, the reservations or hosts and the options. Take the values from the ISC configuration, element by element: the report says what becomes of each element but does not list the values. OPNexus does not create the objects from the report yet.",
+        "create_single_kea": "Create the Kea objects: with the step above (it prepares them as a change you approve), or by hand in OPNsense. Check the result against the ISC configuration, element by element: what the report marks as manual or conflicting is never created for you.",
+        "create_pair_kea": "Create the same objects on both nodes, or let the configuration sync of the pair copy them, and set up the high availability of Kea. The Kea high availability check on the DHCP page shows afterwards whether the pair is healthy.",
+        "create_pair_dnsmasq": "Do not create the same range on both nodes: dnsmasq does not synchronise leases, so both would hand out the same addresses. Split the range between the two nodes, or serve DHCP from one node only. The other objects (hosts, options) can be the same on both.",
+        "lease_time": "Optional: lower the ISC lease time a few days before, so clients renew quickly.",
+        "isc_off": "Switch ISC off on ALL interfaces of this firewall in the ISC page of OPNsense, not only on the one you moved: while ISC runs on any interface it holds UDP port 67 on every address and Kea cannot get a socket (OPNexus blocks switching Kea on then). Interfaces that ISC still serves lose their DHCP when Kea starts, so move every interface first or keep ISC.",
+        "service_on": "Switch {service} on for the interface and start it.",
+        "service_on_kea": "First save the Kea settings once (that fills in the routers, DNS and time servers of subnets that take them from the interface), then switch Kea on for the interface and start the service. If dnsmasq DHCP is active on this firewall, switch it off first (remove or disable its DHCP ranges): Kea and dnsmasq cannot both serve DHCP on one firewall (both use UDP port 67), and OPNexus blocks switching Kea on while a dnsmasq range is active.",
+        "check_single": "Check: the leases of {service} show up and the DHCP checks show no error.",
+        "check_pair_kea": "Check: the leases of Kea show up, the DHCP checks show no error and the Kea high availability is healthy.",
+        "check_pair_dnsmasq": "Check on both nodes: the leases of dnsmasq show up and the DHCP checks show no error.",
+        "way_back": "The way back: switch {service} off, switch ISC on again, and restore the backup if needed.",
+        "remove_isc": "Only after some days: remove the ISC configuration and uninstall the plugin."
+      }
+    }
   }
 }

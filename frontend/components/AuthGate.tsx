@@ -4,6 +4,7 @@ import { CommandPalette } from "@/components/CommandPalette";
 import { LoginInfoBanner } from "@/components/LoginInfoBanner";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { Nav } from "@/components/Nav";
+import { Button } from "@/components/ui/Button";
 import { api, ApiError } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
 import { APP_CODENAME, APP_VERSION } from "@/lib/version";
@@ -18,24 +19,45 @@ import { approvalsNavItem, blueprintsNavItem, matchesNav, navGroups, navLabelKey
  * mount and redirects if it isn't authenticated. Also owns the Nav/main
  * chrome, since /login deliberately renders standalone without it.
  */
+export const UNREACHABLE_RETRY_MS = 5000;
+
 export function AuthGate({ children }: { children: ReactNode }) {
   const { t } = useLanguage();
   const pathname = usePathname();
   const router = useRouter();
   const [checked, setChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  // The check could not be made (network change, proxy restart, a 5xx): that says nothing about the session, so the browser stays where it is.
+  const [unreachable, setUnreachable] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (pathname === "/login" || pathname === "/standby") return;
+    let active = true;
     api
       .me()
       .then((state) => {
+        if (!active) return;
+        setUnreachable(false);
         setAuthenticated(state.authenticated);
         if (!state.authenticated) router.replace("/login");
       })
-      .catch((err) => { if (!(err instanceof ApiError && err.code === "NODE_STANDBY")) router.replace("/login"); })   // a standby sends the browser to /standby by itself
-      .finally(() => setChecked(true));
-  }, [pathname, router]);
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.code === "NODE_STANDBY") return;                      // a standby sends the browser to /standby by itself
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) router.replace("/login");   // only the server's "no" ends the session
+        else setUnreachable(true);                                                                // anything else (network error, 5xx): keep the session, ask again
+      })
+      .finally(() => { if (active) setChecked(true); });
+    return () => { active = false; };
+  }, [pathname, router, attempt]);
+
+  // While the check cannot be made, ask again by itself (a short network change heals without a click).
+  useEffect(() => {
+    if (!unreachable) return;
+    const timer = setTimeout(() => setAttempt((n) => n + 1), UNREACHABLE_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [unreachable, attempt]);
 
   // The app is a client-rendered SPA with one static metadata title; screen reader users rely on
   // the title (and its change) to know a navigation happened and where they are. A rendered
@@ -45,6 +67,18 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const title = <title>{pageName ? pageName.includes("OPNexus") ? pageName : `${pageName} · OPNexus` : "OPNexus"}</title>;
 
   if (pathname === "/login" || pathname === "/standby") return <>{title}{children}</>;
+  if (checked && unreachable && !authenticated) {
+    return (
+      <>
+        {title}
+        <main id="main-content" tabIndex={-1} className="mx-auto flex max-w-md flex-col items-center gap-4 px-4 py-24 text-center outline-none" role="alert">
+          <h1 className="text-lg font-semibold text-slate-900">{t("common.authUnreachableTitle")}</h1>
+          <p className="text-sm text-slate-600">{t("common.authUnreachable")}</p>
+          <Button onClick={() => setAttempt((n) => n + 1)}>{t("common.authRetry")}</Button>
+        </main>
+      </>
+    );
+  }
   if (!checked || !authenticated) return null;
 
   return (

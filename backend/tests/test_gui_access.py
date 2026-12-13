@@ -189,6 +189,22 @@ async def test_ticket_refused_without_secure_cookie(admin, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_the_ticket_route_itself_never_takes_the_legacy_cookie_name(gui_env):
+    """Defence in depth: the authentication already refuses a plain-name cookie on an HTTPS deployment (the test above), but the ticket route must not
+    take that name as the session either, whoever called it. Called directly with ONLY the legacy cookie it says "needs the secure cookie"."""
+    from fastapi import HTTPException
+    from starlette.requests import Request
+    from app.routers import gui_access
+    host_id = await _host()
+    request = Request({"type": "http", "method": "POST", "path": f"/api/hosts/{host_id}/gui-ticket", "query_string": b"",
+                       "headers": [(b"cookie", b"opnexus-session=legacy-session-token"), (b"host", b"opnexus.example")]})
+    async with SessionLocal() as db:
+        with pytest.raises(HTTPException) as refused:
+            await gui_access.create_ticket(host_id, request, db, user=None)
+    assert refused.value.status_code == 409 and refused.value.detail["code"] == "GUI_REQUIRES_HTTPS"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("kwargs,reason", [
     ({"verify_tls": False}, "tls"), ({"base_url": "http://fw-plain.test"}, "https"), ({"enabled": False}, "disabled"),
 ])

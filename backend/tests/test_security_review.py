@@ -547,6 +547,18 @@ def test_redaction_keeps_validation_messages_readable():
     assert "k-MARKER" not in out  # secrets outside "validations" are still masked
 
 
+def test_redaction_leaves_the_validation_text_of_the_private_address_fields_readable():
+    # live LBC-6: the field NAME "privateaddress" contains "private"; the text "A value is required." is not secret
+    body = json.dumps({"result": "failed", "validations": {
+        "unbound.advanced.privateaddress": "A value is required.", "unbound.advanced.privatedomain": "Domain not valid.",
+        "unbound.advanced.private_key": "key-MARKER", "ipsec.private": "priv-MARKER"}})
+    out = redact_text(body)
+    assert "A value is required." in out and "Domain not valid." in out
+    assert "key-MARKER" not in out and "priv-MARKER" not in out      # other fields with "private" in the name stay masked
+    outside = redact_data({"privateaddress": "10.0.0.0/8", "other": {"privatedomain": "x.example.test"}})
+    assert "10.0.0.0/8" not in str(outside) and "x.example.test" not in str(outside), "outside a validation list the name still masks the value"
+
+
 def test_redaction_scrubs_json_pem_and_known_secrets():
     pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----"
     body = json.dumps({

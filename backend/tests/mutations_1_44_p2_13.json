@@ -1,0 +1,737 @@
+[
+ {
+  "name": "autocollect always off",
+  "file": "app/services/isc_migration.py",
+  "old": "    return \"1\" if ip and o.gateway.strip() in (\"\", ip) and own(o.dnsserver) and own(o.ntpserver) else \"0\"",
+  "new": "    return \"0\"",
+  "tests": "tests/test_isc_migration.py -k autocollect"
+ },
+ {
+  "name": "autocollect ignores the NTP server",
+  "file": "app/services/isc_migration.py",
+  "old": " and own(o.dnsserver) and own(o.ntpserver) else \"0\"",
+  "new": " and own(o.dnsserver) else \"0\"",
+  "tests": "tests/test_isc_migration.py -k autocollect"
+ },
+ {
+  "name": "autocollect ignores the router",
+  "file": "app/services/isc_migration.py",
+  "old": "if ip and o.gateway.strip() in (\"\", ip) and",
+  "new": "if ip and",
+  "tests": "tests/test_isc_migration.py -k autocollect"
+ },
+ {
+  "name": "ignoreuids is not inverted",
+  "file": "app/services/isc_migration.py",
+  "old": "{\"match-client-id\": \"0\"}",
+  "new": "{\"match-client-id\": \"1\"}",
+  "tests": "tests/test_isc_migration.py -k ignore_client"
+ },
+ {
+  "name": "the int8/int16 branch is gone",
+  "file": "app/services/isc_migration.py",
+  "old": "if kind in (\"signed integer 8\", \"signed integer 16\"):",
+  "new": "if False:",
+  "tests": "tests/test_isc_migration.py -k number_options_become"
+ },
+ {
+  "name": "a maximum lease time moves",
+  "file": "app/services/isc_migration.py",
+  "old": "c.add(\"lease_time\", \"maxleasetime\", \"manual\", \"kea_no_max_lifetime\")",
+  "new": "c.add(\"lease_time\", \"maxleasetime\", \"direct\", \"kea_no_max_lifetime\")",
+  "tests": "tests/test_isc_migration.py -k maximum_lease"
+ },
+ {
+  "name": "the gateway none test is case sensitive",
+  "file": "app/services/isc_migration.py",
+  "old": "if o.gateway.lower() == \"none\":\n            row(",
+  "new": "if o.gateway == \"none\":\n            row(",
+  "tests": "tests/test_isc_migration.py -k router_option"
+ },
+ {
+  "name": "a range may leave the network on one side",
+  "file": "app/services/isc_migration.py",
+  "old": "int(c.net.network_address) <= span[0] and span[1] <= int(c.net.broadcast_address)",
+  "new": "int(c.net.network_address) <= span[0] or span[1] <= int(c.net.broadcast_address)",
+  "tests": "tests/test_isc_migration.py -k refuse"
+ },
+ {
+  "name": "pool settings are not looked at",
+  "file": "app/services/isc_migration.py",
+  "old": "    if pool.other_settings:\n        return True\n",
+  "new": "    if False:\n        return True\n",
+  "tests": "tests/test_isc_migration.py -k a_pool_with_options_of_its_own"
+ },
+ {
+  "name": "every pool option counts as lost",
+  "file": "app/services/isc_migration.py",
+  "old": "        if mine and mine != base:",
+  "new": "        if mine:",
+  "tests": "tests/test_isc_migration.py -k loses_nothing"
+ },
+ {
+  "name": "an existing subnet is not seen",
+  "file": "app/services/isc_migration.py",
+  "old": "existing = ex.kea_subnets.get(str(c.net))",
+  "new": "existing = None",
+  "tests": "tests/test_isc_migration.py -k existing_kea_subnet"
+ },
+ {
+  "name": "the parts of a conflicting subnet stay creatable",
+  "file": "app/services/isc_migration.py",
+  "old": "    if kea and c.sub_conflict:\n        # an equal subnet",
+  "new": "    if False:\n        # an equal subnet",
+  "tests": "tests/test_isc_migration.py -k existing_kea_subnet"
+ },
+ {
+  "name": "an existing reservation address is not a conflict",
+  "file": "app/services/isc_migration.py",
+  "old": "if kea and ip is not None and str(ip) in ex.kea_res_ip:",
+  "new": "if False:",
+  "tests": "tests/test_isc_migration.py -k existing_reservation"
+ },
+ {
+  "name": "an existing reservation MAC is not a conflict",
+  "file": "app/services/isc_migration.py",
+  "old": "(str(c.net), mac) in ex.kea_res_mac",
+  "new": "(str(c.net), mac) not in ex.kea_res_mac",
+  "tests": "tests/test_isc_migration.py -k existing_reservation"
+ },
+ {
+  "name": "a client id is taken whatever it looks like",
+  "file": "app/services/isc_migration.py",
+  "old": "cid_ok = bool(cid) and _HEX_COLON.match(cid) is not None",
+  "new": "cid_ok = bool(cid)",
+  "tests": "tests/test_isc_migration.py -k client_identifier"
+ },
+ {
+  "name": "a second assignment of an address passes",
+  "file": "app/services/isc_migration.py",
+  "old": "        if str(ip) in run.used_ips:",
+  "new": "        if False:",
+  "tests": "tests/test_isc_migration.py -k second_assignment"
+ },
+ {
+  "name": "a second assignment of a MAC passes",
+  "file": "app/services/isc_migration.py",
+  "old": "        if mac in c.macs_seen:",
+  "new": "        if False:",
+  "tests": "tests/test_isc_migration.py -k second_assignment"
+ },
+ {
+  "name": "the pool hint is never given",
+  "file": "app/services/isc_migration.py",
+  "old": "        if any(a <= int(ip) <= b for a, b in c.spans):",
+  "new": "        if False:",
+  "tests": "tests/test_isc_migration.py -k inside_the_pool"
+ },
+ {
+  "name": "an assignment without an address is direct",
+  "file": "app/services/isc_migration.py",
+  "old": "v.note(\"manual\" if kea else \"adapted\", \"reservation_without_ip\")",
+  "new": "v.note(\"direct\", \"reservation_without_ip\")",
+  "tests": "tests/test_isc_migration.py -k without_an_address"
+ },
+ {
+  "name": "an address outside the subnet passes",
+  "file": "app/services/isc_migration.py",
+  "old": "if c.net is not None and ip not in c.net:",
+  "new": "if c.net is not None and ip in c.net and False:",
+  "tests": "tests/test_isc_migration.py -k would_refuse"
+ },
+ {
+  "name": "a dropped description is silent",
+  "file": "app/services/isc_migration.py",
+  "old": "v.note(\"adapted\", \"description_dropped\")",
+  "new": "pass",
+  "tests": "tests/test_isc_migration.py -k description_with_a_quote"
+ },
+ {
+  "name": "redact keeps the assignments",
+  "file": "app/services/isc_migration.py",
+  "old": "iface.items = [i for i in iface.items if i.category not in PERSONAL_CATEGORIES]",
+  "new": "iface.items = list(iface.items)",
+  "tests": "tests/test_isc_migration.py -k hides_macs"
+ },
+ {
+  "name": "redact does not say it hid them",
+  "file": "app/services/isc_migration.py",
+  "old": "    out.details_hidden = True",
+  "new": "    out.details_hidden = False",
+  "tests": "tests/test_isc_migration.py -k hides_macs"
+ },
+ {
+  "name": "the assignment limit is not applied",
+  "file": "app/services/isc_migration.py",
+  "old": "maps = f.staticmaps[:max(run.budget, 0)]",
+  "new": "maps = f.staticmaps",
+  "tests": "tests/test_isc_migration.py -k bounded_number"
+ },
+ {
+  "name": "dnsmasq ranges of another interface collide",
+  "file": "app/services/isc_migration.py",
+  "old": "if any(ifc == c.key and not (span[1] < a or b < span[0])",
+  "new": "if any(not (span[1] < a or b < span[0])",
+  "tests": "tests/test_isc_migration.py -k existing_dnsmasq"
+ },
+ {
+  "name": "dnsmasq takes every number option type",
+  "file": "app/services/isc_migration.py",
+  "old": "elif kind == \"text\" or kind == \"string\" or kind == \"ip-address\":",
+  "new": "elif kind in (\"text\", \"string\", \"ip-address\", \"boolean\", \"unsigned integer 8\"):",
+  "tests": "tests/test_isc_migration.py -k text_and_address"
+ },
+ {
+  "name": "merged pools are overwritten",
+  "file": "app/services/isc_migration.py",
+  "old": "m.fields[key] += \"\\n\" + value",
+  "new": "m.fields[key] = value",
+  "tests": "tests/test_isc_migration.py -k joins_pools"
+ },
+ {
+  "name": "a contradiction in the mapping is silent",
+  "file": "app/services/isc_migration.py",
+  "old": "raise ValueError(f\"{t.ref}: field {key} set twice to different values\")",
+  "new": "m.fields[key] = value",
+  "tests": "tests/test_isc_migration.py -k joins_pools"
+ },
+ {
+  "name": "manual ranks below adapted",
+  "file": "app/services/isc_migration.py",
+  "old": "\"adapted\": 2, \"manual\": 3",
+  "new": "\"adapted\": 3, \"manual\": 2",
+  "tests": "tests/test_isc_migration.py -k worst_rule"
+ },
+ {
+  "name": "an 8-bit number may be 256",
+  "file": "app/services/isc_migration.py",
+  "old": "number = _uint(value, 0, 2**bits - 1)",
+  "new": "number = _uint(value, 0, 2**bits)",
+  "tests": "tests/test_isc_migration.py -k number_options_become"
+ },
+ {
+  "name": "a lease time of zero moves",
+  "file": "app/services/isc_migration.py",
+  "old": "seconds = _uint(o.defaultleasetime, 1, 2**31 - 1)\n        c.add(\"lease_time\", \"defaultleasetime\", *",
+  "new": "seconds = _uint(o.defaultleasetime, 0, 2**31 - 1)\n        c.add(\"lease_time\", \"defaultleasetime\", *",
+  "tests": "tests/test_isc_migration.py -k lease_time_that_is_no_valid"
+ },
+ {
+  "name": "an MTU below 68 moves",
+  "file": "app/services/isc_migration.py",
+  "old": "mtu = _uint(o.interface_mtu, 68, 65535)\n        if mtu is None:\n            c.add(\"option\", \"interface_mtu\", \"manual\"",
+  "new": "mtu = _uint(o.interface_mtu, 0, 65535)\n        if mtu is None:\n            c.add(\"option\", \"interface_mtu\", \"manual\"",
+  "tests": "tests/test_isc_migration.py -k mtu_out_of_range"
+ },
+ {
+  "name": "wpad moves",
+  "file": "app/services/isc_migration.py",
+  "old": "c.add(\"option\", \"wpad\", \"manual\", \"wpad_value_unknown\")\n    taken",
+  "new": "c.add(\"option\", \"wpad\", \"direct\", \"wpad_value_unknown\")\n    taken",
+  "tests": "tests/test_isc_migration.py -k wpad"
+ },
+ {
+  "name": "failover is not needed",
+  "file": "app/services/isc_migration.py",
+  "old": "c.add(\"failover\", \"failover_peerip\", \"manual\", \"isc_failover\")",
+  "new": "c.add(\"failover\", \"failover_peerip\", \"not_needed\", \"isc_failover\")",
+  "tests": "tests/test_isc_migration.py -k failover"
+ },
+ {
+  "name": "DDNS moves without a key",
+  "file": "app/services/isc_migration.py",
+  "old": "\"ddns_key_required\" if c.run.target == \"kea\"",
+  "new": "\"ddns_not_supported\" if c.run.target == \"kea\"",
+  "tests": "tests/test_isc_migration.py -k ddns_needs"
+ },
+ {
+  "name": "OMAPI needs a person",
+  "file": "app/services/isc_migration.py",
+  "old": "c.add(\"omapi\", \"omapi\", \"not_needed\", \"omapi_not_used\")",
+  "new": "c.add(\"omapi\", \"omapi\", \"manual\", \"omapi_not_used\")",
+  "tests": "tests/test_isc_migration.py -k omapi"
+ },
+ {
+  "name": "a switched-off interface is migrated",
+  "file": "app/services/isc_migration.py",
+  "old": "    if not f.enabled:\n        c.add(\"interface\"",
+  "new": "    if False:\n        c.add(\"interface\"",
+  "tests": "tests/test_isc_migration.py -k switched_off"
+ },
+ {
+  "name": "an interface without a network keeps direct items",
+  "file": "app/services/isc_migration.py",
+  "old": "    if c.net is None and c.f.enabled:\n        for item",
+  "new": "    if False:\n        for item",
+  "tests": "tests/test_isc_migration.py -k without_a_static_ipv4"
+ },
+ {
+  "name": "dependencies are not named",
+  "file": "app/services/isc_migration.py",
+  "old": "item.depends_on = [c.subnet_id, *item.depends_on]",
+  "new": "item.depends_on = [*item.depends_on]",
+  "tests": "tests/test_isc_migration.py -k wins_servers"
+ },
+ {
+  "name": "two different boot file names move",
+  "file": "app/services/isc_migration.py",
+  "old": "if len(boot_values) > 1:\n            row(",
+  "new": "if False:\n            row(",
+  "tests": "tests/test_isc_migration.py -k filename_alone"
+ },
+ {
+  "name": "a text with a quote moves",
+  "file": "app/services/isc_migration.py",
+  "old": "    return '\"' not in text and \"\\n\" not in text and \"\\r\" not in text",
+  "new": "    return True",
+  "tests": "tests/test_isc_migration.py -k double_quote"
+ },
+ {
+  "name": "the NTP server is not moved",
+  "file": "app/services/isc_migration.py",
+  "old": "for key in (\"dnsserver\", \"ntpserver\"):\n        values = getattr(o, key)",
+  "new": "for key in (\"dnsserver\",):\n        values = getattr(o, key)",
+  "tests": "tests/test_isc_migration.py -k dns_and_ntp"
+ },
+ {
+  "name": "the key name is read from the key element",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "ddns_keyname=_text(node, \"ddnsdomainkeyname\", 128)",
+  "new": "ddns_keyname=_text(node, \"ddnsdomainkey\", 128)",
+  "tests": "tests/test_isc_migration.py -k secret_fields"
+ },
+ {
+  "name": "the OMAPI key is read",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "omapi=any(isinstance(child.tag, str) and child.tag.startswith(\"omapi\") for child in node)",
+  "new": "omapi=_text(node, \"omapikey\", 64)",
+  "tests": "tests/test_isc_migration.py -k secret_fields"
+ },
+ {
+  "name": "a flag is set by every element",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "return child is not None and _clean(child.text, 16).lower() not in _OFF",
+  "new": "return child is not None",
+  "tests": "tests/test_isc_dhcp_config.py -k flag_is_set"
+ },
+ {
+  "name": "a prefix above 32 is taken",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "0 <= prefix <= 32",
+  "new": "0 <= prefix <= 64",
+  "tests": "tests/test_isc_dhcp_config.py -k interface_network"
+ },
+ {
+  "name": "the pool limit is gone",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "MAX_POOLS = 64 ",
+  "new": "MAX_POOLS = 6400 ",
+  "tests": "tests/test_isc_dhcp_config.py -k limits"
+ },
+ {
+  "name": "an address of the interface is taken from a name",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "        ipaddress.IPv4Address(address)\n",
+  "new": "        pass\n",
+  "tests": "tests/test_isc_dhcp_config.py -k interface_network"
+ },
+ {
+  "name": "the migration route is open to everybody who reads hosts without leases",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "    if permissions.has(request, \"hosts.leases\"):",
+  "new": "    if True:",
+  "tests": "tests/test_dhcp_migration.py -k need_hosts_leases"
+ },
+ {
+  "name": "the view of the assignments is not audited",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "        await dhcp_leases.audit_personal_view(\"migration.view\", host, rows=rows, services=[\"isc\"])",
+  "new": "        pass",
+  "tests": "tests/test_dhcp_migration.py -k need_hosts_leases"
+ },
+ {
+  "name": "the audit entry counts nothing",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "        rows = sum(1 for iface in report.interfaces for i in iface.items if i.category == \"staticmap\")",
+  "new": "        rows = 0",
+  "tests": "tests/test_dhcp_migration.py -k need_hosts_leases"
+ },
+ {
+  "name": "a missing inventory fails the report",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "    except OpnsenseAPIError:\n        existing = None",
+  "new": "    except ZeroDivisionError:\n        existing = None",
+  "tests": "tests/test_dhcp_migration.py -k without_the_firewall_inventory"
+ },
+ {
+  "name": "an unknown target is taken as kea",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "target: Literal[\"kea\", \"dnsmasq\"] = \"kea\"",
+  "new": "target: str = \"kea\"",
+  "tests": "tests/test_dhcp_migration.py -k unknown_target"
+ },
+ {
+  "name": "ISC is not checked before the download",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "    if services.isc.installed is not True:\n        return MigrationAnswer(",
+  "new": "    if False:\n        return MigrationAnswer(",
+  "tests": "tests/test_dhcp_migration.py -k without_the_isc_plugin"
+ },
+ {
+  "name": "the route needs only hosts.prepare",
+  "file": "app/route_permissions.py",
+  "old": "('GET', '/api/hosts/{host_id}/dhcp/migration', 'hosts.read', '')",
+  "new": "('GET', '/api/hosts/{host_id}/dhcp/migration', 'hosts.prepare', '')",
+  "tests": "tests/test_dhcp_migration.py -k route_needs_hosts_read"
+ },
+ {
+  "name": "the assistant may read the report",
+  "file": "app/routers/mcp.py",
+  "old": "    r\"^/api/hosts/[^/]+/dhcp/migration(?:/|$)\",       # P2-13: the report lists the static assignments (MAC addresses, names)\n",
+  "new": "",
+  "tests": "tests/test_dhcp_migration.py -k ai_assistant"
+ },
+ {
+  "name": "an empty router is not the interface address (B1)",
+  "file": "app/services/isc_migration.py",
+  "old": "o.gateway.strip() in (\"\", ip)",
+  "new": "o.gateway.strip() in (ip,)",
+  "tests": "tests/test_isc_migration.py -k autocollect"
+ },
+ {
+  "name": "an empty DNS or NTP list is not the interface address (B1)",
+  "file": "app/services/isc_migration.py",
+  "old": "        return not values or (len(values) == 1 and values[0].strip() == ip)",
+  "new": "        return len(values) == 1 and values[0].strip() == ip",
+  "tests": "tests/test_isc_migration.py -k autocollect"
+ },
+ {
+  "name": "an empty router is not filled in",
+  "file": "app/services/isc_migration.py",
+  "old": "        if not o.gateway:\n            c.add(\"option\", \"gateway\", \"adapted\", \"gateway_default_interface\"",
+  "new": "        if False:\n            c.add(\"option\", \"gateway\", \"adapted\", \"gateway_default_interface\"",
+  "tests": "tests/test_isc_migration.py -k 'empty_gateway or nothing_is_filled'"
+ },
+ {
+  "name": "an empty DNS list is not filled in",
+  "file": "app/services/isc_migration.py",
+  "old": "        if not o.dnsserver:\n            c.add(\"option\", \"dnsserver\", \"adapted\", \"dns_default_interface\"",
+  "new": "        if False:\n            c.add(\"option\", \"dnsserver\", \"adapted\", \"dns_default_interface\"",
+  "tests": "tests/test_isc_migration.py -k 'empty_dns or nothing_is_filled'"
+ },
+ {
+  "name": "the filled-in router is not the interface address",
+  "file": "app/services/isc_migration.py",
+  "old": "targets=[c.sub(**{KEA_FIELD[\"gateway\"]: f.net_ip})])",
+  "new": "targets=[c.sub(**{KEA_FIELD[\"gateway\"]: \"192.0.2.99\"})])",
+  "tests": "tests/test_isc_migration.py -k empty_gateway"
+ },
+ {
+  "name": "values are filled in for a subnet that is a conflict",
+  "file": "app/services/isc_migration.py",
+  "old": "not c.sub_conflict and _autocollect(c.f) == \"0\"",
+  "new": "_autocollect(c.f) == \"0\"",
+  "tests": "tests/test_isc_migration.py -k existing_kea_subnet"
+ },
+ {
+  "name": "the NTP hint of autocollect is never given",
+  "file": "app/services/isc_migration.py",
+  "old": "            if on and not o.ntpserver:",
+  "new": "            if on and o.ntpserver:",
+  "tests": "tests/test_isc_migration.py -k autocollect_is_off_or_what"
+ },
+ {
+  "name": "the lease default hint is never given",
+  "file": "app/services/isc_migration.py",
+  "old": "            if not o.defaultleasetime:\n                hints.append(\"lease_default_differs\")",
+  "new": "            if o.defaultleasetime:\n                hints.append(\"lease_default_differs\")",
+  "tests": "tests/test_isc_migration.py -k default_lease_time_of_isc"
+ },
+ {
+  "name": "only an equal Kea subnet is a conflict",
+  "file": "app/services/isc_migration.py",
+  "old": "n.overlaps(c.net)",
+  "new": "n == c.net",
+  "tests": "tests/test_isc_migration.py -k overlaps"
+ },
+ {
+  "name": "an overlapping subnet is reported as an equal one",
+  "file": "app/services/isc_migration.py",
+  "old": "\"kea_subnet_exists\" if c.sub_exact else \"kea_subnet_overlaps\"",
+  "new": "\"kea_subnet_exists\"",
+  "tests": "tests/test_isc_migration.py -k overlaps"
+ },
+ {
+  "name": "the MAC address is dropped for a client id",
+  "file": "app/services/isc_migration.py",
+  "old": "    if kea and mac:\n",
+  "new": "    if kea and mac and False:\n",
+  "tests": "tests/test_isc_migration.py -k with_a_mac_address"
+ },
+ {
+  "name": "the client id of an assignment with a MAC is not noted",
+  "file": "app/services/isc_migration.py",
+  "old": "            v.hints.append(\"client_id_ignored\")",
+  "new": "            pass",
+  "tests": "tests/test_isc_migration.py -k with_a_mac_address"
+ },
+ {
+  "name": "access control on the interface does not stop the range",
+  "file": "app/services/isc_migration.py",
+  "old": "if verdict == \"direct\" and (f.denyunknown or f.mac_filter):",
+  "new": "if verdict == \"direct\" and f.denyunknown:",
+  "tests": "tests/test_isc_migration.py -k access_control"
+ },
+ {
+  "name": "access control of a pool does not stop the pool",
+  "file": "app/services/isc_migration.py",
+  "old": "if pool.access_control or f.denyunknown or f.mac_filter:",
+  "new": "if f.denyunknown or f.mac_filter:",
+  "tests": "tests/test_isc_migration.py -k access_control"
+ },
+ {
+  "name": "access control on the interface does not stop a dnsmasq range",
+  "file": "app/services/isc_migration.py",
+  "old": "(f.denyunknown or f.mac_filter or (source == \"pool\"",
+  "new": "(f.denyunknown or (source == \"pool\"",
+  "tests": "tests/test_isc_migration.py -k access_control"
+ },
+ {
+  "name": "access control of a pool does not stop a dnsmasq pool",
+  "file": "app/services/isc_migration.py",
+  "old": " or (source == \"pool\" and f.pools[int(ident) - 1].access_control)):",
+  "new": ":",
+  "tests": "tests/test_isc_migration.py -k access_control"
+ },
+ {
+  "name": "a MAC list on a pool is not read",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "access_control=any((_flag(node, \"denyunknown\"), _set(node, \"mac_allow\"), _set(node, \"mac_deny\")))",
+  "new": "access_control=any((_flag(node, \"denyunknown\"), _set(node, \"mac_allow\")))",
+  "tests": "tests/test_isc_dhcp_config.py -k network_booting_and_the_access"
+ },
+ {
+  "name": "a subnet without a pool stays direct",
+  "file": "app/services/isc_migration.py",
+  "old": "                and not any(i.verdict in (\"direct\", \"adapted\") for i in pools):",
+  "new": "                and False:",
+  "tests": "tests/test_isc_migration.py -k hands_out_nothing"
+ },
+ {
+  "name": "a manual range does not count",
+  "file": "app/services/isc_migration.py",
+  "old": "any(i.verdict in (\"manual\", \"conflict\") for i in pools)",
+  "new": "any(i.verdict == \"conflict\" for i in pools)",
+  "tests": "tests/test_isc_migration.py -k hands_out_nothing"
+ },
+ {
+  "name": "network booting is always on",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "netboot=_flag(node, \"netboot\")",
+  "new": "netboot=True",
+  "tests": "tests/test_isc_migration.py -k network_booting"
+ },
+ {
+  "name": "Kea maps the netboot options while it is off",
+  "file": "app/services/isc_migration.py",
+  "old": "    if not netboot:\n        for name in (\"filename\", \"nextserver\", *_ARCH_FILES):",
+  "new": "    if False:\n        for name in (\"filename\", \"nextserver\", *_ARCH_FILES):",
+  "tests": "tests/test_isc_migration.py -k network_booting"
+ },
+ {
+  "name": "Kea maps the root path while netboot is off",
+  "file": "app/services/isc_migration.py",
+  "old": "            if source == \"rootpath\" and not f.netboot:\n                c.add(\"option\", source, \"not_needed\", \"netboot_off\")\n            elif _safe(value):",
+  "new": "            if False:\n                c.add(\"option\", source, \"not_needed\", \"netboot_off\")\n            elif _safe(value):",
+  "tests": "tests/test_isc_migration.py -k network_booting"
+ },
+ {
+  "name": "dnsmasq maps the file name while netboot is off",
+  "file": "app/services/isc_migration.py",
+  "old": "o.filename if f.netboot else \"\") if v}\n    filename",
+  "new": "o.filename) if v}\n    filename",
+  "tests": "tests/test_isc_migration.py -k 'network_booting or tftp_server_and_the_boot_file'"
+ },
+ {
+  "name": "dnsmasq maps the root path while netboot is off",
+  "file": "app/services/isc_migration.py",
+  "old": "            if source == \"rootpath\" and not f.netboot:\n                c.add(\"option\", source, \"not_needed\", \"netboot_off\")\n            else:",
+  "new": "            if False:\n                c.add(\"option\", source, \"not_needed\", \"netboot_off\")\n            else:",
+  "tests": "tests/test_isc_migration.py -k network_booting"
+ },
+ {
+  "name": "dnsmasq maps the next server while netboot is off",
+  "file": "app/services/isc_migration.py",
+  "old": "if not value or (source == \"nextserver\" and not f.netboot):",
+  "new": "if not value:",
+  "tests": "tests/test_isc_migration.py -k network_booting"
+ },
+ {
+  "name": "an integer type of any width is computed",
+  "file": "app/services/isc_migration.py",
+  "old": "re.fullmatch(r\"unsigned integer (8|16|32)\", kind)",
+  "new": "re.fullmatch(r\"unsigned integer (\\d+)\", kind)",
+  "tests": "tests/test_isc_migration.py -k 'odd_integer_type or number_options_become'"
+ },
+ {
+  "name": "a report that cannot be built is a server error",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "except Exception as exc:        # a strange value in the file must not become a 500: say \"unavailable\"",
+  "new": "except ZeroDivisionError as exc:        # a strange value in the file must not become a 500: say \"unavailable\"",
+  "tests": "tests/test_dhcp_migration.py -k cannot_be_built"
+ },
+ {
+  "name": "option values are shown below hosts.prepare",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "    if not permissions.has(request, \"hosts.prepare\"):",
+  "new": "    if False:",
+  "tests": "tests/test_dhcp_migration.py -k 'hosts_prepare or need_hosts_leases'"
+ },
+ {
+  "name": "strip_values leaves the targets",
+  "file": "app/services/isc_migration.py",
+  "old": "            item.targets = []\n    out.values_hidden = True",
+  "new": "            pass\n    out.values_hidden = True",
+  "tests": "tests/test_isc_migration.py -k strip_values"
+ },
+ {
+  "name": "strip_values does not say it stripped",
+  "file": "app/services/isc_migration.py",
+  "old": "    out.values_hidden = True",
+  "new": "    out.values_hidden = False",
+  "tests": "tests/test_isc_migration.py -k strip_values"
+ },
+ {
+  "name": "an option of an assignment that does not move is direct",
+  "file": "app/services/isc_migration.py",
+  "old": "(RANK[v.verdict] > RANK[r[\"verdict\"]] or v.verdict == \"not_needed\") and not keep else",
+  "new": "False and not keep else",
+  "tests": "tests/test_isc_migration.py -k 'conflict_are_a_conflict or reservation_cannot_move'"
+ },
+ {
+  "name": "a dnsmasq host gets an interface field",
+  "file": "app/services/isc_migration.py",
+  "old": "    keep = v.verdict in (\"direct\", \"adapted\")\n    other_mac",
+  "new": "    if not kea:\n        target.fields[\"interface\"] = c.key\n    keep = v.verdict in (\"direct\", \"adapted\")\n    other_mac",
+  "tests": "tests/test_isc_migration.py -k 'only_fields_the_network_change_flow or dnsmasq_assignments_are_hosts'"
+ },
+ {
+  "name": "the WINS node type hint of Kea is missing",
+  "file": "app/services/isc_migration.py",
+  "old": ".join(v.strip() for v in o.winsserver)).hints.append(\"wins_node_type\")",
+  "new": ".join(v.strip() for v in o.winsserver))",
+  "tests": "tests/test_isc_migration.py -k node_type"
+ },
+ {
+  "name": "the WINS node type hint of dnsmasq is missing",
+  "file": "app/services/isc_migration.py",
+  "old": "                if source == \"winsserver\":\n                    item.hints.append(\"wins_node_type\")",
+  "new": "                if False:\n                    item.hints.append(\"wins_node_type\")",
+  "tests": "tests/test_isc_migration.py -k node_type"
+ },
+ {
+  "name": "the total of assignments is not limited",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "min(MAX_STATICMAPS, budget[0])",
+  "new": "MAX_STATICMAPS",
+  "tests": "tests/test_isc_dhcp_config.py -k all_interfaces_together"
+ },
+ {
+  "name": "the total of assignments is not counted",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "        budget[0] -= min(len(entries), allowed)",
+  "new": "        budget[0] -= 0",
+  "tests": "tests/test_isc_dhcp_config.py -k all_interfaces_together"
+ },
+ {
+  "name": "the dependents of a subnet without a pool stay direct",
+  "file": "app/services/isc_migration.py",
+  "old": "            _downgrade(c, \"manual\", \"subnet_without_pool\", (\"kea_subnet\", \"kea_option\", \"kea_reservation\"))",
+  "new": "            pass",
+  "tests": "tests/test_isc_migration.py -k 50_assignments"
+ },
+ {
+  "name": "the reservations of a subnet without a pool stay direct",
+  "file": "app/services/isc_migration.py",
+  "old": "_downgrade(c, \"manual\", \"subnet_without_pool\", (\"kea_subnet\", \"kea_option\", \"kea_reservation\"))",
+  "new": "_downgrade(c, \"manual\", \"subnet_without_pool\", (\"kea_subnet\", \"kea_option\"))",
+  "tests": "tests/test_isc_migration.py -k 50_assignments"
+ },
+ {
+  "name": "the options of a subnet without a pool stay adapted",
+  "file": "app/services/isc_migration.py",
+  "old": "_downgrade(c, \"manual\", \"subnet_without_pool\", (\"kea_subnet\", \"kea_option\", \"kea_reservation\"))",
+  "new": "_downgrade(c, \"manual\", \"subnet_without_pool\", (\"kea_reservation\",))",
+  "tests": "tests/test_isc_migration.py -k 50_assignments"
+ },
+ {
+  "name": "the reservations next to an overlapping subnet stay direct",
+  "file": "app/services/isc_migration.py",
+  "old": "(\"kea_subnet\", \"kea_option\") if c.sub_exact else (\"kea_subnet\", \"kea_option\", \"kea_reservation\"))",
+  "new": "(\"kea_subnet\", \"kea_option\"))",
+  "tests": "tests/test_isc_migration.py -k overlaps"
+ },
+ {
+  "name": "dnsmasq is not told the interface address as DNS server",
+  "file": "app/services/isc_migration.py",
+  "old": "    if not o.dnsserver and c.net is not None and f.net_ip:",
+  "new": "    if False:",
+  "tests": "tests/test_isc_migration.py -k interface_address_as_dns_server"
+ },
+ {
+  "name": "dnsmasq gets another address as DNS server",
+  "file": "app/services/isc_migration.py",
+  "old": "option(\"dnsserver\", 6, f.net_ip, \"adapted\", \"dns_default_dnsmasq\")",
+  "new": "option(\"dnsserver\", 6, \"192.0.2.99\", \"adapted\", \"dns_default_dnsmasq\")",
+  "tests": "tests/test_isc_migration.py -k interface_address_as_dns_server"
+ },
+ {
+  "name": "the dnsmasq DNS fill-in has no hints",
+  "file": "app/services/isc_migration.py",
+  "old": ".hints.extend([\"isc_default_unchecked\", \"dnsmasq_dns_port\"])",
+  "new": ".hints.extend([])",
+  "tests": "tests/test_isc_migration.py -k interface_address_as_dns_server"
+ },
+ {
+  "name": "the hint of an autocollect subnet is gone",
+  "file": "app/services/isc_migration.py",
+  "old": "hints = [\"autocollect_filled_on_save\"] if on else [\"autocollect_off\"]",
+  "new": "hints = [\"autocollect_off\"]",
+  "tests": "tests/test_isc_migration.py -k autocollect_is_off_or_what"
+ },
+ {
+  "name": "the unchecked default of an empty DNS list is not noted",
+  "file": "app/services/isc_migration.py",
+  "old": "            if on and not o.dnsserver:\n                hints.append(\"isc_default_unchecked\")",
+  "new": "            if False:\n                hints.append(\"isc_default_unchecked\")",
+  "tests": "tests/test_isc_migration.py -k isc_default_is_not_checked"
+ },
+ {
+  "name": "a client id alone is adapted",
+  "file": "app/services/isc_migration.py",
+  "old": "                v.note(\"manual\", \"client_id_unverified\")",
+  "new": "                v.note(\"adapted\", \"client_id_unverified\")",
+  "tests": "tests/test_isc_migration.py -k test_a_client_identifier_without_a_mac_address_is_manual"
+ },
+ {
+  "name": "a dropped invalid MAC address is not noted",
+  "file": "app/services/isc_migration.py",
+  "old": "        v.hints.append(\"mac_invalid_dropped\")",
+  "new": "        pass",
+  "tests": "tests/test_isc_migration.py -k invalid_mac_address_that_is_dropped"
+ },
+ {
+  "name": "a signed integer may be written with any digits",
+  "file": "app/services/isc_migration.py",
+  "old": "re.fullmatch(r\"-?[0-9]{1,10}\", text)",
+  "new": "re.fullmatch(r\"-?\\d{1,10}\", text)",
+  "tests": "tests/test_isc_migration.py -k signed_integer_text_check"
+ },
+ {
+  "name": "the audit counts the assignments beyond the plan cap",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "sum(1 for iface in report.interfaces for i in iface.items if i.category == \"staticmap\")",
+  "new": "sum(iface.staticmaps.total for iface in report.interfaces)",
+  "tests": "tests/test_dhcp_migration.py -k audit_counts"
+ }
+]

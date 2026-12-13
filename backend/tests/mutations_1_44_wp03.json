@@ -1,0 +1,86 @@
+[
+ {
+  "name": "receiver only warns",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "blocks.append(risk(\"dns_ha_sync_target\", source=sync.source_host))",
+  "new": "warnings.append(risk(\"dns_ha_sync_target\", source=sync.source_host))",
+  "tests": "tests/test_network_changes.py -k test_dns_change_on_the_sync_receiver_is_blocked"
+ },
+ {
+  "name": "source is blocked too",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        if sync.role == \"receiver\":",
+  "new": "        if sync.role in (\"receiver\", \"source\"):",
+  "tests": "tests/test_network_changes.py -k test_dns_change_on_the_sync_source_is_not_blocked"
+ },
+ {
+  "name": "unknown blocks",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "warnings.append(risk(\"dns_ha_sync_unknown\", hosts=\", \".join(sync.unreadable)))",
+  "new": "blocks.append(risk(\"dns_ha_sync_unknown\", hosts=\", \".join(sync.unreadable)))",
+  "tests": "tests/test_network_changes.py -k test_dns_change_with_an_unreadable_partner_warns_but_is_not_blocked"
+ },
+ {
+  "name": "role read for every kind",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if kind not in DNS_KINDS:\n        return {}\n",
+  "new": "if False:\n        return {}\n",
+  "tests": "tests/test_network_changes.py -k test_other_kinds_on_the_sync_receiver_are_not_blocked_and_read_no_ha_settings"
+ },
+ {
+  "name": "wrong sync item id",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "ha_sync_service.sync_role(db, host, ha_sync_service.UNBOUND)",
+  "new": "ha_sync_service.sync_role(db, host, ha_sync_service.DNSMASQ)",
+  "tests": "tests/test_network_changes.py -k test_dns_change_on_the_sync_receiver_is_blocked"
+ },
+ {
+  "name": "target not required",
+  "file": "app/services/ha_sync_service.py",
+  "old": "    return has_sync_target(hasync) and item in sync_items(hasync)",
+  "new": "    return item in sync_items(hasync)",
+  "tests": "tests/test_ha_sync_service.py -k test_ticked_items_without_a_sync_target_make_no_source"
+ },
+ {
+  "name": "item not required",
+  "file": "app/services/ha_sync_service.py",
+  "old": "    return has_sync_target(hasync) and item in sync_items(hasync)",
+  "new": "    return has_sync_target(hasync)",
+  "tests": "tests/test_ha_sync_service.py -k 'test_role_is_none_when_the_peer_syncs_other_items_only or test_a_sync_target_without_the_item_ticked_is_no_source'"
+ },
+ {
+  "name": "no cluster still reads",
+  "file": "app/services/ha_sync_service.py",
+  "old": "    if not host.cluster_name:\n        return SyncRole(\"none\")",
+  "new": "    if False:\n        return SyncRole(\"none\")",
+  "tests": "tests/test_ha_sync_service.py -k test_role_is_none_without_cluster"
+ },
+ {
+  "name": "unreadable peer means none",
+  "file": "app/services/ha_sync_service.py",
+  "old": "    return SyncRole(\"unknown\" if unreadable else \"none\", unreadable=tuple(unreadable))",
+  "new": "    return SyncRole(\"none\", unreadable=tuple(unreadable))",
+  "tests": "tests/test_ha_sync_service.py -k test_role_is_unknown_when_a_peer_is_unreadable"
+ },
+ {
+  "name": "disabled peers are asked",
+  "file": "app/services/ha_sync_service.py",
+  "old": "OpnsenseHost.id != host.id, OpnsenseHost.enabled.is_(True),",
+  "new": "OpnsenseHost.id != host.id,",
+  "tests": "tests/test_ha_sync_service.py -k test_a_disabled_peer_is_not_asked"
+ },
+ {
+  "name": "source role needs no target check on own node (receiver looks like source)",
+  "file": "app/services/ha_sync_service.py",
+  "old": "        if _syncs(await opnsense_client.get_hasync(host), item):\n            return SyncRole(\"source\")",
+  "new": "        if item in sync_items(await opnsense_client.get_hasync(host)):\n            return SyncRole(\"source\")",
+  "tests": "tests/test_ha_sync_service.py -k test_ticked_items_without_a_sync_target_make_no_source"
+ },
+ {
+  "name": "password leaks through the answer",
+  "file": "app/services/ha_sync_service.py",
+  "old": "        if target is not None and target in own[0]:\n            return SyncRole(\"receiver\", source_host=peer.name)",
+  "new": "        if target is not None and target in own[0]:\n            return SyncRole(\"receiver\", source_host=peer.name + str(_node(await opnsense_client.get_hasync(peer)).get(\"password\")))",
+  "tests": "tests/test_ha_sync_service.py -k test_the_sync_password_never_leaves_the_service"
+ }
+]

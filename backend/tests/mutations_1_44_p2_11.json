@@ -1,0 +1,380 @@
+[
+ {
+  "name": "a caller without hosts.leases gets personal data",
+  "file": "app/services/address_index.py",
+  "old": "    if may_leases:\n        return list(entries)\n",
+  "new": "    if True:\n        return list(entries)\n",
+  "tests": "tests/test_address_index.py -k \"mac_hidden or isc_maps_hidden or reader_without\""
+ },
+ {
+  "name": "ISC assignments are shown without the right",
+  "file": "app/services/address_index.py",
+  "old": "for hit in entries if hit.source not in PERSONAL_SOURCES]",
+  "new": "for hit in entries]",
+  "tests": "tests/test_address_index.py -k \"isc_maps_hidden or reader_without\""
+ },
+ {
+  "name": "MAC addresses are shown without the right",
+  "file": "app/services/address_index.py",
+  "old": "hit.model_copy(update={\"mac\": None})",
+  "new": "hit.model_copy(update={})",
+  "tests": "tests/test_address_index.py -k \"mac_hidden or reader_without\""
+ },
+ {
+  "name": "a hex word is taken for a MAC address",
+  "file": "app/services/address_index.py",
+  "old": "re.fullmatch(r\"[0-9a-f]{12}\", text)",
+  "new": "re.fullmatch(r\"[0-9a-f]{8}\", text)",
+  "tests": "tests/test_address_index.py -k what_kind_of_query"
+ },
+ {
+  "name": "a network query matches every address",
+  "file": "app/services/address_index.py",
+  "old": "return ip is not None and ip.version == query.net.version and ip in query.net\n    if query.kind == \"mac\":\n        return bool(hit.mac)",
+  "new": "return ip is not None\n    if query.kind == \"mac\":\n        return bool(hit.mac)",
+  "tests": "tests/test_address_index.py -k finds_an_address"
+ },
+ {
+  "name": "a one character query searches",
+  "file": "app/services/address_index.py",
+  "old": "    if len(q.strip()) < MIN_QUERY:",
+  "new": "    if len(q.strip()) < 0:",
+  "tests": "tests/test_address_index.py -k finds_an_address"
+ },
+ {
+  "name": "the result is not cut",
+  "file": "app/services/address_index.py",
+  "old": "    return found[:limit], len(found) > limit",
+  "new": "    return found, False",
+  "tests": "tests/test_address_index.py -k cut_at_the_limit"
+ },
+ {
+  "name": "hits are sorted as text",
+  "file": "app/services/address_index.py",
+  "old": "    return (ip.version, int(ip), hit.host_name or \"\"",
+  "new": "    return (ip.version, str(ip), hit.host_name or \"\"",
+  "tests": "tests/test_address_index.py -k sorted_by_address"
+ },
+ {
+  "name": "an interface address that is a VIP is listed twice",
+  "file": "app/services/address_index.py",
+  "old": "            if ip is not None and str(ip) not in vip_addresses:",
+  "new": "            if ip is not None:",
+  "tests": "tests/test_address_index.py -k every_source_becomes_entries"
+ },
+ {
+  "name": "a pool with start behind end is kept",
+  "file": "app/services/address_index.py",
+  "old": "if low.version == 4 and high.version == 4 and int(low) <= int(high):\n                    out.append((int(low), int(high)))\n            elif",
+  "new": "if low.version == 4 and high.version == 4:\n                    out.append((int(low), int(high)))\n            elif",
+  "tests": "tests/test_address_index.py -k pools_of_a_kea_text"
+ },
+ {
+  "name": "the network address is offered as free",
+  "file": "app/services/address_index.py",
+  "old": "    for ip in network.hosts():",
+  "new": "    for ip in network:",
+  "tests": "tests/test_address_index.py -k free_addresses_skip"
+ },
+ {
+  "name": "pools do not count as taken",
+  "file": "app/services/address_index.py",
+  "old": "        if n in used or (at >= 0 and n <= pools[at][1]):",
+  "new": "        if n in used:",
+  "tests": "tests/test_address_index.py -k free_addresses_skip"
+ },
+ {
+  "name": "active leases do not count as taken",
+  "file": "app/services/address_index.py",
+  "old": "    used = used_addresses(copy) | set(extra_used)",
+  "new": "    used = used_addresses(copy)",
+  "tests": "tests/test_address_index.py -k free_addresses_skip"
+ },
+ {
+  "name": "the entries are never rebuilt",
+  "file": "app/services/address_index.py",
+  "old": "        if host.id in stale_dhcp:",
+  "new": "        if host.id not in _built:",
+  "tests": "tests/test_address_index.py -k built_entries_follow"
+ },
+ {
+  "name": "same IP, two MACs: one MAC is enough",
+  "file": "app/services/address_conflicts.py",
+  "old": "            if len(macs[ip]) >= 2:",
+  "new": "            if len(macs[ip]) >= 1:",
+  "tests": "tests/test_address_conflicts.py -k \"two_macs or same_reservation\""
+ },
+ {
+  "name": "MAC notations are not unified",
+  "file": "app/services/address_conflicts.py",
+  "old": "    return \"\".join(ch for ch in (text or \"\").lower() if ch in \"0123456789abcdef\")",
+  "new": "    return text or \"\"",
+  "tests": "tests/test_address_conflicts.py -k same_reservation"
+ },
+ {
+  "name": "firewalls without a cluster are compared",
+  "file": "app/services/address_conflicts.py",
+  "old": "    for copy in copies:\n        if copy.cluster_name:\n            by[copy.cluster_name].append(copy)",
+  "new": "    for copy in copies:\n        if True:\n            by[copy.cluster_name].append(copy)",
+  "tests": "tests/test_address_conflicts.py -k two_sites"
+ },
+ {
+  "name": "ISC assignments are used for every caller",
+  "file": "app/services/address_conflicts.py",
+  "old": "    if may_leases:\n        for iface in data.isc:",
+  "new": "    if True:\n        for iface in data.isc:",
+  "tests": "tests/test_address_conflicts.py -k isc_assignments_take_part"
+ },
+ {
+  "name": "Kea HA on both nodes is a finding",
+  "file": "app/services/address_conflicts.py",
+  "old": "or (a.data.kea_ha and b.data.kea_ha)):",
+  "new": "or False):",
+  "tests": "tests/test_address_conflicts.py -k split_pools_and_kea_ha"
+ },
+ {
+  "name": "disjoint pools are a finding",
+  "file": "app/services/address_conflicts.py",
+  "old": "for y1, y2 in pools_b if max(x1, y1) <= min(x2, y2))",
+  "new": "for y1, y2 in pools_b if True)",
+  "tests": "tests/test_address_conflicts.py -k split_pools_and_kea_ha"
+ },
+ {
+  "name": "ISC is judged as a server",
+  "file": "app/services/address_conflicts.py",
+  "old": "    if services is None or services.backend not in (\"dnsmasq\", \"kea\"):",
+  "new": "    if services is None or services.backend not in (\"dnsmasq\", \"kea\", \"isc\"):",
+  "tests": "tests/test_address_conflicts.py -k isc_is_not_judged"
+ },
+ {
+  "name": "another site is searched for the firewall address",
+  "file": "app/services/address_conflicts.py",
+  "old": "        mates = [c for c in copies if c.host_id == copy.host_id or (copy.cluster_name and c.cluster_name == copy.cluster_name)]",
+  "new": "        mates = copies",
+  "tests": "tests/test_address_conflicts.py -k two_sites"
+ },
+ {
+  "name": "the same address is a name collision",
+  "file": "app/services/address_conflicts.py",
+  "old": "if same_label and same_domain and other is not None and other != ip and",
+  "new": "if same_label and same_domain and other is not None and",
+  "tests": "tests/test_address_conflicts.py -k \"name_collision or no_collision\""
+ },
+ {
+  "name": "the domain is not compared",
+  "file": "app/services/address_conflicts.py",
+  "old": "                same_domain = not domain or not o.domain or domain.lower() == o.domain.lower()",
+  "new": "                same_domain = True",
+  "tests": "tests/test_address_conflicts.py -k no_collision"
+ },
+ {
+  "name": "a disabled override collides",
+  "file": "app/services/address_conflicts.py",
+  "old": "o for o in (dns.get(copy.host_id).overrides if dns.get(copy.host_id) else []) if o.enabled and o.rr in",
+  "new": "o for o in (dns.get(copy.host_id).overrides if dns.get(copy.host_id) else []) if o.rr in",
+  "tests": "tests/test_address_conflicts.py -k no_collision"
+ },
+ {
+  "name": "ISC names collide for every caller",
+  "file": "app/services/address_conflicts.py",
+  "old": "        if may_leases:\n            named += [",
+  "new": "        if True:\n            named += [",
+  "tests": "tests/test_address_conflicts.py -k isc_names"
+ },
+ {
+  "name": "the search is not audited",
+  "file": "app/routers/addresses.py",
+  "old": "        if hit.host_id and (hit.mac or hit.source == \"isc_staticmap\"):",
+  "new": "        if False:",
+  "tests": "tests/test_address_index.py -k audited_without_the_query"
+ },
+ {
+  "name": "the search takes the right of the caller as granted",
+  "file": "app/routers/addresses.py",
+  "old": "hits, truncated = address_index.search(entries, q, may_leases=may_leases)",
+  "new": "hits, truncated = address_index.search(entries, q, may_leases=True)",
+  "tests": "tests/test_address_index.py -k reader_without_hosts_leases"
+ },
+ {
+  "name": "NAT targets are shown without policy.read",
+  "file": "app/routers/addresses.py",
+  "old": "entries, copies = await address_index.load(db, ids, include_nat=permissions.has(request, \"policy.read\"))",
+  "new": "entries, copies = await address_index.load(db, ids, include_nat=True)",
+  "tests": "tests/test_address_index.py -k nat_targets"
+ },
+ {
+  "name": "the conflicts take the right as granted",
+  "file": "app/routers/addresses.py",
+  "old": "    may_leases = permissions.has(request, \"hosts.leases\")\n    ids = await _visible_host_ids(db, request)\n    pairs =",
+  "new": "    may_leases = True\n    ids = await _visible_host_ids(db, request)\n    pairs =",
+  "tests": "tests/test_address_conflicts.py -k reader_without_hosts_leases"
+ },
+ {
+  "name": "the lease search is not audited",
+  "file": "app/routers/addresses.py",
+  "old": "        await dhcp_leases.audit_personal_view(\"addresses.lease_search\", host, rows=len(matched), services=dhcp_leases.read_services(services, listed))\n",
+  "new": "        pass\n",
+  "tests": "tests/test_address_index.py -k lease_search_is_audited"
+ },
+ {
+  "name": "the lease search is not throttled",
+  "file": "app/routers/addresses.py",
+  "old": "        wait = dhcp_leases.claim(host.id, \"leases\", dhcp_leases.THROTTLE_SECONDS, account=account)\n        if wait:\n            return host, None, wait, False",
+  "new": "        wait = 0\n        if wait:\n            return host, None, wait, False",
+  "tests": "tests/test_address_index.py -k lease_search_is_throttled"
+ },
+ {
+  "name": "the lease search reads any number of firewalls",
+  "file": "app/routers/addresses.py",
+  "old": "    if len(wanted) > MAX_LEASE_HOSTS:",
+  "new": "    if len(wanted) > 1000:",
+  "tests": "tests/test_address_index.py -k at_most_ten"
+ },
+ {
+  "name": "free addresses ask the leases of every caller",
+  "file": "app/routers/addresses.py",
+  "old": "    if permissions.has(request, \"hosts.leases\") and host.enabled:",
+  "new": "    if host.enabled:",
+  "tests": "tests/test_address_index.py -k \"free_addresses_from_the_configuration\""
+ },
+ {
+  "name": "the live leases of a free-address search are not audited",
+  "file": "app/routers/addresses.py",
+  "old": "            await dhcp_leases.audit_personal_view(\"addresses.free\", host, rows=len(listed.rows), services=dhcp_leases.read_services(services, listed))\n",
+  "new": "            pass\n",
+  "tests": "tests/test_address_index.py -k free_addresses_with_hosts_leases"
+ },
+ {
+  "name": "a huge network is searched",
+  "file": "app/routers/addresses.py",
+  "old": "    if network.prefixlen < address_index.MIN_PREFIX:",
+  "new": "    if network.prefixlen < 0:",
+  "tests": "tests/test_address_index.py -k refuse_what_they_cannot"
+ },
+ {
+  "name": "the palette shows personal data",
+  "file": "app/routers/search.py",
+  "old": "hits, _ = address_index.search(entries, q, may_leases=False, limit=limit)",
+  "new": "hits, _ = address_index.search(entries, q, may_leases=True, limit=limit)",
+  "tests": "tests/test_address_index.py -k palette_category"
+ },
+ {
+  "name": "the search text is not blanked in the log",
+  "file": "app/log_filters.py",
+  "old": "    return _Q.sub(lambda m: f\"{m.group(1)}q={BLANK}\", target)",
+  "new": "    return target",
+  "tests": "tests/test_log_filters.py"
+ },
+ {
+  "name": "only the first q parameter is blanked",
+  "file": "app/log_filters.py",
+  "old": "    return _Q.sub(lambda m: f\"{m.group(1)}q={BLANK}\", target)",
+  "new": "    return _Q.sub(lambda m: f\"{m.group(1)}q={BLANK}\", target, count=1)",
+  "tests": "tests/test_log_filters.py -k \"value_of_q or mac_address_in_q\""
+ },
+ {
+  "name": "a parameter that only ends in q is blanked",
+  "file": "app/log_filters.py",
+  "old": "_Q = re.compile(r\"([?&])q=[^&#\\s]*\")",
+  "new": "_Q = re.compile(r\"([?&]\\w*)q=[^&#\\s]*\")",
+  "tests": "tests/test_log_filters.py -k value_of_q"
+ },
+ {
+  "name": "the filter ignores uvicorn's record shape",
+  "file": "app/log_filters.py",
+  "old": "isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and \"q=\" in args[2]",
+  "new": "isinstance(args, tuple) and len(args) >= 9 and isinstance(args[2], str) and \"q=\" in args[2]",
+  "tests": "tests/test_log_filters.py -k mac_address_in_q"
+ },
+ {
+  "name": "the filter drops the log record",
+  "file": "app/log_filters.py",
+  "old": "            record.args = (*args[:2], blank_search_text(args[2]), *args[3:])\n        return True",
+  "new": "            record.args = (*args[:2], blank_search_text(args[2]), *args[3:])\n        return False",
+  "tests": "tests/test_log_filters.py -k mac_address_in_q"
+ },
+ {
+  "name": "the filter is not installed at start",
+  "file": "app/main.py",
+  "old": "log_filters.install()     # P2-11:",
+  "new": "pass     # P2-11:",
+  "tests": "tests/test_log_filters.py -k installed_once"
+ },
+ {
+  "name": "the filter is installed again and again",
+  "file": "app/log_filters.py",
+  "old": "    if not any(isinstance(f, SearchTextFilter) for f in logger.filters):",
+  "new": "    if True:",
+  "tests": "tests/test_log_filters.py -k installed_once"
+ },
+ {
+  "name": "the palette reads the data of every firewall every time (DHCP)",
+  "file": "app/services/address_index.py",
+  "old": "(known := _built.get(h.id)) is None or known[0] != (*keys.get((h.id, dhcp_inventory.AREA), (None, None)), h.name, h.cluster_name)}",
+  "new": "True}",
+  "tests": "tests/test_address_index.py -k \"reads_the_stored_data_only\""
+ },
+ {
+  "name": "a changed DHCP copy is not read again",
+  "file": "app/services/address_index.py",
+  "old": "(known := _built.get(h.id)) is None or known[0] != (*keys.get((h.id, dhcp_inventory.AREA), (None, None)), h.name, h.cluster_name)}",
+  "new": "(known := _built.get(h.id)) is None}",
+  "tests": "tests/test_address_index.py -k \"built_entries_follow or reads_the_stored_data_only\""
+ },
+ {
+  "name": "the palette reads the DNS data of every firewall every time",
+  "file": "app/services/address_index.py",
+  "old": "((known := _dns_built.get(h.id)) is None or known[0] != (keys[(h.id, dns_inventory.AREA)][0], h.name))]",
+  "new": "True]",
+  "tests": "tests/test_address_index.py -k \"reads_the_stored_data_only\""
+ },
+ {
+  "name": "a changed DNS copy is not read again",
+  "file": "app/services/address_index.py",
+  "old": "((known := _dns_built.get(h.id)) is None or known[0] != (keys[(h.id, dns_inventory.AREA)][0], h.name))]",
+  "new": "((known := _dns_built.get(h.id)) is None)]",
+  "tests": "tests/test_address_index.py -k \"reads_the_stored_data_only\""
+ },
+ {
+  "name": "the pools are walked instead of searched",
+  "file": "app/services/address_index.py",
+  "old": "        at = bisect.bisect_right(starts, n) - 1\n        if n in used or (at >= 0 and n <= pools[at][1]):",
+  "new": "        if n in used or any(low <= n <= high for low, high in pools):",
+  "tests": "tests/test_address_index.py -k \"thousands_of_disjoint_pools\""
+ },
+ {
+  "name": "the search of the pools finds the wrong pool",
+  "file": "app/services/address_index.py",
+  "old": "at = bisect.bisect_right(starts, n) - 1",
+  "new": "at = bisect.bisect_left(starts, n) - 1",
+  "tests": "tests/test_address_index.py -k \"free_addresses\""
+ },
+ {
+  "name": "a firewall without a cluster is not compared with itself",
+  "file": "app/services/address_conflicts.py",
+  "old": "    groups += [(None, [copy]) for copy in copies if not copy.cluster_name]",
+  "new": "    groups += []",
+  "tests": "tests/test_address_conflicts.py -k two_sites"
+ },
+ {
+  "name": "a firewall without a cluster is reported as a cluster",
+  "file": "app/services/address_conflicts.py",
+  "old": "                if cluster is None:\n                    out.append(AddressConflict(id=\"addr.same_ip_two_macs_on_firewall\"",
+  "new": "                if False:\n                    out.append(AddressConflict(id=\"addr.same_ip_two_macs_on_firewall\"",
+  "tests": "tests/test_address_conflicts.py -k two_sites"
+ },
+ {
+  "name": "the palette hit carries no source code",
+  "file": "app/routers/search.py",
+  "old": "            source=hit.source,\n",
+  "new": "            source=None,\n",
+  "tests": "tests/test_address_index.py -k palette_category"
+ },
+ {
+  "name": "the palette subtitle carries an English label again",
+  "file": "app/routers/search.py",
+  "old": "for part in (hit.name, hit.host_name) if part)",
+  "new": "for part in (hit.name, hit.host_name, \"Kea\") if part)",
+  "tests": "tests/test_address_index.py -k palette_category"
+ }
+]

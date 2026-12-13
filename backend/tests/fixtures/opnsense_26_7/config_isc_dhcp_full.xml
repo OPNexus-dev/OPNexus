@@ -1,0 +1,104 @@
+<?xml version="1.0"?>
+<!-- LIVE (not synthetic): test-fw-3, OPNsense 26.7.10, plugin os-isc-dhcp 1.0_7 (isc-dhcp44-server 4.4.3P1_2), captured 2026-12-10 in live step L-A0 (1.44 Phase 2). Written by the plugin's own forms services_dhcp.php (interface settings, two "newpool" pools) and services_dhcp_edit.php (three static mappings: without IP, with own DNS, cid only) through the web GUI. Reduced to <interfaces> opt1/opt2, <dhcpd> and <dhcpdv6>, copied verbatim; only lab test values (198.18.30.0/24, 198.18.31.0/24, 192.0.2.0/24, MACs 00:00:5e:00:53:xx, cid 01:00:00:5e:00:53:33); no secrets. Observed: false booleans are ABSENT (no <x>0</x>), true is <x>1</x>; empty server lists are written as empty elements (<winsserver/>); a mapping without IP has no <ipaddr>, a cid-only mapping has no <mac>; pools carry only what was typed into the pool form. -->
+<opnsense>
+  <interfaces>
+    <opt1>
+      <if>vlan01</if>
+      <descr>opnexus_test_v3999</descr>
+      <ipaddr>198.18.30.1</ipaddr>
+      <subnet>24</subnet>
+      <enable>1</enable>
+      <spoofmac />
+      <lock>0</lock>
+    </opt1>
+    <opt2>
+      <if>vlan02</if>
+      <descr>opnexus_test_v3998</descr>
+      <ipaddr>198.18.31.1</ipaddr>
+      <subnet>24</subnet>
+      <enable>1</enable>
+      <spoofmac />
+    </opt2>
+  </interfaces>
+  <dhcpd>
+    <opt1>
+      <enable>1</enable>
+      <defaultleasetime>7200</defaultleasetime>
+      <maxleasetime>86400</maxleasetime>
+      <gateway>198.18.30.1</gateway>
+      <domain>opnexus-test.example</domain>
+      <domainsearchlist>opnexus-test.example;lab.opnexus-test.example</domainsearchlist>
+      <ignoreuids>1</ignoreuids>
+      <tftp>198.18.30.69</tftp>
+      <bootfilename>opnexus-test.pxe</bootfilename>
+      <netboot>1</netboot>
+      <nextserver>198.18.30.69</nextserver>
+      <filename>opnexus-test.efi</filename>
+      <numberoptions>
+        <item>
+          <number>224</number>
+          <type>string</type>
+          <value>"opnexus-test-s"</value>
+        </item>
+        <item>
+          <number>225</number>
+          <type>unsigned integer 16</type>
+          <value>4242</value>
+        </item>
+      </numberoptions>
+      <range>
+        <from>198.18.30.100</from>
+        <to>198.18.30.150</to>
+      </range>
+      <winsserver>192.0.2.44</winsserver>
+      <dnsserver>198.18.30.1</dnsserver>
+      <ntpserver>198.18.30.123</ntpserver>
+      <pool>
+        <range>
+          <from>198.18.30.160</from>
+          <to>198.18.30.169</to>
+        </range>
+        <winsserver />
+        <dnsserver />
+        <ntpserver />
+      </pool>
+      <pool>
+        <domain>pool2.opnexus-test.example</domain>
+        <range>
+          <from>198.18.30.180</from>
+          <to>198.18.30.189</to>
+        </range>
+        <winsserver />
+        <dnsserver>198.18.30.1</dnsserver>
+        <ntpserver />
+      </pool>
+      <staticmap>
+        <mac>00:00:5e:00:53:31</mac>
+        <hostname>opnexus-test-noip</hostname>
+        <descr>opnexus-test map without IP</descr>
+        <winsserver />
+        <dnsserver />
+        <ntpserver />
+      </staticmap>
+      <staticmap>
+        <mac>00:00:5e:00:53:32</mac>
+        <ipaddr>198.18.30.20</ipaddr>
+        <hostname>opnexus-test-dns</hostname>
+        <descr>opnexus-test map with own DNS</descr>
+        <winsserver />
+        <dnsserver>198.18.30.53</dnsserver>
+        <ntpserver />
+      </staticmap>
+      <staticmap>
+        <cid>01:00:00:5e:00:53:33</cid>
+        <ipaddr>198.18.30.21</ipaddr>
+        <hostname>opnexus-test-cid</hostname>
+        <descr>opnexus-test map with cid</descr>
+        <winsserver />
+        <dnsserver />
+        <ntpserver />
+      </staticmap>
+    </opt1>
+  </dhcpd>
+  <dhcpdv6 />
+</opnsense>

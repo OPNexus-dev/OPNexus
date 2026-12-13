@@ -1,0 +1,121 @@
+[
+ {
+  "name": "LBC-3: an empty select is flattened to the text []",
+  "file": "app/services/network_kinds_core.py",
+  "old": "        if isinstance(value, list) and not value:\n",
+  "new": "        if False and isinstance(value, list) and not value:\n",
+  "tests": "tests/test_network_changes.py -k \"flatten_turns_an_empty_select or template_and_item_of_an_empty_select\""
+ },
+ {
+  "name": "LBC-3: the template of an empty select says [] and has no choices list",
+  "file": "app/services/network_change_service.py",
+  "old": "        elif isinstance(value, list) and not value:\n",
+  "new": "        elif False and isinstance(value, list) and not value:\n",
+  "tests": "tests/test_network_changes.py -k \"template_and_item_of_an_empty_select\""
+ },
+ {
+  "name": "LBC-3: the template of an empty select has no options list (None instead of [])",
+  "file": "app/services/network_change_service.py",
+  "old": "{\"value\": \"\", \"options\": []}      # a select without",
+  "new": "{\"value\": \"\", \"options\": None}      # a select without",
+  "tests": "tests/test_network_changes.py -k \"template_and_item_of_an_empty_select\""
+ },
+ {
+  "name": "LBC-6: the validation text of privateaddress/privatedomain is redacted again",
+  "file": "app/services/redaction.py",
+  "old": "    if in_validations and key.rsplit(\".\", 1)[-1].lower() in _NOT_SECRET_VALIDATION_FIELDS:",
+  "new": "    if False and in_validations and key.rsplit(\".\", 1)[-1].lower() in _NOT_SECRET_VALIDATION_FIELDS:",
+  "tests": "tests/test_security_review.py -k \"private_address_fields\""
+ },
+ {
+  "name": "LBC-6: the exemption holds for every field name, also outside the validations",
+  "file": "app/services/redaction.py",
+  "old": "    if in_validations and key.rsplit(\".\", 1)[-1].lower() in _NOT_SECRET_VALIDATION_FIELDS:",
+  "new": "    if key.rsplit(\".\", 1)[-1].lower() in _NOT_SECRET_VALIDATION_FIELDS:",
+  "tests": "tests/test_security_review.py -k \"private_address_fields\""
+ },
+ {
+  "name": "LBC-5: an empty private-range list is not refused",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        if kind == \"unbound_settings\" and name == \"advanced.privateaddress\" and not _entries(sent[name]):",
+  "new": "        if False and kind == \"unbound_settings\" and name == \"advanced.privateaddress\" and not _entries(sent[name]):",
+  "tests": "tests/test_unbound_settings.py -k \"empty_list_of_private_ranges\""
+ },
+ {
+  "name": "LBC-5: no private range left is not a risk",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if lost and none_left:",
+  "new": "    if False and lost and none_left:",
+  "tests": "tests/test_unbound_settings.py -k \"covers_no_private_range or usual_private_range_out\""
+ },
+ {
+  "name": "LBC-5: no private range left is the weaker risk",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if lost and none_left:",
+  "new": "    if False:",
+  "tests": "tests/test_unbound_settings.py -k \"covers_no_private_range\""
+ },
+ {
+  "name": "LBC-5: taking some private ranges out is no risk",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    elif lost:\n        risks.append(risk(\"dns_rebind_weakened\"",
+  "new": "    elif False:\n        risks.append(risk(\"dns_rebind_weakened\"",
+  "tests": "tests/test_unbound_settings.py -k \"usual_private_range_out\""
+ },
+ {
+  "name": "LBC-5: a wider entry does not count as covering",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return any(n.version == wanted.version and wanted.subnet_of(n) for n in nets)",
+  "new": "return any(n.version == wanted.version and wanted == n for n in nets)",
+  "tests": "tests/test_unbound_settings.py -k \"wider_entry_still_covers\""
+ },
+ {
+  "name": "LBC-5: a range that was never covered is reported as lost",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "lost = [str(r) for r in PROTECTED_PRIVATE_RANGES if _covered(old, r) and not _covered(new, r)]",
+  "new": "lost = [str(r) for r in PROTECTED_PRIVATE_RANGES if not _covered(new, r)]",
+  "tests": "tests/test_unbound_settings.py -k \"already_weak\""
+ },
+ {
+  "name": "LBC-5: 172.16.0.0/12 is not a protected range",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"10.0.0.0/8\", \"172.16.0.0/12\", \"192.168.0.0/16\", \"100.64.0.0/10\", \"169.254.0.0/16\", \"127.0.0.0/8\", \"fc00::/8\"",
+  "new": "\"10.0.0.0/8\", \"192.168.0.0/16\", \"100.64.0.0/10\", \"169.254.0.0/16\", \"127.0.0.0/8\", \"fc00::/8\"",
+  "tests": "tests/test_unbound_settings.py -k \"usual_private_range_out\""
+ },
+ {
+  "name": "LBC-9: the blocklist test answers with a policy field again",
+  "file": "app/schemas/dns.py",
+  "old": "    domain: str\n    blocked: bool\n",
+  "new": "    domain: str\n    blocked: bool\n    policy: str = \"\"\n",
+  "tests": "tests/test_diagnostics.py -k \"blocklist_test_reports_block_and_pass\""
+ },
+ {
+  "name": "LBC-10: the download warning comes with 0 lists",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if urls:      # a policy without list addresses",
+  "new": "    if True:      # a policy without list addresses",
+  "tests": "tests/test_dns_blocklists.py -k \"download_warning_names_hosts or delete_is_applied\""
+ },
+ {
+  "name": "LBC-11: the Kea kinds show no sync role again",
+  "file": "app/services/network_change_service.py",
+  "old": "ha_sync = context.get(\"ha_sync\") or context.get(\"dhcp_ha_sync\")",
+  "new": "ha_sync = context.get(\"ha_sync\")",
+  "tests": "tests/test_network_changes.py -k \"preview_of_a_dhcp_kind_shows_the_sync_role\""
+ },
+ {
+  "name": "LBC-11: the alias preview names no parent override",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if names and value in names}",
+  "new": "if False and names and value in names}",
+  "tests": "tests/test_dns_write.py -k \"preview_of_an_alias_names_its_parent\""
+ },
+ {
+  "name": "LBC-11: the alias preview takes the label of an alias row as a parent",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "for r in rows if isinstance(r, dict) and not r.get(\"isAlias\") and r.get(\"uuid\")}",
+  "new": "for r in rows if isinstance(r, dict) and r.get(\"uuid\")}",
+  "tests": "tests/test_dns_write.py -k \"preview_of_an_alias_names_its_parent or alias_of_an_override_that_does_not_exist\""
+ }
+]

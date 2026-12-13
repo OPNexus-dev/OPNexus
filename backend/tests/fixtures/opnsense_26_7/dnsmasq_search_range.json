@@ -1,0 +1,61 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "read-only GET, anonymised"
+  },
+  "rows": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000002",
+      "interface": "lan",
+      "%interface": "LAN",
+      "set_tag": "",
+      "start_addr": "::1000",
+      "end_addr": "::2000",
+      "subnet_mask": "",
+      "constructor": "lan",
+      "%constructor": "LAN",
+      "mode": "",
+      "prefix_len": "",
+      "lease_time": "",
+      "domain_type": "range",
+      "%domain_type": "Range",
+      "domain": "",
+      "nosync": "0",
+      "ra_mode": "slaac",
+      "ra_priority": "",
+      "ra_mtu": "",
+      "ra_interval": "",
+      "ra_router_lifetime": "",
+      "description": ""
+    },
+    {
+      "uuid": "00000000-0000-4000-8000-000000000003",
+      "interface": "lan",
+      "%interface": "LAN",
+      "set_tag": "",
+      "start_addr": "198.51.100.41",
+      "end_addr": "198.51.100.245",
+      "subnet_mask": "",
+      "constructor": "",
+      "mode": "",
+      "prefix_len": "",
+      "lease_time": "",
+      "domain_type": "range",
+      "%domain_type": "Range",
+      "domain": "",
+      "nosync": "0",
+      "ra_mode": "",
+      "ra_priority": "",
+      "ra_mtu": "",
+      "ra_interval": "",
+      "ra_router_lifetime": "",
+      "description": ""
+    }
+  ],
+  "rowCount": 2,
+  "total": 2,
+  "current": 1
+}

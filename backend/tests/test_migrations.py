@@ -739,8 +739,8 @@ async def test_0043_creates_the_blueprint_tables_and_the_switch_and_is_idempoten
         tables = set((await conn.execute(text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'"))).scalars().all())
     assert not {"blueprints", "blueprint_groups", "blueprint_runs", "blueprint_run_items"} & tables
 
-    await _alembic(scratch, "upgrade", "head")
-    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    await _alembic(scratch, "upgrade", "0043")      # not "head": later revisions have tests of their own
+    assert await _version(scratch) == "0043"
     async with scratch.connect() as conn:
         assert tuple((await conn.execute(text("SELECT operators_may_deploy, require_deploy_comment, blueprints_enabled FROM governance_settings"))).one()) == (False, True, False)
 
@@ -790,3 +790,116 @@ async def test_0043_creates_the_blueprint_tables_and_the_switch_and_is_idempoten
     await _alembic(scratch, "upgrade", "head")
     await _alembic(scratch, "upgrade", "head")
     assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+async def test_0044_creates_the_network_inventory_table_and_is_idempotent(scratch):
+    """1.43 -> 1.44 (WP-12a): one cache table, a row per firewall and area; it goes with its firewall; the downgrade drops it again."""
+    await _alembic(scratch, "upgrade", "0043")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('network_inventory') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    host = str(uuid.uuid4())
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO opnsense_hosts (id, name, base_url, api_key, verify_tls, enabled, created_at) "
+            "VALUES (:h, 'fw', 'https://fw.test', 'k', false, true, now())"), {"h": host})
+        await conn.execute(text("INSERT INTO network_inventory (host_id, area, data, fetched_at) VALUES (:h, 'dns', '{}', now())"), {"h": host})
+        await conn.execute(text("INSERT INTO network_inventory (host_id, area, data, fetched_at, error) VALUES (:h, 'dhcp', '{}', NULL, 'unreachable')"), {"h": host})
+    with pytest.raises(DBAPIError):                                    # one row per host and area
+        async with scratch.begin() as conn:
+            await conn.execute(text("INSERT INTO network_inventory (host_id, area, data, fetched_at) VALUES (:h, 'dns', '{}', now())"), {"h": host})
+    async with scratch.begin() as conn:
+        await conn.execute(text("DELETE FROM opnsense_hosts WHERE id = :h"), {"h": host})
+        assert (await conn.execute(text("SELECT count(*) FROM network_inventory"))).scalar() == 0     # the cache goes with the firewall
+
+    await _alembic(scratch, "downgrade", "0043")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('network_inventory') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+async def test_0045_creates_the_network_drift_seen_table_and_is_idempotent(scratch):
+    """1.44 Phase 2 (P2-02): the drift state of the cluster comparison; one row per cluster, category and key; the downgrade drops it."""
+    await _alembic(scratch, "upgrade", "0044")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('network_drift_seen') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.begin() as conn:
+        await conn.execute(text("INSERT INTO network_drift_seen (cluster_name, category, key, status, since) VALUES ('ha1', 'dns_hosts', 'host-a.example.test|A', 'equal', now())"))
+        await conn.execute(text("INSERT INTO network_drift_seen (cluster_name, category, key, status, since, all_equal_seen_at) VALUES ('ha1', 'dns_hosts', 'host-b.example.test|A', 'sync_pending', now(), now())"))
+    with pytest.raises(DBAPIError):                                    # one row per cluster, category and key
+        async with scratch.begin() as conn:
+            await conn.execute(text("INSERT INTO network_drift_seen (cluster_name, category, key, status, since) VALUES ('ha1', 'dns_hosts', 'host-a.example.test|A', 'equal', now())"))
+    async with scratch.begin() as conn:                                # the same key in another category or cluster is another row
+        await conn.execute(text("INSERT INTO network_drift_seen (cluster_name, category, key, status, since) VALUES ('ha1', 'dns_forwards', 'host-a.example.test|A', 'equal', now())"))
+        await conn.execute(text("INSERT INTO network_drift_seen (cluster_name, category, key, status, since) VALUES ('ha2', 'dns_hosts', 'host-a.example.test|A', 'equal', now())"))
+    with pytest.raises(DBAPIError):                                    # the first time a row was seen is never empty
+        async with scratch.begin() as conn:
+            await conn.execute(text("INSERT INTO network_drift_seen (cluster_name, category, key, status) VALUES ('ha1', 'dns_hosts', 'x', 'equal')"))
+
+    await _alembic(scratch, "downgrade", "0044")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('network_drift_seen') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT to_regclass('network_inventory') IS NOT NULL"))).scalar() is True     # the step below it stays
+    assert await _version(scratch) == "0044"
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+def test_the_migration_chain_has_a_single_head_after_0045():
+    heads = ScriptDirectory.from_config(migrate._config()).get_heads()
+    assert len(heads) == 1
+    script = ScriptDirectory.from_config(migrate._config())
+    assert script.get_revision("0045").down_revision == "0044"
+
+
+async def test_0046_creates_the_naming_samples_table_and_is_idempotent(scratch):
+    """1.44 Phase 2 (P2-08): the table of the name and address sampler (numbers only); the rows go with their firewall; the downgrade drops it cleanly."""
+    await _alembic(scratch, "upgrade", "0045")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('naming_samples') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    host = str(uuid.uuid4())
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO opnsense_hosts (id, name, base_url, api_key, verify_tls, enabled, created_at) "
+            "VALUES (:h, 'fw', 'https://fw.test', 'k', false, true, now())"), {"h": host})
+        await conn.execute(text(
+            "INSERT INTO naming_samples (id, host_id, sampled_at, kind, key, size, used) VALUES (:i, :h, now(), 'dhcp_pool', 'kea:198.51.100.0/24', 100, 40)"),
+            {"i": str(uuid.uuid4()), "h": host})
+        await conn.execute(text(
+            "INSERT INTO naming_samples (id, host_id, sampled_at, kind, key, value1, value2) VALUES (:i, :h, now(), 'dns', 'unbound', 9000000000, 1)"),
+            {"i": str(uuid.uuid4()), "h": host})                       # a counter beyond 32 bits fits
+        await conn.execute(text(
+            "INSERT INTO naming_samples (id, host_id, sampled_at, kind, key) VALUES (:i, :h, now(), 'dhcp_pool', 'dnsmasq:lan:::1000-::2000')"),
+            {"i": str(uuid.uuid4()), "h": host})                       # a pool that cannot be measured has no numbers
+        indexes = (await conn.execute(text("SELECT indexname FROM pg_indexes WHERE tablename = 'naming_samples'"))).scalars().all()
+    assert "ix_naming_samples_host_kind_sampled_at" in indexes and "ix_naming_samples_sampled_at" in indexes
+    with pytest.raises(DBAPIError):                                    # a sample of a firewall that does not exist
+        async with scratch.begin() as conn:
+            await conn.execute(text("INSERT INTO naming_samples (id, host_id, sampled_at, kind, key) VALUES (:i, :h, now(), 'dns', 'unbound')"),
+                               {"i": str(uuid.uuid4()), "h": str(uuid.uuid4())})
+    async with scratch.begin() as conn:
+        await conn.execute(text("DELETE FROM opnsense_hosts WHERE id = :h"), {"h": host})
+        assert (await conn.execute(text("SELECT count(*) FROM naming_samples"))).scalar() == 0     # the numbers go with the firewall
+
+    await _alembic(scratch, "downgrade", "0045")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('naming_samples') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT to_regclass('network_drift_seen') IS NOT NULL"))).scalar() is True     # the step below it stays
+    assert await _version(scratch) == "0045"
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+def test_the_migration_chain_has_a_single_head_after_0046():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0046").down_revision == "0045"

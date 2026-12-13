@@ -1,0 +1,27 @@
+{
+  "_fixture": {
+    "source": "live+derived",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "answer envelope live (no DoT entry in the lab); the row is derived from the forward row and the Unbound model (code, not live)"
+  },
+  "rows": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000801",
+      "enabled": "1",
+      "type": "dot",
+      "%type": "DNS over TLS",
+      "domain": "",
+      "server": "198.51.100.53",
+      "port": "853",
+      "verify": "dns.example.test",
+      "forward_tcp_upstream": "0",
+      "forward_first": "0",
+      "description": "DoT upstream (derived row)"
+    }
+  ],
+  "rowCount": 1,
+  "total": 1,
+  "current": 1
+}

@@ -1,0 +1,261 @@
+[
+ {
+  "name": "roles accept more than one primary or standby",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "primaries == 1 and standbys == 1 and len(ha.peers) == 2",
+  "new": "primaries >= 1 and standbys >= 1 and len(ha.peers) >= 2",
+  "tests": "tests/test_kea_ha_checks.py -k \"roles_need_exactly\""
+ },
+ {
+  "name": "own name compared with case",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "ha.this_server_name_effective.casefold() in names",
+  "new": "ha.this_server_name_effective in names",
+  "tests": "tests/test_kea_ha_checks.py -k \"test_name_not_in_peers\""
+ },
+ {
+  "name": "HA on but Kea off is read the wrong way round",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "out.append(_f(NODE_IDS[3], read.kea_enabled))",
+  "new": "out.append(_f(NODE_IDS[3], not read.kea_enabled))",
+  "tests": "tests/test_kea_ha_checks.py -k \"test_ha_on_but_kea_off or test_a_good_pair_passes\""
+ },
+ {
+  "name": "single peer counts two peers",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "out = [_f(NODE_IDS[0], len(ha.peers) != 1, peers=len(ha.peers))]",
+  "new": "out = [_f(NODE_IDS[0], len(ha.peers) != 2, peers=len(ha.peers))]",
+  "tests": "tests/test_kea_ha_checks.py -k \"test_single_peer\""
+ },
+ {
+  "name": "node checks run although HA is off",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "if read.status != \"ok\" or ha is None or not ha.enabled:",
+  "new": "if read.status != \"ok\" or ha is None:",
+  "tests": "tests/test_kea_ha_checks.py -k \"test_nothing_to_check_without_ha\""
+ },
+ {
+  "name": "same name needs three nodes",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "if len(names) > 1]",
+  "new": "if len(names) > 2]",
+  "tests": "tests/test_kea_ha_checks.py -k \"same_is_error\""
+ },
+ {
+  "name": "an unknown name is no verdict is dropped",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "elif sum(len(v) for v in named.values()) < len(nodes):",
+  "new": "elif False:",
+  "tests": "tests/test_kea_ha_checks.py -k \"same_is_error\""
+ },
+ {
+  "name": "peers never differ",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "differ = len(set(sigs.values())) > 1",
+  "new": "differ = len(set(sigs.values())) > 2",
+  "tests": "tests/test_kea_ha_checks.py -k \"test_peers_differ\""
+ },
+ {
+  "name": "the port is not part of the peer signature",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "p.url_host.casefold(), p.url_port) for p in ha.peers",
+  "new": "p.url_host.casefold(), None) for p in ha.peers",
+  "tests": "tests/test_kea_ha_checks.py -k \"test_peers_differ\""
+ },
+ {
+  "name": "HA on one node only is never found",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "if len(set(enabled.values())) > 1",
+  "new": "if len(set(enabled.values())) > 2",
+  "tests": "tests/test_kea_ha_checks.py -k \"ha_on_one_node\""
+ },
+ {
+  "name": "a cluster with HA nowhere still gets findings",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "if len(nodes) < 2 or not any(n.read.ha.enabled for n in nodes):",
+  "new": "if len(nodes) < 2:",
+  "tests": "tests/test_kea_ha_checks.py -k \"ha_on_one_node\""
+ },
+ {
+  "name": "a peer URL that is no node address is never found",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "if ip not in known:",
+  "new": "if False:",
+  "tests": "tests/test_kea_ha_checks.py -k \"peer_url_that_is_no_node\""
+ },
+ {
+  "name": "an incomplete interface list still gives a verdict",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "if items and not complete:",
+  "new": "if False:",
+  "tests": "tests/test_kea_ha_checks.py -k \"peer_url_that_is_no_node\""
+ },
+ {
+  "name": "a peer URL with a host name gives no reason",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "    if names:\n        return _f(",
+  "new": "    if False:\n        return _f(",
+  "tests": "tests/test_kea_ha_checks.py -k \"peer_url_that_is_no_node\""
+ },
+ {
+  "name": "lease skew: exactly the limit counts",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "if gap > SKEW_MIN and gap > SKEW_RATIO * high:",
+  "new": "if gap >= SKEW_MIN and gap >= SKEW_RATIO * high:",
+  "tests": "tests/test_kea_ha_checks.py -k \"skew_threshold_edges\""
+ },
+ {
+  "name": "lease skew: either condition is enough",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "if gap > SKEW_MIN and gap > SKEW_RATIO * high:",
+  "new": "if gap > SKEW_MIN or gap > SKEW_RATIO * high:",
+  "tests": "tests/test_kea_ha_checks.py -k \"skew_threshold_edges\""
+ },
+ {
+  "name": "lease skew is decided with one sample",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "if len(have) < 2:",
+  "new": "if len(have) < 1:",
+  "tests": "tests/test_kea_ha_checks.py -k \"skew_undecided_without_samples\""
+ },
+ {
+  "name": "not in config sync is read the wrong way round",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "out.append(_f(\"kea_ha.not_in_config_sync\", in_config_sync))",
+  "new": "out.append(_f(\"kea_ha.not_in_config_sync\", not in_config_sync))",
+  "tests": "tests/test_kea_ha_checks.py -k \"kea_not_in_the_config_sync or test_peers_differ_and_kea\""
+ },
+ {
+  "name": "an unknown sync state is decided",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "elif in_config_sync is None:",
+  "new": "elif False:",
+  "tests": "tests/test_kea_ha_checks.py -k \"kea_not_in_the_config_sync or test_peers_differ_and_kea\""
+ },
+ {
+  "name": "same peers still complain about the config sync",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "    if not differ:\n        out.append(_f(\"kea_ha.not_in_config_sync\", True))",
+  "new": "    if False:\n        out.append(_f(\"kea_ha.not_in_config_sync\", True))",
+  "tests": "tests/test_kea_ha_checks.py -k \"test_a_good_pair_has_no_finding or test_peers_differ_and_kea\""
+ },
+ {
+  "name": "the peer URL keeps the user info",
+  "file": "app/services/kea_ha_service.py",
+  "old": "host = parts.hostname or \"\"",
+  "new": "host = parts.netloc or \"\"",
+  "tests": "tests/test_kea_ha_checks.py -k \"split_url or the_reader_keeps\""
+ },
+ {
+  "name": "the peers are read although HA is off",
+  "file": "app/services/kea_ha_service.py",
+  "old": "if not isinstance(ha, dict) or not _flag(ha.get(\"enabled\")):",
+  "new": "if not isinstance(ha, dict):",
+  "tests": "tests/test_kea_ha_checks.py -k \"ha_off_means_no_peer_call\""
+ },
+ {
+  "name": "an empty name has no fallback",
+  "file": "app/services/kea_ha_service.py",
+  "old": "effective = explicit or text_clean(ha.get(\"%this_server_name\"), 128)",
+  "new": "effective = explicit",
+  "tests": "tests/test_kea_ha_checks.py -k \"empty_name_falls_back\""
+ },
+ {
+  "name": "a missing Kea is shown as unreadable",
+  "file": "app/services/kea_ha_service.py",
+  "old": "\"none\" if int(getattr(exc, \"status\", 0) or 0) == 404 else \"unavailable\"",
+  "new": "\"unavailable\"",
+  "tests": "tests/test_kea_ha_checks.py -k \"missing_kea_from_a_refusal\""
+ },
+ {
+  "name": "an unreadable peer list gives an answer without peers",
+  "file": "app/services/kea_ha_service.py",
+  "old": "    except OpnsenseAPIError:\n        return KeaHaRead(\"unavailable\")\n    return parse(settings, peers)",
+  "new": "    except OpnsenseAPIError:\n        return parse(settings, None)\n    return parse(settings, peers)",
+  "tests": "tests/test_kea_ha_checks.py -k \"peer_list_that_cannot_be_read\""
+ },
+ {
+  "name": "the HA peers of a receiver are no longer pending",
+  "file": "app/services/network_drift_service.py",
+  "old": "    \"kea_ha\": ha_sync_service.KEA,",
+  "new": "    \"kea_ha\": ha_sync_service.UNBOUND,",
+  "tests": "tests/test_kea_ha_checks.py -k \"difference_on_the_kea_receiver or test_the_category_sits\""
+ },
+ {
+  "name": "the node name becomes part of the signature",
+  "file": "app/services/network_drift_service.py",
+  "old": "return {\"peers\": f\"{peers}|{int(ha.enabled)}\"}",
+  "new": "return {\"peers\": f\"{peers}|{int(ha.enabled)}|{ha.this_server_name_effective}\"}",
+  "tests": "tests/test_kea_ha_checks.py -k \"signature_leaves_out\""
+ },
+ {
+  "name": "one node without a reading no longer skips the category",
+  "file": "app/services/network_drift_service.py",
+  "old": "all(kea_ha.get(n) is not None for n in names)",
+  "new": "any(kea_ha.get(n) is not None for n in names)",
+  "tests": "tests/test_kea_ha_checks.py -k \"without_a_reading_skips\""
+ },
+ {
+  "name": "the checks route leaves the HA findings out",
+  "file": "app/routers/dhcp.py",
+  "old": "kea_ha_findings=kea_ha_checks.node_findings(ha) if ha else [])",
+  "new": "kea_ha_findings=[])",
+  "tests": "tests/test_kea_ha_checks.py -k \"overview_and_the_checks_carry\""
+ },
+ {
+  "name": "peers of a node with HA off are compared",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "for n in nodes if n.read.ha.enabled}",
+  "new": "for n in nodes}",
+  "tests": "tests/test_kea_ha_checks.py -k \"only_compared_between_nodes\""
+ },
+ {
+  "name": "one node with HA on is enough for a peer verdict",
+  "file": "app/services/kea_ha_checks.py",
+  "old": "    if len(sigs) < 2:",
+  "new": "    if len(sigs) < 1:",
+  "tests": "tests/test_kea_ha_checks.py -k \"only_compared_between_nodes\""
+ },
+ {
+  "name": "a peer URL with an @ in the path is kept",
+  "file": "app/services/kea_ha_service.py",
+  "old": "    if not text or \"@\" in text:",
+  "new": "    if not text:",
+  "tests": "tests/test_kea_ha_checks.py -k \"split_url or user_info\""
+ },
+ {
+  "name": "the HA settings are read on every route",
+  "file": "app/services/kea_ha_service.py",
+  "old": "    if hit is not None and now - hit[0] < CACHE_SECONDS:",
+  "new": "    if False:",
+  "tests": "tests/test_kea_ha_checks.py -k \"reads_the_ha_settings_once or cached_reading_expires\""
+ },
+ {
+  "name": "the HA settings cache never expires",
+  "file": "app/services/kea_ha_service.py",
+  "old": "now - hit[0] < CACHE_SECONDS",
+  "new": "now - hit[0] < 10**9",
+  "tests": "tests/test_kea_ha_checks.py -k \"cached_reading_expires\""
+ },
+ {
+  "name": "the HA settings cache is shared by all firewalls",
+  "file": "app/services/kea_ha_service.py",
+  "old": "    key = str(host.id)\n    hit = _cache.get(key)",
+  "new": "    key = \"all\"\n    hit = _cache.get(key)",
+  "tests": "tests/test_kea_ha_checks.py -k \"cached_reading_expires\""
+ },
+ {
+  "name": "the cluster reads addresses and sync although HA is off everywhere",
+  "file": "app/services/kea_ha_cluster.py",
+  "old": "any(r.ha is not None and r.ha.enabled for _, r in readings)",
+  "new": "True",
+  "tests": "tests/test_kea_ha_checks.py -k \"without_ha_or_without_nodes\""
+ },
+ {
+  "name": "the other spelling of the peer search is not asked",
+  "file": "app/services/opnsense_client.py",
+  "old": "    return await _search_all(host, \"/kea/dhcpv4/searchPeer\", \"/kea/dhcpv4/search_peer\")",
+  "new": "    return await _search_all(host, \"/kea/dhcpv4/searchPeer\")",
+  "tests": "tests/test_kea_ha_checks.py -k \"other_spelling\""
+ }
+]

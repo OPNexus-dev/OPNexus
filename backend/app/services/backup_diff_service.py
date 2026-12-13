@@ -19,17 +19,30 @@ MAX_BYTES = 32 * 1024 * 1024
 _SECRET = re.compile(r"pass|pwd|psk|secret|key|token|prv|hash|community|bindpw|privpass|otp|seed|cred", re.I)
 _HARMLESS_SUFFIX = re.compile(r"(len|length|type|size|bits|file|name)$", re.I)
 _BLOB = 120
+# Leaves that are hidden by WHERE they sit, whatever the tag looks like (P2-18): the list addresses of a DNS blocklist policy can carry a token
+# (`<dnsbl><blocklist uuid=...><lists>https://...?key=...</lists>` and the older flat `<dnsbl><lists>`). Tag names inside an element called `dnsbl`.
+_HIDDEN_BELOW = {"dnsbl": {"lists"}}
 
 
 class InvalidConfig(ValueError):
     pass
 
 
+def _hidden_by_place(el: Element, parents: dict) -> bool:
+    node = parents.get(el)
+    while node is not None:
+        if el.tag in _HIDDEN_BELOW.get(node.tag, ()):
+            return True
+        node = parents.get(node)
+    return False
+
+
 def _redact(root: Element, salt: bytes) -> None:
+    parents = {child: parent for parent in root.iter() for child in parent}
     for el in root.iter():
         if len(el) == 0 and el.text and el.text.strip():
             text = el.text.strip()
-            if (_SECRET.search(el.tag) and not _HARMLESS_SUFFIX.search(el.tag)) or len(text) > _BLOB:
+            if (_SECRET.search(el.tag) and not _HARMLESS_SUFFIX.search(el.tag)) or len(text) > _BLOB or _hidden_by_place(el, parents):
                 # Salted per diff: both sides of one diff share the salt (so a change shows), but the value cannot be
                 # looked up in a dictionary or compared across hosts/requests.
                 el.text = "‹" + hmac.new(salt, text.encode(), hashlib.sha256).hexdigest()[:12] + "›"

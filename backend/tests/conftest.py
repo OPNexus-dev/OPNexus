@@ -1,4 +1,5 @@
 import os
+import sys
 
 # Point at a dedicated *_test database (created by postgres-init/001-create-
 # test-db.sh) instead of whatever DATABASE_URL the backend service was
@@ -69,6 +70,14 @@ async def _clean_tables():
                     await conn.execute(text("TRUNCATE TABLE audit_events"))
                 else:
                     await conn.execute(table.delete())
+        # Accounts that approval_flow_support.make_user made: admin_users survives, so they would stay for every later test (a test that creates
+        # the same user name itself, e.g. "reader", then failed with 409 depending on the order of the files).
+        support = sys.modules.get("tests.approval_flow_support")
+        if support is not None and support.MADE_USERS:
+            from sqlalchemy import delete
+            from app.models.user import AdminUser
+            await conn.execute(delete(AdminUser).where(AdminUser.username.in_(sorted(support.MADE_USERS))))
+            support.MADE_USERS.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -79,6 +88,29 @@ def _reset_runtime_settings():
     runtime_settings._cache.clear()
     yield
     runtime_settings._cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def _healthy_server_disk(monkeypatch):
+    # The "server disk almost full" check reads the real file system under OPNSENSE_BACKUP_DIR. Without this a test that
+    # runs every check (run_notification_checks) saw the disk of whatever machine runs the suite: not at all while the
+    # directory did not exist yet (a test file alone), but as an extra open problem once an earlier test had written a
+    # backup there, and the machine was fuller than the threshold (build host, dev machine). Tests of the check itself
+    # set their own reading with monkeypatch (test_runtime_settings.py).
+    from app.services import notification_checks
+    monkeypatch.setattr(notification_checks, "server_disk_usage", lambda: (10.0, 10, 100))
+
+
+@pytest.fixture(autouse=True)
+def _reset_p2_readings():
+    # 1.44 Phase 2: short per-firewall caches of the Kea HA reading and of the Unbound upstream state (module level, by design); a test must not see
+    # the reading of an earlier one.
+    from app.services import dns_e8_service, kea_ha_service
+    kea_ha_service.reset()
+    dns_e8_service.reset()
+    yield
+    kea_ha_service.reset()
+    dns_e8_service.reset()
 
 
 @pytest.fixture(autouse=True)

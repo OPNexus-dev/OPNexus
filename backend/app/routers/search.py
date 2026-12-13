@@ -1,4 +1,5 @@
 from typing import Callable
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import or_, select
@@ -19,7 +20,9 @@ from app.models.policy_hierarchy_rule import PolicyHierarchyRule
 from app.models.port_forward import PortForwardRule
 from app.models.rule import FirewallRule
 from app.models.wireguard_tunnel import WireguardTunnel
+from app.schemas.dns import DnsOverride
 from app.schemas.search import SearchHit
+from app.services import address_index, dns_inventory
 
 router = APIRouter(prefix="/search", tags=["search"])
 
@@ -46,6 +49,8 @@ CATEGORY_PERMISSION = {
     "certificates": "certificates.read",
     "groups": "policy.read",
     "policy-hierarchy": "policy.read",
+    "dns": "hosts.read",   # host overrides come from the cache of the DNS page (network_inventory), whose routes need hosts.read
+    "addresses": "hosts.read",   # P2-11: addresses from the DHCP/DNS caches; never a MAC address or an ISC assignment here (see _search_addresses)
 }
 
 
@@ -103,16 +108,80 @@ async def _search_models(
     return [to_hit(row) for _, row, to_hit in scored[:limit]]
 
 
+def _dns_hit(host: OpnsenseHost, override: DnsOverride, q: str) -> tuple[int, tuple[str, str, str], SearchHit] | None:
+    """The hit of one host override (or None): the name that matches best is the title, an alias name when it matches better than the
+    override's own name. Searched: the names, the target (address, or the mail server of an MX), the description. Never the text of a TXT
+    record, never anything the cache does not hold."""
+    own = dns_inventory.fqdn(override.hostname, override.domain)
+    names = [(_match_score(own, q), own)] + [(_match_score(name, q), name) for name in
+                                              (dns_inventory.fqdn(a.hostname, a.domain) for a in override.aliases)]
+    others = max(_match_score(text, q) for text in (override.server, override.mx, override.description))
+    best, title = max(names, key=lambda item: item[0])
+    score = max(best, others)
+    if score == 0:
+        return None
+    target = override.mx if override.rr == "MX" else override.server
+    subtitle = f"{host.name} · {override.rr} → {target}" if target else f"{host.name} · {override.rr}"
+    if title != own:
+        subtitle += f" · {own}"
+    hit = SearchHit(
+        category="dns",
+        # both nodes of an HA pair carry the same override UUID (config sync): the id names the firewall as well
+        id=f"{host.id}:{override.uuid}",
+        title=title,
+        subtitle=subtitle,
+        href=f"/network/dns?host={host.id}&q={quote(title, safe='')}",
+    )
+    return score, (title, host.name, override.uuid), hit
+
+
+async def _search_dns(db: AsyncSession, q: str, limit: int, category: str, request: Request) -> list[SearchHit]:
+    """The host overrides and alias names of all firewalls, from the cache of the DNS page: no firewall is asked, and leases are no part of
+    it. Ranked like the other categories (`_match_score`), ties by name."""
+    if not permissions.has(request, CATEGORY_PERMISSION[category]):
+        return []   # not even read: neither the hits nor their number may tell what the role may not read
+    found = [
+        scored
+        for host, overrides in await dns_inventory.cached_overrides(db)
+        for override in overrides
+        if (scored := _dns_hit(host, override, q)) is not None
+    ]
+    found.sort(key=lambda item: (-item[0], item[1]))
+    return [hit for _, _, hit in found[:limit]]
+
+
+async def _search_addresses(db: AsyncSession, q: str, limit: int, category: str, request: Request) -> list[SearchHit]:
+    """Addresses from the caches (P2-11), for the palette. Searched like the page, but ALWAYS without personal data: no MAC address, no ISC assignment, and a
+    MAC address finds nothing - the palette searches on every keystroke, looking at personal data is a deliberate act on the address page (audited there)."""
+    if not permissions.has(request, CATEGORY_PERMISSION[category]):
+        return []   # not even read: neither the hits nor their number may tell what the role may not read
+    entries, _ = await address_index.load(db, None, include_nat=permissions.has(request, "policy.read"))
+    hits, _ = address_index.search(entries, q, may_leases=False, limit=limit)
+    return [
+        SearchHit(
+            category="addresses",
+            id=f"{hit.host_id or 'central'}:{hit.source}:{hit.object_ref}:{hit.address}",
+            title=hit.address,
+            subtitle=" · ".join(part for part in (hit.name, hit.host_name) if part) or None,
+            source=hit.source,
+            href=f"/addresses?q={quote(hit.address, safe='')}",
+        )
+        for hit in hits
+    ]
+
+
 @router.get("", response_model=list[SearchHit])
 async def search(
     request: Request,
     q: str = Query(default=""),
     limit: int = Query(default=5, ge=1, le=25),
+    categories: str = Query(default="", description="Comma separated whitelist of result categories; empty = all (the MCP tool names its own)."),
     db: AsyncSession = Depends(get_db),
 ):
     q = q.strip().lower()
     if len(q) < MIN_QUERY_LENGTH:
         return []
+    wanted = {c.strip() for c in categories.split(",") if c.strip()} or None
     hits: list[SearchHit] = []
 
     hits += await _search_models(
@@ -339,4 +408,15 @@ async def search(
         request,
     )
 
-    return hits
+    hits += await _search_dns(
+        db,
+        q,
+        limit,
+        "dns",
+        request,
+    )
+
+    if wanted is None or "addresses" in wanted:
+        hits += await _search_addresses(db, q, limit, "addresses", request)
+
+    return hits if wanted is None else [h for h in hits if h.category in wanted]

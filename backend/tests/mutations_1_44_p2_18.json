@@ -1,0 +1,1052 @@
+[
+ {
+  "name": "more than 200 entries are accepted",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if len(items) > MAX_LIST_ENTRIES or not all(checks.get(name, _blocklist_domain)(item) for item in items):",
+  "new": "if len(items) > MAX_LIST_ENTRIES + 1 or not all(checks.get(name, _blocklist_domain)(item) for item in items):",
+  "tests": "tests/test_dns_blocklists.py -k \"test_at_most_200_entries_per_field\""
+ },
+ {
+  "name": "any text is a list URL",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "checks = {\"lists\": blocklist_url,",
+  "new": "checks = {\"lists\": lambda item: True,",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_list_url_must_be_a_real_http_url\""
+ },
+ {
+  "name": "any text is a client network",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"source_nets\": lambda item: _net(item) is not None}",
+  "new": "\"source_nets\": lambda item: True}",
+  "tests": "tests/test_dns_blocklists.py -k \"test_what_is_sent_is_checked_for_every_field\""
+ },
+ {
+  "name": "any text is a list type",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "_TYPE_ID = re.compile(r\"[A-Za-z0-9_-]{1,40}\")",
+  "new": "_TYPE_ID = re.compile(r\".+\")",
+  "tests": "tests/test_dns_blocklists.py -k \"test_what_is_sent_is_checked_for_every_field\""
+ },
+ {
+  "name": "the same entry twice is accepted",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if len(set(keys)) != len(keys):",
+  "new": "if False:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_same_entry_twice_is_refused\""
+ },
+ {
+  "name": "a name in another case is a different name",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "keys = [item if name == \"lists\" else item.lower() for item in items]",
+  "new": "keys = [item for item in items]",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_same_entry_twice_is_refused\""
+ },
+ {
+  "name": "two URLs that differ in case are one",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "keys = [item if name == \"lists\" else item.lower() for item in items]",
+  "new": "keys = [item.lower() for item in items]",
+  "tests": "tests/test_dns_blocklists.py -k \"test_two_urls_that_differ_in_case\""
+ },
+ {
+  "name": "the answer address is not checked",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if sent.get(\"address\") and (\"/\" in sent[\"address\"] or _ip_of(sent[\"address\"]) is None):",
+  "new": "if False:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_what_is_sent_is_checked_for_every_field\""
+ },
+ {
+  "name": "the cache time may be of any length",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if \"cache_ttl\" in sent and len(sent[\"cache_ttl\"]) > 9:",
+  "new": "if False:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_what_is_sent_is_checked_for_every_field\""
+ },
+ {
+  "name": "a policy without a description is accepted",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if kind == \"dns_dnsbl\" and action in (\"add\", \"set\") and not (after.get(\"description\") or \"\").strip():",
+  "new": "if False:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_description_is_required_after_the_change or test_a_description_is_required_before_anything_is_read_or_written\""
+ },
+ {
+  "name": "blanks and control characters are allowed in a URL",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "re.fullmatch(r\"[\\x21-\\x7e]+\", text) is None or \"\\\\\" in text:",
+  "new": "False:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_list_url_must_be_a_real_http_url\""
+ },
+ {
+  "name": "a backslash is allowed in a URL",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "re.fullmatch(r\"[\\x21-\\x7e]+\", text) is None or \"\\\\\" in text:",
+  "new": "re.fullmatch(r\"[\\x21-\\x7e]+\", text) is None:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_list_url_must_be_a_real_http_url\""
+ },
+ {
+  "name": "other schemes are allowed",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if parts.scheme not in (\"http\", \"https\") or not host",
+  "new": "if parts.scheme not in (\"http\", \"https\", \"ftp\", \"file\") or not host",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_list_url_must_be_a_real_http_url\""
+ },
+ {
+  "name": "port 0 is a port",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "(port is not None and not 0 < port < 65536)",
+  "new": "(port is not None and not 0 <= port < 65536)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_list_url_must_be_a_real_http_url\""
+ },
+ {
+  "name": "any host is accepted in a URL",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if _PLAIN_HOST.fullmatch(host) is None and _ip_of(host) is None:",
+  "new": "if False:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_list_url_must_be_a_real_http_url\""
+ },
+ {
+  "name": "digits and dots that are no address are a host",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if re.fullmatch(r\"[0-9.]+\", host) and _ip_of(host) is None:",
+  "new": "if False:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_list_url_must_be_a_real_http_url\""
+ },
+ {
+  "name": "the host length is not limited",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return len(host) <= MAX_DOMAIN",
+  "new": "return True",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_list_url_must_be_a_real_http_url\""
+ },
+ {
+  "name": "the entries are sent as typed",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return \",\".join(_entries(text)) if (kind, key) in NORMALISED_FIELDS else text",
+  "new": "return text",
+  "tests": "tests/test_dns_blocklists.py -k \"test_entries_with_blanks_are_sent_with_commas_only or test_the_flow_joins_the_entries\""
+ },
+ {
+  "name": "the summary of URLs shows the URLs",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return f\"{len(items)}: {_hosts_text(_shown(field, items))}\" if field == \"lists\" else str(len(items))",
+  "new": "return f\"{len(items)}: {_hosts_text(items)}\" if field == \"lists\" else str(len(items))",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_summary_has_a_count_and_for_urls_only_hosts or test_the_preview_the_audit_and_the_result_never_hold_a_url\""
+ },
+ {
+  "name": "the host of a URL is its whole text",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return (urlsplit(url).hostname or \"?\")[:80]",
+  "new": "return url[:80]",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_summary_has_a_count_and_for_urls_only_hosts or test_a_change_row_names_the_numbers\""
+ },
+ {
+  "name": "the change rows show URLs",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return [_url_host(i) if field == \"lists\" else i for i in items]",
+  "new": "return items",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_change_row_names_the_numbers\""
+ },
+ {
+  "name": "the preview shows the lists before the change",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return (summary(field, old),",
+  "new": "return (old,",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_change_row_names_the_numbers or test_the_preview_the_audit_and_the_result_never_hold_a_url\""
+ },
+ {
+  "name": "the audit log holds the lists",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if values is None or kind not in SUMMARY_FIELDS:",
+  "new": "if True:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_audit_view_holds_counts or test_the_preview_the_audit_and_the_result_never_hold_a_url\""
+ },
+ {
+  "name": "a message of the firewall keeps its URLs",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if kind not in SENSITIVE_FIELDS:\n        return text",
+  "new": "    if True:\n        return text",
+  "tests": "tests/test_dns_blocklists.py -k \"test_urls_in_a_message_are_cut_down or test_a_refusal_with_a_url_in_it_reaches_neither\""
+ },
+ {
+  "name": "a scope that grew is no new cut",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if after is None:\n        return True\n    return any(",
+  "new": "    if after is None:\n        return False\n    return any(",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_new_name_and_a_wider_scope or test_only_a_new_cut_is_a_risk\""
+ },
+ {
+  "name": "every client before counts as narrower",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if before is None:\n        return False\n    if after is None:",
+  "new": "    if before is None:\n        return True\n    if after is None:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_only_a_new_cut_is_a_risk or test_a_new_name_and_a_wider_scope\""
+ },
+ {
+  "name": "a scope inside one network of the old scope is wider",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return any(not any(a.version == b.version and a.subnet_of(b) for b in before) for a in after)",
+  "new": "return all(not any(a.version == b.version and a.subnet_of(b) for b in before) for a in after)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_only_a_new_cut_is_a_risk\""
+ },
+ {
+  "name": "the allowlist does not rescue a name",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if name in allowed or not any(",
+  "new": "if not any(",
+  "tests": "tests/test_dns_blocklists.py -k \"test_which_known_names_a_policy_blocks\""
+ },
+ {
+  "name": "a policy that is switched off blocks",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if not state or state.get(\"enabled\", \"1\") == \"0\":",
+  "new": "if not state:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_which_known_names_a_policy_blocks or test_a_disabled_override_and_an_unrelated_policy_are_no_risk\""
+ },
+ {
+  "name": "a limited policy that misses OPNexus still cuts the firewall name",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if scope is not None and own is not None and not any(own.version == n.version and own in n for n in scope):\n                continue",
+  "new": "if False:\n                continue",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_name_in_base_url_is_judged_against_the_address or test_the_firewalls_own_name_counts_when_the_policy_reaches_opnexus\""
+ },
+ {
+  "name": "the scope of an override is dropped",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "out[item.name] = scope",
+  "new": "out[item.name] = None",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_new_name_and_a_wider_scope or test_only_a_new_cut_is_a_risk\""
+ },
+ {
+  "name": "a wildcard override is not hit by a domain below it",
+  "file": "app/services/network_kinds_dns.py",
+  "old": " or (item.name.startswith(\"*.\") and _covers(name, z))",
+  "new": "",
+  "tests": "tests/test_dns_blocklists.py -k \"test_which_known_names_a_policy_blocks or test_a_wildcard_over_a_host_override\""
+ },
+ {
+  "name": "unreadable names are not a risk",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if _entries(after.get(\"blocklists\", \"\")) or _entries(after.get(\"wildcards\", \"\")):",
+  "new": "if False:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_names_that_cannot_be_read_are_a_risk or test_a_list_of_overrides_that_cannot_be_read\""
+ },
+ {
+  "name": "a change is a risk even when the name was blocked before",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if n not in old or _scope_wider(scope, old[n]))",
+  "new": "if True)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_only_a_new_cut_is_a_risk\""
+ },
+ {
+  "name": "a name already blocked hides a wider scope",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if n not in old or _scope_wider(scope, old[n]))",
+  "new": "if n not in old)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_new_name_and_a_wider_scope or test_only_a_new_cut_is_a_risk\""
+ },
+ {
+  "name": "a switched-off policy is judged",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if on and \"dnsbl_names\" in context:",
+  "new": "    if \"dnsbl_names\" in context:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_which_known_names_a_policy_blocks or test_a_disabled_override_and_an_unrelated_policy_are_no_risk or test_names_that_cannot\""
+ },
+ {
+  "name": "the download warning names no address",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "urls = _entries(after.get(\"lists\", \"\")) if action != \"del\" else []",
+  "new": "urls = []",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_download_warning_names_hosts\""
+ },
+ {
+  "name": "the all-clients hint comes every time",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "(action == \"add\" or changed & {\"enabled\", \"source_nets\"}):",
+  "new": "True:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_download_warning_names_hosts\""
+ },
+ {
+  "name": "the all-clients hint never comes",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "warnings.append(risk(\"dns_dnsbl_all_clients\"))",
+  "new": "pass",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_download_warning_names_hosts\""
+ },
+ {
+  "name": "every edit reads the names",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "(action == \"add\" or DNSBL_NAME_FIELDS & set(fields)):",
+  "new": "True:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_edit_that_cannot_change_the_names\""
+ },
+ {
+  "name": "the list of overrides is not checked for its shape",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if not isinstance(data, dict) or not isinstance(data.get(\"rows\"), list):",
+  "new": "if False:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_known_names_the_rule_reads or test_a_list_of_overrides_that_cannot_be_read\""
+ },
+ {
+  "name": "a switched-off override is a known name",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        if not override.enabled:\n            continue\n        known.append",
+  "new": "        known.append",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_known_names_the_rule_reads or test_a_disabled_override_and_an_unrelated_policy_are_no_risk\""
+ },
+ {
+  "name": "a switched-off alias is a known name",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "for a in override.aliases if a.enabled]",
+  "new": "for a in override.aliases]",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_known_names_the_rule_reads or test_an_alias_name_counts_like_an_override\""
+ },
+ {
+  "name": "the name of the firewall is not a known name",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "known = [_Known(_norm(name), True)] if (name := base_url_hostname(host)) else []",
+  "new": "known = []",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_name_in_base_url_is_judged_against_the_address or test_the_known_names_the_rule_reads\""
+ },
+ {
+  "name": "Unbound is not given time to come back",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        if await unbound_running(host) is not False:\n            return",
+  "new": "        return",
+  "tests": "tests/test_dns_blocklists.py -k \"test_after_a_policy_change_unbound_must_run or test_unbound_that_was_stopped_for_a_moment or test_wait_until_running_stops\""
+ },
+ {
+  "name": "the wait stops after one try",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "RUNNING_RETRY: dict[str, tuple[int, float]] = {\"dns_dnsbl\": (4, 3.0)}",
+  "new": "RUNNING_RETRY: dict[str, tuple[int, float]] = {\"dns_dnsbl\": (1, 3.0)}",
+  "tests": "tests/test_dns_blocklists.py -k \"test_unbound_that_was_stopped_for_a_moment or test_after_a_policy_change_unbound_must_run\""
+ },
+ {
+  "name": "other kinds wait too",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if kind not in RUNNING_RETRY:\n        return\n    attempts, pause = RUNNING_RETRY[kind]",
+  "new": "    attempts, pause = RUNNING_RETRY.get(kind, (4, 3.0))",
+  "tests": "tests/test_dns_blocklists.py -k \"test_other_kinds_do_not_wait_for_unbound\""
+ },
+ {
+  "name": "the policy is not checked for a running Unbound",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "RUNNING_CHECK_KINDS = {\"dns_acl\", \"unbound_settings\", \"dns_dnsbl\"}",
+  "new": "RUNNING_CHECK_KINDS = {\"dns_acl\", \"unbound_settings\"}",
+  "tests": "tests/test_dns_blocklists.py -k \"test_after_a_policy_change_unbound_must_run\""
+ },
+ {
+  "name": "a list is verified by its order",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "               *((\"dns_dnsbl\", f) for f in (\"type\", \"lists\", \"allowlists\", \"blocklists\", \"wildcards\", \"source_nets\"))}",
+  "new": "               }",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_list_is_verified_by_its_entries_not_their_order or test_the_read_back_is_the_configuration_only\""
+ },
+ {
+  "name": "200 entries do not fit the character limit",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "FIELD_CHARS: dict[tuple[str, str], int] = {(\"dns_dnsbl\", f): 52000 for f in",
+  "new": "FIELD_CHARS: dict[tuple[str, str], int] = {(\"dns_dnsbl\", f): 4000 for f in",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_character_limits_fit_200_entries\""
+ },
+ {
+  "name": "the lists are not sensitive",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "SENSITIVE_FIELDS: dict[str, set[str]] = {\"dns_dnsbl\": {\"lists\"}}",
+  "new": "SENSITIVE_FIELDS: dict[str, set[str]] = {}",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_stored_approval_keeps_the_list_urls_in_the_vault or test_the_item_with_the_urls_needs_the_right or test_urls_in_a_message_are_cut_down\""
+ },
+ {
+  "name": "the lists are not summarised",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "SUMMARY_FIELDS: dict[str, set[str]] = {\"dns_dnsbl\": {\"lists\", \"allowlists\", \"blocklists\", \"wildcards\"}}",
+  "new": "SUMMARY_FIELDS: dict[str, set[str]] = {\"dns_dnsbl\": {\"allowlists\", \"blocklists\", \"wildcards\"}}",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_preview_the_audit_and_the_result_never_hold_a_url or test_present_summarises\""
+ },
+ {
+  "name": "the other lists are not summarised",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "SUMMARY_FIELDS: dict[str, set[str]] = {\"dns_dnsbl\": {\"lists\", \"allowlists\", \"blocklists\", \"wildcards\"}}",
+  "new": "SUMMARY_FIELDS: dict[str, set[str]] = {\"dns_dnsbl\": {\"lists\"}}",
+  "tests": "tests/test_dns_blocklists.py -k \"test_present_summarises or test_the_audit_view_holds_counts\""
+ },
+ {
+  "name": "a policy is not Unbound data",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "UNBOUND_KINDS = {\"dns_host\", \"dns_forward\", \"dns_dot\", \"dns_host_alias\", \"dns_acl\", \"unbound_settings\", \"dns_dnsbl\"}",
+  "new": "UNBOUND_KINDS = {\"dns_host\", \"dns_forward\", \"dns_dot\", \"dns_host_alias\", \"dns_acl\", \"unbound_settings\"}",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_receiver_of_an_unbound_sync_is_blocked or test_without_the_right_to_apply_unbound or test_the_kind_is_registered\""
+ },
+ {
+  "name": "the cache time may hold letters",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "DIGITS_ONLY = {(\"dns_host\", \"ttl\"), (\"dnsmasq_domain\", \"port\"), (\"dns_dnsbl\", \"cache_ttl\")}",
+  "new": "DIGITS_ONLY = {(\"dns_host\", \"ttl\"), (\"dnsmasq_domain\", \"port\")}",
+  "tests": "tests/test_dns_blocklists.py -k \"test_unknown_fields_and_bad_values\""
+ },
+ {
+  "name": "the list shows the lists",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"dns_dnsbl\": [\"enabled\", \"description\", \"type\", \"source_nets\"],",
+  "new": "\"dns_dnsbl\": [\"enabled\", \"description\", \"type\", \"source_nets\", \"lists\"],",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_columns_of_the_list_never_hold_a_list or test_the_list_of_policies_shows_no_list\""
+ },
+ {
+  "name": "a policy has no live check",
+  "file": "app/services/dns_e8_service.py",
+  "old": "LIVE_CHECK_KINDS = {\"dns_host\": _host_override_target, \"dns_host_alias\": _host_alias_target, \"dns_dnsbl\": _dnsbl_target}",
+  "new": "LIVE_CHECK_KINDS = {\"dns_host\": _host_override_target, \"dns_host_alias\": _host_alias_target}",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_policy_registers_its_live_check or test_the_blocklist_test_after_the_apply_is_shown\""
+ },
+ {
+  "name": "a switched-off policy is checked",
+  "file": "app/services/dns_e8_service.py",
+  "old": "if str(expected.get(\"enabled\", \"1\")) != \"1\" or _entries_of(expected.get(\"source_nets\")):",
+  "new": "if _entries_of(expected.get(\"source_nets\")):",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_name_the_blocklist_test_asks_for\""
+ },
+ {
+  "name": "a limited policy is checked",
+  "file": "app/services/dns_e8_service.py",
+  "old": "if str(expected.get(\"enabled\", \"1\")) != \"1\" or _entries_of(expected.get(\"source_nets\")):",
+  "new": "if str(expected.get(\"enabled\", \"1\")) != \"1\":",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_name_the_blocklist_test_asks_for\""
+ },
+ {
+  "name": "an allowed name is asked for",
+  "file": "app/services/dns_e8_service.py",
+  "old": "if name and \"*\" not in name and name not in allowed:",
+  "new": "if name and \"*\" not in name:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_name_the_blocklist_test_asks_for\""
+ },
+ {
+  "name": "a wildcard is asked for",
+  "file": "app/services/dns_e8_service.py",
+  "old": "if name and \"*\" not in name and name not in allowed:",
+  "new": "if name and name not in allowed:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_name_the_blocklist_test_asks_for\""
+ },
+ {
+  "name": "the wildcards come before the blocked names",
+  "file": "app/services/dns_e8_service.py",
+  "old": "for entry in (*_entries_of(expected.get(\"blocklists\")), *_entries_of(expected.get(\"wildcards\"))):",
+  "new": "for entry in (*_entries_of(expected.get(\"wildcards\")), *_entries_of(expected.get(\"blocklists\"))):",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_name_the_blocklist_test_asks_for\""
+ },
+ {
+  "name": "blocked is read as not blocked",
+  "file": "app/services/dns_e8_service.py",
+  "old": "    check.match = answer.blocked\n",
+  "new": "    check.match = not answer.blocked\n",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_blocklist_test_after_the_apply_is_shown\""
+ },
+ {
+  "name": "the blocklist test is not limited in time",
+  "file": "app/services/dns_e8_service.py",
+  "old": "await asyncio.wait_for(opnsense_client.unbound_test_blocklist(host, check.name), left)",
+  "new": "await opnsense_client.unbound_test_blocklist(host, check.name)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_blocklist_test_never_takes_longer\""
+ },
+ {
+  "name": "a failing blocklist test fails the change",
+  "file": "app/services/dns_e8_service.py",
+  "old": "    except Exception:       # noqa: BLE001 - extra information about a change that is done: whatever goes wrong is \"not checked\"\n        return check\n    check.answered = [\"Block\"",
+  "new": "    except ZeroDivisionError:\n        return check\n    check.answered = [\"Block\"",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_blocklist_test_that_does_not_work_is_not_checked\""
+ },
+ {
+  "name": "the check is not marked as a blocklist test",
+  "file": "app/services/dns_e8_service.py",
+  "old": "check=\"blocklist\" if rr == BLOCKLIST_TYPE else \"lookup\")",
+  "new": "check=\"lookup\")",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_blocklist_test_after_the_apply_is_shown\""
+ },
+ {
+  "name": "the apply of a policy has the normal time limit",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"reconfigure\": \"/unbound/service/dnsbl\", \"reconfigure_timeout\": DNSBL_APPLY_TIMEOUT}",
+  "new": "\"reconfigure\": \"/unbound/service/dnsbl\"}",
+  "tests": "tests/test_dns_blocklists.py -k \"test_add_applies_with_the_download_call or test_the_other_calls_keep_their_normal_time_limit\""
+ },
+ {
+  "name": "the other calls get the long time limit",
+  "file": "app/services/opnsense_client.py",
+  "old": "extra = {\"timeout\": httpx.Timeout(runtime_settings.value(\"opnsense_timeout\"), read=api[\"reconfigure_timeout\"])} if api.get(\"reconfigure_timeout\") else {}",
+  "new": "extra = {\"timeout\": DNSBL_APPLY_TIMEOUT}",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_other_calls_keep_their_normal_time_limit\""
+ },
+ {
+  "name": "a policy is applied with the normal reconfigure",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"reconfigure\": \"/unbound/service/dnsbl\"",
+  "new": "\"reconfigure\": \"/unbound/service/reconfigure\"",
+  "tests": "tests/test_dns_blocklists.py -k \"test_add_applies_with_the_download_call or test_a_delete_is_applied_with_the_download_call_too\""
+ },
+ {
+  "name": "the long limit is short",
+  "file": "app/services/opnsense_client.py",
+  "old": "DNSBL_APPLY_TIMEOUT = 300.0",
+  "new": "DNSBL_APPLY_TIMEOUT = 30.0",
+  "tests": "tests/test_dns_blocklists.py -k \"test_add_applies_with_the_download_call\""
+ },
+ {
+  "name": "a policy is verified, not loading",
+  "file": "app/services/network_change_service.py",
+  "old": "loading = verified and kind in LOADING_KINDS",
+  "new": "loading = False",
+  "tests": "tests/test_dns_blocklists.py -k \"test_add_applies_with_the_download_call or test_a_different_configuration_read_back_is_unverified\""
+ },
+ {
+  "name": "an unverified policy is loading",
+  "file": "app/services/network_change_service.py",
+  "old": "loading = verified and kind in LOADING_KINDS",
+  "new": "loading = kind in LOADING_KINDS",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_different_configuration_read_back_is_unverified or test_a_read_back_that_fails_is_unverified\""
+ },
+ {
+  "name": "the audit log holds the lists before the change",
+  "file": "app/services/network_change_service.py",
+  "old": "details = {\"before\": audit_view(kind, plan[\"_before\"]),",
+  "new": "details = {\"before\": plan[\"_before\"],",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_preview_the_audit_and_the_result_never_hold_a_url or test_the_edit_changes_only_what_it_names\""
+ },
+ {
+  "name": "a refusal of the firewall reaches the error with its URL",
+  "file": "app/services/network_change_service.py",
+  "old": "raise api_error(502, ErrorCode.UPSTREAM_REJECTED, reason=redact_message(kind, str(exc), known)[:300]) from exc",
+  "new": "raise api_error(502, ErrorCode.UPSTREAM_REJECTED, reason=str(exc)[:300]) from exc",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_refusal_with_a_url_in_it_reaches_neither\""
+ },
+ {
+  "name": "a refusal of the firewall reaches the audit log with its URL",
+  "file": "app/services/network_change_service.py",
+  "old": "status=\"rejected\", message=redact_message(kind, str(exc), known)[:500]",
+  "new": "status=\"rejected\", message=str(exc)[:500]",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_refusal_with_a_url_in_it_reaches_neither\""
+ },
+ {
+  "name": "an uncertain apply reaches the audit log with its URL",
+  "file": "app/services/network_change_service.py",
+  "old": "status=\"apply_uncertain\", message=redact_message(kind, str(exc), known)[:500]",
+  "new": "status=\"apply_uncertain\", message=str(exc)[:500]",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_apply_that_fails_or_times_out_is_never_reported_as_success\""
+ },
+ {
+  "name": "the preview shows the lists",
+  "file": "app/services/network_change_service.py",
+  "old": "shown_before, shown_after = present(kind, key, old, new)",
+  "new": "shown_before, shown_after = old, new",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_preview_the_audit_and_the_result_never_hold_a_url\""
+ },
+ {
+  "name": "a delete shows the lists",
+  "file": "app/services/network_change_service.py",
+  "old": "\"before\": present(kind, key, old, None)[0]",
+  "new": "\"before\": old",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_delete_is_applied_with_the_download_call_too or test_the_preview_the_audit_and_the_result_never_hold_a_url\""
+ },
+ {
+  "name": "the vault keeps no list URL",
+  "file": "app/services/network_change_service.py",
+  "old": "return SECRET_FIELDS.get(kind, set()) | SENSITIVE_FIELDS.get(kind, set())",
+  "new": "return SECRET_FIELDS.get(kind, set())",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_stored_approval_keeps_the_list_urls_in_the_vault\""
+ },
+ {
+  "name": "the entries are not normalised",
+  "file": "app/services/network_change_service.py",
+  "old": "clean[key] = normalise_list(kind, key, text)",
+  "new": "clean[key] = text",
+  "tests": "tests/test_dns_blocklists.py -k \"test_entries_with_blanks_are_sent_with_commas_only or test_the_flow_joins_the_entries\""
+ },
+ {
+  "name": "a long list is cut at 4000 characters",
+  "file": "app/services/network_change_service.py",
+  "old": "FIELD_CHARS.get((kind, key), LIST_FIELD_CHARS if (kind, key) in LIST_FIELDS else 255)",
+  "new": "LIST_FIELD_CHARS if (kind, key) in LIST_FIELDS else 255",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_character_limits_fit_200_entries\""
+ },
+ {
+  "name": "the missing description is found after the read",
+  "file": "app/services/network_change_service.py",
+  "old": "    require_fields(kind, action, after)",
+  "new": "    pass",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_description_is_required_before_anything_is_read_or_written or test_a_description_is_required_after_the_change\""
+ },
+ {
+  "name": "Unbound gets no time after the download",
+  "file": "app/services/network_change_service.py",
+  "old": "    await wait_until_running(host, kind)",
+  "new": "    pass",
+  "tests": "tests/test_dns_blocklists.py -k \"test_unbound_that_was_stopped_for_a_moment\""
+ },
+ {
+  "name": "the item with the URLs is open to every reader",
+  "file": "app/routers/network.py",
+  "old": "if kind in SENSITIVE_FIELDS and not permissions.has(request, \"hosts.prepare\"):",
+  "new": "if False:",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_item_with_the_urls_needs_the_right\""
+ },
+ {
+  "name": "the item of every kind needs the right to prepare",
+  "file": "app/routers/network.py",
+  "old": "if kind in SENSITIVE_FIELDS and not permissions.has(request, \"hosts.prepare\"):",
+  "new": "if not permissions.has(request, \"hosts.prepare\"):",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_item_with_the_urls_needs_the_right\""
+ },
+ {
+  "name": "the assistant can read the policy",
+  "file": "app/routers/mcp.py",
+  "old": "    r\"^/api/hosts/[^/]+/network/item/dns_dnsbl(?:/|$)\",",
+  "new": "",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_assistant_cannot_read_the_item_of_a_policy\""
+ },
+ {
+  "name": "the stored approval keeps the list URLs in the database",
+  "file": "app/services/approval_service.py",
+  "old": "    names = vault_fields(body.get(\"kind\"))\n",
+  "new": "    names = set()\n",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_stored_approval_keeps_the_list_urls_in_the_vault\""
+ },
+ {
+  "name": "H1 the list addresses are not hidden by place",
+  "file": "app/services/backup_diff_service.py",
+  "old": "_HIDDEN_BELOW = {\"dnsbl\": {\"lists\"}}",
+  "new": "_HIDDEN_BELOW = {\"dnsbl\": set()}",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_backup_diff_hides_the_list_addresses_by_their_place\""
+ },
+ {
+  "name": "H1 the place check is not used",
+  "file": "app/services/backup_diff_service.py",
+  "old": "or len(text) > _BLOB or _hidden_by_place(el, parents)",
+  "new": "or len(text) > _BLOB",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_backup_diff_hides_the_list_addresses_by_their_place\""
+ },
+ {
+  "name": "H1 only the direct parent is looked at",
+  "file": "app/services/backup_diff_service.py",
+  "old": "            return True\n        node = parents.get(node)",
+  "new": "            return True\n        break",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_backup_diff_hides_the_list_addresses_by_their_place\""
+ },
+ {
+  "name": "H1 the backup diff stays open to the assistant",
+  "file": "app/routers/mcp.py",
+  "old": "    r\"^/api/hosts/[^/]+/backup-diff(?:/|$)\",",
+  "new": "",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_assistant_cannot_read_a_stored_configuration_or_a_diff_of_two\""
+ },
+ {
+  "name": "H1 a stored configuration stays open to the assistant",
+  "file": "app/routers/mcp.py",
+  "old": "    r\"^/api/hosts/[^/]+/backups/[^/]+\",",
+  "new": "",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_assistant_cannot_read_a_stored_configuration_or_a_diff_of_two\""
+ },
+ {
+  "name": "H2 a refused lease gives the deploy message",
+  "file": "app/services/deploy_lease.py",
+  "old": "raise api_error(409, busy)",
+  "new": "raise api_error(409, ErrorCode.VPN_DEPLOY_LAEUFT_BEREITS)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_second_change_of_the_same_firewall_is_refused_while_its_apply_runs or test_the_lease_of_a_firewall_is_per_firewall_and_never_waits\""
+ },
+ {
+  "name": "H2 the change lease has the deploy message",
+  "file": "app/services/network_change_service.py",
+  "old": "resource_lease(\"network\", host.id, ErrorCode.NETWORK_CHANGE_RUNNING)",
+  "new": "resource_lease(\"network\", host.id)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_second_change_of_the_same_firewall_is_refused_while_its_apply_runs or test_the_lease_of_a_firewall_is_per_firewall_and_never_waits\""
+ },
+ {
+  "name": "H2 the lease is one for all firewalls",
+  "file": "app/services/network_change_service.py",
+  "old": "resource_lease(\"network\", host.id, ErrorCode.NETWORK_CHANGE_RUNNING)",
+  "new": "resource_lease(\"network\", type(host.id)(int=1), ErrorCode.NETWORK_CHANGE_RUNNING)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_lease_of_a_firewall_is_per_firewall_and_never_waits or test_a_slow_blocklist_apply_does_not_hold_the_policy_lock_and_other_firewalls_go_on\""
+ },
+ {
+  "name": "H2 execute runs without the lease",
+  "file": "app/services/network_change_service.py",
+  "old": "    async with network_lease(host):\n        return await _execute(",
+  "new": "    if True:\n        return await _execute(",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_second_change_of_the_same_firewall_is_refused_while_its_apply_runs\""
+ },
+ {
+  "name": "H2 the policy lock is kept through the apply",
+  "file": "app/services/network_change_service.py",
+  "old": "    if kind in LOADING_KINDS:\n        # The slow part",
+  "new": "    if False:\n        # The slow part",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_slow_blocklist_apply_does_not_hold_the_policy_lock_and_other_firewalls_go_on\""
+ },
+ {
+  "name": "H2 every kind lets go of the policy lock early",
+  "file": "app/services/network_change_service.py",
+  "old": "    if kind in LOADING_KINDS:\n        # The slow part",
+  "new": "    if True:\n        # The slow part",
+  "tests": "tests/test_dns_blocklists.py -k \"test_other_kinds_still_hold_the_policy_lock_for_the_whole_change\""
+ },
+ {
+  "name": "H2 a batch runs without the lease",
+  "file": "app/services/network_batch_service.py",
+  "old": "    async with ncs.network_lease(host):\n        return await execute(",
+  "new": "    if True:\n        return await execute(",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_batch_is_not_run_while_the_lease_of_the_firewall_is_held\""
+ },
+ {
+  "name": "M1 the error of a rejected change is not cleaned of the known values",
+  "file": "app/services/network_change_service.py",
+  "old": "raise api_error(502, ErrorCode.UPSTREAM_REJECTED, reason=redact_message(kind, str(exc), known)[:300]) from exc",
+  "new": "raise api_error(502, ErrorCode.UPSTREAM_REJECTED, reason=redact_message(kind, str(exc))[:300]) from exc",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_echoed_address_with_odd_characters_stays_out_of_the_error_and_the_audit_log\""
+ },
+ {
+  "name": "M1 the audit of a rejected change is not cleaned of the known values",
+  "file": "app/services/network_change_service.py",
+  "old": "status=\"rejected\", message=redact_message(kind, str(exc), known)[:500]",
+  "new": "status=\"rejected\", message=redact_message(kind, str(exc))[:500]",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_echoed_address_with_odd_characters_stays_out_of_the_error_and_the_audit_log\""
+ },
+ {
+  "name": "M1 the audit of an uncertain apply is not cleaned of the known values",
+  "file": "app/services/network_change_service.py",
+  "old": "status=\"apply_uncertain\", message=redact_message(kind, str(exc), known)[:500]",
+  "new": "status=\"apply_uncertain\", message=redact_message(kind, str(exc))[:500]",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_odd_address_echoed_by_a_failed_apply_stays_out_of_the_error_and_the_audit_log\""
+ },
+ {
+  "name": "L5 the audit name ignores the description of a change",
+  "file": "app/services/network_change_service.py",
+  "old": "fields.get(\"name\") or fields.get(\"descr\") or fields.get(\"description\") or",
+  "new": "fields.get(\"name\") or fields.get(\"descr\") or",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_audit_entry_is_named_after_the_policy\""
+ },
+ {
+  "name": "L5 the audit name ignores the description of the stored policy",
+  "file": "app/services/network_change_service.py",
+  "old": "or before_row.get(\"descr\")\n              or before_row.get(\"description\") or kind)",
+  "new": "or before_row.get(\"descr\")\n              or kind)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_audit_entry_is_named_after_the_policy\""
+ },
+ {
+  "name": "L1 only the read waits long: all limits are long",
+  "file": "app/services/opnsense_client.py",
+  "old": "httpx.Timeout(runtime_settings.value(\"opnsense_timeout\"), read=api[\"reconfigure_timeout\"])",
+  "new": "httpx.Timeout(api[\"reconfigure_timeout\"])",
+  "tests": "tests/test_dns_blocklists.py -k \"test_only_the_read_of_the_apply_waits_long_connecting_and_sending_keep_the_normal_limit\""
+ },
+ {
+  "name": "L1 the read keeps the normal limit",
+  "file": "app/services/opnsense_client.py",
+  "old": "read=api[\"reconfigure_timeout\"])",
+  "new": "read=runtime_settings.value(\"opnsense_timeout\"))",
+  "tests": "tests/test_dns_blocklists.py -k \"test_only_the_read_of_the_apply_waits_long_connecting_and_sending_keep_the_normal_limit\""
+ },
+ {
+  "name": "M3 a single label is accepted",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return _plain_domain(text) and \".\" in text.removeprefix(\"*.\")",
+  "new": "return _plain_domain(text)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_single_label_is_refused_in_every_domain_field\""
+ },
+ {
+  "name": "M3 two labels are refused",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return _plain_domain(text) and \".\" in text.removeprefix(\"*.\")",
+  "new": "return _plain_domain(text) and text.count(\".\") > 1",
+  "tests": "tests/test_dns_blocklists.py -k \"test_two_labels_are_enough\""
+ },
+ {
+  "name": "M3 the wildcard prefix counts as a label",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\".\" in text.removeprefix(\"*.\")",
+  "new": "\".\" in text",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_single_label_is_refused_in_every_domain_field\""
+ },
+ {
+  "name": "M3 the check is not used for the lists",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "checks.get(name, _blocklist_domain)",
+  "new": "checks.get(name, _plain_domain)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_single_label_is_refused_in_every_domain_field\""
+ },
+ {
+  "name": "M1 a comma ends a URL",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "r\"https?:(?:\\\\*/){2}[^\\s\\\"'<>]*\"",
+  "new": "r\"https?:(?:\\\\*/){2}[^\\s\\\"'<>,]*\"",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_escaped_or_odd_url_in_a_message_is_cut_down_too\""
+ },
+ {
+  "name": "M1 a semicolon ends a URL",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "r\"https?:(?:\\\\*/){2}[^\\s\\\"'<>]*\"",
+  "new": "r\"https?:(?:\\\\*/){2}[^\\s\\\"'<>;]*\"",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_escaped_or_odd_url_in_a_message_is_cut_down_too\""
+ },
+ {
+  "name": "M1 a closing bracket ends a URL",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "r\"https?:(?:\\\\*/){2}[^\\s\\\"'<>]*\"",
+  "new": "r\"https?:(?:\\\\*/){2}[^\\s\\\"'<>\\]]*\"",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_escaped_or_odd_url_in_a_message_is_cut_down_too\""
+ },
+ {
+  "name": "M1 a closing parenthesis ends a URL",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "r\"https?:(?:\\\\*/){2}[^\\s\\\"'<>]*\"",
+  "new": "r\"https?:(?:\\\\*/){2}[^\\s\\\"'<>)]*\"",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_escaped_or_odd_url_in_a_message_is_cut_down_too\""
+ },
+ {
+  "name": "M1 a quotation mark does not end a URL",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "r\"https?:(?:\\\\*/){2}[^\\s\\\"'<>]*\"",
+  "new": "r\"https?:(?:\\\\*/){2}[^\\s'<>]*\"",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_escaped_or_odd_url_in_a_message_is_cut_down_too\""
+ },
+ {
+  "name": "M1 an apostrophe does not end a URL",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "r\"https?:(?:\\\\*/){2}[^\\s\\\"'<>]*\"",
+  "new": "r\"https?:(?:\\\\*/){2}[^\\s\\\"<>]*\"",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_escaped_or_odd_url_in_a_message_is_cut_down_too\""
+ },
+ {
+  "name": "M1 an angle bracket does not end a URL",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "r\"https?:(?:\\\\*/){2}[^\\s\\\"'<>]*\"",
+  "new": "r\"https?:(?:\\\\*/){2}[^\\s\\\"']*\"",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_escaped_or_odd_url_in_a_message_is_cut_down_too\""
+ },
+ {
+  "name": "M1 a blank does not end a URL",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "r\"https?:(?:\\\\*/){2}[^\\s\\\"'<>]*\"",
+  "new": "r\"https?:(?:\\\\*/){2}[^\\\"'<>]*\"",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_escaped_or_odd_url_in_a_message_is_cut_down_too\""
+ },
+ {
+  "name": "M1 an escaped slash is not seen",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "r\"https?:(?:\\\\*/){2}[^\\s\\\"'<>]*\"",
+  "new": "r\"https?://[^\\s\\\"'<>]*\"",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_escaped_or_odd_url_in_a_message_is_cut_down_too\""
+ },
+ {
+  "name": "M1 a masked URL keeps its escapes",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "plain = url.replace(\"\\\\/\", \"/\").replace(\"\\\\\", \"\")",
+  "new": "plain = url",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_escaped_or_odd_url_in_a_message_is_cut_down_too\""
+ },
+ {
+  "name": "M1 known values: none are collected",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "for field in SENSITIVE_FIELDS.get(kind, ()):",
+  "new": "for field in ():",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_known_values_are_the_entries_that_were_sent_and_the_ones_held_before\""
+ },
+ {
+  "name": "M1 known values: the earlier state is not collected",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    for state in states:\n        for field in SENSITIVE_FIELDS",
+  "new": "    for state in states[:1]:\n        for field in SENSITIVE_FIELDS",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_known_values_are_the_entries_that_were_sent_and_the_ones_held_before\""
+ },
+ {
+  "name": "M1 known values: the escaped slashes are not a spelling",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return {value, value.replace(\"/\", \"\\\\/\"), escaped, escaped.replace(\"/\", \"\\\\/\")}",
+  "new": "return {value, escaped}",
+  "tests": "tests/test_dns_blocklists.py -k \"test_known_values_are_removed_in_every_spelling_even_when_the_pattern_would_miss_them\""
+ },
+ {
+  "name": "M1 known values: the JSON spelling is not one",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return {value, value.replace(\"/\", \"\\\\/\"), escaped, escaped.replace(\"/\", \"\\\\/\")}",
+  "new": "return {value, value.replace(\"/\", \"\\\\/\")}",
+  "tests": "tests/test_dns_blocklists.py -k \"test_known_values_are_removed_in_every_spelling_even_when_the_pattern_would_miss_them\""
+ },
+ {
+  "name": "M1 known values are not removed",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "text = text.replace(form, _masked(value) if \"://\" in value else \"...\")",
+  "new": "pass",
+  "tests": "tests/test_dns_blocklists.py -k \"test_known_values_are_removed_in_every_spelling_even_when_the_pattern_would_miss_them\""
+ },
+ {
+  "name": "M2 the forward domains are not names",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "known += [_Known(_norm(f.domain), False) for f in net.dns_forwards if f.enabled and _norm(f.domain) and \".\" in _norm(f.domain)]",
+  "new": "pass",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_domains_of_forwards_and_dot_rows_are_known_names or test_a_policy_that_blocks_the_forward_domain_of_the_firewall_is_a_risk_in_the_flow\""
+ },
+ {
+  "name": "M2 a switched-off forward is a name",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "for f in net.dns_forwards if f.enabled and _norm(f.domain)",
+  "new": "for f in net.dns_forwards if _norm(f.domain)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_domains_of_forwards_and_dot_rows_are_known_names\""
+ },
+ {
+  "name": "M2 the forwards that cannot be read are ignored",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if net is None or \"dns_forwards\" in net.unavailable:\n        return None\n    known = [_Known(_norm(name), True)]",
+  "new": "    if False:\n        return None\n    known = [_Known(_norm(name), True)]",
+  "tests": "tests/test_dns_blocklists.py -k \"test_forwards_that_cannot_be_read_make_the_names_unknown\""
+ },
+ {
+  "name": "M2 a missing inventory is no reason to doubt",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if net is None or \"dns_forwards\" in net.unavailable:\n        return None\n    known = [_Known(_norm(name), True)]",
+  "new": "    if \"dns_forwards\" in net.unavailable:\n        return None\n    known = [_Known(_norm(name), True)]",
+  "tests": "tests/test_dns_blocklists.py -k \"test_forwards_that_cannot_be_read_make_the_names_unknown\""
+ },
+ {
+  "name": "L6 an unreadable override list is no reason to doubt",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    except OpnsenseAPIError:\n        return None\n    if not isinstance(data, dict)",
+  "new": "    except OpnsenseAPIError:\n        data = {\"rows\": []}\n    if not isinstance(data, dict)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_an_override_list_that_cannot_be_read_makes_the_names_unknown\""
+ },
+ {
+  "name": "M2 the own names are not collected",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "known += _own_names(host) + await _other_list_hosts(host)",
+  "new": "known += await _other_list_hosts(host)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_own_name_and_domain_of_the_firewall_come_from_its_newest_stored_configuration\""
+ },
+ {
+  "name": "M2 the other list hosts are not collected",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "known += _own_names(host) + await _other_list_hosts(host)",
+  "new": "known += _own_names(host)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_hosts_the_firewall_downloads_lists_from_are_known_names_of_its_own_lookups or test_a_policy_that_blocks_the_list_host_of_another_policy_is_a_risk_in_the_flow\""
+ },
+ {
+  "name": "M2 a switched-off policy counts its list host",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if isinstance(r, dict) and str(r.get(\"enabled\", \"1\")) != \"0\"",
+  "new": "if isinstance(r, dict)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_list_hosts_of_the_other_policies_count_only_when_they_are_switched_on_and_are_best_effort\""
+ },
+ {
+  "name": "M2 an unreadable policy list makes the check fail",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    except OpnsenseAPIError:\n        return []\n    return _list_hosts(",
+  "new": "    except OpnsenseAPIError:\n        raise\n    return _list_hosts(",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_list_hosts_of_the_other_policies_count_only_when_they_are_switched_on_and_are_best_effort\""
+ },
+ {
+  "name": "M2 a domain of one label is a name of its own",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if domain and \".\" in domain:\n        out.append",
+  "new": "    if domain:\n        out.append",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_own_name_and_domain_of_the_firewall_come_from_its_newest_stored_configuration\""
+ },
+ {
+  "name": "M2 a configuration that cannot be read breaks the check",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    except Exception:       # noqa: BLE001 - best effort: whatever goes wrong, there is no name to add\n        return []",
+  "new": "    except ValueError:\n        return []",
+  "tests": "tests/test_dns_blocklists.py -k \"test_the_own_name_and_domain_of_the_firewall_come_from_its_newest_stored_configuration\""
+ },
+ {
+  "name": "M2 a policy for other networks is blocked at 127.0.0.1",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "            if scope is not None and not any(_LOOPBACK.version == n.version and _LOOPBACK in n for n in scope):\n                continue",
+  "new": "            if False:\n                continue",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_policy_limited_to_client_networks_does_not_block_the_lookups_of_the_firewall_itself\""
+ },
+ {
+  "name": "M2 a network that cannot be read narrows the policy",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return None if not entries or any(n is None for n in nets) else tuple(nets)",
+  "new": "return None if not entries else tuple(n for n in nets if n is not None)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_a_network_that_cannot_be_read_counts_as_every_client_not_as_nothing\""
+ },
+ {
+  "name": "L3 an http address gives no warning",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "u.lower().startswith(\"http://\")",
+  "new": "u.lower().startswith(\"https://\")",
+  "tests": "tests/test_dns_blocklists.py -k \"test_http_and_local_list_hosts_are_a_warning_and_not_a_block\""
+ },
+ {
+  "name": "L3 any address is plain http",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if u.lower().startswith(\"http://\")})",
+  "new": "if u.lower().startswith(\"http\")})",
+  "tests": "tests/test_dns_blocklists.py -k \"test_http_and_local_list_hosts_are_a_warning_and_not_a_block\""
+ },
+ {
+  "name": "L3 localhost is not local",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "name.lower() in (\"localhost\", \"localhost.localdomain\") or name.lower().endswith(\".localhost\")",
+  "new": "name.lower() in (\"localhost.localdomain\",)",
+  "tests": "tests/test_dns_blocklists.py -k \"test_http_and_local_list_hosts_are_a_warning_and_not_a_block\""
+ },
+ {
+  "name": "L3 a private address is not local",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "address is not None and address.is_private",
+  "new": "address is not None and False",
+  "tests": "tests/test_dns_blocklists.py -k \"test_http_and_local_list_hosts_are_a_warning_and_not_a_block\""
+ },
+ {
+  "name": "L3 a local list host is a risk and not a warning",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "warnings.append(risk(\"dns_dnsbl_private_list_host\"",
+  "new": "risks.append(risk(\"dns_dnsbl_private_list_host\"",
+  "tests": "tests/test_dns_blocklists.py -k \"test_http_and_local_list_hosts_are_a_warning_and_not_a_block\""
+ },
+ {
+  "name": "L3 an http address is a risk and not a warning",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "warnings.append(risk(\"dns_dnsbl_plain_http\"",
+  "new": "risks.append(risk(\"dns_dnsbl_plain_http\"",
+  "tests": "tests/test_dns_blocklists.py -k \"test_http_and_local_list_hosts_are_a_warning_and_not_a_block\""
+ },
+ {
+  "name": "review M-A: a running apply is not a retryable refusal (single approval, table)",
+  "file": "app/services/approval_executor.py",
+  "old": "    ErrorCode.NETWORK_ACK_STALE.value,\n    ErrorCode.NETWORK_CHANGE_RUNNING.value,\n",
+  "new": "    ErrorCode.NETWORK_ACK_STALE.value,\n",
+  "tests": "tests/test_approval_execute.py -k \"retryable_refusals or running_apply or answer_of_the_endpoint\""
+ },
+ {
+  "name": "review M-A: a running apply is not a retryable refusal (approved batch)",
+  "file": "app/services/approval_executor.py",
+  "old": "    ErrorCode.NETWORK_ACK_STALE.value,\n    ErrorCode.NETWORK_CHANGE_RUNNING.value,\n",
+  "new": "    ErrorCode.NETWORK_ACK_STALE.value,\n",
+  "tests": "tests/test_network_batch.py -k \"approved_batch_that_meets_a_running_apply\""
+ },
+ {
+  "name": "review M-B: the single route waits for the apply directly (a cancelled request cancels the apply and frees the lease)",
+  "file": "app/routers/network.py",
+  "old": "    result = await run_to_the_end(task)\n",
+  "new": "    result = await task\n",
+  "tests": "tests/test_dns_blocklists.py -k \"closed_browser_does_not_give_the_lease_back\""
+ },
+ {
+  "name": "review M-B: the single route does not wait for the apply at all",
+  "file": "app/routers/network.py",
+  "old": "    result = await run_to_the_end(task)\n",
+  "new": "    result = await asyncio.wait_for(task, 0.05)\n",
+  "tests": "tests/test_dns_blocklists.py -k \"closed_browser_does_not_give_the_lease_back or second_change_of_the_same_firewall\""
+ },
+ {
+  "name": "review L-1: loading is decided before the service check",
+  "file": "app/services/network_change_service.py",
+  "old": "    stopped = None if cosmetic else await network_kinds_dhcp.service_down(host, kind)\n    if stopped:\n        verified = False\n        mismatches = [*mismatches, f\"{stopped}_not_running\"]      # P2-14 (M2/L7): the apply went through, the DHCP service did not come back\n    loading = verified and kind in LOADING_KINDS      # after the check above: \"applied, lists loading\" is never said of a service that is stopped\n",
+  "new": "    loading = verified and kind in LOADING_KINDS\n    stopped = None if cosmetic else await network_kinds_dhcp.service_down(host, kind)\n    if stopped:\n        verified = False\n        mismatches = [*mismatches, f\"{stopped}_not_running\"]      # P2-14 (M2/L7): the apply went through, the DHCP service did not come back\n",
+  "tests": "tests/test_dns_blocklists.py -k \"stopped_service_is_never_called_applied\""
+ },
+ {
+  "name": "review L-8: the undo service accepts dns_dnsbl",
+  "file": "app/services/network_undo_service.py",
+  "old": "UNDO_KINDS = BATCH_KINDS | OBJECT_ONLY_KINDS | SINGLETON_KINDS",
+  "new": "UNDO_KINDS = BATCH_KINDS | OBJECT_ONLY_KINDS | SINGLETON_KINDS | {\"dns_dnsbl\"}",
+  "tests": "tests/test_network_undo_kinds.py -k \"other_kinds_and_impossible_actions\""
+ }
+]

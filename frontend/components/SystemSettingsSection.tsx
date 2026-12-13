@@ -13,7 +13,7 @@ import { useCan } from "@/lib/usePermissions";
 import { RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-const GROUPS = ["security", "operation", "monitoring", "integrations"] as const;
+const GROUPS = ["security", "operation", "monitoring", "notifications", "integrations"] as const;
 
 type Draft = Record<string, string>;
 
@@ -62,7 +62,7 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
     return value !== (item.value === null ? "" : String(item.value));
   }
 
-  async function save(values: Record<string, number | string | null>, label: string) {
+  async function save(values: Record<string, number | string | boolean | null>, label: string) {
     setSaving(label);
     setError("");
     try {
@@ -76,11 +76,11 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
   }
 
   function saveGroup(group: string) {
-    const values: Record<string, number | string | null> = {};
+    const values: Record<string, number | string | boolean | null> = {};
     for (const item of byGroup[group] ?? []) {
       if (!changed(item)) continue;
       const raw = (draft[item.key] ?? "").trim();
-      values[item.key] = item.kind === "int" || item.kind === "float" ? (raw === "" ? null : Number(raw)) : raw;
+      values[item.key] = item.kind === "bool" ? raw === "true" : item.kind === "int" || item.kind === "float" ? (raw === "" ? null : Number(raw)) : raw;
     }
     if (Object.keys(values).length) void save(values, group);
   }
@@ -118,6 +118,19 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
         {sourceBadge(item)}
       </span>
     );
+
+    if (item.kind === "bool") {
+      return (
+        <div key={item.key} className="block text-sm sm:col-span-2">
+          {head}
+          <label className="flex items-center gap-2 text-slate-700">
+            <input type="checkbox" aria-label={label} disabled={locked} checked={value === "true"} onChange={(e) => set(e.target.checked ? "true" : "false")} />
+            {t("settings.system.boolOn")}
+          </label>
+          {reset && <div className="mt-1 flex justify-end">{reset}</div>}
+        </div>
+      );
+    }
 
     if (item.kind === "pem") {
       return (
@@ -185,7 +198,7 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
           {reset}
         </div>
         <span className="mt-1 block text-xs text-slate-500">
-          {item.default !== null && t("settings.system.defaultIs", { value: item.default })}
+          {typeof item.default === "number" && t("settings.system.defaultIs", { value: item.default })}
           {bounds && ` · ${bounds}`}
         </span>
       </label>

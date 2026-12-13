@@ -27,13 +27,14 @@ from app.services import approval_gate
 from app.services import approval_registry as registry
 from tests.approval_support import ADMIN_PERMISSIONS, caller, load_object, make_request, make_world, set_mode
 from tests.test_api_tokens import _bearer, _make
-from tests.test_network_changes import VLAN_ADD, _setup as network_setup
+from tests.test_network_changes import VLAN_ADD, _item, _setup as network_setup, opnexus_seen  # noqa: F401 - the fixture: a DHCP preview asks which address OPNexus comes from
 
 ALL_KEYS = sorted(registry.BY_KEY)
 BASES = {"rules": ("rule", "/api/rules"), "aliases": ("alias", "/api/aliases"), "port_forward": ("port_forward", "/api/port-forward"),
          "one_to_one": ("one_to_one", "/api/one-to-one"), "outbound_nat": ("outbound_nat", "/api/outbound-nat"),
          "hierarchy": ("hierarchy_rule", "/api/policy-hierarchy/rules"), "ipsec": ("ipsec", "/api/ipsec/tunnels"),
          "openvpn": ("openvpn", "/api/openvpn/instances"), "wireguard": ("wireguard", "/api/wireguard/tunnels")}
+BATCH_ROW = {"kind": "dns_host", "action": "add", "fields": {"hostname": "host-a", "domain": "example.test", "rr": "A", "server": "192.0.2.10"}}
 ZERO = "0" * 64   # a preview token that never fits: a call that passes the gate stops right after it, at the route's own token check
 APPROVAL_CODES = {"APPROVAL_REQUIRED", "APPROVAL_CLAIM_INVALID", "APPROVAL_STALE"}
 
@@ -83,6 +84,7 @@ async def calls_of(client, world) -> dict[str, tuple[str, str, dict | None]]:
     out["hierarchy.reassert"] = ("POST", f"/api/policy-hierarchy/groups/{world['hierarchy_group']}/reassert-ordering", None)
     out["order.move"] = ("POST", f"/api/rule-order/hosts/{world['order_host_id']}/move", {"rule_uuid": "alpha", "before_uuid": None})
     out["network.execute"] = ("POST", f"/api/hosts/{world['net_host_id']}/network/changes", {**VLAN_ADD, "preview_token": ZERO, "acknowledge": False})
+    out["network.batch_execute"] = ("POST", f"/api/hosts/{world['net_host_id']}/network/batches", {"items": [BATCH_ROW], "preview_token": ZERO, "acknowledge": False})
     for key, base, kind, suffix in (("certificates.push", "/api/certificates/managed", "certificate", "/push"), ("certificates.delete", "/api/certificates/managed", "certificate", ""),
                                     ("acme_accounts.push", "/api/acme/accounts", "acme_account", "/push"), ("acme_accounts.register", "/api/acme/accounts", "acme_account", "/register"),
                                     ("acme_accounts.delete", "/api/acme/accounts", "acme_account", ""), ("acme_requests.push", "/api/acme/certificates", "acme_request", "/push"),
@@ -127,12 +129,12 @@ async def _item_for(db, world, key, call, *, object_id=None) -> dict:
     route = registry.BY_KEY[key]
     method, url, body = call
     host = None
-    if route.kind in ("network", "rule_order"):
-        obj = await db.get(OpnsenseHost, uuid.UUID(world["net_host_id"] if route.kind == "network" else world["order_host_id"]))
+    if route.kind in ("network", "network_batch", "rule_order"):
+        obj = await db.get(OpnsenseHost, uuid.UUID(world["order_host_id"] if route.kind == "rule_order" else world["net_host_id"]))
     else:
         obj = await load_object(key, object_id or world[route.kind], db)
         host = await db.get(OpnsenseHost, uuid.UUID(world["old_host_id"])) if route.action == "remove" else None
-    payload = body if route.kind in ("network", "rule_order") else None
+    payload = body if route.kind in ("network", "network_batch", "rule_order") else None
     return {"object_kind": route.kind, "object_id": registry.object_id(route, obj), "action": route.action,
             "host_id": registry.item_host_id(route, obj, host), "fingerprint": await fp.compute(route, db, obj, host=host, payload=payload)}
 
@@ -374,6 +376,48 @@ async def test_way_back_never_gated(client, respx_mock):
     async with SessionLocal() as db:
         required = (await db.scalars(select(AuditEvent).where(AuditEvent.kind == "approval"))).all()
     assert required == []                                                           # not one of them asked the gate
+
+
+# ── J8 (1.44 WP-18): "Undo" is an ordinary change, so it is under the duty like any other ──────────────────────────────────────────
+
+COUNTER_CHANGES = {   # what "Undo" sends: the way back of an add, of an edit and of a delete (frontend/lib/networkUndo.ts)
+    "after_add": {"kind": "dhcp_host", "action": "del", "uuid": "created-1", "fields": {}},
+    "after_set": {"kind": "dns_host", "action": "set", "uuid": "u1", "fields": {"server": "192.0.2.5"}},
+    "after_del": {"kind": "kea_reservation", "action": "add", "fields": {"subnet": "s1", "ip_address": "192.168.77.120", "hw_address": "00:00:5e:00:53:77"}},
+}
+
+
+@pytest.mark.parametrize("which", sorted(COUNTER_CHANGES))
+@pytest.mark.asyncio
+async def test_a_counter_change_is_under_the_approval_duty(client, respx_mock, which):
+    world = await matrix_world(client, respx_mock)
+    await set_mode("all")
+    call = ("POST", f"/api/hosts/{world['net_host_id']}/network/changes", {**COUNTER_CHANGES[which], "preview_token": ZERO, "acknowledge": True})
+    for principal in ("session", "deploy", "admin"):
+        before = len(respx_mock.calls)
+        if principal == "session":
+            resp = await send(client, call)
+        else:
+            token = (await _make(client, scope=principal, name=f"t-undo-{principal}-{which}"))["token"]
+            async with _bearer(token) as bearer:
+                resp = await send(bearer, call)
+        assert not isinstance(resp, Exception), (principal, resp)
+        assert resp.status_code == 409 and _code(resp) == "APPROVAL_REQUIRED", (principal, resp.status_code, resp.text[:300])
+        assert resp.json()["detail"]["params"]["route_key"] == "network.execute"
+        assert len(respx_mock.calls) == before, "the firewall was touched"
+
+
+@pytest.mark.asyncio
+async def test_the_approval_of_the_original_change_does_not_cover_its_counter_change(client, respx_mock, gate_spy):
+    world = await matrix_world(client, respx_mock)
+    calls = await calls_of(client, world)
+    _item(respx_mock, "/dnsmasq/settings/getHost/created-1", "host", {"host": "host-a", "domain": "example.test", "ip": "192.0.2.50", "hwaddr": "00:00:5e:00:53:77"})
+    await set_mode("all")
+    counter = ("POST", calls["network.execute"][1], {**COUNTER_CHANGES["after_add"], "preview_token": ZERO, "acknowledge": True})
+    claim = await claim_for(world, "network.execute", calls["network.execute"])
+    assert _code(await send(client, calls["network.execute"], {"X-OPNexus-Approval": claim})) not in APPROVAL_CODES        # the original goes through the gate
+    resp = await send(client, counter, {"X-OPNexus-Approval": claim})
+    assert resp.status_code == 409 and _code(resp) == "APPROVAL_STALE", resp.text[:300]                                      # same route, another change: no longer fits (a second request for this firewall cannot be open next to it: uq_approval_items_active)
 
 
 # ── T24: the duty off changes nothing ─────────────────────────────────────────────────────────────────────────────────────────

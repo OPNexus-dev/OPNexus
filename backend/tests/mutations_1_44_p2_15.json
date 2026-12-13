@@ -1,0 +1,478 @@
+[
+ {
+  "name": "the manual configuration becomes writable",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "WHITELIST = {ENABLED, INTERFACES, LIFETIME, FWRULES}",
+  "new": "WHITELIST = {ENABLED, INTERFACES, LIFETIME, FWRULES, MANUAL}",
+  "tests": "tests/test_kea_settings.py -k 'whitelist or every_other'"
+ },
+ {
+  "name": "a switch may be 2",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "merged.get(name, \"\") not in (\"0\", \"1\")",
+  "new": "merged.get(name, \"\") not in (\"0\", \"1\", \"2\")",
+  "tests": "tests/test_kea_settings.py -k 'wrong_value'"
+ },
+ {
+  "name": "a lease time of 0 is fine",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "1 <= int(seconds) <= MAX_SECONDS",
+  "new": "0 <= int(seconds) <= MAX_SECONDS",
+  "tests": "tests/test_kea_settings.py -k 'wrong_value'"
+ },
+ {
+  "name": "a lease time over 32 bits is fine",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "1 <= int(seconds) <= MAX_SECONDS",
+  "new": "1 <= int(seconds) <= MAX_SECONDS + 1",
+  "tests": "tests/test_kea_settings.py -k 'wrong_value'"
+ },
+ {
+  "name": "a lease time may use any digits",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "seconds.isascii() and seconds.isdecimal()",
+  "new": "seconds.isdecimal()",
+  "tests": "tests/test_kea_settings.py -k 'wrong_value'"
+ },
+ {
+  "name": "a lease time is not checked for digits",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "seconds.isascii() and seconds.isdecimal() and",
+  "new": "seconds.isascii() and",
+  "tests": "tests/test_kea_settings.py -k 'wrong_value'"
+ },
+ {
+  "name": "every field is checked, touched or not",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "return touched is None or name in touched",
+  "new": "return True",
+  "tests": "tests/test_kea_settings.py -k 'does_not_touch or wrong_value'"
+ },
+ {
+  "name": "the interface names are checked without a list of interfaces",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "if concerns(INTERFACES) and known and not",
+  "new": "if concerns(INTERFACES) and not",
+  "tests": "tests/test_kea_settings.py -k 'without_a_readable'"
+ },
+ {
+  "name": "an unknown interface is accepted",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "not _ids(merged.get(INTERFACES, \"\")) <= known",
+  "new": "False",
+  "tests": "tests/test_kea_settings.py -k 'wrong_value'"
+ },
+ {
+  "name": "Kea is served while it is off",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "return _ids(side.get(INTERFACES, \"\")) if _on(side) else set()",
+  "new": "return _ids(side.get(INTERFACES, \"\"))",
+  "tests": "tests/test_kea_settings.py -k 'off or disable or removed'"
+ },
+ {
+  "name": "the manual switch is not read",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "wanted = [MANUAL, ENABLED, INTERFACES, FWRULES]",
+  "new": "wanted = [ENABLED, INTERFACES, FWRULES]",
+  "tests": "tests/test_kea_settings.py -k 'manual_config'"
+ },
+ {
+  "name": "a hand-written configuration is the one that is not blocked",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "current.get(MANUAL, \"\") == \"1\"",
+  "new": "current.get(MANUAL, \"\") == \"0\"",
+  "tests": "tests/test_kea_settings.py -k 'manual_config or gui'"
+ },
+ {
+  "name": "the reservations of a subnet are not counted",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "reservations[r.subnet] = reservations.get(r.subnet, 0) + 1",
+  "new": "reservations[r.subnet] = reservations.get(r.subnet, 0)",
+  "tests": "tests/test_kea_settings.py -k 'reservation or nothing_to_lose or table'"
+ },
+ {
+  "name": "a subnet is lost while an interface of it stays",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "(set(s[\"interfaces\"]) & served_before and not set(s[\"interfaces\"]) & served_after)",
+  "new": "(set(s[\"interfaces\"]) & served_before)",
+  "tests": "tests/test_kea_settings.py -k 'only_counted or removed or disable or opnexus'"
+ },
+ {
+  "name": "the leases are always counted",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "    if lost:\n        counted = await lease_read(host, \"kea\", fresh)",
+  "new": "    if True:\n        counted = await lease_read(host, \"kea\", fresh)",
+  "tests": "tests/test_kea_settings.py -k 'only_counted'"
+ },
+ {
+  "name": "a cut table with no lease of the subnet says none",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "leases = leases if (leases or complete) else None",
+  "new": "leases = leases",
+  "tests": "tests/test_kea_settings.py -k 'cannot_be_counted'"
+ },
+ {
+  "name": "an unknown address of OPNexus counts as not inside",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "\"own\": None if own is None else own in m[\"network\"]",
+  "new": "\"own\": False if own is None else own in m[\"network\"]",
+  "tests": "tests/test_kea_settings.py -k 'unknown_address'"
+ },
+ {
+  "name": "every interface of Kea counts as new",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "new_interfaces = served_after - served_before",
+  "new": "new_interfaces = served_after",
+  "tests": "tests/test_kea_settings.py -k 'come_in or counts_all'"
+ },
+ {
+  "name": "an unreadable dnsmasq is a conflict",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "    if new_interfaces:\n        if dnsmasq.enabled is True:\n",
+  "new": "    if new_interfaces:\n        if dnsmasq.enabled is not False:\n",
+  "tests": "tests/test_kea_settings.py -k 'cannot_be_read'"
+ },
+ {
+  "name": "an unreadable dnsmasq is nothing",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "        elif dnsmasq.enabled is None:\n            unknown.append(\"dnsmasq\")\n        isc = services.isc",
+  "new": "        elif False:\n            unknown.append(\"dnsmasq\")\n        isc = services.isc",
+  "tests": "tests/test_kea_settings.py -k 'cannot_be_read'"
+ },
+ {
+  "name": "an ISC that may not run blocks",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "if clash and isc.enabled is True:",
+  "new": "if clash:",
+  "tests": "tests/test_kea_settings.py -k 'unknown_interface_state'"
+ },
+ {
+  "name": "a subnet with the right values is named",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "moved = [f\"{label} {old[label] or '-'} -> {new}\" for label, _ in AUTOCOLLECT if old[label] != new]",
+  "new": "moved = [f\"{label} {old[label] or '-'} -> {new}\" for label, _ in AUTOCOLLECT]",
+  "tests": "tests/test_kea_settings.py -k 'already_holds'"
+ },
+ {
+  "name": "every subnet is read",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "for m in candidates[:MAX_SUBNET_READS]))",
+  "new": "for m in candidates))",
+  "tests": "tests/test_kea_settings.py -k 'budget'"
+ },
+ {
+  "name": "the unread subnets are not counted",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "\"reset_more\": max(0, len(candidates) - MAX_SUBNET_READS)}",
+  "new": "\"reset_more\": 0}",
+  "tests": "tests/test_kea_settings.py -k 'budget'"
+ },
+ {
+  "name": "a hand-written configuration does not block",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "    if ctx[\"manual\"]:\n",
+  "new": "    if False:\n",
+  "tests": "tests/test_kea_settings.py -k 'manual or verdicts'"
+ },
+ {
+  "name": "a conflict is no block",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "blocks.append(_risk(\"dhcp_service_conflict\", service",
+  "new": "risks.append(_risk(\"dhcp_service_conflict\", service",
+  "tests": "tests/test_kea_settings.py -k 'isc or dnsmasq or verdicts'"
+ },
+ {
+  "name": "a lease alone is no reason",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "hit = [s for s in lost if s[\"reservations\"] > 0 or s[\"leases\"] is None or s[\"leases\"] > 0]",
+  "new": "hit = [s for s in lost if s[\"reservations\"] > 0 or s[\"leases\"] is None]",
+  "tests": "tests/test_kea_settings.py -k 'lease or verdicts'"
+ },
+ {
+  "name": "leases that cannot be counted are none",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "hit = [s for s in lost if s[\"reservations\"] > 0 or s[\"leases\"] is None or s[\"leases\"] > 0]",
+  "new": "hit = [s for s in lost if s[\"reservations\"] > 0 or s[\"leases\"] or False]",
+  "tests": "tests/test_kea_settings.py -k 'counted or verdicts'"
+ },
+ {
+  "name": "the risk is named by the wrong cause",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "code = \"kea_disable\" if not _on(after) else \"kea_interface_removed\"",
+  "new": "code = \"kea_disable\" if _on(after) else \"kea_interface_removed\"",
+  "tests": "tests/test_kea_settings.py -k 'off or removed or verdicts'"
+ },
+ {
+  "name": "the unknown leases are not said",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "if any(s[\"leases\"] is None for s in hit) and not any(w[\"code\"] == \"kea_leases_unknown\" for w in warnings):",
+  "new": "if False:",
+  "tests": "tests/test_kea_settings.py -k 'counted or verdicts'"
+ },
+ {
+  "name": "the rules are a risk whatever they were",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "if before.get(FWRULES, \"\") == \"1\" and after.get(FWRULES, \"\") == \"0\":",
+  "new": "if after.get(FWRULES, \"\") == \"0\":",
+  "tests": "tests/test_kea_settings.py -k 'firewall_rules or verdicts'"
+ },
+ {
+  "name": "the unknown address of OPNexus is ignored",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "if any(s[\"own\"] is None for s in lost):",
+  "new": "if False:",
+  "tests": "tests/test_kea_settings.py -k 'unknown_address or opnexus_rule'"
+ },
+ {
+  "name": "an address outside the subnet is the address of OPNexus",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "mine = [s for s in lost if s[\"own\"]]",
+  "new": "mine = [s for s in lost if s[\"own\"] is not None]",
+  "tests": "tests/test_kea_settings.py -k 'address_of_opnexus or opnexus_rule'"
+ },
+ {
+  "name": "the unread subnets alone give no warning",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "if ctx[\"reset\"] or ctx[\"reset_more\"]:",
+  "new": "if ctx[\"reset\"]:",
+  "tests": "tests/test_kea_settings.py -k 'budget'"
+ },
+ {
+  "name": "the names do not count the ones not read",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "rest = max(0, len(items) - SHOWN) + more",
+  "new": "rest = max(0, len(items) - SHOWN)",
+  "tests": "tests/test_kea_settings.py -k 'names_five or budget'"
+ },
+ {
+  "name": "six names are shown",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "SHOWN = 5",
+  "new": "SHOWN = 6",
+  "tests": "tests/test_kea_settings.py -k 'names_five'"
+ },
+ {
+  "name": "no answer of the reads gives a verdict",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "    if not ctx:\n        return",
+  "new": "    if False:\n        return",
+  "tests": "tests/test_kea_settings.py -k 'no_answer'"
+ },
+ {
+  "name": "Kea settings are not in the restarting kinds",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "              \"kea_settings\": \"kea\"}",
+  "new": "              \"kea_settings\": \"dnsmasq\"}",
+  "tests": "tests/test_kea_settings.py -k 'receiver or restarts or whitelist'"
+ },
+ {
+  "name": "the values of the settings are not checked",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "kind not in (\"kea_reservation\", \"kea_subnet\", \"kea_settings\")",
+  "new": "kind not in (\"kea_reservation\", \"kea_subnet\")",
+  "tests": "tests/test_kea_settings.py -k 'wrong_value'"
+ },
+ {
+  "name": "the guard reads nothing",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    if kind == \"kea_settings\":\n        context[\"kea_settings\"]",
+  "new": "    if False:\n        context[\"kea_settings\"]",
+  "tests": "tests/test_kea_settings.py -k 'manual or conflict or disable'"
+ },
+ {
+  "name": "the guard judges nothing",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        if kind == \"kea_settings\":\n            kea_settings_guard.assess",
+  "new": "        if False:\n            kea_settings_guard.assess",
+  "tests": "tests/test_kea_settings.py -k 'manual or conflict or disable'"
+ },
+ {
+  "name": "Kea off judges only the subnets with an interface",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "return list(subnets)",
+  "new": "return [s for s in subnets if s[\"interfaces\"]]",
+  "tests": "tests/test_kea_settings.py -k 'relayed or kea_off or verdicts'"
+ },
+ {
+  "name": "an interface removed ignores the subnets without an interface",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "return [s for s in subnets if not s[\"interfaces\"] or (set(s[\"interfaces\"])",
+  "new": "return [s for s in subnets if (set(s[\"interfaces\"])",
+  "tests": "tests/test_kea_settings.py -k 'relayed or without_a_known or verdicts'"
+ },
+ {
+  "name": "a subnet bound to an interface is mapped by address only",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "interfaces = [s.interface] if s.interface else sorted({name for name, _ in inside})",
+  "new": "interfaces = sorted({name for name, _ in inside})",
+  "tests": "tests/test_kea_settings.py -k 'names_its_interface'"
+ },
+ {
+  "name": "unreadable Kea sections are not noticed",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "inventory_unknown = bool({\"kea_subnets\", \"kea_reservations\"} & unreadable)",
+  "new": "inventory_unknown = False",
+  "tests": "tests/test_kea_settings.py -k 'cannot_be_read or sections'"
+ },
+ {
+  "name": "unreadable Kea sections give no risk",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "if ctx.get(\"inventory_unknown\") and (",
+  "new": "if False and (",
+  "tests": "tests/test_kea_settings.py -k 'cannot_be_read or verdicts'"
+ },
+ {
+  "name": "unreadable Kea sections matter only when Kea goes off",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "(_on(before) and (not _on(after) or _removed(before, after))):",
+  "new": "(_on(before) and not _on(after)):",
+  "tests": "tests/test_kea_settings.py -k 'cannot_be_read or verdicts'"
+ },
+ {
+  "name": "the unknown leases are said twice",
+  "file": "app/services/kea_settings_guard.py",
+  "old": " and not any(w[\"code\"] == \"kea_leases_unknown\" for w in warnings):",
+  "new": ":",
+  "tests": "tests/test_kea_settings.py -k 'verdicts'"
+ },
+ {
+  "name": "a range on Any interface is not looked at",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "                if r.interface.strip():\n                    continue",
+  "new": "                if True:\n                    continue",
+  "tests": "tests/test_kea_settings.py -k 'any_interface'"
+ },
+ {
+  "name": "a range with an interface is an Any range",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "                if r.interface.strip():\n                    continue",
+  "new": "                if False:\n                    continue",
+  "tests": "tests/test_kea_settings.py -k 'names_its_interface or not_an_any'"
+ },
+ {
+  "name": "an Any range clashes with every new interface",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "clash |= {name for name in new_interfaces if any(start in i.network for i in networks.get(name, []))}",
+  "new": "clash |= set(new_interfaces)",
+  "tests": "tests/test_kea_settings.py -k 'any_interface'"
+ },
+ {
+  "name": "an Any range that cannot be placed is ignored",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "                if start is None:\n                    if \"dnsmasq\" not in unknown:\n                        unknown.append(\"dnsmasq\")\n                    continue",
+  "new": "                if start is None:\n                    continue",
+  "tests": "tests/test_kea_settings.py -k 'cannot_be_placed'"
+ },
+ {
+  "name": "unreadable dnsmasq ranges are no problem",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "            if \"dhcp_ranges\" in unreadable:\n                unknown.append(\"dnsmasq\")",
+  "new": "            if False:\n                unknown.append(\"dnsmasq\")",
+  "tests": "tests/test_kea_settings.py -k 'cannot_be_placed'"
+ },
+ {
+  "name": "a stopped ISC is not asked",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "if isc.installed is not False:",
+  "new": "if isc.installed is not False and isc.enabled is not False:",
+  "tests": "tests/test_kea_settings.py -k 'installed_but_stopped'"
+ },
+ {
+  "name": "a stopped ISC that is set up for the interface is unknown",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "elif clash and isc.enabled is False:",
+  "new": "elif False:",
+  "tests": "tests/test_kea_settings.py -k 'installed_but_stopped'"
+ },
+ {
+  "name": "a stopped ISC is only a warning",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "risks.append(_risk(\"dhcp_service_conflict_inactive\"",
+  "new": "warnings.append(_risk(\"dhcp_service_conflict_inactive\"",
+  "tests": "tests/test_kea_settings.py -k 'installed_but_stopped or verdicts'"
+ },
+ {
+  "name": "all subnets are read at once",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "gate = asyncio.Semaphore(PARALLEL_READS)",
+  "new": "gate = asyncio.Semaphore(1000)",
+  "tests": "tests/test_kea_settings.py -k 'same_time'"
+ },
+ {
+  "name": "a subnet with only a loopback address is reset",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "candidates = [m for m in mapped if m[\"autocollect\"] is True and [ip for _, ip in m[\"inside\"] if not ip.is_loopback]]",
+  "new": "candidates = [m for m in mapped if m[\"autocollect\"] is True and m[\"inside\"]]",
+  "tests": "tests/test_kea_settings.py -k 'loopback'"
+ },
+ {
+  "name": "the interfaces stay in the order they came",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "return {**values, INTERFACES: \",\".join(sorted(_ids(values[INTERFACES])))}",
+  "new": "return {**values, INTERFACES: values[INTERFACES]}",
+  "tests": "tests/test_kea_settings.py -k 'normalize or another_order or own_order'"
+ },
+ {
+  "name": "the sent interfaces are not put in order",
+  "file": "app/services/network_change_service.py",
+  "old": "    clean = network_kinds_dhcp.normalize(kind, clean)\n",
+  "new": "",
+  "tests": "tests/test_kea_settings.py -k 'another_order or own_order'"
+ },
+ {
+  "name": "the interfaces of the firewall are not put in order",
+  "file": "app/services/network_change_service.py",
+  "old": "before = network_kinds_dhcp.normalize(kind, {k: v for k, v in flatten(kind, await opnsense_client.get_settings_item(host, kind, FIELDS[kind])).items() if k in FIELDS[kind]})",
+  "new": "before = {k: v for k, v in flatten(kind, await opnsense_client.get_settings_item(host, kind, FIELDS[kind])).items() if k in FIELDS[kind]}",
+  "tests": "tests/test_kea_settings.py -k 'own_order'"
+ },
+ {
+  "name": "the check after the change compares the firewall's own order",
+  "file": "app/services/network_change_service.py",
+  "old": "actual = network_kinds_dhcp.normalize(kind, flatten(kind, await opnsense_client.get_settings_item(host, kind, FIELDS[kind])))",
+  "new": "actual = flatten(kind, await opnsense_client.get_settings_item(host, kind, FIELDS[kind]))",
+  "tests": "tests/test_kea_settings.py -k 'own_order'"
+ },
+ {
+  "name": "a DHCPv6 range is placed against Kea v4",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "if start.version != 4:\n                    continue",
+  "new": "if False:\n                    continue",
+  "tests": "tests/test_kea_settings.py -k 'ipv6 or any_range or any_interface or cannot_be_read or sections or verdict or unknown or inventory'"
+ },
+ {
+  "name": "an Any range is not needed to doubt a new interface",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "if any_ranges and \"dnsmasq\" not in unknown and any(not networks.get(name) for name in new_interfaces):",
+  "new": "if \"dnsmasq\" not in unknown and any(not networks.get(name) for name in new_interfaces):",
+  "tests": "tests/test_kea_settings.py -k 'ipv6 or any_range or any_interface or cannot_be_read or sections or verdict or unknown or inventory'"
+ },
+ {
+  "name": "every new interface must be unplaceable to doubt",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "if any_ranges and \"dnsmasq\" not in unknown and any(not networks.get(name) for name in new_interfaces):",
+  "new": "if any_ranges and \"dnsmasq\" not in unknown and all(not networks.get(name) for name in new_interfaces):",
+  "tests": "tests/test_kea_settings.py -k 'ipv6 or any_range or any_interface or cannot_be_read or sections or verdict or unknown or inventory'"
+ },
+ {
+  "name": "an Any range that is placed makes no doubt",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "any_ranges = True\n",
+  "new": "any_ranges = False\n",
+  "tests": "tests/test_kea_settings.py -k 'ipv6 or any_range or any_interface or cannot_be_read or sections or verdict or unknown or inventory'"
+ },
+ {
+  "name": "an unreadable inventory leaves the address of OPNexus alone",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "        risks.append(_risk(\"dhcp_opnexus_address_unknown\"))      # nor can",
+  "new": "        pass      # nor can",
+  "tests": "tests/test_kea_settings.py -k 'ipv6 or any_range or any_interface or cannot_be_read or sections or verdict or unknown or inventory'"
+ },
+ {
+  "name": "the address of OPNexus is doubted twice",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "if not any(r[\"code\"] == \"dhcp_opnexus_address_unknown\" for r in risks):\n                risks.append",
+  "new": "if True:\n                risks.append",
+  "tests": "tests/test_kea_settings.py -k 'ipv6 or any_range or any_interface or cannot_be_read or sections or verdict or unknown or inventory'"
+ }
+]

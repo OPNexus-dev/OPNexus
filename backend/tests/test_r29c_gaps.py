@@ -21,12 +21,14 @@ from app.database import SessionLocal
 from app.models import HostOperation
 from app.models.alias_deployment import AliasDeployment
 from app.models.audit import AuditEvent
+from app.models.network_inventory import NetworkInventory
 from app.models.ipsec_tunnel_deployment import IpsecTunnelDeployment
 from app.models.rule import FirewallRule
 from app.models.rule_deployment import RuleDeployment
 from app.models.scheduled_maintenance import ScheduledMaintenance
 from app.models.user import AdminUser
 from app.route_permissions import ROUTES
+from app.schemas.dns import DnsOverride, HostDnsData
 from app.routers import dashboard, search
 from app.services import audit_service, notification_checks, scheduled_maintenance_service
 from tests.test_api_tokens import PASSWORD, _bearer, _login
@@ -87,6 +89,12 @@ async def _seed_search(client, respx_mock) -> dict:
         "hierarchy_group_id": root.json()["id"], "rulebase": "pre", "description": f"{WORD} hierarchy", "interface": "lan", "direction": "in",
         "protocol": "any", "action": "block", "source_net": "any", "destination_net": "any"})
     assert resp.status_code == 201, resp.text
+    # the DNS cache of the firewall (WP-13): the category "dns" reads it and needs hosts.read like the page it links to
+    async with SessionLocal() as db:
+        override = DnsOverride(uuid=str(uuid.uuid4()), hostname=f"{WORD}-name", domain="example.test", server="192.0.2.10")
+        db.add(NetworkInventory(host_id=uuid.UUID(host["id"]), area="dns", data=HostDnsData(overrides=[override]).model_dump(mode="json"),
+                                fetched_at=datetime.now(timezone.utc)))
+        await db.commit()
     return host
 
 
@@ -97,10 +105,12 @@ async def test_a_role_with_only_hosts_read_finds_firewalls_and_nothing_else(clie
     narrow = await _role_account(client, "hostsonly", ["hosts.read"])
     try:
         hits = (await narrow.get("/api/search", params={"q": WORD})).json()
-        assert _categories(hits) == {"hosts"}
-        assert all(WORD in h["title"] for h in hits)
+        assert _categories(hits) == {"hosts", "dns", "addresses"}      # the DNS names of the firewalls belong to hosts.read (WP-13), so do their addresses (P2-11)
+        assert all(WORD in h["title"] for h in hits if h["category"] != "addresses") and all(WORD in (h["subtitle"] or "") for h in hits if h["category"] == "addresses")
         # nothing of the other kinds leaks into the titles, subtitles or links either
-        assert not [h for h in hits if h["href"].split("?")[0] != f"/hosts/{h['id']}"]
+        assert not [h for h in hits if h["category"] == "hosts" and h["href"].split("?")[0] != f"/hosts/{h['id']}"]
+        assert not [h for h in hits if h["category"] == "dns" and not h["href"].startswith("/network/dns?host=")]
+        assert not [h for h in hits if h["category"] == "addresses" and not h["href"].startswith("/addresses?q=")]
     finally:
         await narrow.aclose()
 
@@ -115,7 +125,7 @@ async def test_each_kind_of_hit_follows_its_own_read_permission(client, respx_mo
     await _seed_search(client, respx_mock)
     account = await _role_account(client, "r" + perm.replace(".", ""), ["hosts.read", perm])
     try:
-        assert _categories((await account.get("/api/search", params={"q": WORD})).json()) == {"hosts"} | expected
+        assert _categories((await account.get("/api/search", params={"q": WORD})).json()) == {"hosts", "dns", "addresses"} | expected
     finally:
         await account.aclose()
 
@@ -127,16 +137,16 @@ async def test_the_mcp_search_tool_and_a_token_see_what_the_account_sees(client,
     try:
         token = (await account.post("/api/tokens", json={"name": "ai", "scope": "read", "current_password": PW})).json()
         async with _bearer(token["token"]) as api:
-            assert _categories((await api.get("/api/search", params={"q": WORD})).json()) == {"hosts"}
+            assert _categories((await api.get("/api/search", params={"q": WORD})).json()) == {"hosts", "dns", "addresses"}
             result = await _call(api, "search", q=WORD)
             assert result["isError"] is False
-            assert _categories(json.loads(result["content"][0]["text"])) == {"hosts"}
+            assert _categories(json.loads(result["content"][0]["text"])) == {"hosts"}      # WP-13b: the MCP search has no DNS group
     finally:
         await account.aclose()
-    # the same tool for an administrator token still finds everything
+    # the same tool for an administrator token still finds every group but DNS
     admin_token = (await client.post("/api/tokens", json={"name": "ai", "scope": "read", "current_password": PASSWORD})).json()
     async with _bearer(admin_token["token"]) as api:
-        assert _categories(json.loads((await _call(api, "search", q=WORD))["content"][0]["text"])) == CATEGORIES
+        assert _categories(json.loads((await _call(api, "search", q=WORD))["content"][0]["text"])) == CATEGORIES - {"dns", "addresses"}
 
 
 @pytest.mark.asyncio
@@ -164,6 +174,8 @@ def test_the_search_categories_use_the_permissions_of_the_pages_they_link_to():
     list_routes = {
         "hosts": "/api/hosts", "rules": "/api/rules", "aliases": "/api/aliases", "nat": "/api/port-forward", "vpn": "/api/ipsec/tunnels",
         "certificates": "/api/certificates/managed", "groups": "/api/groups", "policy-hierarchy": "/api/policy-hierarchy/rules",
+        "dns": "/api/dns/records",      # the page the hits link to reads the same cache (WP-12a)
+        "addresses": "/api/addresses",   # P2-11: the page the hits link to
     }
     assert set(list_routes) == CATEGORIES
     for category, path in list_routes.items():
@@ -182,6 +194,7 @@ def test_every_category_a_hit_can_have_is_in_the_table():
     source = Path(search.__file__).read_text()
     assert set(re.findall(r'category="([a-z-]+)"', source)) == CATEGORIES
     called = set(re.findall(r'^        "([a-z-]+)",\n        request,\n    \)', source, flags=re.M))
+    called |= set(re.findall(r'_search_addresses\(db, q, limit, "([a-z-]+)", request\)', source))      # P2-11: the one that is called on a single line
     assert called == CATEGORIES
 
 
@@ -414,9 +427,9 @@ def test_the_skipped_text_is_known_to_the_frontend_translation_table():
 
 
 def test_the_central_permission_table_is_unchanged_in_shape():
-    """The catalogue and the three built-in roles keep their shape: 47 permissions of 1.42, the three of the approvals (R18) and policy.recertify (R22)."""
+    """The catalogue and the three built-in roles keep their shape: 47 permissions of 1.42, the three of the approvals (R18), policy.recertify (R22) and hosts.leases (R31)."""
     assert permissions.TIERS == ("read", "prepare", "deploy", "admin")
-    assert len(permissions.CATALOGUE) == len(permissions.ALL) == 51   # 47 + approvals.read/request/decide (R18) + policy.recertify (R22)
+    assert len(permissions.CATALOGUE) == len(permissions.ALL) == 52   # 47 + approvals.read/request/decide (R18) + policy.recertify (R22) + hosts.leases (R31, 1.44)
     assert permissions.builtin_permissions("admin", operators_may_deploy=True) == permissions.ALL
     read = permissions.builtin_permissions("read_only", operators_may_deploy=True)
     for needed in ("hosts.read", "policy.read", "vpn.read", "certificates.read", "maintenance.read", "audit.read"):

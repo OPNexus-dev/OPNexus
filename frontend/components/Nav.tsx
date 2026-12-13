@@ -102,6 +102,7 @@ export const navGroups: NavGroup[] = [
       { href: "/network/routes", label: "Routen", icon: Route, keywords: ["Routing", "Statische Routen"] },
       { href: "/network/dns", label: "DNS", icon: Globe, keywords: ["Unbound", "Host-Override", "Hostnamen"] },
       { href: "/network/dhcp", label: "DHCP", icon: Server, keywords: ["Kea", "dnsmasq", "Reservierung", "Statische Zuweisung", "Subnetz", "Bereich", "Range"] },
+      { href: "/addresses", label: "Adressen", icon: Network, keywords: ["IP-Adresse", "MAC-Adresse", "Wer hat die Adresse", "IPAM", "Adressübersicht", "Address overview", "Free address", "Freie Adresse", "Konflikt", "Lease suchen"] },
       { href: "/network/devices", label: "Geräte", icon: Boxes, keywords: ["LAGG", "Link Aggregation", "Bridge", "Brücke", "Loopback", "GRE", "Tunnel"] },
       { href: "/network/compare", label: "Abgleich", icon: GitCompare, keywords: ["Vergleich", "Cluster", "HA", "Abweichung", "Drift", "Unterschiede"] },
     ],
@@ -408,7 +409,7 @@ export function Nav() {
 // The permission that lets an account look at a page (R29): without it the menu entry is not shown. The server refuses the data
 // anyway; this only spares people a page that would show an error. Longest matching prefix wins.
 const NAV_PERMISSION: [string, string][] = [
-  ["/dashboard", "hosts.read"], ["/hosts", "hosts.read"], ["/cluster", "hosts.read"], ["/network", "hosts.read"], ["/hostsystem", "hosts.read"],
+  ["/dashboard", "hosts.read"], ["/hosts", "hosts.read"], ["/cluster", "hosts.read"], ["/network", "hosts.read"], ["/addresses", "hosts.read"], ["/hostsystem", "hosts.read"],
   ["/rules", "policy.read"], ["/analysis", "policy.read"], ["/policy-hierarchy", "policy.read"], ["/groups", "policy.read"],
   ["/aliases", "policy.read"], ["/nat", "policy.read"],
   ["/ipsec", "vpn.read"], ["/openvpn", "vpn.read"], ["/wireguard", "vpn.read"],

@@ -39,7 +39,8 @@ export function summaryKey(request: Pick<ApprovalRequest, "summary" | "route_key
 export function hasRoute(routeKey: string, ...groups: string[]): boolean {
   return groups.includes(routeGroup(routeKey));
 }
-export const isNetwork = (routeKey: string) => routeKey === "network.execute";
+/** A network change or a batch change: both are shown with their findings by name and both need the typed firewall name for a risk. */
+export const isNetwork = (routeKey: string) => routeKey === "network.execute" || routeKey === "network.batch_execute";
 export const isVpn = (routeKey: string) => hasRoute(routeKey, "ipsec", "openvpn", "wireguard");
 
 // ── the picture of a change ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -89,6 +90,12 @@ function sectionOf(preview: unknown, title: string | null, key: string): ChangeS
     const name = asText(r.host_name) ?? asText(r.name) ?? asText(r.host_id) ?? "?";
     return { key: `${key}:${asText(r.host_id) ?? i}`, hostId: asText(r.host_id), name, action: asText(r.action), message: asText(r.message), changes: changesOf(r.changes) };
   });
+  // A batch change lists its rows ("1 · dns_host · add") with the changes of each, where a single change has its `changes` at the top.
+  asList(p.rows).map(asRecord).filter((r) => typeof r.index === "number" && typeof r.kind === "string").forEach((r) => {
+    const error = asRecord(r.error);
+    hosts.push({ key: `${key}:row${r.index}`, hostId: null, name: `${(r.index as number) + 1} · ${r.kind} · ${asText(r.action) ?? "?"}`, action: asText(r.action),
+      message: asText(error.code), changes: changesOf(r.changes) });
+  });
   return {
     key, title, hosts, changes: changesOf(p.changes), warnings: noticesOf(p.warnings), blocks: noticesOf(p.blocks), risks: noticesOf(p.risks),
     requiresAcknowledgement: p.requires_acknowledgement === true, network: p.can_execute !== undefined,
@@ -136,7 +143,7 @@ export function cannotDecideKey(reason: ApprovalCannotDecide | null | undefined)
 
 /** The answers of the approval that put the request back to "open" (nothing was written): the decision is made again after the acknowledgement or later. */
 export const RETRY_CODES = [
-  "MANAGEMENT_PATH_AT_RISK", "NETWORK_ACK_REQUIRED", "OPEN_HOST_MAINTENANCE_BLOCKS_DEPLOY", "OPEN_RESTORE_BLOCKS_DEPLOY",
+  "MANAGEMENT_PATH_AT_RISK", "NETWORK_ACK_REQUIRED", "NETWORK_ACK_STALE", "OPEN_HOST_MAINTENANCE_BLOCKS_DEPLOY", "OPEN_RESTORE_BLOCKS_DEPLOY",
   "OPEN_CLEANUP_BLOCKS_DEPLOY", "OPEN_ORDER_CHANGE_BLOCKS_DEPLOY", "OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN",
 ];
 

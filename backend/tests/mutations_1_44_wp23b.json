@@ -1,0 +1,51 @@
+[
+ {
+  "name": "guard lease read: no throttle",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if dhcp_leases.claim(host.id, \"guard_leases\", dhcp_leases.THROTTLE_SECONDS, force=fresh):",
+  "new": "if False:",
+  "tests": "tests/test_network_changes.py -k two_previews_in_a_row_read_the_lease_table_once"
+ },
+ {
+  "name": "execute does not read fresh",
+  "file": "app/services/network_change_service.py",
+  "old": "plan = await preview(db, host, kind, action, uuid, fields, fresh=True)",
+  "new": "plan = await preview(db, host, kind, action, uuid, fields)",
+  "tests": "tests/test_network_changes.py -k throttle_does_not_lose_the_acknowledgement_duty"
+ },
+ {
+  "name": "throttled read counts as no MAC at all",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"guard_leases\", dhcp_leases.THROTTLE_SECONDS, force=fresh):\n        return None",
+  "new": "\"guard_leases\", dhcp_leases.THROTTLE_SECONDS, force=fresh):\n        return set()",
+  "tests": "tests/test_network_changes.py -k throttled_says_the_hardware_address_is_unknown"
+ },
+ {
+  "name": "long table without the lease counts as no MAC at all",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if not found and (listed.stats.get(\"truncated\") or listed.unavailable):",
+  "new": "if False:",
+  "tests": "tests/test_network_changes.py -k longer_than_the_guard_reads"
+ },
+ {
+  "name": "guard reads the full lease page size",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "listed = await dhcp_leases.leases(host, await dhcp_service.detect(host), dhcp_leases.GUARD_MAX_ROWS)",
+  "new": "listed = await dhcp_leases.leases(host, await dhcp_service.detect(host), dhcp_leases.MAX_ROWS)",
+  "tests": "tests/test_network_changes.py -k longer_than_the_guard_reads"
+ },
+ {
+  "name": "unknown MAC gives no notice",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        elif not own_macs_known:",
+  "new": "        elif False:",
+  "tests": "tests/test_network_changes.py -k 'known_but_empty_and_an_unknown or throttled_says_the_hardware_address_is_unknown'"
+ },
+ {
+  "name": "failed lease read counts as no MAC at all",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    except OpnsenseAPIError:\n        return None\n    found = {lease.mac",
+  "new": "    except OpnsenseAPIError:\n        return set()\n    found = {lease.mac",
+  "tests": "tests/test_network_changes.py -k \"lease_read_that_fails or lease_read_that_raises\""
+ }
+]

@@ -1,0 +1,765 @@
+[
+ {
+  "name": "a conflict item goes into the batch",
+  "file": "app/services/isc_migration.py",
+  "old": "if item.verdict not in (\"direct\", \"adapted\"):\n            if item.verdict != \"not_needed\":",
+  "new": "if item.verdict not in (\"direct\", \"adapted\", \"conflict\", \"manual\"):\n            if item.verdict != \"not_needed\":",
+  "tests": "tests/test_isc_migration_batch.py -k \"never_in_the_plan or manual_assignments\""
+ },
+ {
+  "name": "an element that was not ticked goes in",
+  "file": "app/services/isc_migration.py",
+  "old": "elif explicit and item.id not in wanted:",
+  "new": "elif False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"only_what_is_ticked\""
+ },
+ {
+  "name": "an element whose dependency is not in the batch stays",
+  "file": "app/services/isc_migration.py",
+  "old": "any(dep not in chosen for dep in it.depends_on)",
+  "new": "False and any(dep not in chosen for dep in it.depends_on)",
+  "tests": "tests/test_isc_migration_batch.py -k \"without_the_subnet or dependents_of_a_dependent or option_of_an_assignment_without\""
+ },
+ {
+  "name": "an object that cannot be made whole is built anyway",
+  "file": "app/services/isc_migration.py",
+  "old": "bad = {o.ref for o in objects if _object_problem(o)}",
+  "new": "bad = set()",
+  "tests": "tests/test_isc_migration_batch.py -k \"cannot_be_made_whole or option_of_an_assignment_without\""
+ },
+ {
+  "name": "a reservation with MAC and client id together passes",
+  "file": "app/services/isc_migration.py",
+  "old": "return bool(obj.fields.get(\"hw_address\")) == bool(obj.fields.get(\"client_id\"))",
+  "new": "return not (obj.fields.get(\"hw_address\") or obj.fields.get(\"client_id\"))",
+  "tests": "tests/test_isc_migration_batch.py -k \"cannot_be_made_whole or whole_only_with\""
+ },
+ {
+  "name": "a required subnet field is not required",
+  "file": "app/services/isc_migration.py",
+  "old": "_REQUIRED = {\"kea_subnet\": (\"subnet\",), \"kea_option\": (\"code\", \"encoding\", \"data\", \"description\")}",
+  "new": "_REQUIRED = {\"kea_subnet\": (), \"kea_option\": ()}",
+  "tests": "tests/test_isc_migration_batch.py -k \"cannot_be_made_whole or whole_only_with\""
+ },
+ {
+  "name": "the subnet does not name its options",
+  "file": "app/services/isc_migration.py",
+  "old": "links = [f\"$ref:{position[r]}\" for r in obj.refs.get(\"option\", []) if r in position]",
+  "new": "links = []",
+  "tests": "tests/test_isc_migration_batch.py -k \"rows_are_options_then or real_configuration_goes_through\""
+ },
+ {
+  "name": "the row limit is not applied to the reservations",
+  "file": "app/services/isc_migration.py",
+  "old": "for obj, subnet in resolvable[:max(max_rows - len(items), 0)]:",
+  "new": "for obj, subnet in resolvable:",
+  "tests": "tests/test_isc_migration_batch.py -k \"more_than_100 or row_limit\""
+ },
+ {
+  "name": "the remaining reservations are not counted",
+  "file": "app/services/isc_migration.py",
+  "old": "remaining = max(len(resolvable) - (len(items) - len(options) - len(subnets)), 0)",
+  "new": "remaining = 0",
+  "tests": "tests/test_isc_migration_batch.py -k \"more_than_100 or row_limit\""
+ },
+ {
+  "name": "the reservations of an existing subnet get the reference of a row",
+  "file": "app/services/isc_migration.py",
+  "old": "if target.startswith(\"existing:\") and _UUID.match(target[9:]):",
+  "new": "if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"overlapping_subnet or conflicts_and_manual or more_than_100\""
+ },
+ {
+  "name": "a reservation whose subnet is nowhere is planned",
+  "file": "app/services/isc_migration.py",
+  "old": "            for item_id in ids_of.get(obj.ref, []):\n                reasons[item_id] = \"dependency_missing\"        # its subnet is neither in this batch nor on the firewall",
+  "new": "            pass",
+  "tests": "tests/test_isc_migration_batch.py -k \"neither_in_the_batch\""
+ },
+ {
+  "name": "the list of what is left out is not capped",
+  "file": "app/services/isc_migration.py",
+  "old": "skipped=skipped[:SKIPPED_SHOWN]",
+  "new": "skipped=skipped",
+  "tests": "tests/test_isc_migration_batch.py -k \"capped_but_counted\""
+ },
+ {
+  "name": "the unknown selected ids are not counted",
+  "file": "app/services/isc_migration.py",
+  "old": "unknown = sum(1 for sid in wanted if sid not in by_id)",
+  "new": "unknown = 0",
+  "tests": "tests/test_isc_migration_batch.py -k \"only_what_is_ticked\""
+ },
+ {
+  "name": "no note for the autocollect fill-in",
+  "file": "app/services/isc_migration.py",
+  "old": "if fields.get(\"option_data_autocollect\") == \"1\":",
+  "new": "if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"notes_name\""
+ },
+ {
+  "name": "no note for a subnet without pools",
+  "file": "app/services/isc_migration.py",
+  "old": "if not fields.get(\"pools\"):",
+  "new": "if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"notes_name\""
+ },
+ {
+  "name": "the assignments already there are not counted",
+  "file": "app/services/isc_migration.py",
+  "old": "already_present=sum(1 for i in iface.items if i.verdict == \"not_needed\" and i.reason == \"reservation_already_present\" and i.category == \"staticmap\")",
+  "new": "already_present=0",
+  "tests": "tests/test_isc_migration_batch.py -k \"second_run or twice or more_than_100\""
+ },
+ {
+  "name": "the plan says nothing of hidden assignments",
+  "file": "app/services/isc_migration.py",
+  "old": "reservations_hidden=report.details_hidden",
+  "new": "reservations_hidden=False",
+  "tests": "tests/test_isc_migration_batch.py -k \"without_the_assignments\""
+ },
+ {
+  "name": "a reservation that exists is planned again",
+  "file": "app/services/isc_migration.py",
+  "old": "already = bool(twin and mac and c.net is not None and twin == (str(c.net), mac))",
+  "new": "already = False",
+  "tests": "tests/test_isc_migration_batch.py -k \"second_run or twice or more_than_100\""
+ },
+ {
+  "name": "a reservation that exists stays a direct item",
+  "file": "app/services/isc_migration.py",
+  "old": "v.verdict, v.reason = \"not_needed\", \"reservation_already_present\"",
+  "new": "pass",
+  "tests": "tests/test_isc_migration_batch.py -k \"second_run or twice\""
+ },
+ {
+  "name": "the reservations of an equal subnet are not retargeted",
+  "file": "app/services/isc_migration.py",
+  "old": "target.refs[\"subnet\"] = [f\"existing:{c.sub_conflict}\" if c.sub_conflict else c.sref]",
+  "new": "target.refs[\"subnet\"] = [c.sref]",
+  "tests": "tests/test_isc_migration_batch.py -k \"conflicts_and_manual or more_than_100\""
+ },
+ {
+  "name": "the reservations do not depend on the subnet",
+  "file": "app/services/isc_migration.py",
+  "old": "item.depends_on = [c.subnet_id, *item.depends_on]",
+  "new": "item.depends_on = item.depends_on",
+  "tests": "tests/test_isc_migration_batch.py -k \"without_the_subnet or dependents_of_a_dependent\""
+ },
+ {
+  "name": "the existing reservations are keyed by uuid only (the old dead check)",
+  "file": "app/services/isc_migration.py",
+  "old": "cidr = by_uuid.get(r.subnet) or (str(n) if (n := _net4(r.subnet or \"\")) is not None else \"\")",
+  "new": "cidr = by_uuid.get(r.subnet) or \"\"",
+  "tests": "tests/test_isc_migration_batch.py -k \"network_the_firewall_names\""
+ },
+ {
+  "name": "the same address with another MAC is no conflict",
+  "file": "app/services/isc_migration.py",
+  "old": "elif kea and ip is not None and str(ip) in ex.kea_res_ip:\n        v.note(\"conflict\", \"reservation_exists_ip\")",
+  "new": "elif False:\n        v.note(\"conflict\", \"reservation_exists_ip\")",
+  "tests": "tests/test_isc_migration_batch.py -k \"another_mac_address\""
+ },
+ {
+  "name": "Kea serving the interface is no block",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "if node[kea_settings_guard.ENABLED] == \"1\" and interface in kea_settings_guard._ids(node[kea_settings_guard.INTERFACES]):",
+  "new": "if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"kea_serving\""
+ },
+ {
+  "name": "Kea serving another interface blocks",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "and interface in kea_settings_guard._ids(node[kea_settings_guard.INTERFACES]):",
+  "new": "and True:",
+  "tests": "tests/test_isc_migration_batch.py -k \"kea_serving\""
+ },
+ {
+  "name": "a manual Kea configuration is no block",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "if node.get(kea_settings_guard.MANUAL, \"\") == \"1\":",
+  "new": "if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"receiver_of_the_kea_sync\""
+ },
+ {
+  "name": "a sync receiver is no block",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "if role.role == \"receiver\":",
+  "new": "if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"receiver_of_the_kea_sync\""
+ },
+ {
+  "name": "an unreadable plugin state is a pass",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "    elif services.kea.installed is None:",
+  "new": "    elif False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"unreadable_kea_state\""
+ },
+ {
+  "name": "a missing plugin is no block",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "    if services.kea.installed is False:",
+  "new": "    if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"unreadable_kea_state or kea_serving\""
+ },
+ {
+  "name": "a partial read of the Kea settings is a pass",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "if node is None or kea_settings_guard.ENABLED not in node or kea_settings_guard.INTERFACES not in node:",
+  "new": "if node is None:",
+  "tests": "tests/test_isc_migration_batch.py -k \"unreadable_kea_state\""
+ },
+ {
+  "name": "an unreadable Kea inventory is a pass",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "if {\"kea_subnets\", \"kea_reservations\"} & set(net.unavailable):",
+  "new": "if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"objects_of_kea_that_cannot\""
+ },
+ {
+  "name": "an unreadable network inventory is a pass",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "    except OpnsenseAPIError:\n        return MigrationBatchAnswer(**answer, isc_status=\"ok\", blocks=[MigrationBlock(code=\"kea_inventory_unreadable\")])",
+  "new": "    except OpnsenseAPIError:\n        net = None",
+  "tests": "tests/test_isc_migration_batch.py -k \"objects_of_kea_that_cannot\""
+ },
+ {
+  "name": "the read right is not checked",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "if not permissions.has(request, \"hosts.read\"):\n        raise api_error(403, ErrorCode.PERMISSION_MISSING, permission=\"hosts.read\")\n    host = await _live_host(db, host_id)\n    wait",
+  "new": "host = await _live_host(db, host_id)\n    wait",
+  "tests": "tests/test_isc_migration_batch.py -k \"need_hosts_prepare_and_hosts_read\""
+ },
+ {
+  "name": "the assignments are not removed without hosts.leases",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "    if not leases:\n        report = isc_migration.redact(report)",
+  "new": "    if False:\n        report = isc_migration.redact(report)",
+  "tests": "tests/test_isc_migration_batch.py -k \"only_with_hosts_leases\""
+ },
+ {
+  "name": "the view of assignments is not audited",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "if leases and plan.counts.get(\"kea_reservation\"):",
+  "new": "if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"only_with_hosts_leases\""
+ },
+ {
+  "name": "an ISC state is a 500 instead of an answer",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "    if services.isc.installed is not True:\n        return MigrationBatchAnswer(**answer, isc_status=\"none\")",
+  "new": "    if False:\n        return MigrationBatchAnswer(**answer, isc_status=\"none\")",
+  "tests": "tests/test_isc_migration_batch.py -k \"isc_states_and_an_unknown\""
+ },
+ {
+  "name": "an unknown interface is not answered",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "    except KeyError:\n        return MigrationBatchAnswer(**answer, isc_status=\"ok\", blocks=[MigrationBlock(code=\"interface_unknown\", params={\"interface\": payload.interface})])",
+  "new": "    except KeyError:\n        raise",
+  "tests": "tests/test_isc_migration_batch.py -k \"isc_states_and_an_unknown or target_other_than\""
+ },
+ {
+  "name": "no limit between two plans",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "    if wait:\n        raise api_error(429, ErrorCode.NETWORK_BATCH_THROTTLED, wait=wait)",
+  "new": "    if False:\n        raise api_error(429, ErrorCode.NETWORK_BATCH_THROTTLED, wait=wait)",
+  "tests": "tests/test_isc_migration_batch.py -k \"throttled\""
+ },
+ {
+  "name": "no deadline for the plan",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "return await asyncio.wait_for(_plan_batch(db, request, host, payload), BATCH_DEADLINE)",
+  "new": "return await _plan_batch(db, request, host, payload)",
+  "tests": "tests/test_isc_migration_batch.py -k \"deadline_overrun or throttled_and_a_slow\""
+ },
+ {
+  "name": "the route needs no prepare right",
+  "file": "app/route_permissions.py",
+  "old": "'/api/hosts/{host_id}/dhcp/migration/batch', 'hosts.prepare'",
+  "new": "'/api/hosts/{host_id}/dhcp/migration/batch', 'hosts.read'",
+  "tests": "tests/test_isc_migration_batch.py -k \"need_hosts_prepare\""
+ },
+ {
+  "name": "kea options are no batch kind",
+  "file": "app/services/network_batch_service.py",
+  "old": "\"kea_subnet\", \"kea_reservation\", \"kea_option\"})",
+  "new": "\"kea_subnet\", \"kea_reservation\"})",
+  "tests": "tests/test_isc_migration_batch.py -k \"kea_options_are_a_batch_kind or real_configuration_goes_through\""
+ },
+ {
+  "name": "a subnet reference to options is not a reference field",
+  "file": "app/services/network_batch_service.py",
+  "old": "REF_FIELDS = {(\"kea_reservation\", \"subnet\"): \"kea_subnet\", (\"kea_subnet\", \"option\"): \"kea_option\"}",
+  "new": "REF_FIELDS = {(\"kea_reservation\", \"subnet\"): \"kea_subnet\"}",
+  "tests": "tests/test_isc_migration_batch.py -k \"kea_options_are_a_batch_kind or real_configuration_goes_through\""
+ },
+ {
+  "name": "a list field holds one reference only",
+  "file": "app/services/network_batch_service.py",
+  "old": "LIST_REF_FIELDS = frozenset({(\"kea_subnet\", \"option\")})",
+  "new": "LIST_REF_FIELDS = frozenset()",
+  "tests": "tests/test_isc_migration_batch.py -k \"kea_options_are_a_batch_kind or real_configuration_goes_through or resolution_of_a_list\""
+ },
+ {
+  "name": "the same row twice in one list is accepted",
+  "file": "app/services/network_batch_service.py",
+  "old": "if not match or part in named:",
+  "new": "if not match:",
+  "tests": "tests/test_isc_migration_batch.py -k \"follow_the_same_rules\""
+ },
+ {
+  "name": "a reference to a later row in a list is accepted",
+  "file": "app/services/network_batch_service.py",
+  "old": "                    if target >= i:\n                        raise _invalid(\"ref_forward\", i, field=field, target=target)",
+  "new": "                    if False:\n                        raise _invalid(\"ref_forward\", i, field=field, target=target)",
+  "tests": "tests/test_isc_migration_batch.py -k \"follow_the_same_rules\""
+ },
+ {
+  "name": "a reference to a row of another kind is accepted",
+  "file": "app/services/network_batch_service.py",
+  "old": "                    if items[target].kind != target_kind:\n                        raise _invalid(\"ref_kind\", i, field=field, target=target)",
+  "new": "                    if False:\n                        raise _invalid(\"ref_kind\", i, field=field, target=target)",
+  "tests": "tests/test_isc_migration_batch.py -k \"must_point_to_an_added_option\""
+ },
+ {
+  "name": "a reference to a row that does not add is accepted",
+  "file": "app/services/network_batch_service.py",
+  "old": "                    if items[target].action != \"add\":\n                        raise _invalid(\"ref_not_add\", i, field=field, target=target)",
+  "new": "                    if False:\n                        raise _invalid(\"ref_not_add\", i, field=field, target=target)",
+  "tests": "tests/test_isc_migration_batch.py -k \"must_point_to_an_added_option\""
+ },
+ {
+  "name": "a deleted option may be named in a list",
+  "file": "app/services/network_batch_service.py",
+  "old": "                elif (part in deleted or part in deleted_options) and item.action != \"del\":",
+  "new": "                elif False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"must_point_to_an_added_option\""
+ },
+ {
+  "name": "a failed option row does not stop the subnet row",
+  "file": "app/services/network_batch_service.py",
+  "old": "broken = next((n for _f, n in refs if rows[n][\"verdict\"] == \"error\"), None)",
+  "new": "broken = next((n for _f, n in refs[:1] if rows[n][\"verdict\"] == \"error\"), None)",
+  "tests": "tests/test_isc_migration_batch.py -k \"failed_option_row\""
+ },
+ {
+  "name": "a line break is allowed in every field of a batch row",
+  "file": "app/services/network_batch_service.py",
+  "old": "allow=\"\\n\" if (item.kind, name) in ncs.MULTILINE_FIELDS else \"\"",
+  "new": "allow=\"\\n\"",
+  "tests": "tests/test_isc_migration_batch.py -k \"only_the_pools\""
+ },
+ {
+  "name": "a list part that is no reference is dropped on sending",
+  "file": "app/services/network_batch_service.py",
+  "old": "            else:\n                resolved.append(part)",
+  "new": "            else:\n                pass",
+  "tests": "tests/test_isc_migration_batch.py -k \"resolution_of_a_list\""
+ },
+ {
+  "name": "a missing row does not stop the sending",
+  "file": "app/services/network_batch_service.py",
+  "old": "                if target not in created:\n                    raise KeyError(target)\n                resolved.append(created[target])",
+  "new": "                if target not in created:\n                    continue\n                resolved.append(created[target])",
+  "tests": "tests/test_isc_migration_batch.py -k \"resolution_of_a_list\""
+ },
+ {
+  "name": "the way back does not remap a list",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if any(part in uuid_map for part in parts):",
+  "new": "        if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"resolution_of_a_list\""
+ },
+ {
+  "name": "the way back remaps every kind",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if kind != ref_kind or not isinstance(value, str):\n            continue\n        parts",
+  "new": "        if not isinstance(value, str):\n            continue\n        parts",
+  "tests": "tests/test_isc_migration_batch.py -k \"resolution_of_a_list\""
+ },
+ {
+  "name": "the pools may hold every control character",
+  "file": "app/services/network_change_service.py",
+  "old": "_CONTROL_LINES = re.compile(r\"[\\x00-\\x09\\x0b-\\x1f\\x7f]\")",
+  "new": "_CONTROL_LINES = re.compile(r\"[\\x00-\\x08]\")",
+  "tests": "tests/test_isc_migration_batch.py -k \"only_the_pools\""
+ },
+ {
+  "name": "a carriage return is allowed in the pools",
+  "file": "app/services/network_change_service.py",
+  "old": "_CONTROL_LINES = re.compile(r\"[\\x00-\\x09\\x0b-\\x1f\\x7f]\")",
+  "new": "_CONTROL_LINES = re.compile(r\"[\\x00-\\x09\\x0b\\x0c\\x0e-\\x1f\\x7f]\")",
+  "tests": "tests/test_isc_migration_batch.py -k \"only_the_pools\""
+ },
+ {
+  "name": "the description of a subnet may hold a line break",
+  "file": "app/services/network_change_service.py",
+  "old": "MULTILINE_FIELDS = {(\"kea_subnet\", \"pools\")}",
+  "new": "MULTILINE_FIELDS = {(\"kea_subnet\", \"pools\"), (\"kea_subnet\", \"description\")}",
+  "tests": "tests/test_isc_migration_batch.py -k \"only_the_pools\""
+ },
+ {
+  "name": "the pools of a subnet may not hold a line break",
+  "file": "app/services/network_change_service.py",
+  "old": "MULTILINE_FIELDS = {(\"kea_subnet\", \"pools\")}",
+  "new": "MULTILINE_FIELDS = set()",
+  "tests": "tests/test_isc_migration_batch.py -k \"only_the_pools or pools_are_one_per_line\""
+ },
+ {
+  "name": "a switched-off Kea that is stopped counts as failed",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if state.enabled is False or state.running is True:\n            return \"ok\"",
+  "new": "        if state.running is True:\n            return \"ok\"",
+  "tests": "tests/test_isc_migration_batch.py -k \"what_a_service_that_does_not_report or kea_switched_off\""
+ },
+ {
+  "name": "an unreadable Kea state after the apply is ok",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if state.enabled is None:\n            return \"unknown\"",
+  "new": "        if False:\n            return \"unknown\"",
+  "tests": "tests/test_isc_migration_batch.py -k \"what_a_service_that_does_not_report\""
+ },
+ {
+  "name": "every service that is stopped is looked at like Kea",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if service != \"kea\":\n        return \"not_running\"",
+  "new": "    if False:\n        return \"not_running\"",
+  "tests": "tests/test_isc_migration_batch.py -k \"what_a_service_that_does_not_report\""
+ },
+ {
+  "name": "a stopped service is not looked at again",
+  "file": "app/services/network_batch_service.py",
+  "old": "state[service] = \"ok\" if running else await _stopped(host, service)",
+  "new": "state[service] = \"ok\" if running else \"not_running\"",
+  "tests": "tests/test_isc_migration_batch.py -k \"kea_switched_off\""
+ },
+ {
+  "name": "an enabled Kea that does not run is ok",
+  "file": "app/services/network_batch_service.py",
+  "old": "    return \"not_running\"\n\n\nasync def _verify_all",
+  "new": "    return \"ok\"\n\n\nasync def _verify_all",
+  "tests": "tests/test_isc_migration_batch.py -k \"does_not_run or what_a_service_that_does_not_report\""
+ },
+ {
+  "name": "a Kea that comes back is not given the second look",
+  "file": "app/services/network_batch_service.py",
+  "old": "    for attempt in range(2):\n        if attempt:\n            await asyncio.sleep(network_kinds_dhcp.RECHECK_SECONDS)",
+  "new": "    for attempt in range(1):\n        if attempt:\n            await asyncio.sleep(network_kinds_dhcp.RECHECK_SECONDS)",
+  "tests": "tests/test_isc_migration_batch.py -k \"comes_back_a_moment\""
+ },
+ {
+  "name": "the address of the interface is sent although the subnet collects it",
+  "file": "app/services/isc_migration.py",
+  "old": "if collected and r[\"verdict\"] == \"direct\" and any(name in KEA_AUTOCOLLECT_FIELDS for name in r[\"fields\"]):",
+  "new": "if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"interface_address_is_not_sent or such_a_plan_can_be_executed\""
+ },
+ {
+  "name": "the collection is never recognised in the rows",
+  "file": "app/services/isc_migration.py",
+  "old": "collected = c.net is not None and bool(f.net_ip) and _autocollect(f) == \"1\"",
+  "new": "collected = False",
+  "tests": "tests/test_isc_migration_batch.py -k \"interface_address_is_not_sent or such_a_plan_can_be_executed\""
+ },
+ {
+  "name": "NTP is not among the autocollect fields",
+  "file": "app/services/isc_migration.py",
+  "old": "\"option_data.domain_name_servers\", \"option_data.ntp_servers\")      # = network_kinds_dhcp",
+  "new": "\"option_data.domain_name_servers\")      # = network_kinds_dhcp",
+  "tests": "tests/test_isc_migration_batch.py -k \"interface_address_is_not_sent or value_names_of_the_report\""
+ },
+ {
+  "name": "a router that is another address is dropped too",
+  "file": "app/services/isc_migration.py",
+  "old": "if collected and r[\"verdict\"] == \"direct\" and any",
+  "new": "if r[\"verdict\"] == \"direct\" and c.net is not None and any",
+  "tests": "tests/test_isc_migration_batch.py -k \"not_the_interface_address_turns\""
+ },
+ {
+  "name": "a plan without a time is accepted",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if request.planned_at is None:\n            raise _invalid(\"plan_time_missing\")",
+  "new": "        if request.planned_at is None:\n            return",
+  "tests": "tests/test_isc_migration_batch.py -k \"without_a_time_or_with\""
+ },
+ {
+  "name": "an old plan is accepted",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if plan_age and age > isc_migration.ISC_MAX_AGE_S and not",
+  "new": "        if plan_age and age > 100 * isc_migration.ISC_MAX_AGE_S and not",
+  "tests": "tests/test_isc_migration_batch.py -k \"without_a_time_or_with or got_old\""
+ },
+ {
+  "name": "a plan from the future is accepted",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if age < -PLAN_CLOCK_SKEW_S:",
+  "new": "        if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"without_a_time_or_with\""
+ },
+ {
+  "name": "a fresh plan at the limit is refused",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if plan_age and age > isc_migration.ISC_MAX_AGE_S and not",
+  "new": "        if plan_age and age >= isc_migration.ISC_MAX_AGE_S and not",
+  "tests": "tests/test_isc_migration_batch.py -k \"fresh_plan_is_taken\""
+ },
+ {
+  "name": "the age is not checked for migration",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if request.source == \"migration\":\n        # the plan is made from",
+  "new": "    if False:\n        # the plan is made from",
+  "tests": "tests/test_isc_migration_batch.py -k \"without_a_time_or_with or got_old\""
+ },
+ {
+  "name": "the other sources are held to the time too",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if request.source == \"migration\":\n        # the plan is made from",
+  "new": "    if True:\n        # the plan is made from",
+  "tests": "tests/test_isc_migration_batch.py -k \"fresh_plan_is_taken\""
+ },
+ {
+  "name": "the approval does not keep the time of the plan",
+  "file": "app/services/approval_registry.py",
+  "old": "\"label\", \"planned_at\", \"undo_of\", \"preview_token\"",
+  "new": "\"label\", \"undo_of\", \"preview_token\"",
+  "tests": "tests/test_isc_migration_batch.py -k \"keeps_the_time_of_the_plan\""
+ },
+ {
+  "name": "the server names no time",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "\"planned_at\": int(time.time())",
+  "new": "\"planned_at\": 0",
+  "tests": "tests/test_isc_migration_batch.py -k \"got_old\""
+ },
+ {
+  "name": "a manual Kea is no block at execute",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if node.get(kea_settings_guard.MANUAL, \"\") == \"1\":\n        _add_block(first, \"migration_kea_manual\")",
+  "new": "    if False:\n        _add_block(first, \"migration_kea_manual\")",
+  "tests": "tests/test_isc_migration_batch.py -k \"judged_again or run_only_for_migration\""
+ },
+ {
+  "name": "a switched-off Kea is treated as serving",
+  "file": "app/services/network_batch_service.py",
+  "old": "if node[kea_settings_guard.ENABLED] == \"1\" else set()",
+  "new": "if True else set()",
+  "tests": "tests/test_isc_migration_batch.py -k \"judged_again\""
+ },
+ {
+  "name": "a subnet on a served interface is no block at execute",
+  "file": "app/services/network_batch_service.py",
+  "old": "            if any(_inside(network, text) for text in found):",
+  "new": "            if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"judged_again\""
+ },
+ {
+  "name": "Kea running for other interfaces is no risk",
+  "file": "app/services/network_batch_service.py",
+  "old": "    return [risk(\"migration_kea_running\", interfaces=\", \".join(sorted(served)))] if served else []",
+  "new": "    return []",
+  "tests": "tests/test_isc_migration_batch.py -k \"judged_again or needs_an_acknowledgement\""
+ },
+ {
+  "name": "an unreadable Kea state is a pass at execute",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if node is None or kea_settings_guard.ENABLED not in node or kea_settings_guard.INTERFACES not in node:\n        _add_block(first,",
+  "new": "    if node is None:\n        _add_block(first,",
+  "tests": "tests/test_isc_migration_batch.py -k \"judged_again\""
+ },
+ {
+  "name": "the checks are not run",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if request.source == \"migration\":\n            batch_risks.extend(await _migration_checks(host, rows, net))",
+  "new": "        if False:\n            batch_risks.extend(await _migration_checks(host, rows, net))",
+  "tests": "tests/test_isc_migration_batch.py -k \"run_only_for_migration or needs_an_acknowledgement\""
+ },
+ {
+  "name": "the checks run for every source",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if request.source == \"migration\":\n            batch_risks.extend(await _migration_checks(host, rows, net))",
+  "new": "        if True:\n            batch_risks.extend(await _migration_checks(host, rows, net))",
+  "tests": "tests/test_isc_migration_batch.py -k \"run_only_for_migration\""
+ },
+ {
+  "name": "an overlapping subnet is no block",
+  "file": "app/services/network_batch_service.py",
+  "old": "and other.overlaps(network):",
+  "new": "and False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"overlaps_a_kea_subnet\""
+ },
+ {
+  "name": "an equal subnet is blocked twice",
+  "file": "app/services/network_batch_service.py",
+  "old": "if other is not None and other != network and other.version",
+  "new": "if other is not None and other.version",
+  "tests": "tests/test_isc_migration_batch.py -k \"overlaps_a_kea_subnet\""
+ },
+ {
+  "name": "an unknown sync role does not block the plan",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "    elif role.role == \"unknown\":",
+  "new": "    elif False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"sync_role_that_cannot_be_read\""
+ },
+ {
+  "name": "an unknown sync role does not block the batch",
+  "file": "app/services/network_batch_service.py",
+  "old": "                if request.source == \"migration\" and service == \"kea\" and role.role == \"unknown\":",
+  "new": "                if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"sync_role_that_cannot_be_read\""
+ },
+ {
+  "name": "a changed report is not noticed",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "if payload.selected is not None and payload.report_fingerprint != isc_migration.fingerprint(report):",
+  "new": "if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"ids_of_a_plan_are_valid\""
+ },
+ {
+  "name": "the report carries no fingerprint",
+  "file": "app/routers/dhcp_migration.py",
+  "old": "report.fingerprint = isc_migration.fingerprint(report)",
+  "new": "report.fingerprint = \"\"",
+  "tests": "tests/test_isc_migration_batch.py -k \"ids_of_a_plan_are_valid\""
+ },
+ {
+  "name": "the fingerprint does not know who an assignment is",
+  "file": "app/services/isc_migration.py",
+  "old": "who.mac if who else \"\", who.client_id if who else \"\", who.address if who else \"\"",
+  "new": "\"\", \"\", \"\"",
+  "tests": "tests/test_isc_migration_batch.py -k \"fingerprint_follows\""
+ },
+ {
+  "name": "the fingerprint ignores the verdict",
+  "file": "app/services/isc_migration.py",
+  "old": "[item.id, item.verdict, item.reason,",
+  "new": "[item.id, item.reason,",
+  "tests": "tests/test_isc_migration_batch.py -k \"fingerprint_follows\""
+ },
+ {
+  "name": "long pools get the wrong reason",
+  "file": "app/services/isc_migration.py",
+  "old": "reasons[item_id] = \"pools_too_long\" if any(t.ref in long for t in chosen[item_id].targets) else \"incomplete_object\"",
+  "new": "reasons[item_id] = \"incomplete_object\"",
+  "tests": "tests/test_isc_migration_batch.py -k \"do_not_fit_into_one_field\""
+ },
+ {
+  "name": "long pools are planned",
+  "file": "app/services/isc_migration.py",
+  "old": "return obj.kind == \"kea_subnet\" and len(obj.fields.get(\"pools\", \"\")) > POOLS_MAX_CHARS",
+  "new": "return False",
+  "tests": "tests/test_isc_migration_batch.py -k \"do_not_fit_into_one_field\""
+ },
+ {
+  "name": "the limit of the pools is not the one of the change flow",
+  "file": "app/services/isc_migration.py",
+  "old": "POOLS_MAX_CHARS = 255 ",
+  "new": "POOLS_MAX_CHARS = 300 ",
+  "tests": "tests/test_isc_migration_batch.py -k \"do_not_fit_into_one_field\""
+ },
+ {
+  "name": "a subnet that exists with nothing in it is said nothing about",
+  "file": "app/services/isc_migration.py",
+  "old": "        notes.append(\"subnet_exists_items_left_out\")",
+  "new": "        pass",
+  "tests": "tests/test_isc_migration_batch.py -k \"said_not_left_silent\""
+ },
+ {
+  "name": "the options are not added before the subnet",
+  "file": "app/services/isc_migration.py",
+  "old": "    for obj in options:\n        add(obj, dict(obj.fields))\n    for obj in subnets:\n        fields = dict(obj.fields)\n        links = [f\"$ref:{position[r]}\" for r in obj.refs.get(\"option\", []) if r in position]",
+  "new": "    for obj in subnets:\n        fields = dict(obj.fields)\n        links = []",
+  "tests": "tests/test_isc_migration_batch.py -k \"rows_are_options_then or real_configuration_goes_through\""
+ },
+ {
+  "name": "the reservations point to the first row",
+  "file": "app/services/isc_migration.py",
+  "old": "resolvable.append((obj, f\"$ref:{position[target]}\"))",
+  "new": "resolvable.append((obj, \"$ref:0\"))",
+  "tests": "tests/test_isc_migration_batch.py -k \"rows_are_options_then or real_configuration_goes_through\""
+ },
+ {
+  "name": "the position of a row is off by one",
+  "file": "app/services/isc_migration.py",
+  "old": "position[obj.ref] = len(items)",
+  "new": "position[obj.ref] = len(items) + 1",
+  "tests": "tests/test_isc_migration_batch.py -k \"rows_are_options_then or real_configuration_goes_through\""
+ },
+ {
+  "name": "an error while reading the state after the apply is ok",
+  "file": "app/services/network_batch_service.py",
+  "old": "        except Exception:  # noqa: BLE001 - `detect` does not raise by contract; whatever goes wrong, the answer is \"not known\", never \"ok\"\n            return \"unknown\"",
+  "new": "        except Exception:  # noqa: BLE001\n            return \"ok\"",
+  "tests": "tests/test_isc_migration_batch.py -k \"cannot_be_read_at_all\""
+ },
+ {
+  "name": "the approval request does not keep the time of the plan",
+  "file": "app/services/approval_service.py",
+  "old": "(\"items\", \"source\", \"label\", \"planned_at\") if k in clean",
+  "new": "(\"items\", \"source\", \"label\") if k in clean",
+  "tests": "tests/test_isc_migration_approval.py"
+ },
+ {
+  "name": "the replay of an approved batch does not keep the time of the plan",
+  "file": "app/services/approval_registry.py",
+  "old": "(\"items\", \"source\", \"label\", \"planned_at\") if k in body",
+  "new": "(\"items\", \"source\", \"label\") if k in body",
+  "tests": "tests/test_isc_migration_approval.py"
+ },
+ {
+  "name": "an approved replay is held to the age of the plan again",
+  "file": "app/services/network_batch_service.py",
+  "old": " and not (audit_service.context.get() or {}).get(\"approval_claim\"):",
+  "new": ":",
+  "tests": "tests/test_isc_migration_approval.py -k \"after_300_s\""
+ },
+ {
+  "name": "a call without a claim is exempt from the age of the plan",
+  "file": "app/services/network_batch_service.py",
+  "old": " and not (audit_service.context.get() or {}).get(\"approval_claim\"):",
+  "new": " and False:",
+  "tests": "tests/test_isc_migration_approval.py -k \"without_the_claim\""
+ },
+ {
+  "name": "a batch of reservations is not checked against the served interface",
+  "file": "app/services/network_batch_service.py",
+  "old": "if row[\"verdict\"] == \"new\" and row[\"kind\"] == \"kea_reservation\":",
+  "new": "if False:",
+  "tests": "tests/test_isc_migration_batch.py -k \"batch_of_reservations\""
+ },
+ {
+  "name": "a reservation is blocked wherever it is when Kea serves any interface",
+  "file": "app/services/network_batch_service.py",
+  "old": "if any(_in_network_of(ip, text) for text in found):",
+  "new": "if True:",
+  "tests": "tests/test_isc_migration_batch.py -k \"batch_of_reservations\""
+ },
+ {
+  "name": "a reservation that is not new is blocked as well",
+  "file": "app/services/network_batch_service.py",
+  "old": "if row[\"verdict\"] == \"new\" and row[\"kind\"] == \"kea_reservation\":",
+  "new": "if row[\"kind\"] == \"kea_reservation\":",
+  "tests": "tests/test_isc_migration_batch.py -k \"batch_of_reservations\""
+ },
+ {
+  "name": "Kea without an enabled flag in its answer is off",
+  "file": "app/services/dhcp_service.py",
+  "old": "enabled=_flag(general.get(\"enabled\")) if \"enabled\" in general else None,",
+  "new": "enabled=_flag(general.get(\"enabled\")),",
+  "tests": "tests/test_dhcp_service.py tests/test_isc_migration_batch.py -k \"enabled_flag or enabled_is_unknown\""
+ },
+ {
+  "name": "the decision of an approval is held to the age of the plan",
+  "file": "app/services/network_batch_service.py",
+  "old": "validate_request(request, plan_age=False)      #",
+  "new": "validate_request(request, plan_age=True)      #",
+  "tests": "tests/test_isc_migration_approval.py -k decided_after_the_plan_got_old"
+ },
+ {
+  "name": "the age of the plan is judged even when plan_age is switched off",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if plan_age and age > isc_migration.ISC_MAX_AGE_S and not",
+  "new": "        if age > isc_migration.ISC_MAX_AGE_S and not",
+  "tests": "tests/test_isc_migration_approval.py -k decided_after_the_plan_got_old"
+ }
+]

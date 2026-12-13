@@ -1,0 +1,25 @@
+{
+  "_fixture": {
+    "source": "derived",
+    "host": "test-fw-3",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-10",
+    "note": "derived from the live kea_dhcpv4_get: the general block of KeaDhcpv6.xml has the same enabled/manual_config/interfaces fields (code, not live); only the shape of `general.enabled` and `general.interfaces` is used by OPNexus"
+  },
+  "dhcpv6": {
+    "general": {
+      "enabled": "1",
+      "manual_config": "0",
+      "interfaces": {
+        "lan": {
+          "value": "LAN",
+          "selected": 1
+        },
+        "wan": {
+          "value": "WAN",
+          "selected": 0
+        }
+      }
+    }
+  }
+}

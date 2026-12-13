@@ -1,0 +1,23 @@
+[
+ {
+  "name": "no WAN rule at all is a medium finding again",
+  "file": "app/services/compliance_service.py",
+  "old": "\"info\", False, certainty=\"none_found\"",
+  "new": "\"medium\", False, certainty=\"none_found\"",
+  "tests": "tests/test_compliance.py -k 'lab_config or factory_settings or high_only'"
+ },
+ {
+  "name": "no candidate rule is reported as possible",
+  "file": "app/services/compliance_service.py",
+  "old": "    if possible:\n        return _finding(\"dns_open_resolver\", \"medium\"",
+  "new": "    if True:\n        return _finding(\"dns_open_resolver\", \"medium\"",
+  "tests": "tests/test_compliance.py -k 'lab_config or factory_settings or high_only'"
+ },
+ {
+  "name": "a note costs a point",
+  "file": "app/services/compliance_service.py",
+  "old": "\"low\": 3, \"info\": 0}",
+  "new": "\"low\": 3, \"info\": 1}",
+  "tests": "tests/test_compliance.py -k 'factory_settings or lab_config'"
+ }
+]

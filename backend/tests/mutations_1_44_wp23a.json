@@ -1,0 +1,72 @@
+[
+ {
+  "name": "ISC lease time: any unicode digit counts",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "value.isascii() and value.isdecimal() else None",
+  "new": "value.isdigit() else None",
+  "tests": "tests/test_isc_dhcp_config.py -k not_plain_ascii_digits"
+ },
+ {
+  "name": "ISC parse: a strange value is not turned into a config error",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "    except Exception:\n        # whatever a strange value",
+  "new": "    except ZeroDivisionError:\n        # whatever a strange value",
+  "tests": "tests/test_isc_dhcp_config.py -k unexpected_while_the_model_is_built"
+ },
+ {
+  "name": "posture lease time: any unicode digit counts",
+  "file": "app/services/compliance_service.py",
+  "old": "not (text.isascii() and text.isdecimal())",
+  "new": "not text.isdigit()",
+  "tests": "tests/test_compliance.py -k lease_time_that_is_no_plain_number"
+ },
+ {
+  "name": "posture lease time: no length cap",
+  "file": "app/services/compliance_service.py",
+  "old": "len(text) > 12 or ",
+  "new": "",
+  "tests": "tests/test_compliance.py -k lease_time_that_is_no_plain_number"
+ },
+ {
+  "name": "posture port list: unicode digits and any length",
+  "file": "app/services/compliance_service.py",
+  "old": "r\"([0-9]{1,5})(?:[-:]([0-9]{1,5}))?\"",
+  "new": "r\"(\\d+)(?:[-:](\\d+))?\"",
+  "tests": "tests/test_compliance.py -k port_that_is_no_plain_number"
+ },
+ {
+  "name": "DNS inventory number: any unicode decimal digit",
+  "file": "app/services/dns_inventory.py",
+  "old": "0 < len(text) <= 12 and text.isascii() and text.isdecimal()",
+  "new": "0 < len(text) <= 12 and text.isdecimal()",
+  "tests": "tests/test_dns_inventory.py -k plain_ascii_digits_or_nothing"
+ },
+ {
+  "name": "DNS inventory number: no length cap",
+  "file": "app/services/dns_inventory.py",
+  "old": "0 < len(text) <= 12 and text.isascii()",
+  "new": "text.isascii()",
+  "tests": "tests/test_dns_inventory.py -k plain_ascii_digits_or_nothing"
+ },
+ {
+  "name": "DNS inventory number: isdigit again",
+  "file": "app/services/dns_inventory.py",
+  "old": "0 < len(text) <= 12 and text.isascii() and text.isdecimal()",
+  "new": "text.isdigit()",
+  "tests": "tests/test_dns_inventory.py -k plain_ascii_digits_or_nothing"
+ },
+ {
+  "name": "ISC page: a strange lease time breaks the overview",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "value.isascii() and value.isdecimal() else None",
+  "new": "value.isdigit() else None",
+  "tests": "tests/test_dhcp_leases.py -k lease_time_in_the_config_that_is_no_number"
+ },
+ {
+  "name": "ISC checks: a strange lease time breaks the checks",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "value.isascii() and value.isdecimal() else None",
+  "new": "value.isdigit() else None",
+  "tests": "tests/test_dhcp_checks.py -k lease_time_in_the_config_that_is_no_number"
+ }
+]

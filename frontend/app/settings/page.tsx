@@ -541,7 +541,7 @@ type CategoryKey = "account" | "notifications" | "access" | "operation" | "data"
  *  like /settings#opnexus-update or #cleanup keep working. */
 const CATEGORIES: { key: CategoryKey; icon: typeof User; anchors: string[]; adminOnly?: boolean }[] = [
   { key: "account", icon: User, anchors: ["account", "appearance", "language", "password", "two-factor"] },
-  { key: "notifications", icon: Bell, anchors: ["notifications", "channels", "system-integrations"] },
+  { key: "notifications", icon: Bell, anchors: ["notifications", "channels", "system-notifications", "system-integrations"] },
   { key: "access", icon: KeyRound, anchors: ["access", "system-security", "sso", "duties", "roles", "approvals", "rule-lifecycle", "web-certificate", "gui-access"] },
   { key: "operation", icon: SlidersHorizontal, anchors: ["operation", "system-operation", "system-monitoring", "logs", "cleanup"] },
   { key: "data", icon: HardDrive, anchors: ["data", "backups", "audit-export"], adminOnly: true },
@@ -640,7 +640,7 @@ export default function SettingsPage(){
 
   const content: Record<CategoryKey, React.ReactNode> = {
     account,
-    notifications: <><NotificationsSection/><SystemSettingsSection groups={["integrations"]}/></>,
+    notifications: <><NotificationsSection/><SystemSettingsSection groups={["notifications","integrations"]}/></>,
     access: <><SystemSettingsSection groups={["security"]}/><OidcSection/><RolesSection/><ApprovalSettingsSection/><RuleLifecycleSettingsSection/><WebCertificateSection/><GuiAccessSection/></>,
     operation: <><SystemSettingsSection groups={["operation","monitoring"]}/><div id="logs" className="scroll-mt-4"><LogIngestSection/></div><CleanupSettings/></>,
     data: <><BackupSettingsSection/><AuditExportSection/></>,

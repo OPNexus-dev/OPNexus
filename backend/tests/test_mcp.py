@@ -106,3 +106,101 @@ async def test_read_only_users_session_can_use_it_too(client):
         assert (await viewer.post("/api/mcp", json=_rpc("ping"))).status_code == 200
     finally:
         await viewer.aclose()
+
+
+@pytest.mark.asyncio
+async def test_mcp_search_leaves_out_the_dns_group_the_browser_search_has(client, respx_mock):
+    import httpx
+    from tests.test_search import _create_host, _override, _store_dns
+
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = (await _create_host(client, "host-a-fw", "https://fw-a.test"))["id"]
+    await _store_dns(host, _override("host-a"))
+    # the browser search: firewall group and DNS group
+    browser = (await client.get("/api/search", params={"q": "host-a"})).json()
+    assert {"hosts", "dns"} <= {h["category"] for h in browser}
+    token = await _make(client, "read")
+    async with _bearer(token["token"]) as api:
+        result = await _call(api, "search", q="host-a")
+        assert result["isError"] is False
+        text = result["content"][0]["text"]
+        assert "host-a-fw" in text                                        # the other groups are still there
+        assert '"dns"' not in text and "host-a.example.test" not in text and "/network/dns" not in text
+        # the whitelist is the only way in: the caller cannot widen it, and the tool takes no such argument
+        assert "host-a.example.test" not in (await _call(api, "search", q="host-a", categories="dns"))["content"][0]["text"]
+        tools = (await api.post("/api/mcp", json=_rpc("tools/list"))).json()["result"]["tools"]
+        assert set(next(t for t in tools if t["name"] == "search")["inputSchema"]["properties"]) == {"q"}
+
+
+def test_every_search_category_is_a_conscious_mcp_decision():
+    from app.routers.mcp import MCP_SEARCH_CATEGORIES
+    from app.routers.search import CATEGORY_PERMISSION
+    # a category added to the browser search must be either listed for MCP or named here as left out
+    assert set(MCP_SEARCH_CATEGORIES) | {"dns", "addresses"} == set(CATEGORY_PERMISSION)
+    assert "dns" not in MCP_SEARCH_CATEGORIES and "addresses" not in MCP_SEARCH_CATEGORIES      # addresses (P2-11): personal data stays away from the assistant
+
+
+# ── 1.44 Phase 2, P2-04 (Q7-09): personal data does not go through the generic reader ───────────────────────────────────
+
+HOST = "00000000-0000-4000-8000-0000000000aa"          # no such firewall: a path that is not refused ends in the router's own 404
+REFUSED = "This path cannot be read through MCP."
+
+PERSONAL = {
+    "leases": f"/api/hosts/{HOST}/dhcp/leases",
+    "migration": f"/api/hosts/{HOST}/dhcp/migration",           # P2-13: the move report lists the static assignments
+    "csv": f"/api/hosts/{HOST}/csv/reservations",
+    "addresses": "/api/addresses/search",
+    "localdata": f"/api/hosts/{HOST}/dns/localdata",
+    "undo": f"/api/hosts/{HOST}/network/undo/{HOST}",         # P2-21: the history values next to the live object
+    "blocklist_item": f"/api/hosts/{HOST}/network/item/dns_dnsbl/bl-1",      # P2-18: one blocklist policy with its list URLs (they can carry a token)
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", list(PERSONAL))
+async def test_mcp_api_get_refuses_personal_routes(client, name):
+    token = await _make(client, "admin")          # the strongest token: the refusal is the tool's, not the caller's missing right
+    path = PERSONAL[name]
+    async with _bearer(token["token"]) as api:
+        result = await _call(api, "api_get", path=path)
+        assert result["isError"] is True and result["content"][0]["text"] == REFUSED, path
+        assert (await _call(api, "api_get", path=path, query={"x": "1"}))["content"][0]["text"] == REFUSED
+        # the same path in disguise: a trailing part, a trailing slash, a letter percent-encoded once or twice (also inside the path, behind /api/), a dot segment
+        for disguised in (path + "/", path + "/x", path.replace("/dhcp/", "/dh%63p/").replace("/csv/", "/c%73v/").replace("/addresses", "/addr%65sses")
+                          .replace("/dns/localdata", "/dns/local%64ata").replace("/network/undo/", "/network/un%64o/"), path.replace("/api/", "/api/%2e/"), path.replace("/api/", "/%61pi/"),
+                          path.replace("/api/", "/%2561pi/"), path.replace("/dhcp/", "/dh%2563p/").replace("/csv/", "/c%2573v/")
+                          .replace("/addresses", "/addr%2565sses").replace("/dns/localdata", "/dns/local%2564ata").replace("/network/undo/", "/network/un%2564o/")):
+            assert (await _call(api, "api_get", path=disguised))["content"][0]["text"] == REFUSED, disguised
+        # a neighbour that is no personal data is read as before (the router's answer, here a 404: there is no such firewall)
+        neighbour = await _call(api, "api_get", path=f"/api/hosts/{HOST}/dhcp/checks")
+        assert neighbour["content"][0]["text"] != REFUSED and "HOST_NICHT_GEFUNDEN" in neighbour["content"][0]["text"]
+        records = await _call(api, "api_get", path="/api/dns/records")
+        assert records["isError"] is False                                # DNS names are no personal data: unchanged (the handbook says so)
+
+
+@pytest.mark.asyncio
+async def test_mcp_refuses_credential_paths_also_when_a_letter_is_percent_encoded(client):
+    token = await _make(client, "admin")
+    async with _bearer(token["token"]) as api:
+        for path in ("/api/%74okens", "/api/tok%65ns/x", "/api/%61uth/me", "/api/m%63p", "/api/hosts%3Fx=1", "/api/hosts%23x", "/api/hosts/%2e%2e/x"):
+            assert (await _call(api, "api_get", path=path))["content"][0]["text"] == REFUSED, path
+
+
+@pytest.mark.asyncio
+async def test_mcp_api_get_refuses_the_dhcp_overview_with_the_isc_assignments(client):
+    """G4 fix (A M-4 / B M-2): GET /api/hosts/{id}/dhcp lists the ISC static assignments (MAC, name) for a hosts.leases caller."""
+    token = await _make(client, "admin")
+    async with _bearer(token["token"]) as api:
+        for path in (f"/api/hosts/{HOST}/dhcp", f"/api/hosts/{HOST}/dhcp/", f"/api/hosts/{HOST}/dh%63p", f"/api/hosts/{HOST}/dh%2563p/"):
+            assert (await _call(api, "api_get", path=path))["content"][0]["text"] == REFUSED, path
+            assert (await _call(api, "api_get", path=path, query={"fresh": "1"}))["content"][0]["text"] == REFUSED, path
+        for neighbour in (f"/api/hosts/{HOST}/dhcp/checks", f"/api/hosts/{HOST}/dhcp-x", f"/api/hosts/{HOST}/dhcpx"):       # only the overview itself is personal
+            assert (await _call(api, "api_get", path=neighbour))["content"][0]["text"] != REFUSED, neighbour
+
+
+def test_the_personal_patterns_are_the_documented_eight():
+    from app.routers.mcp import _PERSONAL_PATTERNS
+    assert [p.pattern for p in _PERSONAL_PATTERNS] == [
+        r"^/api/hosts/[^/]+/dhcp/leases(?:/|$)", r"^/api/hosts/[^/]+/dhcp/migration(?:/|$)", r"^/api/hosts/[^/]+/dhcp/?$", r"^/api/hosts/[^/]+/csv(?:/|$)", r"^/api/addresses",
+        r"^/api/hosts/[^/]+/dns/localdata", r"^/api/hosts/[^/]+/network/undo(?:/|$)", r"^/api/hosts/[^/]+/backup-diff(?:/|$)", r"^/api/hosts/[^/]+/backups/[^/]+",
+        r"^/api/hosts/[^/]+/network/item/dns_dnsbl(?:/|$)"]

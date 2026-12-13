@@ -3,6 +3,8 @@
 import httpx
 import pytest
 
+from tests.opnsense_fixtures import load
+
 BASE = "https://fw-net.test"
 
 INTERFACES_INFO = {"total": 3, "rowCount": 3, "current": 1, "rows": [
@@ -36,6 +38,21 @@ KEA_SUBNETS = {"rows": [{"uuid": "s1", "subnet": "192.168.77.0/24", "pools": "19
                           "description": "lab", "ddns_domain_key_secret": "KEA-DDNS-SECRET"}]}
 KEA_RESERVATIONS = {"rows": [{"uuid": "k1", "subnet": "s1", "%subnet": "192.168.77.0/24", "ip_address": "192.168.77.120",
                                "hw_address": "02:00:00:aa:bb:dd", "hostname": "kearsv", "description": "Reservation"}]}
+# dnsmasq ranges: two rows exactly as test-fw-1 answers (anonymised): an IPv6 constructor range and an IPv4 range.
+DHCP_RANGES = load("dnsmasq_search_range")
+# The blank forms of the P2-14 kinds: select fields as {choice: {value, selected}} like every form of the firewall (derived from the models, UNCHECKED live).
+_CHOICES = lambda *pairs, selected="": {k: {"value": v, "selected": 1 if k == selected else 0} for k, v in pairs}  # noqa: E731
+TAGS = _CHOICES(("", "None"), ("00000000-0000-4000-8000-000000000611", "pxe"))
+BLANK_FORMS = {
+    "kea_option": {"option": {"code": _CHOICES(("60", "60 vendor-class-identifier"), ("66", "66 tftp-server-name"), selected="60"),
+                              "encoding": _CHOICES(("string", "String"), ("hex", "Hex"), selected="string"), "data": "", "force": "0",
+                              "match_code": _CHOICES(("", "None")), "match_encoding": _CHOICES(("", "None")), "match_data": "", "description": ""}},
+    "dnsmasq_option": {"option": {"type": _CHOICES(("set", "Set"), ("match", "Match"), selected="set"), "option": _CHOICES(("6", "6 dns-server"), ("66", "66 tftp-server")),
+                                  "option6": _CHOICES(("", "None")), "interface": _CHOICES(("", "None"), ("lan", "LAN")), "tag": TAGS, "set_tag": TAGS,
+                                  "value": "", "force": "", "description": ""}},
+    "dnsmasq_boot": {"boot": {"interface": _CHOICES(("", "None"), ("lan", "LAN")), "tag": TAGS, "filename": "", "servername": "", "address": "", "description": ""}},
+    "dnsmasq_tag": {"tag": {"tag": ""}},
+}
 ROUTES = {"rows": [{"uuid": "r1", "network": "10.9.0.0/16", "gateway": "WAN_GW", "descr": "lab", "disabled": "0"}]}
 
 
@@ -57,6 +74,20 @@ def _mock(respx_mock, base=BASE, info=INTERFACES_INFO, **overrides):
         "/dnsmasq/settings/searchHost": DHCP_HOSTS,
         "/kea/dhcpv4/searchSubnet": KEA_SUBNETS,
         "/kea/dhcpv4/searchReservation": KEA_RESERVATIONS,
+        "/dnsmasq/settings/search_range": DHCP_RANGES,
+        "/unbound/settings/search_forward": load("unbound_search_forward"),
+        "/unbound/settings/search_dot": load("unbound_search_dot"),
+        # The blank Kea subnet form: OPNsense 26.7.10 switches "collect options automatically" on by default (KeaDhcpv4.xml, live 1.44)
+        "/kea/dhcpv4/getSubnet": {"subnet4": {"subnet": "", "pools": "", "option_data_autocollect": "1"}},
+        # P2-14: own options, network boot and tags (the lists are the live envelopes with derived rows; the blank forms carry the firewall's choices)
+        "/kea/dhcpv4/search_option": load("kea_search_option"),
+        "/dnsmasq/settings/search_option": load("dnsmasq_search_option"),
+        "/dnsmasq/settings/search_boot": load("dnsmasq_search_boot"),
+        "/dnsmasq/settings/search_tag": load("dnsmasq_search_tag"),
+        "/kea/dhcpv4/get_option": BLANK_FORMS["kea_option"],
+        "/dnsmasq/settings/get_option": BLANK_FORMS["dnsmasq_option"],
+        "/dnsmasq/settings/get_boot": BLANK_FORMS["dnsmasq_boot"],
+        "/dnsmasq/settings/get_tag": BLANK_FORMS["dnsmasq_tag"],
     }
     for path, body in routes.items():
         reply = overrides.get(path, httpx.Response(200, json=body))
@@ -176,3 +207,47 @@ async def test_network_lists_dns_and_dhcp_objects_without_secrets(client, respx_
     assert (data["kea_subnets"][0]["subnet"], data["kea_subnets"][0]["routers"]) == ("192.168.77.0/24", "192.168.77.1")
     assert data["kea_reservations"][0]["subnet"] == "192.168.77.0/24"
     assert data["unavailable"] == []
+
+
+@pytest.mark.asyncio
+async def test_dhcp_ranges_are_part_of_the_inventory(client, respx_mock):
+    host_id = await _host(client, respx_mock, base="https://10.20.30.61", name="fw-ranges")
+    _mock(respx_mock, base="https://10.20.30.61")
+    data = (await client.get(f"/api/hosts/{host_id}/network")).json()
+    assert data["unavailable"] == []
+    v4 = next(r for r in data["dhcp_ranges"] if r["start_addr"] == "198.51.100.41")
+    assert (v4["interface"], v4["end_addr"], v4["nosync"], v4["lease_time"], v4["domain"]) == ("lan", "198.51.100.245", False, "", "")
+    assert len(data["dhcp_ranges"]) == 2
+    v6 = next(r for r in data["dhcp_ranges"] if r["start_addr"] == "::1000")
+    assert (v6["interface"], v6["end_addr"], v6["domain"], v6["lease_time"], v6["subnet_mask"]) == ("lan", "::2000", "", "", "")
+    assert "slaac" not in str(data["dhcp_ranges"])   # ra_mode of the constructor range is not an inventory field
+    # picked by name: nothing of the router-advertisement or constructor columns leaks into the inventory
+    assert set(v4) == {"uuid", "interface", "start_addr", "end_addr", "subnet_mask", "lease_time", "domain", "nosync", "description"}
+
+
+@pytest.mark.asyncio
+async def test_a_range_marked_nosync_is_reported_as_such(client, respx_mock):
+    host_id = await _host(client, respx_mock, base="https://10.20.30.62", name="fw-nosync")
+    rows = load("dnsmasq_search_range")
+    rows["rows"][1]["nosync"] = "1"
+    _mock(respx_mock, base="https://10.20.30.62", **{"/dnsmasq/settings/search_range": httpx.Response(200, json=rows)})
+    data = (await client.get(f"/api/hosts/{host_id}/network")).json()
+    assert {r["start_addr"]: r["nosync"] for r in data["dhcp_ranges"]} == {"::1000": False, "198.51.100.41": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [
+    httpx.Response(403, json={"errorMessage": "Forbidden"}),
+    httpx.Response(404, json={"errorMessage": "Endpoint not found"}),
+    httpx.ReadTimeout("timed out"),
+], ids=["403", "404", "timeout"])
+async def test_a_range_list_the_firewall_cannot_deliver_is_reported_not_hidden(client, respx_mock, answer):
+    host_id = await _host(client, respx_mock, base="https://10.20.30.63", name=f"fw-norange-{type(answer).__name__}-{getattr(answer, 'status_code', 0)}")
+    _mock(respx_mock, base="https://10.20.30.63")
+    route = respx_mock.get("https://10.20.30.63/api/dnsmasq/settings/search_range")
+    route.mock(side_effect=answer) if isinstance(answer, Exception) else route.mock(return_value=answer)
+    resp = await client.get(f"/api/hosts/{host_id}/network")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["unavailable"] == ["dhcp_ranges"] and data["dhcp_ranges"] == []
+    assert len(data["interfaces"]) == 3

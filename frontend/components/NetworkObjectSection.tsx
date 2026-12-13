@@ -60,7 +60,7 @@ export function NetworkObjectSection({ hostId, kind, title, reloadKey, readOnly,
       </div>
       {error && <p className="px-5 py-3 text-sm text-red-600">{error}</p>}
       {!data && !error && <p className="px-5 py-4 text-sm text-slate-500">{t("common.loading")}</p>}
-      {data && !data.available && <p className="px-5 py-4 text-sm text-slate-500">{t("network.objectsUnavailable")}</p>}
+      {data && !data.available && <p className="px-5 py-4 text-sm text-slate-500">{t(data.reason === "forbidden" ? "network.objectsForbidden" : "network.objectsUnavailable")}</p>}
       {data && data.available && data.rows.length === 0 && <p className="px-5 py-4 text-sm text-slate-500">{t("network.empty")}</p>}
       {data && data.available && data.rows.length > 0 && (
         <DataTable

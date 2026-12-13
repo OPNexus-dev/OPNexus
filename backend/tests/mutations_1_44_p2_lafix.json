@@ -1,0 +1,226 @@
+[
+ {
+  "name": "the address@port form is not parsed",
+  "file": "app/services/dns_e8_service.py",
+  "old": "address, _, port = str(value).strip().rpartition(\"@\") if \"@\" in str(value) else (str(value), \"\", \"\")",
+  "new": "address, port = str(value).strip(), \"\"",
+  "tests": "tests/test_dns_e8.py -k \"address_at_port or lame_comes or keeps_only or port_of_the_forward or lists_configured\""
+ },
+ {
+  "name": "a bare address is not port 53",
+  "file": "app/services/dns_e8_service.py",
+  "old": "DEFAULT_DNS_PORT = 53",
+  "new": "DEFAULT_DNS_PORT = 54",
+  "tests": "tests/test_dns_e8.py -k \"address_at_port or lame_comes or keeps_only or port_of_the_forward or lists_configured\""
+ },
+ {
+  "name": "the port of a forward is ignored in the match",
+  "file": "app/services/dns_e8_service.py",
+  "old": "if port is None or p == port]",
+  "new": "if True]",
+  "tests": "tests/test_dns_e8.py -k \"address_at_port or lame_comes or keeps_only or port_of_the_forward or lists_configured\""
+ },
+ {
+  "name": "the inventory does not hand the port on",
+  "file": "app/services/dns_e8_service.py",
+  "old": "(f.server, f.kind, f.domain, f.port) for f",
+  "new": "(f.server, f.kind, f.domain) for f",
+  "tests": "tests/test_dns_e8.py -k \"address_at_port or lame_comes or keeps_only or port_of_the_forward or lists_configured\""
+ },
+ {
+  "name": "an impossible port is accepted",
+  "file": "app/services/dns_e8_service.py",
+  "old": "port.isascii() and port.isdecimal() and 0 < int(port) < 65536",
+  "new": "port.isascii() and port.isdecimal()",
+  "tests": "tests/test_dns_e8.py -k \"address_at_port or lame_comes or keeps_only or port_of_the_forward or lists_configured\""
+ },
+ {
+  "name": "lame comes from the lame field of OPNsense",
+  "file": "app/services/dns_e8_service.py",
+  "old": "return any((_int(row.get(flag)) or 0) != 0 for flag in (\"dnssec\", \"rec\", \"A\", \"other\"))",
+  "new": "return row.get(\"lame\") is True",
+  "tests": "tests/test_dns_e8.py -k \"address_at_port or lame_comes or keeps_only or port_of_the_forward or lists_configured\""
+ },
+ {
+  "name": "one lame counter is not looked at",
+  "file": "app/services/dns_e8_service.py",
+  "old": "for flag in (\"dnssec\", \"rec\", \"A\", \"other\"))",
+  "new": "for flag in (\"dnssec\", \"rec\", \"A\"))",
+  "tests": "tests/test_dns_e8.py -k \"address_at_port or lame_comes or keeps_only or port_of_the_forward or lists_configured\""
+ },
+ {
+  "name": "a counter of 0 counts as lame",
+  "file": "app/services/dns_e8_service.py",
+  "old": "(_int(row.get(flag)) or 0) != 0",
+  "new": "(_int(row.get(flag)) or 0) >= 0",
+  "tests": "tests/test_dns_e8.py -k \"address_at_port or lame_comes or keeps_only or port_of_the_forward or lists_configured\""
+ },
+ {
+  "name": "an ISC assignment row is a lease",
+  "file": "app/services/dhcp_leases.py",
+  "old": "held=_text(row.get(\"binding\"), 16).lower() == \"active\" if isc else True,",
+  "new": "held=True,",
+  "tests": "tests/test_dhcp_leases.py -k \"real_isc or isc_static or without_an_address\""
+ },
+ {
+  "name": "any binding makes a lease",
+  "file": "app/services/dhcp_leases.py",
+  "old": "held=_text(row.get(\"binding\"), 16).lower() == \"active\" if isc else True,",
+  "new": "held=bool(_text(row.get(\"binding\"), 16)) if isc else True,",
+  "tests": "tests/test_dhcp_leases.py -k \"real_isc or isc_static or without_an_address\""
+ },
+ {
+  "name": "an assignment without an address is a damaged row",
+  "file": "app/services/dhcp_leases.py",
+  "old": "if backend == \"isc\" and not _text(row.get(\"address\"), 64) and _text(row.get(\"type\"), 16).lower() == \"static\":",
+  "new": "if False:",
+  "tests": "tests/test_dhcp_leases.py -k \"real_isc or isc_static or without_an_address\""
+ },
+ {
+  "name": "any ISC row without an address is silently dropped",
+  "file": "app/services/dhcp_leases.py",
+  "old": "and _text(row.get(\"type\"), 16).lower() == \"static\":\n            inactive += 1",
+  "new": ":\n            inactive += 1",
+  "tests": "tests/test_dhcp_leases.py -k \"real_isc or isc_static or without_an_address\""
+ },
+ {
+  "name": "the sampler counts rows that are no lease",
+  "file": "app/services/naming_sampler.py",
+  "old": "        if not lease.held or (lease.expires_at is not None and lease.expires_at <= now):",
+  "new": "        if lease.expires_at is not None and lease.expires_at <= now:",
+  "tests": "tests/test_naming_sampler.py -k \"isc_static_assignments or newest_round or after_a_range_change or dhcp_usage_route_gives\""
+ },
+ {
+  "name": "every round of a firewall is exported",
+  "file": "app/services/naming_sampler.py",
+  "old": "    return [row for row in rows if row.kind not in (KIND_POOL, KIND_SERVICE) or newest[row.host_id] - row.sampled_at <= ROUND_TOLERANCE]",
+  "new": "    return rows",
+  "tests": "tests/test_naming_sampler.py -k \"isc_static_assignments or newest_round or after_a_range_change or dhcp_usage_route_gives\""
+ },
+ {
+  "name": "the metrics do not reduce to the newest round",
+  "file": "app/services/naming_sampler.py",
+  "old": "return latest_per_key(newest_round(rows))",
+  "new": "return latest_per_key(rows)",
+  "tests": "tests/test_naming_sampler.py -k \"isc_static_assignments or newest_round or after_a_range_change or dhcp_usage_route_gives\""
+ },
+ {
+  "name": "an old round is as good as the newest",
+  "file": "app/services/naming_sampler.py",
+  "old": "ROUND_TOLERANCE = timedelta(seconds=120)",
+  "new": "ROUND_TOLERANCE = timedelta(minutes=20)",
+  "tests": "tests/test_naming_sampler.py -k \"isc_static_assignments or newest_round or after_a_range_change or dhcp_usage_route_gives\""
+ },
+ {
+  "name": "the usage page lists the old pool",
+  "file": "app/services/naming_sampler.py",
+  "old": "        if newest - row.sampled_at > ROUND_TOLERANCE:\n            continue",
+  "new": "        if False:\n            continue",
+  "tests": "tests/test_naming_sampler.py -k \"isc_static_assignments or newest_round or after_a_range_change or dhcp_usage_route_gives\""
+ },
+ {
+  "name": "boot server items say the file is missing when two exist",
+  "file": "app/services/isc_migration.py",
+  "old": "\"boot_file_two_values\" if len(boot_values) > 1 else \"unsafe_characters\" if boot_values else \"boot_filename_missing\"",
+  "new": "\"boot_filename_missing\"",
+  "tests": "tests/test_isc_migration.py -k \"real_configuration or two_different or quoted_text or boot_settings or client_identifier or dnsmasq_boot or boot\""
+ },
+ {
+  "name": "boot server items say missing for a file that cannot be written",
+  "file": "app/services/isc_migration.py",
+  "old": "else \"unsafe_characters\" if boot_values else \"boot_filename_missing\"",
+  "new": "else \"boot_filename_missing\"",
+  "tests": "tests/test_isc_migration.py -k \"real_configuration or two_different or quoted_text or boot_settings or client_identifier or dnsmasq_boot or boot\""
+ },
+ {
+  "name": "Kea takes one of two boot files",
+  "file": "app/services/isc_migration.py",
+  "old": "if len(boot_values) > 1:\n            row(category_boot, source, \"manual\", \"boot_file_two_values\")",
+  "new": "if False:\n            row(category_boot, source, \"manual\", \"boot_file_two_values\")",
+  "tests": "tests/test_isc_migration.py -k \"real_configuration or two_different or quoted_text or boot_settings or client_identifier or dnsmasq_boot or boot\""
+ },
+ {
+  "name": "dnsmasq takes one of two boot files",
+  "file": "app/services/isc_migration.py",
+  "old": "if len(boot_values) > 1:\n            c.add(\"boot\", boot_source, \"manual\", \"boot_file_two_values\")",
+  "new": "if False:\n            c.add(\"boot\", boot_source, \"manual\", \"boot_file_two_values\")",
+  "tests": "tests/test_isc_migration.py -k \"real_configuration or two_different or quoted_text or boot_settings or client_identifier or dnsmasq_boot or boot\""
+ },
+ {
+  "name": "a client identifier alone is taken over as written",
+  "file": "app/services/isc_migration.py",
+  "old": "v.note(\"manual\", \"client_id_unverified\")",
+  "new": "pass",
+  "tests": "tests/test_isc_migration.py -k \"real_configuration or two_different or quoted_text or boot_settings or client_identifier or dnsmasq_boot or boot\""
+ },
+ {
+  "name": "netboot is not read from the real file",
+  "file": "app/services/isc_dhcp_config.py",
+  "old": "netboot=_flag(node, \"netboot\")",
+  "new": "netboot=False",
+  "tests": "tests/test_isc_dhcp_config.py -k real_isc_configuration"
+ },
+ {
+  "name": "a configuration row is a lease in the conflict check",
+  "file": "app/services/dhcp_checks.py",
+  "old": "    for lease in leases:\n        ip = _ip4(lease.address)\n        if ip is None or not lease.held or (lease.expires_at is not None and lease.expires_at < now):\n            continue\n        by_ip",
+  "new": "    for lease in leases:\n        ip = _ip4(lease.address)\n        if ip is None or (lease.expires_at is not None and lease.expires_at < now):\n            continue\n        by_ip",
+  "tests": "tests/test_dhcp_checks.py -k \"only_shows_an_isc or device_holds or reserved_device or hint_ or two_reservations\""
+ },
+ {
+  "name": "the device hint is raised for the reserved address too",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if a not in reserved_by_mac[mac]\n",
+  "new": "if True\n",
+  "tests": "tests/test_dhcp_checks.py -k \"only_shows_an_isc or device_holds or reserved_device or hint_ or two_reservations\""
+ },
+ {
+  "name": "the device hint ignores the network",
+  "file": "app/services/dhcp_checks.py",
+  "old": "\n                    and net is not None and w.interface_of(ipaddress.IPv4Address(a)) == net]",
+  "new": "]",
+  "tests": "tests/test_dhcp_checks.py -k \"only_shows_an_isc or device_holds or reserved_device or hint_ or two_reservations\""
+ },
+ {
+  "name": "the device hint counts configuration rows",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if ip is None or not lease.held or (lease.expires_at is not None and lease.expires_at < now):\n            continue\n        for mac in",
+  "new": "if ip is None or (lease.expires_at is not None and lease.expires_at < now):\n            continue\n        for mac in",
+  "tests": "tests/test_dhcp_checks.py -k \"only_shows_an_isc or device_holds or reserved_device or hint_ or two_reservations\""
+ },
+ {
+  "name": "the device hint counts expired leases",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if ip is None or not lease.held or (lease.expires_at is not None and lease.expires_at < now):\n            continue\n        for mac in",
+  "new": "if ip is None or not lease.held:\n            continue\n        for mac in",
+  "tests": "tests/test_dhcp_checks.py -k \"only_shows_an_isc or device_holds or reserved_device or hint_ or two_reservations\""
+ },
+ {
+  "name": "the device hint is a warning",
+  "file": "app/services/dhcp_checks.py",
+  "old": "_finding(w, IDS[12], \"info\", elsewhere,",
+  "new": "_finding(w, IDS[12], \"warning\", elsewhere,",
+  "tests": "tests/test_dhcp_checks.py -k \"only_shows_an_isc or device_holds or reserved_device or hint_ or two_reservations\""
+ },
+ {
+  "name": "the device hint decides on an incomplete lease list",
+  "file": "app/services/dhcp_checks.py",
+  "old": "        if elsewhere or not leases_partial:",
+  "new": "        if True:",
+  "tests": "tests/test_dhcp_checks.py -k \"only_shows_an_isc or device_holds or reserved_device or hint_ or two_reservations\""
+ },
+ {
+  "name": "the device hint without leases is checked all the same",
+  "file": "app/services/dhcp_checks.py",
+  "old": "    if leases is None:\n        out.append(DhcpFinding(id=IDS[12]",
+  "new": "    if False:\n        out.append(DhcpFinding(id=IDS[12]",
+  "tests": "tests/test_dhcp_checks.py -k \"only_shows_an_isc or device_holds or reserved_device or hint_ or two_reservations\""
+ },
+ {
+  "name": "the device hint looks at the first MAC only",
+  "file": "app/services/dhcp_checks.py",
+  "old": "        for mac in r.macs:\n            held = ",
+  "new": "        for mac in r.macs[:0]:\n            held = ",
+  "tests": "tests/test_dhcp_checks.py -k \"only_shows_an_isc or device_holds or reserved_device or hint_ or two_reservations\""
+ }
+]

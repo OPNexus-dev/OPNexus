@@ -1,0 +1,639 @@
+[
+ {
+  "name": "a block of any row no longer stops the whole batch from being executable (preview)",
+  "file": "app/services/network_batch_service.py",
+  "old": "\"can_execute\": not has_error and not blocks and bool(writes),",
+  "new": "\"can_execute\": not has_error and bool(writes),",
+  "tests": "tests/test_network_batch.py -k \"rows_that_hit_each_other\""
+ },
+ {
+  "name": "execute no longer refuses a batch with a block",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if public[\"blocks\"]:\n        raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=\", \".join(g[\"code\"]",
+  "new": "    if False and public[\"blocks\"]:\n        raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=\", \".join(g[\"code\"]",
+  "tests": "tests/test_network_batch.py -k \"block_or_an_error_row_found_at_execute\""
+ },
+ {
+  "name": "execute no longer refuses a batch with an error row",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if any(r[\"verdict\"] == \"error\" for r in rows):\n        raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=\"row_error\"",
+  "new": "    if False and any(r[\"verdict\"] == \"error\" for r in rows):\n        raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=\"row_error\"",
+  "tests": "tests/test_network_batch.py -k \"block_or_an_error_row_found_at_execute\""
+ },
+ {
+  "name": "a batch with nothing to write is executed",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if not writable:\n        raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=\"nothing_to_change\")",
+  "new": "    if False:\n        raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=\"nothing_to_change\")",
+  "tests": "tests/test_network_batch.py -k \"nothing_to_change\""
+ },
+ {
+  "name": "the stale token is not compared",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if plan[\"token\"] != request.preview_token:",
+  "new": "    if False:",
+  "tests": "tests/test_network_batch.py -k \"stale_token_or_a_changed_batch\""
+ },
+ {
+  "name": "taking back runs in writing order, not in reverse",
+  "file": "app/services/network_batch_service.py",
+  "old": "    for entry in reversed(run[\"written\"]):\n        step = {",
+  "new": "    for entry in run[\"written\"]:\n        step = {",
+  "tests": "tests/test_network_batch.py -k \"refused_write_takes_back\""
+ },
+ {
+  "name": "a failed batch applies the services anyway (reconfigure despite the error)",
+  "file": "app/services/network_batch_service.py",
+  "old": "        return await _fail(host, run, failure, started)",
+  "new": "        await _apply(host, plan[\"services\"], kinds_of)\n        return await _fail(host, run, failure, started)",
+  "tests": "tests/test_network_batch.py -k \"refused_write_takes_back\""
+ },
+ {
+  "name": "a set is taken back with every value, not the changed fields only",
+  "file": "app/services/network_batch_service.py",
+  "old": "restore = _remap({k: entry[\"before\"][k] for k in entry[\"send\"] if k in entry[\"before\"]}, entry[\"kind\"], run[\"uuid_map\"])",
+  "new": "restore = _remap(dict(entry[\"before\"]), entry[\"kind\"], run[\"uuid_map\"])",
+  "tests": "tests/test_network_batch.py -k \"refused_write_takes_back\""
+ },
+ {
+  "name": "a deleted subnet brought back is not remembered under its new uuid",
+  "file": "app/services/network_batch_service.py",
+  "old": "    run[\"uuid_map\"][entry[\"old_uuid\"]] = new_uuid",
+  "new": "    run[\"uuid_map\"][entry[\"old_uuid\"]] = entry[\"old_uuid\"]",
+  "tests": "tests/test_network_batch.py -k \"deleted_subnet_that_is_brought_back\""
+ },
+ {
+  "name": "a failed take-back step is not counted: the batch counts as rolled back",
+  "file": "app/services/network_batch_service.py",
+  "old": "    return (\"partial\" if remaining else \"rolled_back\"), steps, remaining",
+  "new": "    return \"rolled_back\", steps, remaining",
+  "tests": "tests/test_network_batch.py -k \"failed_take_back_step\""
+ },
+ {
+  "name": "taking back stops at the first failed step",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if not ok:\n            step[\"status\"] = \"compensation_failed\"",
+  "new": "        if not ok and False:\n            step[\"status\"] = \"compensation_failed\"",
+  "tests": "tests/test_network_batch.py -k \"failed_take_back_step\""
+ },
+ {
+  "name": "the time for taking back is not limited",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if _clock() > deadline:",
+  "new": "        if False:",
+  "tests": "tests/test_network_batch.py -k \"taking_back_stops_when_its_own_time\""
+ },
+ {
+  "name": "the time for writing is not limited",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if _clock() - run[\"t0\"] > WRITE_DEADLINE:",
+  "new": "        if False:",
+  "tests": "tests/test_network_batch.py -k \"time_for_writing_is_limited\""
+ },
+ {
+  "name": "a failed apply is taken for a clean end (nothing uncertain)",
+  "file": "app/services/network_batch_service.py",
+  "old": "    uncertain = [s for s, state in apply_state.items() if state != \"ok\"]",
+  "new": "    uncertain = []",
+  "tests": "tests/test_network_batch.py -k \"apply_that_fails_is_uncertain or service_that_does_not_run\""
+ },
+ {
+  "name": "a failing service stops the applying of the others",
+  "file": "app/services/network_batch_service.py",
+  "old": "        except OpnsenseAPIError:\n            state[service] = \"failed\"\n            continue",
+  "new": "        except OpnsenseAPIError:\n            state[service] = \"failed\"\n            break",
+  "tests": "tests/test_network_batch.py -k \"apply_that_fails_is_uncertain\""
+ },
+ {
+  "name": "a service that does not run counts as applied",
+  "file": "app/services/network_batch_service.py",
+  "old": "            state[service] = \"ok\" if running else await _stopped(host, service)",
+  "new": "            state[service] = \"ok\"",
+  "tests": "tests/test_network_batch.py -k \"service_that_does_not_run\""
+ },
+ {
+  "name": "a row that reads back differently counts as verified",
+  "file": "app/services/network_batch_service.py",
+  "old": "    result = {\"status\": \"applied\" if not unverified else \"unverified\"",
+  "new": "    result = {\"status\": \"applied\"",
+  "tests": "tests/test_network_batch.py -k \"does_not_read_back_as_written\""
+ },
+ {
+  "name": "a reference is sent as written, not as the uuid the firewall gave",
+  "file": "app/services/network_batch_service.py",
+  "old": "                resolved.append(created[target])",
+  "new": "                resolved.append(part)",
+  "tests": "tests/test_network_batch.py -k \"execute_writes_in_order\""
+ },
+ {
+  "name": "an unclear answer with one new object is not matched against what was sent",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if len(new) == 1:\n        candidate",
+  "new": "    if len(new) >= 1:\n        candidate",
+  "tests": "tests/test_network_batch.py -k \"cannot_be_matched_to_one_object\""
+ },
+ {
+  "name": "a lost answer of a write that never happened counts as written",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if not new:\n        return \"not_written\", None, []",
+  "new": "    if not new:\n        return \"written\", None, []",
+  "tests": "tests/test_network_batch.py -k \"write_that_never_happened\""
+ },
+ {
+  "name": "a lost answer that WAS written is not looked for",
+  "file": "app/services/network_batch_service.py",
+  "old": "    new = current - run[\"adds_snapshot\"].get(kind, set()) - run[\"batch_created\"][kind]",
+  "new": "    new = set()",
+  "tests": "tests/test_network_batch.py -k \"lost_answer_is_settled\""
+ },
+ {
+  "name": "the token is not ordered (sorted rows)",
+  "file": "app/services/network_batch_service.py",
+  "old": "\"rows\": [r[\"token\"] for r in rows]",
+  "new": "\"rows\": sorted(r[\"token\"] for r in rows)",
+  "tests": "tests/test_network_batch.py -k \"token_is_ordered\""
+ },
+ {
+  "name": "the uuid sets of the added kinds are not part of the token",
+  "file": "app/services/network_batch_service.py",
+  "old": "            adds[kind] = hashlib.sha256(\"\\n\".join(sorted(current)).encode()).hexdigest()",
+  "new": "            adds[kind] = \"\"",
+  "tests": "tests/test_network_batch.py -k \"token_is_ordered or stale_token_or_a_changed_batch\""
+ },
+ {
+  "name": "the risks of one row only count for the acknowledgement list",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if request.acknowledged_risks is not None:\n        seen = sorted(set(request.acknowledged_risks))\n        if seen != now_codes:",
+  "new": "    if request.acknowledged_risks is not None:\n        seen = sorted(set(request.acknowledged_risks))\n        if not set(seen) <= set(now_codes):",
+  "tests": "tests/test_network_batch.py -k \"union_of_the_risks\""
+ },
+ {
+  "name": "an acknowledgement list that is too short is accepted",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if seen != now_codes:",
+  "new": "        if not set(now_codes) <= set(seen) and False:",
+  "tests": "tests/test_network_batch.py -k \"union_of_the_risks\""
+ },
+ {
+  "name": "a risk needs no acknowledgement",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if now_codes and (not request.acknowledge or request.acknowledged_risks is None):",
+  "new": "    if False:",
+  "tests": "tests/test_network_batch.py -k \"union_of_the_risks or bare_flag\""
+ },
+ {
+  "name": "the reference may point forward",
+  "file": "app/services/network_batch_service.py",
+  "old": "                if target >= i:",
+  "new": "                if target > i:",
+  "tests": "tests/test_network_batch.py -k \"reference_must_point_backwards\""
+ },
+ {
+  "name": "a reference may point to a row that adds nothing",
+  "file": "app/services/network_batch_service.py",
+  "old": "                if items[target].action != \"add\":",
+  "new": "                if False:",
+  "tests": "tests/test_network_batch.py -k \"reference_must_point_backwards\""
+ },
+ {
+  "name": "two rows may change the same object",
+  "file": "app/services/network_batch_service.py",
+  "old": "            if item.uuid in seen:",
+  "new": "            if False:",
+  "tests": "tests/test_network_batch.py -k \"checked_row_by_row\""
+ },
+ {
+  "name": "every kind of the table is allowed in a batch",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if item.kind not in BATCH_KINDS:",
+  "new": "        if item.kind not in NETWORK_ITEM_APIS:",
+  "tests": "tests/test_network_batch.py -k \"only_the_listed_kinds\""
+ },
+ {
+  "name": "more than 100 rows are allowed",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if len(items) > BATCH_MAX_ITEMS:",
+  "new": "    if len(items) > BATCH_MAX_ITEMS + 1:",
+  "tests": "tests/test_network_batch.py -k \"limit_is_100_rows\""
+ },
+ {
+  "name": "100 rows are refused",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if len(items) > BATCH_MAX_ITEMS:",
+  "new": "    if len(items) >= BATCH_MAX_ITEMS:",
+  "tests": "tests/test_network_batch.py -k \"limit_is_100_rows\""
+ },
+ {
+  "name": "the Kea receiver is not blocked",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "                blocks.append(_risk(\"kea_ha_sync_target\", source=dhcp_sync.source_host))",
+  "new": "                warnings.append(_risk(\"kea_ha_sync_target\", source=dhcp_sync.source_host))",
+  "tests": "tests/test_network_batch.py -k \"kea_batch_on_the_receiver\""
+ },
+ {
+  "name": "a dnsmasq receiver is no risk",
+  "file": "app/services/network_batch_service.py",
+  "old": "                elif service == \"dnsmasq\" and role.role == \"receiver\":",
+  "new": "                elif False:",
+  "tests": "tests/test_network_batch.py -k \"dnsmasq_batch_on_the_receiver\""
+ },
+ {
+  "name": "an unknown HA role is no risk",
+  "file": "app/services/network_batch_service.py",
+  "old": "                if service in (\"unbound\", \"kea\") and role.role == \"unknown\" and role.unreadable:",
+  "new": "                if False:",
+  "tests": "tests/test_network_batch.py -k \"unreadable_ha_role\""
+ },
+ {
+  "name": "two reservations of one address are not seen",
+  "file": "app/services/network_batch_service.py",
+  "old": "                    _add_block(rows[touched[key]], \"batch_duplicate_reservation\", ip=ip)",
+  "new": "                    pass",
+  "tests": "tests/test_network_batch.py -k \"rows_that_hit_each_other\""
+ },
+ {
+  "name": "the same subnet twice is not seen",
+  "file": "app/services/network_batch_service.py",
+  "old": "                    _add_block(rows[touched_subnets[key]], \"batch_duplicate_subnet\", subnet=cidr)",
+  "new": "                    pass",
+  "tests": "tests/test_network_batch.py -k \"rows_that_hit_each_other\""
+ },
+ {
+  "name": "an add without values is not blocked",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if row[\"action\"] == \"add\" and not row[\"plan\"][\"changes\"]:",
+  "new": "        if False:",
+  "tests": "tests/test_network_batch.py -k \"add_that_adds_nothing\""
+ },
+ {
+  "name": "deleting a subnet that reservations use is not blocked",
+  "file": "app/services/network_batch_service.py",
+  "old": "                if any(subnet == row[\"uuid\"] or subnet is None for subnet in state.values()):",
+  "new": "                if False:",
+  "tests": "tests/test_network_batch.py -k \"takes_aliases_along_or_leaves_reservations\""
+ },
+ {
+  "name": "deleting aliases along with an override is not blocked",
+  "file": "app/services/network_batch_service.py",
+  "old": "            if aliases and (aliases[\"params\"].get(\"count\") or 0) > 0:",
+  "new": "            if False:",
+  "tests": "tests/test_network_batch.py -k \"takes_aliases_along_or_leaves_reservations\""
+ },
+ {
+  "name": "a delete with values we do not send is no risk",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if row[\"lossy\"]:\n            row[\"risks\"].append",
+  "new": "        if False:\n            row[\"risks\"].append",
+  "tests": "tests/test_network_batch.py -k \"values_we_do_not_send\""
+ },
+ {
+  "name": "a batch that never ended is not flagged",
+  "file": "app/services/network_batch_service.py",
+  "old": "status=\"interrupted\",",
+  "new": "status=\"applied\",",
+  "tests": "tests/test_network_batch.py -k \"never_ended_is_flagged\""
+ },
+ {
+  "name": "an unfinished earlier batch is no risk",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if unfinished:\n            batch_risks.append",
+  "new": "        if False:\n            batch_risks.append",
+  "tests": "tests/test_network_batch.py -k \"never_ended_is_flagged\""
+ },
+ {
+  "name": "the preview is allowed without hosts.read",
+  "file": "app/routers/network_batch.py",
+  "old": "    if not permissions.has(request, \"hosts.read\"):",
+  "new": "    if False:",
+  "tests": "tests/test_network_batch.py -k \"preview_needs_hosts_read\""
+ },
+ {
+  "name": "the preview interval is not kept",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if interval:\n        wait = dhcp_leases.claim(host.id, \"batch_preview\", PREVIEW_INTERVAL)",
+  "new": "    if False:\n        wait = dhcp_leases.claim(host.id, \"batch_preview\", PREVIEW_INTERVAL)",
+  "tests": "tests/test_network_batch.py -k \"second_preview_within_the_interval\""
+ },
+ {
+  "name": "the number of parallel previews is not limited",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if _previews.locked():\n        raise api_error(429",
+  "new": "    if False:\n        raise api_error(429",
+  "tests": "tests/test_network_batch.py -k \"two_previews_at_a_time\""
+ },
+ {
+  "name": "the batch stops when the caller is cancelled",
+  "file": "app/routers/network_batch.py",
+  "old": "            await asyncio.shield(task)",
+  "new": "            await task",
+  "tests": "tests/test_network_batch.py -k \"cancelled_caller\""
+ },
+ {
+  "name": "the blank form of a kind is read again for every deleted row",
+  "file": "app/services/network_batch_service.py",
+  "old": "@memoized\nasync def _blank_template(",
+  "new": "async def _blank_template(",
+  "tests": "tests/test_network_batch.py -k \"blank_form_of_a_kind_once\""
+ },
+ {
+  "name": "the alarm leaves out a batch whose apply is uncertain",
+  "file": "app/services/notification_checks.py",
+  "old": "        if end is not None and end.status in batches.BAD_ENDS:",
+  "new": "        if end is not None and end.status in (\"partial\", \"interrupted\"):",
+  "tests": "tests/test_network_batch.py -k \"running_batch_and_a_clean_end\""
+ },
+ {
+  "name": "the alarm is raised for a clean end",
+  "file": "app/services/notification_checks.py",
+  "old": "        if end is not None and end.status in batches.BAD_ENDS:",
+  "new": "        if end is not None:",
+  "tests": "tests/test_network_batch.py -k \"running_batch_and_a_clean_end\""
+ },
+ {
+  "name": "the batch is no host kind: the sweeper reads the firewall for it",
+  "file": "app/services/approval_service.py",
+  "old": "                elif route.kind not in registry.HOST_KINDS and checked < STALE_CHECKS_PER_SWEEP:",
+  "new": "                elif checked < STALE_CHECKS_PER_SWEEP:",
+  "tests": "tests/test_network_batch.py -k \"sweeper_does_not_read_the_firewall\""
+ },
+ {
+  "name": "the fingerprint of a batch ignores the rows",
+  "file": "app/services/approval_fingerprints.py",
+  "old": "        # that cannot be planned makes the token None, so a request whose rows turn bad afterwards is outdated.\n        body = _payload_dict(payload)\n        try:\n            basis = (await registry.preview_of(route, db, obj, payload=body))[\"token\"]",
+  "new": "        # that cannot be planned makes the token None, so a request whose rows turn bad afterwards is outdated.\n        body = _payload_dict(payload)\n        try:\n            basis = \"x\"",
+  "tests": "tests/test_network_batch.py -k \"fingerprint_of_a_batch\""
+ },
+ {
+  "name": "the batch preview is not shared between the picture and the fingerprint",
+  "file": "app/services/approval_registry.py",
+  "old": "    if memo is not None and key in memo:\n        return memo[key]",
+  "new": "    if False:\n        return memo[key]",
+  "tests": "tests/test_network_batch.py -k \"read_the_firewall_once_per_call\""
+ },
+ {
+  "name": "the batch is not a host kind of the register",
+  "file": "app/services/approval_registry.py",
+  "old": "HOST_KINDS = frozenset({\"network\", \"network_batch\", \"rule_order\"})",
+  "new": "HOST_KINDS = frozenset({\"network\", \"rule_order\"})",
+  "tests": "tests/test_approval_registry.py tests/test_network_batch.py -k \"register_knows_the_batch_route or duty_on_a_batch_is_refused\""
+ },
+ {
+  "name": "the approver confirms only the first of the batch's risk codes",
+  "file": "app/services/approval_service.py",
+  "old": "risks[position] = sorted({r[\"code\"] for r in preview.get(\"risks\") or []})",
+  "new": "risks[position] = sorted({r[\"code\"] for r in preview.get(\"risks\") or []})[:1]",
+  "tests": "tests/test_network_batch.py -k \"approver_confirms_the_union\""
+ },
+ {
+  "name": "a batch with a row error can be asked for",
+  "file": "app/services/approval_service.py",
+  "old": "if route.kind == \"network_batch\" and plan.get(\"token\") is None:",
+  "new": "if False:",
+  "tests": "tests/test_network_batch.py -k \"row_error_or_a_block_cannot_be_asked_for\""
+ },
+ {
+  "name": "a batch with a block can be asked for",
+  "file": "app/services/approval_service.py",
+  "old": "reasons=\", \".join(sorted({b[\"code\"] for b in plan[\"blocks\"]})))",
+  "new": "reasons=\"x\")\n        if False:\n            raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=\", \".join(sorted({b[\"code\"] for b in plan[\"blocks\"]})))",
+  "tests": "tests/test_network_batch.py -k \"row_error_or_a_block_cannot_be_asked_for\""
+ },
+ {
+  "name": "the sub-row of a written object is not saved",
+  "file": "app/services/network_batch_service.py",
+  "old": "    await _safe(_persist_row(host, run, entry, \"written\"))",
+  "new": "    pass",
+  "tests": "tests/test_network_batch.py -k \"refused_write_takes_back\""
+ },
+ {
+  "name": "a service is applied once per row, not once",
+  "file": "app/services/network_batch_service.py",
+  "old": "        services = [s for s in SERVICE_ORDER if any(service_of(r[\"kind\"]) == s for r in planned if r[\"verdict\"] in (\"new\", \"change\"))]",
+  "new": "        services = [service_of(r[\"kind\"]) for r in planned if r[\"verdict\"] in (\"new\", \"change\")]",
+  "tests": "tests/test_network_batch.py -k \"sets_and_deletes_are_written\""
+ },
+ {
+  "name": "an audit row that cannot be written stops the batch",
+  "file": "app/services/network_batch_service.py",
+  "old": "    except Exception as exc:  # noqa: BLE001\n        log.error(\"batch audit write failed: %s\", type(exc).__name__)\n        return False",
+  "new": "    except ZeroDivisionError:\n        return False",
+  "tests": "tests/test_network_batch.py -k \"audit_row_that_cannot_be_written\""
+ },
+ {
+  "name": "an unexpected error while writing is not caught",
+  "file": "app/services/network_batch_service.py",
+  "old": "    except Exception as exc:  # noqa: BLE001 - whatever went wrong between two writes",
+  "new": "    except KeyboardInterrupt as exc:  # whatever went wrong between two writes",
+  "tests": "tests/test_network_batch.py -k \"unexpected_error_while_writing\""
+ },
+ {
+  "name": "the write in flight is not remembered as unknown",
+  "file": "app/services/network_batch_service.py",
+  "old": "        run[\"inflight\"] = row[\"index\"]                    # until",
+  "new": "        run[\"inflight\"] = None                    # until",
+  "tests": "tests/test_network_batch.py -k \"unexpected_error_while_writing\""
+ },
+ {
+  "name": "an unexpected error in taking back is not caught",
+  "file": "app/services/network_batch_service.py",
+  "old": "    except Exception as exc:  # noqa: BLE001 - taking back itself broke",
+  "new": "    except KeyboardInterrupt as exc:  # taking back itself broke",
+  "tests": "tests/test_network_batch.py -k \"unexpected_error_in_taking_back\""
+ },
+ {
+  "name": "an unexpected error while applying is not caught",
+  "file": "app/services/network_batch_service.py",
+  "old": "    except Exception as exc:  # noqa: BLE001 - the apply may or may not have happened",
+  "new": "    except KeyboardInterrupt as exc:  # the apply may or may not have happened",
+  "tests": "tests/test_network_batch.py -k \"unexpected_error_while_applying\""
+ },
+ {
+  "name": "a uuid that does not fit the audit log is accepted from the firewall",
+  "file": "app/services/network_batch_service.py",
+  "old": "                ambiguous = not _valid_uuid(new_uuid)     # an add",
+  "new": "                ambiguous = not new_uuid     # an add",
+  "tests": "tests/test_network_batch.py -k \"uuid_the_firewall_gives\""
+ },
+ {
+  "name": "an unusable uuid is offered as a candidate",
+  "file": "app/services/network_batch_service.py",
+  "old": "    return \"unknown\", None, sorted(u for u in new if _valid_uuid(u))[:10]",
+  "new": "    return \"unknown\", None, sorted(new)[:10]",
+  "tests": "tests/test_network_batch.py -k \"unusable_uuid\""
+ },
+ {
+  "name": "a single new object with an unusable uuid is taken as the one written",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if _valid_uuid(candidate) and await _same_as(host, kind, candidate, send):",
+  "new": "        if await _same_as(host, kind, candidate, send):",
+  "tests": "tests/test_network_batch.py -k \"unusable_uuid\""
+ },
+ {
+  "name": "a stale acknowledgement keeps the guard throttle",
+  "file": "app/services/network_batch_service.py",
+  "old": "            ncs.release_guard_throttle(host)       # as the single change does",
+  "new": "            pass       # as the single change does",
+  "tests": "tests/test_network_batch.py -k \"stale_acknowledgement_gives_the_guard_throttle\""
+ },
+ {
+  "name": "a reservation added before the delete of its subnet is not counted",
+  "file": "app/services/network_batch_service.py",
+  "old": "                elif row[\"action\"] == \"add\":\n                    # A reservation this batch adds",
+  "new": "                elif False:\n                    # A reservation this batch adds",
+  "tests": "tests/test_network_batch.py -k \"reservation_added_before_the_delete\""
+ },
+ {
+  "name": "the time budget starts at the first write",
+  "file": "app/services/network_batch_service.py",
+  "old": "\"t0\": t0,",
+  "new": "\"t0\": _clock(),",
+  "tests": "tests/test_network_batch.py -k \"time_budget_runs_from_the_start\""
+ },
+ {
+  "name": "the fresh planning has no time limit",
+  "file": "app/services/network_batch_service.py",
+  "old": "await asyncio.wait_for(build_plan(db, host, request, fresh=True), PLAN_DEADLINE)",
+  "new": "await build_plan(db, host, request, fresh=True)",
+  "tests": "tests/test_network_batch.py -k \"too_slow_to_plan\""
+ },
+ {
+  "name": "a wrong token is not throttled",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if wait:       # the last call with a wrong token",
+  "new": "    if False:       # the last call with a wrong token",
+  "tests": "tests/test_network_batch.py -k \"wrong_token_costs_one\""
+ },
+ {
+  "name": "a wrong token is not remembered",
+  "file": "app/services/network_batch_service.py",
+  "old": "        _mismatch_at[_mismatch_key(host)] = _wall_clock()\n",
+  "new": "        pass\n",
+  "tests": "tests/test_network_batch.py -k \"wrong_token_costs_one\""
+ },
+ {
+  "name": "the approval reads a batch every time",
+  "file": "app/services/approval_registry.py",
+  "old": "    plan = network_batch_service.cached_preview(host, request) if display else None",
+  "new": "    plan = None",
+  "tests": "tests/test_network_batch.py -k \"approval_reads_a_batch_through_the_gate\""
+ },
+ {
+  "name": "the approval reads a batch without the gate",
+  "file": "app/services/approval_registry.py",
+  "old": "        plan = await network_batch_service.guarded_preview(db, host, request, interval=display, limit=not _batch_gate.get())",
+  "new": "        plan = await network_batch_service.preview(db, host, request)",
+  "tests": "tests/test_network_batch.py -k \"asking_for_and_approving_a_batch_wait\""
+ },
+ {
+  "name": "the open request is looked for after the read",
+  "file": "app/services/approval_service.py",
+  "old": "        found = await _find_open(db, early)\n",
+  "new": "        found = None\n",
+  "tests": "tests/test_network_batch.py -k \"approval_reads_a_batch_through_the_gate\""
+ },
+ {
+  "name": "a bare acknowledge confirms risks",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if now_codes and (not request.acknowledge or request.acknowledged_risks is None):",
+  "new": "    if now_codes and not request.acknowledge:",
+  "tests": "tests/test_network_batch.py -k \"bare_flag_is_not_enough\""
+ },
+ {
+  "name": "an invisible character in a value is accepted",
+  "file": "app/services/network_batch_service.py",
+  "old": "if has_hidden(value, allow=\"\\n\" if (item.kind, name) in ncs.MULTILINE_FIELDS else \"\"):",
+  "new": "if False:",
+  "tests": "tests/test_network_batch.py -k \"invisible_character\""
+ },
+ {
+  "name": "a uuid may walk a path",
+  "file": "app/schemas/network_batch.py",
+  "old": "    uuid: str | None = Field(default=None, pattern=r\"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$\")",
+  "new": "    uuid: str | None = Field(default=None, pattern=r\"^[A-Za-z0-9_.:-]{1,64}$\")",
+  "tests": "tests/test_network_batch.py -k \"uuid_must_be_a_real_uuid\""
+ },
+ {
+  "name": "a status call that fails counts as running",
+  "file": "app/services/network_batch_service.py",
+  "old": "            state[service] = \"unknown\"  # the apply was confirmed",
+  "new": "            state[service] = \"ok\"  # the apply was confirmed",
+  "tests": "tests/test_network_batch.py -k \"status_call_that_fails\""
+ },
+ {
+  "name": "the risks of a service nothing is written to are shown",
+  "file": "app/services/network_batch_service.py",
+  "old": "service_of(r[\"kind\"]) == service and r[\"verdict\"] in (\"new\", \"change\")):",
+  "new": "service_of(r[\"kind\"]) == service):",
+  "tests": "tests/test_network_batch.py -k \"risks_of_a_service_the_batch_does_not_write\""
+ },
+ {
+  "name": "the firewall's own words about a refusal are kept",
+  "file": "app/services/network_batch_service.py",
+  "old": "            return {\"index\": row[\"index\"], \"reason\": \"refused\", \"unknown\": []}",
+  "new": "            return {\"index\": row[\"index\"], \"reason\": str(refused), \"unknown\": []}",
+  "tests": "tests/test_network_batch.py -k \"what_the_firewall_says\""
+ },
+ {
+  "name": "the cancel scope does not shield the wait",
+  "file": "app/routers/network_batch.py",
+  "old": "    with anyio.CancelScope(shield=True):",
+  "new": "    if True:",
+  "tests": "tests/test_network_batch.py -k \"cancelled_request_of_the_real_app\""
+ },
+ {
+  "name": "the summary of a request does not count the risks",
+  "file": "app/services/approval_service.py",
+  "old": "        summary[\"params\"][\"risks\"] = len(plans[0].get(\"risks\") or [])",
+  "new": "        summary[\"params\"][\"risks\"] = 0",
+  "tests": "tests/test_network_batch.py -k \"summary_of_an_approval_request_counts\""
+ },
+ {
+  "name": "a refused preview uses up the slot of the firewall",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if _previews.locked():\n        raise api_error(429, ErrorCode.NETWORK_BATCH_THROTTLED, wait=PREVIEW_INTERVAL)\n",
+  "new": "    if interval:\n        dhcp_leases.claim(host.id, \"batch_preview\", PREVIEW_INTERVAL)\n    if _previews.locked():\n        raise api_error(429, ErrorCode.NETWORK_BATCH_THROTTLED, wait=PREVIEW_INTERVAL)\n",
+  "tests": "tests/test_network_batch.py -k \"busy_gate_refuses_does_not_use_up\""
+ },
+ {
+  "name": "a 429 'not now' ends an approved request",
+  "file": "app/services/approval_executor.py",
+  "old": "    if code == 429 and error[\"code\"] in RETRY_LATER:",
+  "new": "    if False:",
+  "tests": "tests/test_network_batch.py -k \"not_now_sends_an_approved_call_back or not_now_answer_of_the_execute\""
+ },
+ {
+  "name": "the replay check of the gate waits for a read slot",
+  "file": "app/services/approval_registry.py",
+  "old": "limit=not _batch_gate.get())",
+  "new": "limit=True)",
+  "tests": "tests/test_network_batch.py -k \"replay_check_of_the_gate\""
+ },
+ {
+  "name": "the decision, the gate and the execute read the display cache",
+  "file": "app/services/approval_registry.py",
+  "old": "network_batch_service.cached_preview(host, request) if display else None",
+  "new": "network_batch_service.cached_preview(host, request)",
+  "tests": "tests/test_network_batch.py -k \"goes_stale_when_the_firewall_changed\""
+ },
+ {
+  "name": "a wrong token of one account pauses everybody",
+  "file": "app/services/network_batch_service.py",
+  "old": "    return f\"{host.id}:{(audit_service.context.get() or {}).get('user_id') or '-'}\"",
+  "new": "    return f\"{host.id}:-\"",
+  "tests": "tests/test_network_batch.py -k \"wrong_token_of_one_account\""
+ },
+ {
+  "name": "an unexpected error names the first row",
+  "file": "app/services/network_batch_service.py",
+  "old": "        at = run[\"current\"] if run[\"current\"] is not None else writable[0][\"index\"]",
+  "new": "        at = writable[0][\"index\"]",
+  "tests": "tests/test_network_batch.py -k \"names_the_row_it_happened_in\""
+ },
+ {
+  "name": "an unclear sync target (nothing unreadable) becomes a batch risk without a host to name",
+  "file": "app/services/network_batch_service.py",
+  "old": "                if service in (\"unbound\", \"kea\") and role.role == \"unknown\" and role.unreadable:",
+  "new": "                if service in (\"unbound\", \"kea\") and role.role == \"unknown\":",
+  "tests": "tests/test_network_batch.py -k \"unclear_sync_target\""
+ }
+]

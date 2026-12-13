@@ -1,0 +1,457 @@
+[
+ {
+  "name": "the threshold comparison is strict (exactly at the threshold does not open)",
+  "file": "app/services/naming_sampler.py",
+  "old": "    return row.used * 100 >= percent * row.size",
+  "new": "    return row.used * 100 > percent * row.size",
+  "tests": "tests/test_naming_sampler.py -k \"two_samples_over_threshold\""
+ },
+ {
+  "name": "no hysteresis (closes at the threshold)",
+  "file": "app/services/naming_sampler.py",
+  "old": "HYSTERESIS_POINTS = 5",
+  "new": "HYSTERESIS_POINTS = 0",
+  "tests": "tests/test_naming_sampler.py -k \"two_samples_over_threshold or cycle_opens_once or stays_until_five_points\""
+ },
+ {
+  "name": "a larger hysteresis (ten points)",
+  "file": "app/services/naming_sampler.py",
+  "old": "HYSTERESIS_POINTS = 5",
+  "new": "HYSTERESIS_POINTS = 10",
+  "tests": "tests/test_naming_sampler.py -k \"two_samples_over_threshold or cycle_opens_once or stays_until_five_points\""
+ },
+ {
+  "name": "one sample is enough to open",
+  "file": "app/services/naming_sampler.py",
+  "old": "    if len(rows) < 2:\n        return None\n",
+  "new": "    if len(rows) < 1:\n        return None\n",
+  "tests": "tests/test_naming_sampler.py -k \"two_samples_over_threshold or one_sample\""
+ },
+ {
+  "name": "one of two samples over the line opens it",
+  "file": "app/services/naming_sampler.py",
+  "old": "    return first and second\n",
+  "new": "    return first or second\n",
+  "tests": "tests/test_naming_sampler.py -k \"two_samples_over_threshold or one_sample\""
+ },
+ {
+  "name": "an open alarm is judged by the opening rule, not the hysteresis",
+  "file": "app/services/naming_sampler.py",
+  "old": "        return _full(rows[0], threshold - HYSTERESIS_POINTS)\n",
+  "new": "        return _full(rows[0], threshold)\n",
+  "tests": "tests/test_naming_sampler.py -k \"two_samples_over_threshold or stays_until_five_points\""
+ },
+ {
+  "name": "the last address of a pool is outside",
+  "file": "app/services/naming_sampler.py",
+  "old": "low <= address <= high for low, high in pool.spans",
+  "new": "low <= address < high for low, high in pool.spans",
+  "tests": "tests/test_naming_sampler.py -k \"used_counts_only_addresses_inside or measures_every_pool\""
+ },
+ {
+  "name": "the first address of a pool is outside",
+  "file": "app/services/naming_sampler.py",
+  "old": "low <= address <= high for low, high in pool.spans",
+  "new": "low < address <= high for low, high in pool.spans",
+  "tests": "tests/test_naming_sampler.py -k \"used_counts_only_addresses_inside or measures_every_pool\""
+ },
+ {
+  "name": "an ended lease counts",
+  "file": "app/services/naming_sampler.py",
+  "old": "(lease.expires_at is not None and lease.expires_at <= now)",
+  "new": "(False)",
+  "tests": "tests/test_naming_sampler.py -k \"ended_lease or measures_every_pool\""
+ },
+ {
+  "name": "a lease that ends right now counts",
+  "file": "app/services/naming_sampler.py",
+  "old": "lease.expires_at <= now)",
+  "new": "lease.expires_at < now)",
+  "tests": "tests/test_naming_sampler.py -k \"ended_lease\""
+ },
+ {
+  "name": "an IPv6 lease counts",
+  "file": "app/services/naming_sampler.py",
+  "old": "if ip is not None and ip.version == 4 and lease.backend in out:",
+  "new": "if ip is not None and lease.backend in out:",
+  "tests": "tests/test_naming_sampler.py -k \"ended_lease\""
+ },
+ {
+  "name": "a lease of one service is counted for another",
+  "file": "app/services/naming_sampler.py",
+  "old": "        if ip is not None and ip.version == 4 and lease.backend in out:\n            out[lease.backend].add(int(ip))",
+  "new": "        if ip is not None and ip.version == 4 and lease.backend in out:\n            out[\"kea\"].add(int(ip))",
+  "tests": "tests/test_naming_sampler.py -k \"ended_lease or measures_every_pool\""
+ },
+ {
+  "name": "too many leases still give a number",
+  "file": "app/services/naming_sampler.py",
+  "old": "        counted = bool(pool.spans) and pool.service in answered and pool.service not in truncated\n",
+  "new": "        counted = bool(pool.spans) and pool.service in answered\n",
+  "tests": "tests/test_naming_sampler.py -k \"more_leases_than_one_read\""
+ },
+ {
+  "name": "a service that did not answer gives a number",
+  "file": "app/services/naming_sampler.py",
+  "old": "        counted = bool(pool.spans) and pool.service in answered and pool.service not in truncated\n",
+  "new": "        counted = bool(pool.spans) and pool.service not in truncated\n",
+  "tests": "tests/test_naming_sampler.py -k \"does_not_answer\""
+ },
+ {
+  "name": "a failing statistics call stops the DHCP part of the round",
+  "file": "app/services/naming_sampler.py",
+  "old": "if copy.fetched_at is not None and copy.data.services is not None else []",
+  "new": "if dns_row is not None and copy.fetched_at is not None and copy.data.services is not None else []",
+  "tests": "tests/test_naming_sampler.py -k \"failing_statistics_call\""
+ },
+ {
+  "name": "a switched-off service has pools",
+  "file": "app/services/naming_sampler.py",
+  "old": "return state is not None and state.installed is True and state.enabled is not False",
+  "new": "return state is not None and state.installed is True",
+  "tests": "tests/test_naming_sampler.py -k \"off_or_unknown\""
+ },
+ {
+  "name": "a service of unknown state has pools",
+  "file": "app/services/naming_sampler.py",
+  "old": "return state is not None and state.installed is True and state.enabled is not False",
+  "new": "return state is not None and state.installed is not False and state.enabled is not False",
+  "tests": "tests/test_naming_sampler.py -k \"off_or_unknown\""
+ },
+ {
+  "name": "a cache that was never read is used",
+  "file": "app/services/naming_sampler.py",
+  "old": "if copy.fetched_at is not None and copy.data.services is not None else []",
+  "new": "if copy.data.services is not None else []",
+  "tests": "tests/test_naming_sampler.py -k \"no_cache_yet\""
+ },
+ {
+  "name": "every service is asked, also without a pool",
+  "file": "app/services/naming_sampler.py",
+  "old": "            if other != name:\n                getattr(only, other).installed = False\n",
+  "new": "            if False:\n                getattr(only, other).installed = False\n",
+  "tests": "tests/test_naming_sampler.py -k \"only_services_with_a_pool\""
+ },
+ {
+  "name": "the text of an error is logged",
+  "file": "app/services/naming_sampler.py",
+  "old": "logger.warning(\"Name sampler for %s failed (%s)\", host.name, type(exc).__name__)",
+  "new": "logger.warning(\"Name sampler for %s failed (%s)\", host.name, exc)",
+  "tests": "tests/test_naming_sampler.py -k \"firewall_after_firewall\""
+ },
+ {
+  "name": "old rows are kept (the cutoff is turned round)",
+  "file": "app/services/naming_sampler.py",
+  "old": "NamingSample.sampled_at < _now() - timedelta(days=retention_days)",
+  "new": "NamingSample.sampled_at > _now() - timedelta(days=retention_days)",
+  "tests": "tests/test_naming_sampler.py -k \"rows_go_with_their_firewall\""
+ },
+ {
+  "name": "the oldest sample of a series wins",
+  "file": "app/services/naming_sampler.py",
+  "old": "        if k not in out or row.sampled_at > out[k].sampled_at:",
+  "new": "        if k not in out or row.sampled_at < out[k].sampled_at:",
+  "tests": "tests/test_naming_sampler.py -k \"metrics_only_fresh or dhcp_usage_route_gives\""
+ },
+ {
+  "name": "the old samples count as current (an hour)",
+  "file": "app/services/naming_sampler.py",
+  "old": "FRESH = timedelta(minutes=15)",
+  "new": "FRESH = timedelta(minutes=60)",
+  "tests": "tests/test_naming_sampler.py -k \"metrics_only_fresh or old_numbers_are_marked\""
+ },
+ {
+  "name": "the first sample of a bucket wins",
+  "file": "app/services/naming_sampler.py",
+  "old": "    for row in sorted(rows, key=lambda r: r.sampled_at):\n        last[",
+  "new": "    for row in sorted(rows, key=lambda r: r.sampled_at, reverse=True):\n        last[",
+  "tests": "tests/test_naming_sampler.py -k \"dhcp_usage_route_gives\""
+ },
+ {
+  "name": "a restart of Unbound gives a negative number",
+  "file": "app/services/naming_sampler.py",
+  "old": "row.value1 >= previous.value1:\n            buckets",
+  "new": "True:\n            buckets",
+  "tests": "tests/test_naming_sampler.py -k \"dns_series\""
+ },
+ {
+  "name": "a pool of another round is still listed",
+  "file": "app/services/naming_sampler.py",
+  "old": "        if newest - row.sampled_at > ROUND_TOLERANCE:\n            continue",
+  "new": "        if False:\n            continue",
+  "tests": "tests/test_naming_sampler.py -k \"dhcp_usage_route_gives\""
+ },
+ {
+  "name": "the history is longer than a day",
+  "file": "app/services/naming_sampler.py",
+  "old": "HISTORY = timedelta(hours=24)",
+  "new": "HISTORY = timedelta(hours=48)",
+  "tests": "tests/test_naming_sampler.py -k \"dhcp_usage_route_gives\""
+ },
+ {
+  "name": "a stale silent firewall resolves the alarm at once",
+  "file": "app/services/notification_checks.py",
+  "old": "            if was_open and host_id not in answering:\n                problems.preserve_prefixes.add(dedup)",
+  "new": "            if False:\n                problems.preserve_prefixes.add(dedup)",
+  "tests": "tests/test_naming_sampler.py -k \"silent_firewall\""
+ },
+ {
+  "name": "a vanished pool keeps the alarm open",
+  "file": "app/services/notification_checks.py",
+  "old": "            if was_open and host_id not in answering:",
+  "new": "            if was_open:",
+  "tests": "tests/test_naming_sampler.py -k \"silent_firewall\""
+ },
+ {
+  "name": "a stale pool is judged like a current one",
+  "file": "app/services/notification_checks.py",
+  "old": "        if now - rows[0].sampled_at > DHCP_POOL_FRESH:",
+  "new": "        if False:",
+  "tests": "tests/test_naming_sampler.py -k \"silent_firewall\""
+ },
+ {
+  "name": "the look-back is twelve hours",
+  "file": "app/services/notification_checks.py",
+  "old": "DHCP_POOL_WINDOW = timedelta(hours=6)",
+  "new": "DHCP_POOL_WINDOW = timedelta(hours=12)",
+  "tests": "tests/test_naming_sampler.py -k \"silent_firewall\""
+ },
+ {
+  "name": "a switched-off sampler still raises the alarm",
+  "file": "app/services/notification_checks.py",
+  "old": "    if not runtime_settings.value(\"naming_sampler_enabled\"):\n        return problems",
+  "new": "    if False:\n        return problems",
+  "tests": "tests/test_naming_sampler.py -k \"switched_off_sampler\""
+ },
+ {
+  "name": "the threshold is fixed at 90",
+  "file": "app/services/notification_checks.py",
+  "old": "    threshold = int(runtime_settings.value(\"dhcp_pool_alarm_percent\"))",
+  "new": "    threshold = 90",
+  "tests": "tests/test_naming_sampler.py -k \"threshold_is_the_setting\""
+ },
+ {
+  "name": "an uncounted sample closes an open alarm",
+  "file": "app/services/notification_checks.py",
+  "old": "        if verdict is None and was_open:\n            problems.preserve_prefixes.add(dedup)",
+  "new": "        if False:\n            problems.preserve_prefixes.add(dedup)",
+  "tests": "tests/test_naming_sampler.py -k \"uncounted_newest\""
+ },
+ {
+  "name": "a disabled firewall keeps its alarm",
+  "file": "app/services/notification_checks.py",
+  "old": "        if host is None:\n            continue\n        was_open",
+  "new": "        if False:\n            continue\n        was_open",
+  "tests": "tests/test_naming_sampler.py -k \"switched_off_sampler\""
+ },
+ {
+  "name": "the cache share is upside down",
+  "file": "app/services/metrics_service.py",
+  "old": "round(min(1.0, sample.value2 / sample.value1), 4)",
+  "new": "round(min(1.0, sample.value1 / sample.value2), 4)",
+  "tests": "tests/test_naming_sampler.py -k \"metrics_only_fresh\""
+ },
+ {
+  "name": "the used ratio is upside down",
+  "file": "app/services/metrics_service.py",
+  "old": "round(sample.used / sample.size, 4)",
+  "new": "round(sample.size / sample.used, 4)",
+  "tests": "tests/test_naming_sampler.py -k \"metrics_only_fresh\""
+ },
+ {
+  "name": "the pool size is exported as the use",
+  "file": "app/services/metrics_service.py",
+  "old": "out.sample(\"opnexus_host_dhcp_pool_size\", sample.size, **pool)",
+  "new": "out.sample(\"opnexus_host_dhcp_pool_size\", sample.used or 0, **pool)",
+  "tests": "tests/test_naming_sampler.py -k \"metrics_only_fresh\""
+ },
+ {
+  "name": "a bool setting accepts any value",
+  "file": "app/runtime_settings.py",
+  "old": "        if not isinstance(raw, bool):\n            raise SettingError(spec.key, \"Bitte Ja oder Nein angeben\")",
+  "new": "        if False:\n            raise SettingError(spec.key, \"Bitte Ja oder Nein angeben\")",
+  "tests": "tests/test_naming_sampler.py -k \"wrong_value_is_refused\""
+ },
+ {
+  "name": "the alarm limit starts at 40",
+  "file": "app/runtime_settings.py",
+  "old": "Spec(\"dhcp_pool_alarm_percent\", \"monitoring\", \"int\", \"dhcp_pool_alarm_percent\", \"percent\", 50, 99)",
+  "new": "Spec(\"dhcp_pool_alarm_percent\", \"monitoring\", \"int\", \"dhcp_pool_alarm_percent\", \"percent\", 40, 99)",
+  "tests": "tests/test_naming_sampler.py -k \"wrong_value_is_refused or switch_and_has_bounds\""
+ },
+ {
+  "name": "the alarm limit ends at 100",
+  "file": "app/runtime_settings.py",
+  "old": "\"dhcp_pool_alarm_percent\", \"percent\", 50, 99)",
+  "new": "\"dhcp_pool_alarm_percent\", \"percent\", 50, 100)",
+  "tests": "tests/test_naming_sampler.py -k \"wrong_value_is_refused or switch_and_has_bounds\""
+ },
+ {
+  "name": "the sampler is off by default",
+  "file": "app/config.py",
+  "old": "    naming_sampler_enabled: bool = True",
+  "new": "    naming_sampler_enabled: bool = False",
+  "tests": "tests/test_naming_sampler.py -k \"switch_and_has_bounds\""
+ },
+ {
+  "name": "the alarm default is 80",
+  "file": "app/config.py",
+  "old": "    dhcp_pool_alarm_percent: int = 90",
+  "new": "    dhcp_pool_alarm_percent: int = 80",
+  "tests": "tests/test_naming_sampler.py -k \"switch_and_has_bounds\""
+ },
+ {
+  "name": "the loop is not registered in the leader gate",
+  "file": "app/main.py",
+  "old": "        \"naming-sampler\": _naming_sampler_loop,\n",
+  "new": "",
+  "tests": "tests/test_naming_sampler.py -k \"registered\""
+ },
+ {
+  "name": "the loop runs although the sampler is off",
+  "file": "app/main.py",
+  "old": "                if runtime_settings.value(\"naming_sampler_enabled\"):\n                    result",
+  "new": "                if True:\n                    result",
+  "tests": "tests/test_naming_sampler.py -k \"sampler_off_writes_nothing\""
+ },
+ {
+  "name": "the sampler runs every minute",
+  "file": "app/main.py",
+  "old": "_NAMING_SAMPLER_INTERVAL_SECONDS = 300 ",
+  "new": "_NAMING_SAMPLER_INTERVAL_SECONDS = 60 ",
+  "tests": "tests/test_naming_sampler.py -k \"registered\""
+ },
+ {
+  "name": "an unknown firewall has a usage page",
+  "file": "app/routers/dhcp.py",
+  "old": "    await _host_row(db, host_id)\n    return await naming_sampler.dhcp_usage(db, host_id)",
+  "new": "    return await naming_sampler.dhcp_usage(db, host_id)",
+  "tests": "tests/test_naming_sampler.py -k \"without_samples_and_for_an_unknown\""
+ },
+ {
+  "name": "an unknown firewall has a DNS usage page",
+  "file": "app/routers/dhcp.py",
+  "old": "    await _host_row(db, host_id)\n    return await naming_sampler.dns_usage(db, host_id)",
+  "new": "    return await naming_sampler.dns_usage(db, host_id)",
+  "tests": "tests/test_naming_sampler.py -k \"without_samples_and_for_an_unknown\""
+ },
+ {
+  "name": "the usage route has no row in the route table",
+  "file": "app/route_permissions.py",
+  "old": "    ('GET', '/api/hosts/{host_id}/dhcp/usage', 'hosts.read', ''),",
+  "new": "",
+  "tests": "tests/test_permissions_equivalence.py -k every_route_has_a_row"
+ },
+ {
+  "name": "the DNS usage row has no route (typo)",
+  "file": "app/route_permissions.py",
+  "old": "'/api/hosts/{host_id}/dns/usage', 'hosts.read'",
+  "new": "'/api/hosts/{host_id}/dns/usagex', 'hosts.read'",
+  "tests": "tests/test_permissions_equivalence.py -k \"every_route_has_a_row or no_row_without_a_route\""
+ },
+ {
+  "name": "the samples do not go with their firewall",
+  "file": "migrations/versions/0046_naming_samples.py",
+  "old": "host_id uuid NOT NULL REFERENCES opnsense_hosts(id) ON DELETE CASCADE,\n            sampled_at",
+  "new": "host_id uuid NOT NULL REFERENCES opnsense_hosts(id),\n            sampled_at",
+  "tests": "tests/test_migrations.py -k 0046"
+ },
+ {
+  "name": "a counter is a 32-bit number",
+  "file": "migrations/versions/0046_naming_samples.py",
+  "old": "            value1 bigint,",
+  "new": "            value1 integer,",
+  "tests": "tests/test_migrations.py -k 0046"
+ },
+ {
+  "name": "the migration is not the head",
+  "file": "migrations/versions/0046_naming_samples.py",
+  "old": "down_revision = \"0045\"",
+  "new": "down_revision = \"0044\"",
+  "tests": "tests/test_migrations.py -k \"0046 or single_head\""
+ },
+ {
+  "name": "one long service spoils the pools of the others",
+  "file": "app/services/naming_sampler.py",
+  "old": "if service in answered and service not in truncated:",
+  "new": "if service in answered and not truncated:",
+  "tests": "tests/test_naming_sampler.py -k \"one_service_with_too_many\""
+ },
+ {
+  "name": "one long service spoils the pools of the others (pool rows)",
+  "file": "app/services/naming_sampler.py",
+  "old": "pool.service in answered and pool.service not in truncated\n",
+  "new": "pool.service in answered and not truncated\n",
+  "tests": "tests/test_naming_sampler.py -k \"one_service_with_too_many\""
+ },
+ {
+  "name": "a pool size is not cut to the column",
+  "file": "app/services/naming_sampler.py",
+  "old": "min(sum(high - low + 1 for low, high in self.spans), MAX_POOL_SIZE)",
+  "new": "sum(high - low + 1 for low, high in self.spans)",
+  "tests": "tests/test_naming_sampler.py -k \"absurd_range\""
+ },
+ {
+  "name": "a pool is not cut to its subnet",
+  "file": "app/services/naming_sampler.py",
+  "old": "[(max(low, first), min(high, last)) for low, high in",
+  "new": "[(low, high) for low, high in",
+  "tests": "tests/test_naming_sampler.py -k \"absurd_range\""
+ },
+ {
+  "name": "a gap in the series is the sum of the gap",
+  "file": "app/services/naming_sampler.py",
+  "old": "queries = round((row.value1 - previous.value1) / buckets)",
+  "new": "queries = row.value1 - previous.value1",
+  "tests": "tests/test_naming_sampler.py -k \"dns_series\""
+ },
+ {
+  "name": "the budget of a firewall is not enforced",
+  "file": "app/services/naming_sampler.py",
+  "old": "await asyncio.wait_for(sample_host(db, host, row), HOST_BUDGET_SECONDS)",
+  "new": "await sample_host(db, host, row)",
+  "tests": "tests/test_naming_sampler.py -k \"budget\""
+ },
+ {
+  "name": "the budget of a firewall is ten times longer",
+  "file": "app/services/naming_sampler.py",
+  "old": "HOST_BUDGET_SECONDS = 90\n",
+  "new": "HOST_BUDGET_SECONDS = 900\n",
+  "tests": "tests/test_naming_sampler.py -k \"budget\""
+ },
+ {
+  "name": "the cache is read once per firewall",
+  "file": "app/services/naming_sampler.py",
+  "old": "    pairs = await dhcp_inventory.cached_rows(db)  ",
+  "new": "    pairs = [pair for host_id in [h.id for h, _ in await dhcp_inventory.cached_rows(db)] for pair in await dhcp_inventory.cached_rows(db, [host_id])]  ",
+  "tests": "tests/test_naming_sampler.py -k \"budget_of_ninety\""
+ },
+ {
+  "name": "the loop does not ask the leader gate",
+  "file": "app/main.py",
+  "old": "        await leader.checkpoint()\n        cycle += 1\n        try:\n            async with SessionLocal() as db:\n                if runtime_settings.value(\"naming_sampler_enabled\")",
+  "new": "        cycle += 1\n        try:\n            async with SessionLocal() as db:\n                if runtime_settings.value(\"naming_sampler_enabled\")",
+  "tests": "tests/test_naming_sampler.py -k \"asks_the_leader_gate_first\""
+ },
+ {
+  "name": "a pool key that starts another key holds the other alarm open",
+  "file": "app/services/notification_checks.py",
+  "old": "dedup = f\"{host_id}:{key}|\"",
+  "new": "dedup = f\"{host_id}:{key}\"",
+  "tests": "tests/test_naming_sampler.py -k \"starts_another_pool_key\""
+ },
+ {
+  "name": "the time-only index is missing from the migration",
+  "file": "migrations/versions/0046_naming_samples.py",
+  "old": "    op.execute(\"CREATE INDEX IF NOT EXISTS ix_naming_samples_sampled_at ON naming_samples (sampled_at)\")\n",
+  "new": "    pass\n",
+  "tests": "tests/test_migrations.py -k \"0046\""
+ },
+ {
+  "name": "the time-only index is missing from the model",
+  "file": "app/models/naming_sample.py",
+  "old": ",\n                      # the reads over all firewalls (alarm, metrics) and the pruning ask for a time window only\n                      Index(\"ix_naming_samples_sampled_at\", \"sampled_at\"))",
+  "new": ")",
+  "tests": "tests/test_migrations.py -k \"0046\""
+ }
+]

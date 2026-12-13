@@ -1,0 +1,53 @@
+{
+  "_fixture": {
+    "source": "code",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "from source code, not live: the lab has no leases; envelope keys (total, rowCount, current, rows, interfaces) live, rows built from Dnsmasq/Api/LeasesController.php and scripts/dnsmasq/get_dnsmasq_leases.py (26.7.10)"
+  },
+  "total": 2,
+  "rowCount": 2,
+  "current": 1,
+  "rows": [
+    {
+      "expire": 1797000000,
+      "hwaddr": "00:00:5e:00:53:41",
+      "iaid": "",
+      "address": "192.0.2.101",
+      "hostname": "host-a",
+      "client_id": "01:00:00:5e:00:53:41",
+      "if": "vtnet1",
+      "if_descr": "LAN",
+      "if_name": "lan",
+      "mac_info": "ICANN, IANA Department",
+      "is_reserved": [],
+      "lease_type": "dynamic",
+      "sort_address": "04.192.000.002.101",
+      "sort_hwaddr": "000.000.094.000.083.065",
+      "sort_client_id": "001.000.000.094.000.083.065"
+    },
+    {
+      "expire": 1797003600,
+      "hwaddr": "00:00:5e:00:53:42",
+      "iaid": "",
+      "address": "192.0.2.150",
+      "hostname": "host-b",
+      "client_id": "*",
+      "if": "vtnet1",
+      "if_descr": "LAN",
+      "if_name": "lan",
+      "mac_info": "ICANN, IANA Department",
+      "is_reserved": [
+        "hwaddr"
+      ],
+      "lease_type": "static",
+      "sort_address": "04.192.000.002.150",
+      "sort_hwaddr": "000.000.094.000.083.066",
+      "sort_client_id": ""
+    }
+  ],
+  "interfaces": {
+    "lan": "LAN"
+  }
+}

@@ -1,0 +1,72 @@
+[
+ {
+  "name": "private peer address in a fixture",
+  "file": "tests/fixtures/opnsense_26_7/core_hasync_get_source.json",
+  "old": "\"synchronizetoip\": \"192.0.2.3\"",
+  "new": "\"synchronizetoip\": \"192.168.50.3\"",
+  "tests": "tests/test_opnsense_fixtures.py -k test_fixture_files_contain_no_private_addresses"
+ },
+ {
+  "name": "10.10 address in a range fixture",
+  "file": "tests/fixtures/opnsense_26_7/dnsmasq_search_range.json",
+  "old": "\"start_addr\": \"198.51.100.41\"",
+  "new": "\"start_addr\": \"10.20.30.41\"",
+  "tests": "tests/test_opnsense_fixtures.py -k test_fixture_files_contain_no_private_addresses"
+ },
+ {
+  "name": "172.16 address in a forward fixture",
+  "file": "tests/fixtures/opnsense_26_7/unbound_search_forward.json",
+  "old": "\"server\": \"127.0.0.1\"",
+  "new": "\"server\": \"172.30.5.9\"",
+  "tests": "tests/test_opnsense_fixtures.py -k test_fixture_files_contain_no_private_addresses"
+ },
+ {
+  "name": "password field back in the hasync source",
+  "file": "tests/fixtures/opnsense_26_7/core_hasync_get_source.json",
+  "old": "\"verifypeer\": \"0\",",
+  "new": "\"verifypeer\": \"0\",\n    \"password\": \"x\",",
+  "tests": "tests/test_opnsense_fixtures.py -k test_fixture_files_contain_no_private_addresses"
+ },
+ {
+  "name": "secret-like key back in the hasync source",
+  "file": "tests/fixtures/opnsense_26_7/core_hasync_get_source.json",
+  "old": "\"verifypeer\": \"0\",",
+  "new": "\"verifypeer\": \"0\",\n    \"sync_token\": \"x\",",
+  "tests": "tests/test_opnsense_fixtures.py -k test_no_fixture_carries_a_secret_field"
+ },
+ {
+  "name": "real-looking MAC in the dnsmasq leases",
+  "file": "tests/fixtures/opnsense_26_7/dnsmasq_leases_search.json",
+  "old": "\"hwaddr\": \"00:00:5e:00:53:41\"",
+  "new": "\"hwaddr\": \"aa:bb:cc:dd:ee:01\"",
+  "tests": "tests/test_opnsense_fixtures.py -k test_fixture_addresses_are_documentation_addresses_and_documentation_macs"
+ },
+ {
+  "name": "non-documentation public address in a fixture",
+  "file": "tests/fixtures/opnsense_26_7/unbound_search_dot.json",
+  "old": "\"server\": \"198.51.100.53\"",
+  "new": "\"server\": \"8.8.8.8\"",
+  "tests": "tests/test_opnsense_fixtures.py -k test_fixture_addresses_are_documentation_addresses_and_documentation_macs"
+ },
+ {
+  "name": "leases claim to be live",
+  "file": "tests/fixtures/opnsense_26_7/dnsmasq_leases_search.json",
+  "old": "\"source\": \"code\"",
+  "new": "\"source\": \"live\"",
+  "tests": "tests/test_opnsense_fixtures.py -k test_leases_and_the_receiver_are_marked_as_not_live"
+ },
+ {
+  "name": "receiver keeps a sync target",
+  "file": "tests/fixtures/opnsense_26_7/core_hasync_get_receiver.json",
+  "old": "\"synchronizetoip\": \"\"",
+  "new": "\"synchronizetoip\": \"192.0.2.3\"",
+  "tests": "tests/test_opnsense_fixtures.py -k test_source_and_receiver_differ_in_the_sync_target_only_in_role"
+ },
+ {
+  "name": "loader hands out the header",
+  "file": "tests/opnsense_fixtures.py",
+  "old": "    data.pop(\"_fixture\", None)\n",
+  "new": "",
+  "tests": "tests/test_opnsense_fixtures.py -k test_load_returns_the_answer_without_the_header"
+ }
+]

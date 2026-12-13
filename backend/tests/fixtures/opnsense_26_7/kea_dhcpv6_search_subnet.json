@@ -1,0 +1,43 @@
+{
+  "_fixture": {
+    "source": "live+derived",
+    "host": "test-fw-3",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "answer envelope live, the lab has no row; rows rebuilt from KeaDhcpv6.xml subnets.subnet6 (without the DDNS key secret) (code, not live)"
+  },
+  "rows": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000681",
+      "subnet_id": "1",
+      "subnet": "2001:db8:1::/64",
+      "valid_lifetime": "",
+      "allocator": "",
+      "pd-allocator": "",
+      "option_data_autocollect": "1",
+      "option_data.dns_servers": "",
+      "option_data.domain_search": "",
+      "option_data.v6_dnr": "",
+      "option": "",
+      "pools": "2001:db8:1::1000-2001:db8:1::2000",
+      "interface": "lan",
+      "%interface": "LAN",
+      "dynamic_prefix": "0",
+      "ddns_forward_zone": "",
+      "ddns_reverse_zone": "",
+      "ddns_qualifying_suffix": "",
+      "ddns_dns_server": "",
+      "ddns_dns_port": "",
+      "ddns_domain_key_name": "",
+      "ddns_domain_key_algorithm": "",
+      "ddns_override_no_update": "0",
+      "ddns_override_client_update": "0",
+      "ddns_update_on_renew": "0",
+      "ddns_conflict_resolution_mode": "",
+      "description": "lab v6 subnet"
+    }
+  ],
+  "rowCount": 1,
+  "total": 1,
+  "current": 1
+}

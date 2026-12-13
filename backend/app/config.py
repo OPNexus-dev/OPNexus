@@ -42,6 +42,16 @@ class Settings(BaseSettings):
     # From this share of the firewall's table-entry limit on, the alias preview shows the numbers (a hint, never a block).
     capacity_warn_percent: int = 80
 
+    # ── Network comparison of an HA cluster (app/services/network_drift_service.py, P2-02) ──
+    # A difference that only lies on the receiver of the HA config sync is "sync pending" and silent; after this many hours it alarms.
+    network_sync_grace_hours: int = 24
+
+    # ── Name and address sampler (app/services/naming_sampler.py, P2-08) ──
+    # Every five minutes: pool usage of the DHCP services and the Unbound sums, as numbers only (never a lease). Settings › Operation.
+    naming_sampler_enabled: bool = True
+    # A DHCP pool that is this full (percent) in two samples in a row raises the alarm `dhcp_pool_exhausted`; it closes five points below.
+    dhcp_pool_alarm_percent: int = 90
+
     # ── Update check (app/services/update_check_service.py) ───────────
     # Release-Feed im Format von GitHub/Forgejo `releases/latest`, z. B.
     #   https://api.github.com/repos/<owner>/<repo>/releases/latest

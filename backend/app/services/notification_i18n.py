@@ -85,6 +85,8 @@ LABELS_EN = {
     "rule_review_due": "Rule review due",
     "rule_expiring": "Rule expiring",
     "rule_expiry_problem": "Rule expiry not carried out",
+    "network_batch_partial": "Batch change did not end cleanly",
+    "dhcp_pool_exhausted": "DHCP pool almost full",
     "test": "Test notification",
 }
 
@@ -119,6 +121,9 @@ VALUES_EN = {
     # server disk
     "Platz schaffen (z. B. alte Images mit 'docker image prune', Log-Obergrenze unter Einstellungen › Logs senken) oder die Platte vergrößern. Läuft sie voll, bleibt die Datenbank stehen.":
         "Free up space (e.g. old images with 'docker image prune', lower the log limit under Settings › Logs) or enlarge the disk. If it fills up, the database stops.",
+    # DHCP pool (P2-08)
+    "Der Adressbereich ist fast voll: neue Geräte bekommen bald keine Adresse mehr. Den Bereich vergrößern, einen weiteren anlegen oder die alten Leases prüfen.":
+        "The address pool is almost full: new devices will soon get no address. Enlarge the pool, add another one or check the old leases.",
     # services
     "Dienst läuft nicht mehr; absichtlich gestoppt? Dann aus der Überwachungsliste nehmen.":
         "The service is no longer running; stopped on purpose? Then remove it from the watch list.",
@@ -149,8 +154,19 @@ VALUES_EN = {
     "kritisch": "critical", "hoch": "high", "mittel": "medium", "niedrig": "low", "Hinweis": "note",
 }
 
+# The object label of the network deviation alarm ("DHCP-Bereich <key>", see notification_checks._NETWORK_LABELS): German -> English.
+_NETWORK_OBJECTS_EN = {
+    "Schnittstelle": "Interface", "VLAN": "VLAN", "Virtuelle IP": "Virtual IP", "Gateway": "Gateway", "Route": "Route",
+    "DNS-Eintrag": "DNS entry", "DHCP-Host": "DHCP host", "DHCP-Subnetz": "DHCP subnet", "DHCP-Reservierung": "DHCP reservation",
+    "DHCP-Bereich": "DHCP range", "DHCP-Dienst": "DHCP service", "DNS-Weiterleitung": "DNS forward",
+    "Kea-HA": "Kea HA",
+}
+_NETWORK_OBJECT_RE = re.compile(r"^(" + "|".join(re.escape(k) for k in sorted(_NETWORK_OBJECTS_EN, key=len, reverse=True)) + r") ")
+
 # Parts inside longer values (applied in order).
 _SUBSTITUTIONS_EN = [
+    (_NETWORK_OBJECT_RE, lambda m: _NETWORK_OBJECTS_EN[m.group(1)] + " "),
+    (re.compile(r"^Sync steht seit über (\d+) h aus$"), r"sync pending for over \1 h"),
     (re.compile(r"^Festplatte "), "Disk "),
     (re.compile(r"\bPaketverlust\b"), "Packet loss"),
     (re.compile(r"\bLatenz\b"), "Latency"),
@@ -191,7 +207,7 @@ _KIND_NAMES = {
     "hierarchy_rule": ("Hierarchie-Regel", "Hierarchy rule"), "hierarchy_group": ("Hierarchie-Gruppe", "Hierarchy group"),
     "ipsec": ("IPsec-Tunnel", "IPsec tunnel"), "openvpn": ("OpenVPN-Instanz", "OpenVPN instance"), "wireguard": ("WireGuard-Tunnel", "WireGuard tunnel"),
     "certificate": ("Zertifikat", "Certificate"), "acme_account": ("ACME-Konto", "ACME account"), "acme_request": ("ACME-Zertifikat", "ACME certificate"),
-    "network": ("Netzwerkänderung", "Network change"), "rule_order": ("Regelreihenfolge", "Rule order"),
+    "network": ("Netzwerkänderung", "Network change"), "network_batch": ("Sammeländerung", "Batch change"), "rule_order": ("Regelreihenfolge", "Rule order"),
 }
 _ACTION_NAMES = {
     "deploy": ("ausrollen", "deploy"), "remove": ("von der Firewall entfernen", "remove from the firewall"), "delete": ("löschen", "delete"),

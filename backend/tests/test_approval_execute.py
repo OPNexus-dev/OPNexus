@@ -176,7 +176,7 @@ def test_the_answer_of_the_endpoint_decides_the_state_of_the_request(status, bod
 def test_the_retryable_refusals_are_exactly_the_documented_ones():
     """A refusal that is not on this list must never put a request back to open (it may have written something), and one that is must."""
     assert executor.RETRYABLE == {
-        "MANAGEMENT_PATH_AT_RISK", "NETWORK_ACK_REQUIRED", "OPEN_HOST_MAINTENANCE_BLOCKS_DEPLOY", "OPEN_RESTORE_BLOCKS_DEPLOY",
+        "MANAGEMENT_PATH_AT_RISK", "NETWORK_ACK_REQUIRED", "NETWORK_ACK_STALE", "NETWORK_CHANGE_RUNNING", "OPEN_HOST_MAINTENANCE_BLOCKS_DEPLOY", "OPEN_RESTORE_BLOCKS_DEPLOY",
         "OPEN_CLEANUP_BLOCKS_DEPLOY", "OPEN_ORDER_CHANGE_BLOCKS_DEPLOY", "OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN"}
 
 
@@ -499,8 +499,74 @@ async def test_a_network_secret_is_kept_in_a_file_not_in_the_database_and_reache
 
     done = await client.post(f"/api/approvals/{made['id']}/approve", json={"acknowledge_network_risk": True})
     assert done.status_code == 200 and done.json()["request"]["status"] == "executed", done.text
-    assert executed == [{"host": "fw1", "kind": "vip", "action": "add", "fields": NETWORK_FIELDS, "token": executed[0]["token"], "acknowledged": True}]
+    assert executed == [{"host": "fw1", "kind": "vip", "action": "add", "fields": NETWORK_FIELDS, "token": executed[0]["token"], "acknowledged": True,
+                         "acknowledged_risks": []}]
     assert approval_secret_store.load(request_id) is None                      # gone with the end of the request
+
+
+@pytest.mark.asyncio
+async def test_an_approved_network_change_that_meets_a_running_apply_leaves_the_request_open(client, op, world, monkeypatch):
+    """P2-18 review M-A: a blocklist apply on the same firewall holds the lease; the approval is refused before anything is written and the request is
+    open again, not failed. (The fake execute takes the real lease first, like ``network_change_service.execute``.)"""
+    from types import SimpleNamespace
+    from app.services import network_change_service as svc
+    executed = gate_network(monkeypatch)
+    fake = svc.execute
+
+    async def leased(db, host, *args, **kwargs):
+        async with svc.network_lease(host):
+            return await fake(db, host, *args, **kwargs)
+    monkeypatch.setattr(svc, "execute", leased)
+    await set_mode("all")
+    made = await ask_ok(op, _network_call(world["host_id"]))
+    async with svc.network_lease(SimpleNamespace(id=uuid.UUID(world["host_id"]))):
+        busy = await client.post(f"/api/approvals/{made['id']}/approve", json={"acknowledge_network_risk": True})
+    assert busy.status_code == 409 and code_of(busy) == "NETWORK_CHANGE_RUNNING", busy.text
+    row = await row_of(made["id"])
+    assert row.status == "open" and row.nonce_hash is None and row.result["error"]["code"] == "NETWORK_CHANGE_RUNNING" and executed == []
+    done = await client.post(f"/api/approvals/{made['id']}/approve", json={"acknowledge_network_risk": True})
+    assert done.status_code == 200 and done.json()["request"]["status"] == "executed", done.text
+    assert len(executed) == 1
+
+
+@pytest.mark.asyncio
+async def test_approved_request_carries_the_approvers_risk_list(client, op, world, monkeypatch):
+    """Q7-03: with the network acknowledgement the approver confirms the risks the preview shows NOW; the stored call never holds a list."""
+    executed = gate_network(monkeypatch, risks=("hostname_dns", "dhcp_managed_host"))
+    await set_mode("all")
+    sent = {**_network_call(world["host_id"]), "body": {**_network_call(world["host_id"])["body"], "acknowledge": True, "acknowledged_risks": ["tunable_change"]}}
+    made = await ask_ok(op, sent)
+    row = await row_of(made["id"])
+    assert "acknowledged_risks" not in row.call_body and "acknowledge" not in row.call_body, "the requester cannot give a confirmation"
+    done = await client.post(f"/api/approvals/{made['id']}/approve", json={"acknowledge_network_risk": True})
+    assert done.status_code == 200, done.text
+    assert executed[0]["acknowledged"] is True and executed[0]["acknowledged_risks"] == ["dhcp_managed_host", "hostname_dns"]
+
+
+@pytest.mark.asyncio
+async def test_without_the_network_acknowledgement_the_approver_confirms_no_risk(client, op, world, monkeypatch):
+    executed = gate_network(monkeypatch, risks=("hostname_dns",))
+    await set_mode("all")
+    made = await ask_ok(op, _network_call(world["host_id"]))
+    done = await client.post(f"/api/approvals/{made['id']}/approve", json={})
+    assert done.status_code == 200, done.text
+    assert executed[0]["acknowledged"] is False and executed[0]["acknowledged_risks"] is None
+
+
+def test_build_call_gives_the_risk_list_only_with_the_acknowledgement_and_only_to_a_route_that_takes_it():
+    from types import SimpleNamespace
+
+    from app.services import approval_registry as registry
+    row = SimpleNamespace(call_body={"kind": "vlan", "action": "add", "fields": {}}, call_query={}, call_method="POST", call_path="/x")
+    route = registry.BY_KEY["network.execute"]
+    asked = dict(acknowledge_management=False, tokens={0: "t" * 64}, secrets=None, risks={0: ["b_risk", "a_risk"]})
+    assert executor.build_call(route, row, acknowledge_network=True, **asked).body["acknowledged_risks"] == ["b_risk", "a_risk"]
+    assert "acknowledged_risks" not in executor.build_call(route, row, acknowledge_network=False, **asked).body
+    assert "acknowledged_risks" not in executor.build_call(route, row, acknowledge_network=True, **{**asked, "risks": None}).body
+    assert executor.build_call(route, row, acknowledge_network=True, **{**asked, "risks": {0: []}}).body["acknowledged_risks"] == []
+    other = registry.BY_KEY["rules.deploy"]
+    assert "acknowledged_risks" not in (executor.build_call(other, SimpleNamespace(call_body={}, call_query={}, call_method="POST", call_path="/y"),
+                                                           acknowledge_network=True, **asked).body or {})
 
 
 @pytest.mark.asyncio

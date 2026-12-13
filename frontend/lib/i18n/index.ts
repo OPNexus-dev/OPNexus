@@ -83,6 +83,10 @@ const CODE_LIST_PARAMS: Record<string, { param: string; prefix: string }> = {
   GUI_GATEWAY_NOT_CONFIGURED: { param: "reasons", prefix: "guiAccess.reason" },
   NETWORK_CHANGE_BLOCKED: { param: "reasons", prefix: "network.blocks" },
   NETWORK_ACK_REQUIRED: { param: "reasons", prefix: "network.risks" },
+  NETWORK_ACK_STALE: { param: "now", prefix: "network.risks" },
+  NETWORK_BATCH_INVALID: { param: "reason", prefix: "network.batch.invalid" },
+  NETWORK_BATCH_ROLLED_BACK: { param: "reason", prefix: "network.batch.failure" },
+  CSV_INVALID: { param: "reason", prefix: "network.csv.invalid" },
   PERMISSION_MISSING: { param: "permission", prefix: "accessRoles.perm" },
   ROLE_PERMISSION_NOT_YOURS: { param: "permissions", prefix: "accessRoles.perm" },
   HOST_CONNECTION_FAILED: { param: "reason", prefix: "hosts.connection" },
@@ -92,6 +96,16 @@ const CODE_LIST_PARAMS: Record<string, { param: string; prefix: string }> = {
   BEREINIGUNG_EINSTELLUNG_UNGUELTIG: { param: "reason", prefix: "cleanup.settingsReason" },
 };
 
+/** The row numbers a batch refusal names (counted from 0 by the server) as the reader counts them (from 1). */
+function batchRowParams(params: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = { ...params };
+  for (const key of ["index", "other", "target"]) {
+    const n = Number(params[key]);
+    if (params[key] !== undefined && Number.isInteger(n)) out[key] = String(n + 1);
+  }
+  return out;
+}
+
 /** `reasons: "name_exists, proto_set"` -> readable sentences joined by " · "; an unknown code stays as it is.
  *  `reason_details` (JSON, code -> text) fills {detail}; placeholders nobody can fill are dropped. */
 export function translateReasonParams(language: Language, code: string, params?: Record<string, string>): Record<string, string> | undefined {
@@ -99,10 +113,14 @@ export function translateReasonParams(language: Language, code: string, params?:
   if (!spec || !params || typeof params[spec.param] !== "string") return params;
   let details: Record<string, string> = {};
   try { details = JSON.parse(params.reason_details || "{}") as Record<string, string>; } catch { /* plain codes only */ }
+  // The reason of an invalid batch names a row: the texts carry the row, the objects it points to and so on, and count rows from 1 like a spreadsheet.
+  const own = code === "NETWORK_BATCH_INVALID" ? batchRowParams(params) : code === "CSV_INVALID" ? params : {};
   const items = params[spec.param].split(",").map((r) => r.trim()).filter(Boolean).map((item) => {
     const key = `${spec.prefix}.${item}`;
-    const text = translate(language, key, details[item] !== undefined ? { detail: details[item] } : {});
+    const text = translate(language, key, details[item] !== undefined ? { ...own, detail: details[item] } : own);
     if (text === key) return item;
+    // The header text names what is missing, unknown and twice; a part nobody filled is dropped WITH its label (the server leaves it out the same way)
+    if (code === "CSV_INVALID") return text.replace(/\s*[^.]*\{\w+\}[^.]*\./g, "").replace(/ {2,}/g, " ").trim();
     // A placeholder without a value goes away together with the quotes/colon around it.
     return text.replace(/\s*[„“"'(]?\{\w+\}[“”"')]?/g, "").replace(/[:\s]+$/, "").replace(/ {2,}/g, " ").trim();
   });

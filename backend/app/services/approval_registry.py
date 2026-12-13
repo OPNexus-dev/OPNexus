@@ -16,8 +16,12 @@ Routers are imported lazily: this module is imported by the routers' own import 
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -93,7 +97,10 @@ ROUTES: tuple[Route, ...] = tuple(
         _r("acme_requests.sign", "POST", "/api/acme/certificates/{request_id}/sign", "acme_request", "sign", _C, "request_id"),
         _r("acme_requests.delete", "DELETE", "/api/acme/certificates/{request_id}", "acme_request", "delete", _C, "request_id"),
         _r("network.execute", "POST", "/api/hosts/{host_id}/network/changes", "network", "execute", _H, None, "host_id",
-           body={"kind", "action", "uuid", "fields", "preview_token", "acknowledge"}, ack={"acknowledge"}),
+           body={"kind", "action", "uuid", "fields", "preview_token", "acknowledge", "acknowledged_risks", "undo_of"}, ack={"acknowledge", "acknowledged_risks"}),
+        # 1.44 Phase 2, P2-06: up to 100 DNS/DHCP changes of one firewall as one call. `source`, `label` and `planned_at` (P2-20) are kept (else they would be dropped from the stored call).
+        _r("network.batch_execute", "POST", "/api/hosts/{host_id}/network/batches", "network_batch", "execute", _H, None, "host_id",
+           body={"items", "source", "label", "planned_at", "undo_of", "preview_token", "acknowledge", "acknowledged_risks", "comment"}, ack={"acknowledged_risks", "acknowledge"}),
     ]
 )
 # file:line and name of each handler (the def line, as of the code this register was written against; the test checks file and name)
@@ -137,6 +144,7 @@ _HANDLERS: dict[str, tuple[str, int, str]] = {
     "acme_requests.sign": ("routers/certificates.py", 275, "sign_acme_certificate_request"),
     "acme_requests.delete": ("routers/certificates.py", 306, "delete_acme_certificate_request"),
     "network.execute": ("routers/network.py", 50, "execute_change"),
+    "network.batch_execute": ("routers/network_batch.py", 73, "execute_batch"),
 }
 ROUTES = tuple(replace(r, source=f"{_HANDLERS[r.key][0]}:{_HANDLERS[r.key][1]} {_HANDLERS[r.key][2]}") for r in ROUTES)
 BY_KEY: dict[str, Route] = {r.key: r for r in ROUTES}
@@ -274,6 +282,8 @@ KINDS: dict[str, Kind] = {k.name: k for k in (
     _kind("acme_request", "app.models.acme_certificate_request:AcmeCertificateRequest"),
     _kind("hierarchy_group", "app.models.policy_hierarchy_group:PolicyHierarchyGroup"),
 )}
+# The kinds whose object is the firewall itself (no object id; the path names the firewall): a network change, a batch of them, a move of a rule.
+HOST_KINDS = frozenset({"network", "network_batch", "rule_order"})
 POLICY_KINDS = frozenset(k for k, v in KINDS.items() if v.preview)    # the eight with a preview token (and a deployment row per firewall)
 CERT_KINDS = frozenset({"certificate", "acme_account", "acme_request"})
 
@@ -286,7 +296,7 @@ def _resolve(spec: str):
 
 async def load(db: AsyncSession, route: Route, params: dict[str, uuid.UUID]):
     """The object of a call (with the relations the preview needs), or the firewall for network and order. None: it does not exist."""
-    if route.kind == "network" or route.kind == "rule_order":
+    if route.kind in HOST_KINDS:
         return await db.get(OpnsenseHost, params[route.host_param])
     kind = KINDS[route.kind]
     if kind.loader:
@@ -322,7 +332,7 @@ async def affected_hosts(route: Route, db: AsyncSession, obj, *, host: OpnsenseH
     """The firewalls this call would change: what the approval duty is decided on (a call that touches no firewall needs no approval).
     ``obj`` is the loaded object (the firewall itself for network and order), ``host`` the firewall named in the path of a remove."""
     kind = route.kind
-    if kind in ("network", "rule_order"):
+    if kind in HOST_KINDS:
         return [obj]
     if kind in CERT_KINDS:
         if route.action == "delete" and not obj.opnsense_uuid:
@@ -355,11 +365,11 @@ async def bulk_hosts(db: AsyncSession, payload: Any) -> list[OpnsenseHost]:
 
 def object_id(route: Route, obj) -> str | None:
     """What ``approval_items.object_id`` holds for this call: the object, nothing for a network change or a move (they are of a firewall)."""
-    return None if route.kind in ("network", "rule_order") else str(obj.id)
+    return None if route.kind in HOST_KINDS else str(obj.id)
 
 
 def item_host_id(route: Route, obj, host: OpnsenseHost | None) -> uuid.UUID | None:
-    if route.kind in ("network", "rule_order"):
+    if route.kind in HOST_KINDS:
         return obj.id
     return host.id if host is not None and route.action == "remove" else None
 
@@ -384,16 +394,66 @@ async def preview_of(route: Route, db: AsyncSession, obj, *, host: OpnsenseHost 
         body = payload if isinstance(payload, dict) else payload.model_dump()
         plan = await svc.preview(db, obj, body["kind"], body["action"], body.get("uuid"), body.get("fields") or {})
         return {k: v for k, v in plan.items() if not k.startswith("_")}
+    if route.kind == "network_batch":
+        return await batch_preview(db, obj, payload)
     return {"object": object_name(obj) if route.kind not in ("rule_order",) else None,
             "hosts": [h.name for h in await affected_hosts(route, db, obj, host=host, payload=payload)]}
 
 
 def summary_of(route: Route, obj, host: OpnsenseHost | None = None, payload: Any = None) -> dict:
     """``{code, params}`` for the line in the list: the front end writes the sentence (no prose in the database)."""
-    params: dict[str, Any] = {"name": object_name(obj) if route.kind not in ("network", "rule_order") else obj.name, "action": route.action}
+    params: dict[str, Any] = {"name": object_name(obj) if route.kind not in HOST_KINDS else obj.name, "action": route.action}
     if host is not None:
         params["host"] = host.name
     if route.kind == "network" and payload is not None:
         body = payload if isinstance(payload, dict) else payload.model_dump()
         params.update({"object": body.get("kind"), "change": body.get("action")})
+    if route.kind == "network_batch" and payload is not None:
+        body = payload if isinstance(payload, dict) else payload.model_dump()
+        params.update({"count": len(body.get("items") or []), "source": body.get("source") or "api", "label": (body.get("label") or "")[:120]})
     return {"code": f"approvals.summary.{route.key}", "params": params}
+
+
+# ── The preview of a batch, once per call (P2-06) ────────────────────────────────────────────────────────────────────────────────────
+# A batch preview reads about 130 values from the firewall. Making a request, deciding it and showing it each need the preview AND the fingerprint
+# (which is made of the preview's token): inside ``batch_preview_memo()`` the second ask of the same (firewall, body) gets the first answer. The memo
+# lives for the one call of the block and is never shared between calls: the gate and the endpoint under the lock always read anew.
+_batch_memo: ContextVar[dict | None] = ContextVar("opnexus_batch_preview_memo", default=None)
+_batch_display: ContextVar[bool] = ContextVar("opnexus_batch_preview_display", default=False)
+_batch_gate: ContextVar[bool] = ContextVar("opnexus_batch_preview_gate", default=False)
+
+
+@contextmanager
+def batch_preview_memo(display: bool = False, gate: bool = False):
+    """``display``: the block is about showing (asking for approval, looking at a request): a preview read in the last 30 s may be shown again and a
+    new read keeps the 5 s rhythm of the preview route. Without it (the decision, the gate, the execute) every read is made anew.
+    ``gate``: the replay check of an approved call (it must not be refused by the read gate: that would end the approval for a busy moment)."""
+    token, shown, gated = _batch_memo.set({}), _batch_display.set(display), _batch_gate.set(gate)
+    try:
+        yield
+    finally:
+        _batch_gate.reset(gated)
+        _batch_display.reset(shown)
+        _batch_memo.reset(token)
+
+
+async def batch_preview(db: AsyncSession, host: OpnsenseHost, payload: Any) -> dict:
+    """The preview of the batch in ``payload`` (a dict or the request model) for the picture of a request and for the fingerprint."""
+    from app.schemas.network_batch import NetworkBatchRequest
+    from app.services import network_batch_service
+    body = payload if isinstance(payload, dict) else payload.model_dump()
+    request = NetworkBatchRequest(**{k: body[k] for k in ("items", "source", "label", "planned_at") if k in body})
+    memo = _batch_memo.get()
+    key = (str(host.id), hashlib.sha256(json.dumps(request.model_dump(), sort_keys=True, default=str).encode()).hexdigest())
+    if memo is not None and key in memo:
+        return memo[key]
+    display = _batch_display.get()
+    plan = network_batch_service.cached_preview(host, request) if display else None
+    if plan is None:
+        # The same gate as the preview route (two reads at a time in this process; with `display` also one per firewall every 5 s).
+        plan = await network_batch_service.guarded_preview(db, host, request, interval=display, limit=not _batch_gate.get())
+        if display:
+            network_batch_service.remember_preview(host, request, plan)
+    if memo is not None:
+        memo[key] = plan
+    return plan

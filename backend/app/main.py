@@ -47,6 +47,13 @@ from app.routers import certificates as certificates_router
 from app.routers import network as network_router
 from app.routers import snapshots as snapshots_router
 from app.routers import network_drift as network_drift_router
+from app.routers import dns as dns_router
+from app.routers import dhcp as dhcp_router
+from app.routers import addresses as addresses_router
+from app.routers import dhcp_migration as dhcp_migration_router
+from app.routers import network_batch as network_batch_router
+from app.routers import network_undo as network_undo_router
+from app.routers import network_csv as network_csv_router
 from app.routers import diagnostics as diagnostics_router
 from app.routers import restore as restore_router
 from app.version import APP_VERSION
@@ -78,10 +85,11 @@ from app.services import carp_event_service, carp_maintenance_window_service
 from app.services import rule_history_service
 from app.services import rule_cleanup_service
 from app.services import rule_lifecycle_service
+from app.services import dhcp_inventory, dns_inventory, naming_sampler
 from app.services import rule_order_service
 from app.services import approval_service
 from app.services import heartbeat_service
-from app import leader
+from app import leader, log_filters
 
 # Without this, Python's root logger defaults to WARNING with no handler,
 # so every logger.info() call in the 5 background loops below (CARP role
@@ -94,6 +102,8 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+
+log_filters.install()     # P2-11: the search text of a request (`q`) never reaches uvicorn's access log
 
 logger = logging.getLogger(__name__)
 
@@ -420,6 +430,59 @@ async def _rule_lifecycle_loop():
         await asyncio.sleep(_RULE_LIFECYCLE_POLL_SECONDS)
 
 
+_NETWORK_INVENTORY_FIRST_RUN_SECONDS = 180
+_NETWORK_INVENTORY_INTERVAL_SECONDS = 900   # 15 minutes: one read per firewall (plan 1.44, B5)
+
+
+async def _network_inventory_loop():
+    """Eleventh background loop: keeps the cached network inventory (DNS: everything Unbound holds, services/dns_inventory.py; DHCP: the configuration
+    of the three DHCP services, services/dhcp_inventory.py, area "dhcp") of every enabled firewall current, firewall after firewall. Runs only on the leader (leader gate
+    "network-inventory"). A firewall that cannot be read gets an error code in its cache row; the loop itself never stops."""
+    await asyncio.sleep(_NETWORK_INVENTORY_FIRST_RUN_SECONDS)
+    while True:
+        await leader.checkpoint()
+        try:
+            async with SessionLocal() as db:
+                await dns_inventory.refresh_all(db)
+        except Exception:
+            logger.exception("Network inventory refresh failed")
+        try:     # separate: a failing DNS refresh must not skip the DHCP side
+            async with SessionLocal() as db:
+                await dhcp_inventory.refresh_all(db)     # P2-07: the DHCP side (configuration only, never a lease)
+        except Exception:
+            logger.exception("DHCP inventory refresh failed")
+        await asyncio.sleep(_NETWORK_INVENTORY_INTERVAL_SECONDS)
+
+
+_NAMING_SAMPLER_FIRST_RUN_SECONDS = 240
+_NAMING_SAMPLER_INTERVAL_SECONDS = 300          # five minutes: one Unbound call and at most three lease searches per firewall (P2-08)
+_NAMING_PRUNE_EVERY_N_CYCLES = 12               # about hourly
+
+
+async def _naming_sampler_loop():
+    """Twelfth background loop (P2-08): samples the DHCP pool use and the Unbound sums of every enabled firewall, firewall after firewall, as numbers
+    only (services/naming_sampler.py). Runs only on the leader (leader gate "naming-sampler"). The setting `naming_sampler_enabled` (Settings ›
+    Operation, default on) is read every round: while it is off nothing is asked of a firewall and nothing is written, old rows are still pruned."""
+    await asyncio.sleep(_NAMING_SAMPLER_FIRST_RUN_SECONDS)
+    cycle = 0
+    while True:
+        await leader.checkpoint()
+        cycle += 1
+        try:
+            async with SessionLocal() as db:
+                if runtime_settings.value("naming_sampler_enabled"):
+                    result = await naming_sampler.sample_all(db)
+                    if result["failed"]:
+                        logger.warning("Name sampler: %d of %d firewall(s) failed", result["failed"], result["hosts"])
+                if cycle % _NAMING_PRUNE_EVERY_N_CYCLES == 0:
+                    deleted = await naming_sampler.prune_old_samples(db, runtime_settings.value("resource_sample_retention_days"))
+                    if deleted:
+                        logger.info("Name sampler retention: %d old entries deleted", deleted)
+        except Exception:
+            logger.exception("Name sampler round failed")
+        await asyncio.sleep(_NAMING_SAMPLER_INTERVAL_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     conflicts = settings.gui_origin_conflicts()
@@ -464,6 +527,8 @@ async def lifespan(app: FastAPI):
         "backups": _backup_poll_loop,
         "rule-observe": _rule_observe_loop,
         "rule-lifecycle": _rule_lifecycle_loop,
+        "network-inventory": _network_inventory_loop,
+        "naming-sampler": _naming_sampler_loop,
     })
     gate_task = asyncio.create_task(leader.gate.run(), name="leader-gate")
     settings_task = asyncio.create_task(runtime_settings.refresh_loop(), name="runtime-settings")
@@ -568,7 +633,7 @@ app.add_middleware(
     # Browsers hide all but a few standard response headers cross-origin
     # by default — the backup-download endpoint's filename (carried in
     # Content-Disposition) needs this to reach the frontend's fetch().
-    expose_headers=["Content-Disposition"],
+    expose_headers=["Content-Disposition", "X-OPNexus-Truncated"],
 )
 
 app.include_router(auth.router)
@@ -656,6 +721,14 @@ app.include_router(capacity_router.router, prefix="/api")
 app.include_router(network_router.router, prefix="/api")
 app.include_router(snapshots_router.router, prefix="/api")
 app.include_router(network_drift_router.router, prefix="/api")
+app.include_router(dns_router.router, prefix="/api")      # 1.44 DNS strand: no routes yet (WP-00)
+app.include_router(dhcp_router.router, prefix="/api")     # 1.44 DHCP strand: no routes yet (WP-00)
+# 1.44 phase 2 (P2-00): empty routers, one per package that brings routes of its own; the routes come with the package.
+app.include_router(addresses_router.router, prefix="/api")
+app.include_router(dhcp_migration_router.router, prefix="/api")
+app.include_router(network_batch_router.router, prefix="/api")
+app.include_router(network_undo_router.router, prefix="/api")
+app.include_router(network_csv_router.router, prefix="/api")
 app.include_router(diagnostics_router.router, prefix="/api")
 app.include_router(resource_samples_router.router, prefix="/api")
 app.include_router(scheduled_maintenance_router.router, prefix="/api")

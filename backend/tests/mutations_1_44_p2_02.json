@@ -1,0 +1,394 @@
+[
+ {
+  "name": "grace comparison: exactly the grace period alarms",
+  "file": "app/services/network_drift_service.py",
+  "old": "now - since > grace:",
+  "new": "now - since >= grace:",
+  "tests": "tests/test_network_drift_sync.py -k test_pending_within_grace_is_silent"
+ },
+ {
+  "name": "grace period never ends",
+  "file": "app/services/network_drift_service.py",
+  "old": "and since is not None and now - since > grace:",
+  "new": "and since is not None and False:",
+  "tests": "tests/test_network_drift_sync.py -k test_pending_longer_than_grace_alarms"
+ },
+ {
+  "name": "overdue clock starts at every run (since not kept)",
+  "file": "app/services/network_drift_service.py",
+  "old": "since = prev.since if prev is not None and prev.status == stored else None",
+  "new": "since = None",
+  "tests": "tests/test_network_drift_sync.py -k test_the_state_is_built_up_over_the_runs_and_cleaned_when_the_rows_are_gone"
+ },
+ {
+  "name": "since survives a change of status",
+  "file": "app/services/network_drift_service.py",
+  "old": "since = prev.since if prev is not None and prev.status == stored else None",
+  "new": "since = prev.since if prev is not None else None",
+  "tests": "tests/test_network_drift_sync.py -k test_a_status_change_restarts_since"
+ },
+ {
+  "name": "deleted on source without having been seen equal",
+  "file": "app/services/network_drift_service.py",
+  "old": "return prev is not None and prev.all_equal_seen_at is not None and set(present) <= receivers",
+  "new": "return set(present) <= receivers",
+  "tests": "tests/test_network_drift_sync.py -k test_object_only_on_receiver_never_seen_equal_is_missing"
+ },
+ {
+  "name": "deleted on source although the entry is on the source",
+  "file": "app/services/network_drift_service.py",
+  "old": "and prev.all_equal_seen_at is not None and set(present) <= receivers",
+  "new": "and prev.all_equal_seen_at is not None",
+  "tests": "tests/test_network_drift_sync.py -k test_a_delete_is_only_recognised_when_the_entry_is_on_receivers_alone"
+ },
+ {
+  "name": "deleted on source never recognised",
+  "file": "app/services/network_drift_service.py",
+  "old": "elif row[\"status\"] == \"missing\" and _deleted_on_source(present, receivers, prev):",
+  "new": "elif False:",
+  "tests": "tests/test_network_drift_sync.py -k test_delete_on_source_is_pending_after_equal_seen"
+ },
+ {
+  "name": "every category is remembered as equal",
+  "file": "app/services/network_drift_service.py",
+  "old": "                if category in SYNC_ITEM:     # only what a sync can delete",
+  "new": "                if True:     # only what a sync can delete",
+  "tests": "tests/test_network_drift_sync.py -k test_only_sync_categories_are_remembered_as_equal"
+ },
+ {
+  "name": "an equal row is not remembered at all",
+  "file": "app/services/network_drift_service.py",
+  "old": "(equal_known if prev is not None else equal_new)[(category, skey)] = entry",
+  "new": "pass",
+  "tests": "tests/test_network_drift_sync.py -k test_the_state_is_built_up_over_the_runs_and_cleaned_when_the_rows_are_gone"
+ },
+ {
+  "name": "state of a category that could not be compared is dropped",
+  "file": "app/services/network_drift_service.py",
+  "old": "carried.update({k: v for k, v in seen.items() if k[0] == category})",
+  "new": "pass",
+  "tests": "tests/test_network_drift_sync.py -k test_a_category_that_could_not_be_compared_keeps_its_state"
+ },
+ {
+  "name": "state limit is one too many",
+  "file": "app/services/network_drift_service.py",
+  "old": "if len(new_state) >= MAX_SEEN_ROWS:",
+  "new": "if len(new_state) > MAX_SEEN_ROWS:",
+  "tests": "tests/test_network_drift_sync.py -k test_the_state_is_bounded"
+ },
+ {
+  "name": "equal rows crowd out the differences",
+  "file": "app/services/network_drift_service.py",
+  "old": "for group in (differing, carried, equal_known, equal_new):",
+  "new": "for group in (equal_known, equal_new, differing, carried):",
+  "tests": "tests/test_network_drift_sync.py -k test_the_state_is_bounded"
+ },
+ {
+  "name": "rows not seen again are kept",
+  "file": "app/services/network_drift_service.py",
+  "old": "for chunk in _chunks([k for k in old if k not in new]):",
+  "new": "for chunk in _chunks([]):",
+  "tests": "tests/test_network_drift_sync.py -k test_store_and_load_round_trip_writes_only_the_difference"
+ },
+ {
+  "name": "unchanged rows are written again",
+  "file": "app/services/network_drift_service.py",
+  "old": "changed = [(k, v) for k, v in new.items() if old.get(k) != v]",
+  "new": "changed = list(new.items())",
+  "tests": "tests/test_network_drift_sync.py -k test_nothing_is_written_when_nothing_changed"
+ },
+ {
+  "name": "the state of a vanished cluster stays",
+  "file": "app/services/notification_checks.py",
+  "old": "    await network_drift_service.purge_clusters(db, {name for name, members in by_cluster.items() if len(members) >= 2})",
+  "new": "    pass",
+  "tests": "tests/test_network_drift_sync.py -k test_the_state_of_a_cluster_that_is_gone_is_removed_by_the_check"
+ },
+ {
+  "name": "the check does not keep the state",
+  "file": "app/services/notification_checks.py",
+  "old": "compute_cluster(cluster_hosts, db, persist=True)",
+  "new": "compute_cluster(cluster_hosts, db, persist=False)",
+  "tests": "tests/test_network_drift_sync.py -k test_the_whole_way_delete_on_source_pending_then_overdue_alarm"
+ },
+ {
+  "name": "the check ignores the state (no db)",
+  "file": "app/services/notification_checks.py",
+  "old": "compute_cluster(cluster_hosts, db, persist=True)",
+  "new": "compute_cluster(cluster_hosts, None, persist=True)",
+  "tests": "tests/test_network_drift_sync.py -k test_the_whole_way_delete_on_source_pending_then_overdue_alarm"
+ },
+ {
+  "name": "an overdue row raises no alarm",
+  "file": "app/services/notification_checks.py",
+  "old": "            if row[\"status\"] == \"sync_pending\":\n                continue",
+  "new": "            if row[\"status\"] in (\"sync_pending\", \"sync_overdue\"):\n                continue",
+  "tests": "tests/test_network_drift_sync.py -k test_the_whole_way_delete_on_source_pending_then_overdue_alarm"
+ },
+ {
+  "name": "a pending row alarms",
+  "file": "app/services/notification_checks.py",
+  "old": "            if row[\"status\"] == \"sync_pending\":\n                continue",
+  "new": "            if False:\n                continue",
+  "tests": "tests/test_network_drift_sync.py -k test_sync_pending_raises_no_alarm"
+ },
+ {
+  "name": "the alarm text names a fixed period",
+  "file": "app/services/notification_checks.py",
+  "old": "status = f\"Sync steht seit über {grace_hours} h aus\"",
+  "new": "status = \"Sync steht seit über 24 h aus\"",
+  "tests": "tests/test_network_drift_sync.py -k test_the_whole_way_delete_on_source_pending_then_overdue_alarm"
+ },
+ {
+  "name": "the page writes the state too",
+  "file": "app/routers/network_drift.py",
+  "old": "compute_cluster(members, db)",
+  "new": "compute_cluster(members, db, persist=True)",
+  "tests": "tests/test_network_drift_sync.py -k test_the_page_reads_the_state_but_writes_nothing"
+ },
+ {
+  "name": "the grace period setting is ignored",
+  "file": "app/services/network_drift_service.py",
+  "old": "return timedelta(hours=int(runtime_settings.value(\"network_sync_grace_hours\")))",
+  "new": "return DEFAULT_GRACE",
+  "tests": "tests/test_network_drift_sync.py -k test_the_grace_period_is_the_setting"
+ },
+ {
+  "name": "grace period upper bound is 169",
+  "file": "app/runtime_settings.py",
+  "old": "\"network_sync_grace_hours\", \"hours\", 1, 168)",
+  "new": "\"network_sync_grace_hours\", \"hours\", 1, 169)",
+  "tests": "tests/test_runtime_settings.py -k test_the_sync_grace_period_is_a_notification_setting_with_bounds"
+ },
+ {
+  "name": "grace period lower bound is 0",
+  "file": "app/runtime_settings.py",
+  "old": "\"network_sync_grace_hours\", \"hours\", 1, 168)",
+  "new": "\"network_sync_grace_hours\", \"hours\", 0, 168)",
+  "tests": "tests/test_runtime_settings.py -k test_the_sync_grace_period_is_a_notification_setting_with_bounds"
+ },
+ {
+  "name": "grace period default is 25",
+  "file": "app/config.py",
+  "old": "network_sync_grace_hours: int = 24",
+  "new": "network_sync_grace_hours: int = 25",
+  "tests": "tests/test_runtime_settings.py -k test_the_sync_grace_period_is_a_notification_setting_with_bounds"
+ },
+ {
+  "name": "any node is a receiver, not only the target (sync_role)",
+  "file": "app/services/ha_sync_service.py",
+  "old": "        if target is not None and target in own[0]:\n            return SyncRole(\"receiver\", source_host=peer.name)",
+  "new": "        if True:\n            return SyncRole(\"receiver\", source_host=peer.name)",
+  "tests": "tests/test_network_drift_sync.py -k test_three_nodes_only_the_target_receives"
+ },
+ {
+  "name": "any node is a receiver, not only the target (receiver_items)",
+  "file": "app/services/ha_sync_service.py",
+  "old": "        owners = [host for host in candidates if target in known[host.name][0]]",
+  "new": "        owners = list(candidates)",
+  "tests": "tests/test_network_drift_sync.py -k test_three_nodes_only_the_target_receives"
+ },
+ {
+  "name": "a foreign target is not unknown",
+  "file": "app/services/ha_sync_service.py",
+  "old": "    if foreign is not None:\n        return SyncRole(\"unknown\"",
+  "new": "    if False:\n        return SyncRole(\"unknown\"",
+  "tests": "tests/test_network_drift_sync.py -k test_sync_target_not_a_peer_address_is_unknown"
+ },
+ {
+  "name": "a target owned by the third node is a foreign one for the uninvolved node",
+  "file": "app/services/ha_sync_service.py",
+  "old": "        if owned_elsewhere:\n            continue",
+  "new": "        if False:\n            continue",
+  "tests": "tests/test_network_drift_sync.py -k test_three_nodes_only_the_target_receives"
+ },
+ {
+  "name": "interface addresses are not read (management address only)",
+  "file": "app/services/ha_sync_service.py",
+  "old": "        found |= await network_service.interface_addresses(host)",
+  "new": "        raise OpnsenseAPIError(\"x\")",
+  "tests": "tests/test_network_drift_sync.py -k test_the_target_may_be_any_interface_address_of_the_receiver_and_the_management_address"
+ },
+ {
+  "name": "the management address is not used",
+  "file": "app/services/ha_sync_service.py",
+  "old": "    found |= await network_service.management_addresses(host)",
+  "new": "    pass",
+  "tests": "tests/test_network_drift_sync.py -k test_the_target_may_be_any_interface_address_of_the_receiver_and_the_management_address"
+ },
+ {
+  "name": "an unreadable interface list is cached",
+  "file": "app/services/ha_sync_service.py",
+  "old": "    if complete:\n        _addresses[host.id]",
+  "new": "    if True:\n        _addresses[host.id]",
+  "tests": "tests/test_network_drift_sync.py -k test_an_unreadable_interface_list_falls_back_to_the_management_address_and_is_not_cached"
+ },
+ {
+  "name": "the node addresses are never cached",
+  "file": "app/services/ha_sync_service.py",
+  "old": "    if cached is not None and time.monotonic() - cached[0] < ADDRESS_TTL_SECONDS:",
+  "new": "    if False:",
+  "tests": "tests/test_network_drift_sync.py -k test_the_node_addresses_are_read_once_in_five_minutes_and_never_returned"
+ },
+ {
+  "name": "the node addresses are cached for ever",
+  "file": "app/services/ha_sync_service.py",
+  "old": "    if cached is not None and time.monotonic() - cached[0] < ADDRESS_TTL_SECONDS:",
+  "new": "    if cached is not None:",
+  "tests": "tests/test_network_drift_sync.py -k test_the_node_addresses_are_read_once_in_five_minutes_and_never_returned"
+ },
+ {
+  "name": "an IPv6 scope breaks the comparison",
+  "file": "app/services/ha_sync_service.py",
+  "old": "str(_node(hasync).get(\"synchronizetoip\") or \"\").strip().split(\"%\")[0]",
+  "new": "str(_node(hasync).get(\"synchronizetoip\") or \"\")",
+  "tests": "tests/test_network_drift_sync.py -k test_the_target_may_be_any_interface_address_of_the_receiver_and_the_management_address"
+ },
+ {
+  "name": "unclear sync target blocks the DNS change",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "warnings.append(risk(\"dns_ha_sync_target_unclear\", source=sync.source_host) if unbound",
+  "new": "blocks.append(risk(\"dns_ha_sync_target_unclear\", source=sync.source_host) if unbound",
+  "tests": "tests/test_network_changes.py -k test_dns_change_with_a_sync_target_that_is_no_node_warns_but_is_not_blocked"
+ },
+ {
+  "name": "unclear sync target says nothing",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "elif sync.role == \"unknown\" and sync.reason == \"sync_target_not_a_peer\":",
+  "new": "elif False:",
+  "tests": "tests/test_network_changes.py -k test_dns_change_with_a_sync_target_that_is_no_node_warns_but_is_not_blocked"
+ },
+ {
+  "name": "migration 0045 re-parented",
+  "file": "migrations/versions/0045_network_drift_seen.py",
+  "old": "down_revision = \"0044\"",
+  "new": "down_revision = \"0043\"",
+  "tests": "tests/test_migrations.py -k test_the_migration_chain_has_a_single_head_after_0045"
+ },
+ {
+  "name": "migration 0045 downgrade does not drop the table",
+  "file": "migrations/versions/0045_network_drift_seen.py",
+  "old": "    op.execute(\"DROP TABLE IF EXISTS network_drift_seen\")",
+  "new": "    pass",
+  "tests": "tests/test_migrations.py -k test_0045_creates_the_network_drift_seen_table_and_is_idempotent"
+ },
+ {
+  "name": "migration 0045 key is not unique per cluster",
+  "file": "migrations/versions/0045_network_drift_seen.py",
+  "old": "PRIMARY KEY (cluster_name, category, key)",
+  "new": "PRIMARY KEY (cluster_name, key)",
+  "tests": "tests/test_migrations.py -k test_0045_creates_the_network_drift_seen_table_and_is_idempotent"
+ },
+ {
+  "name": "S1: an unreadable own interface list is ruled out as foreign",
+  "file": "app/services/ha_sync_service.py",
+  "old": "if target is not None and not own[1]:",
+  "new": "if False:",
+  "tests": "tests/test_network_drift_sync.py -k test_a_node_whose_interface_list_cannot_be_read_still_counts_as_receiver"
+ },
+ {
+  "name": "S1: an unreadable other node still proves a foreign target",
+  "file": "app/services/ha_sync_service.py",
+  "old": "        if not others_complete:\n            continue",
+  "new": "        if False:\n            continue",
+  "tests": "tests/test_network_drift_sync.py -k test_a_foreign_target_is_not_proven_while_another_node_cannot_be_read"
+ },
+ {
+  "name": "S1: the drift comparison ignores nodes that cannot be read",
+  "file": "app/services/ha_sync_service.py",
+  "old": "owners or [h for h in candidates if not known[h.name][1]]",
+  "new": "owners",
+  "tests": "tests/test_network_drift_sync.py -k test_a_node_whose_interface_list_cannot_be_read_still_counts_as_receiver"
+ },
+ {
+  "name": "S1: a node that cannot be read always receives",
+  "file": "app/services/ha_sync_service.py",
+  "old": "owners or [h for h in candidates if not known[h.name][1]]",
+  "new": "owners + [h for h in candidates if not known[h.name][1]]",
+  "tests": "tests/test_network_drift_sync.py -k test_a_node_that_is_known_to_own_the_target_wins_over_one_that_cannot_be_read"
+ },
+ {
+  "name": "S1: an unreadable list is counted as read",
+  "file": "app/services/ha_sync_service.py",
+  "old": "    except OpnsenseAPIError:\n        complete = False",
+  "new": "    except OpnsenseAPIError:\n        pass",
+  "tests": "tests/test_network_drift_sync.py -k test_a_node_whose_interface_list_cannot_be_read_still_counts_as_receiver"
+ },
+ {
+  "name": "S1: loopback is a node address",
+  "file": "app/services/network_service.py",
+  "old": "not ip.is_loopback and ",
+  "new": "",
+  "tests": "tests/test_network_drift_sync.py -k test_loopback_and_carp_addresses_are_no_node_addresses"
+ },
+ {
+  "name": "S1: a CARP address is a node address",
+  "file": "app/services/network_service.py",
+  "old": " and not address.vhid:",
+  "new": ":",
+  "tests": "tests/test_network_drift_sync.py -k test_loopback_and_carp_addresses_are_no_node_addresses"
+ },
+ {
+  "name": "S2: a long key is stored as it is",
+  "file": "app/services/network_drift_service.py",
+  "old": "    if len(key) <= MAX_KEY_LENGTH:\n        return key",
+  "new": "    if True:\n        return key",
+  "tests": "tests/test_network_drift_sync.py -k test_an_oversize_key_is_stored_without_an_error"
+ },
+ {
+  "name": "S2: the hash is not found again",
+  "file": "app/services/network_drift_service.py",
+  "old": "            skey = state_key(key)",
+  "new": "            skey = key",
+  "tests": "tests/test_network_drift_sync.py -k test_a_key_that_does_not_fit_the_column_is_remembered_under_a_hash"
+ },
+ {
+  "name": "S2: a failing write aborts the session",
+  "file": "app/services/network_drift_service.py",
+  "old": "    except SQLAlchemyError as exc:      # the savepoint",
+  "new": "    except KeyError as exc:      # the savepoint",
+  "tests": "tests/test_network_drift_sync.py -k test_a_database_error_while_storing_costs_only_the_state_of_this_cycle"
+ },
+ {
+  "name": "S2: a failing write runs outside a savepoint",
+  "file": "app/services/network_drift_service.py",
+  "old": "        async with db.begin_nested():\n            for chunk",
+  "new": "        if True:\n            for chunk",
+  "tests": "tests/test_network_drift_sync.py -k test_a_database_error_while_storing_costs_only_the_state_of_this_cycle"
+ },
+ {
+  "name": "S2: a failing purge aborts the checks",
+  "file": "app/services/network_drift_service.py",
+  "old": "    except SQLAlchemyError as exc:\n        logger.warning(\"The network comparison state could not be cleaned up",
+  "new": "    except KeyError as exc:\n        logger.warning(\"The network comparison state could not be cleaned up",
+  "tests": "tests/test_network_drift_sync.py -k test_a_failing_purge_does_not_abort_the_session_or_the_other_checks"
+ },
+ {
+  "name": "S3: the state stays while the check is off",
+  "file": "app/services/notification_service.py",
+  "old": "                await network_drift_service.purge_clusters(db, set())",
+  "new": "                pass",
+  "tests": "tests/test_network_drift_sync.py -k test_the_state_is_dropped_while_the_check_is_off"
+ },
+ {
+  "name": "S4: no warning for an unclear DHCP target",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "elif dhcp_sync is not None and dhcp_sync.role == \"unknown\" and dhcp_sync.reason == \"sync_target_not_a_peer\":\n            # P2-02/S-2: the source syncs",
+  "new": "elif False:\n            # P2-02/S-2: the source syncs",
+  "tests": "tests/test_network_changes.py -k test_dhcp_change_with_a_sync_target_that_is_no_node_warns_about_the_unclear_target"
+ },
+ {
+  "name": "S4: the unclear DHCP target is blocked",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "warnings.append(_risk(\"dhcp_ha_sync_target_unclear\", service=DHCP_KINDS[kind]",
+  "new": "blocks.append(_risk(\"dhcp_ha_sync_target_unclear\", service=DHCP_KINDS[kind]",
+  "tests": "tests/test_network_changes.py -k test_dhcp_change_with_a_sync_target_that_is_no_node_warns_about_the_unclear_target"
+ },
+ {
+  "name": "S4: an unclear Kea target is reported as unreadable",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            elif dhcp_sync is not None and dhcp_sync.role == \"unknown\" and dhcp_sync.reason == \"sync_target_not_a_peer\":\n                # P2-02/S-2: nothing is unreadable",
+  "new": "            elif False:\n                # P2-02/S-2: nothing is unreadable",
+  "tests": "tests/test_network_changes.py -k test_dhcp_change_with_a_sync_target_that_is_no_node_warns_about_the_unclear_target"
+ }
+]

@@ -122,6 +122,16 @@ async def compute(route: registry.Route, db: AsyncSession, obj, *, host: Opnsens
             raise api_error(502, ErrorCode.ORDER_HOST_UNREACHABLE, host=obj.name, reason=str(exc)[:200]) from exc
         return digest(ident, _host_state(obj), body.get("rule_uuid"), body.get("before_uuid"), [r["uuid"] for r in rows])
 
+    if kind == "network_batch":
+        # One token over every row (order, before values, the uuid sets of the kinds that are added to), read live like a single change; a row
+        # that cannot be planned makes the token None, so a request whose rows turn bad afterwards is outdated.
+        body = _payload_dict(payload)
+        try:
+            basis = (await registry.preview_of(route, db, obj, payload=body))["token"]
+        except OpnsenseAPIError as exc:
+            raise api_error(502, ErrorCode.HOST_REQUEST_FAILED, host=obj.name) from exc
+        return digest(ident, basis, _host_state(obj))
+
     if kind == "hierarchy_group":
         from app.services.policy_hierarchy_deploy_service import reassert_targets
         targets = await reassert_targets(db, obj)

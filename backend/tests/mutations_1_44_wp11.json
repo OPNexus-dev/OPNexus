@@ -1,0 +1,128 @@
+[
+ {
+  "name": "ISC 403 read as not installed",
+  "file": "app/services/dhcp_service.py",
+  "old": "        if status == 404:   # plugin not installed",
+  "new": "        if status in (403, 404):   # plugin not installed",
+  "tests": "tests/test_dhcp_service.py -k isc_403"
+ },
+ {
+  "name": "ISC 404 read as unknown",
+  "file": "app/services/dhcp_service.py",
+  "old": "        if status == 404:   # plugin not installed",
+  "new": "        if status == 999:   # plugin not installed",
+  "tests": "tests/test_dhcp_service.py -k isc_404"
+ },
+ {
+  "name": "dnsmasq active without a range",
+  "file": "app/services/dhcp_service.py",
+  "old": " and len(ranges) > 0",
+  "new": "",
+  "tests": "tests/test_dhcp_service.py -k without_a_range"
+ },
+ {
+  "name": "cache shorter than 300 s",
+  "file": "app/services/dhcp_service.py",
+  "old": "CACHE_SECONDS = 300",
+  "new": "CACHE_SECONDS = 30",
+  "tests": "tests/test_dhcp_service.py -k cached_for_300"
+ },
+ {
+  "name": "cache longer than 300 s",
+  "file": "app/services/dhcp_service.py",
+  "old": "CACHE_SECONDS = 300",
+  "new": "CACHE_SECONDS = 3000",
+  "tests": "tests/test_dhcp_service.py -k cached_for_300"
+ },
+ {
+  "name": "incomplete answer cached as long as a complete one",
+  "file": "app/services/dhcp_service.py",
+  "old": "CACHE_SECONDS_INCOMPLETE = 60",
+  "new": "CACHE_SECONDS_INCOMPLETE = 300",
+  "tests": "tests/test_dhcp_service.py -k incomplete_answer"
+ },
+ {
+  "name": "fresh ignored",
+  "file": "app/services/dhcp_service.py",
+  "old": "if cached and not fresh and now < cached[0]:",
+  "new": "if cached and now < cached[0]:",
+  "tests": "tests/test_dhcp_service.py -k cached_for_300"
+ },
+ {
+  "name": "two active services not mixed",
+  "file": "app/services/dhcp_service.py",
+  "old": "if len(active) > 1:",
+  "new": "if len(active) > 99:",
+  "tests": "tests/test_dhcp_service.py -k mixed"
+ },
+ {
+  "name": "unreadable part without an active service is none",
+  "file": "app/services/dhcp_service.py",
+  "old": "return \"unknown\" if any(s.enabled is None for s in (dnsmasq, kea, isc)) else \"none\"",
+  "new": "return \"none\"",
+  "tests": "tests/test_dhcp_service.py -k unknown"
+ },
+ {
+  "name": "installed ISC is active without a running dhcpd",
+  "file": "app/services/dhcp_service.py",
+  "old": "return DhcpServiceState(installed=True, enabled=running, running=running), True",
+  "new": "return DhcpServiceState(installed=True, enabled=True, running=running), True",
+  "tests": "tests/test_dhcp_service.py -k dhcpd"
+ },
+ {
+  "name": "lease rows fetched in full",
+  "file": "app/services/dhcp_service.py",
+  "old": "opnsense_client.isc_leases(host, row_count=1)",
+  "new": "opnsense_client.isc_leases(host, row_count=-1)",
+  "tests": "tests/test_dhcp_service.py -k no_lease_and_no_secret"
+ },
+ {
+  "name": "Kea running state guessed again (an unlisted Kea would be unknown instead of stopped)",
+  "file": "app/services/dhcp_service.py",
+  "old": "running=_running(services, *KEA_SERVICES),",
+  "new": "running=_running(services, *KEA_SERVICES, guessed=True),",
+  "tests": "tests/test_dhcp_service.py -k kea_is_active"
+ },
+ {
+  "name": "unreadable service state compared",
+  "file": "app/services/network_drift_service.py",
+  "old": "        if state.installed is None or state.enabled is None:\n            continue\n",
+  "new": "",
+  "tests": "tests/test_dhcp_service.py -k \"signatures or denies\""
+ },
+ {
+  "name": "category compared although a node has no detection",
+  "file": "app/services/network_drift_service.py",
+  "old": "(category == \"dhcp_service\" and len(service_sigs) < len(names))",
+  "new": "(category == \"dhcp_service\" and len(service_sigs) < 0)",
+  "tests": "tests/test_dhcp_service.py -k detection_failed"
+ },
+ {
+  "name": "a service unreadable on one node still compared",
+  "file": "app/services/network_drift_service.py",
+  "old": "{k: v for k, v in service_sigs[n].items() if k not in unreadable}",
+  "new": "dict(service_sigs[n])",
+  "tests": "tests/test_dhcp_service.py -k detection_failed"
+ },
+ {
+  "name": "alarm label of the service changed",
+  "file": "app/services/notification_checks.py",
+  "old": "\"dhcp_service\": \"DHCP-Dienst\"",
+  "new": "\"dhcp_service\": \"DHCP-Dienste\"",
+  "tests": "tests/test_dhcp_service.py -k isc_installed_on_one_node"
+ },
+ {
+  "name": "English label of the service missing",
+  "file": "app/services/notification_i18n.py",
+  "old": "\"DHCP-Dienst\": \"DHCP service\"",
+  "new": "\"DHCP-Dienst\": \"DHCP-Dienst\"",
+  "tests": "tests/test_notification_i18n.py -k network_deviation_object"
+ },
+ {
+  "name": "overview route readable without hosts.read",
+  "file": "app/route_permissions.py",
+  "old": "('GET', '/api/hosts/{host_id}/dhcp', 'hosts.read', '')",
+  "new": "('GET', '/api/hosts/{host_id}/dhcp', 'hosts.manage', '')",
+  "tests": "tests/test_permissions_equivalence.py"
+ }
+]

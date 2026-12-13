@@ -1,0 +1,345 @@
+[
+ {
+  "name": "Kea switched on while dnsmasq hands out addresses is not noticed",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "switching_on = _on(after) and not _on(current)",
+  "new": "switching_on = False",
+  "tests": "tests/test_kea_settings.py -k \"dnsmasq_hands_out or port_conflict or cannot_be_read_is_a_risk\""
+ },
+ {
+  "name": "the port conflict is not a block",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "        blocks.append(_risk(\"kea_blocked_by_dnsmasq\"))       # the interface conflict below",
+  "new": "        pass       # the interface conflict below",
+  "tests": "tests/test_kea_settings.py -k \"dnsmasq_hands_out or the_verdicts or enabling_kea\""
+ },
+ {
+  "name": "the port conflict is added next to the interface conflict of the same cause",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "if ctx.get(\"dnsmasq_exclusive\") and not any(c[\"service\"] == \"dnsmasq\" for c in ctx[\"conflicts\"]):",
+  "new": "if ctx.get(\"dnsmasq_exclusive\"):",
+  "tests": "tests/test_kea_settings.py -k \"one_block_not_two or enabling_kea_on_an_interface_with_an_active_dnsmasq or verdict\""
+ },
+ {
+  "name": "a dnsmasq that cannot be read is not a risk when Kea is switched on",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "            elif dnsmasq.enabled is None:\n                unknown.append(\"dnsmasq\")\n            # LD-1 (live 1.44)",
+  "new": "            elif False:\n                unknown.append(\"dnsmasq\")\n            # LD-1 (live 1.44)",
+  "tests": "tests/test_kea_settings.py -k \"cannot_be_read_is_a_risk\""
+ },
+ {
+  "name": "an unclear dnsmasq is named twice",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "\"conflict_unknown\": list(dict.fromkeys(unknown)),",
+  "new": "\"conflict_unknown\": unknown,",
+  "tests": "tests/test_kea_settings.py -k \"cannot_be_read_is_a_risk\""
+ },
+ {
+  "name": "Kea switched on is judged although dnsmasq has no ranges",
+  "file": "app/services/kea_settings_guard.py",
+  "old": "            if dnsmasq.enabled is True:\n                exclusive = True",
+  "new": "            if dnsmasq.enabled is not None:\n                exclusive = True",
+  "tests": "tests/test_kea_settings.py -k \"cannot_be_read_is_a_risk or dnsmasq_hands_out or another_interface\""
+ },
+ {
+  "name": "a dnsmasq range is allowed while Kea is on",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            if on is True:\n                blocks.append(_risk(\"dnsmasq_blocked_by_kea\"))",
+  "new": "            if False:\n                blocks.append(_risk(\"dnsmasq_blocked_by_kea\"))",
+  "tests": "tests/test_network_changes.py -k \"blocked_while_kea_is_switched_on\""
+ },
+ {
+  "name": "an unknown Kea is not a risk for a dnsmasq range",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            elif on is None:\n                risks.append(_risk(\"dhcp_kea_state_unknown\"))",
+  "new": "            elif False:\n                risks.append(_risk(\"dhcp_kea_state_unknown\"))",
+  "tests": "tests/test_network_changes.py -k \"kea_that_cannot_be_read\""
+ },
+ {
+  "name": "Kea is asked for an edit or delete of a dnsmasq range too",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    if kind == \"dhcp_range\" and action == \"add\":\n        context[\"kea_switched_on\"]",
+  "new": "    if kind == \"dhcp_range\":\n        context[\"kea_switched_on\"]",
+  "tests": "tests/test_network_changes.py -k \"free_and_only_an_add\""
+ },
+ {
+  "name": "a dnsmasq range is not looked at after the apply",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": ", \"dhcp_range\": \"dnsmasq\", \"dhcp_host\": \"dnsmasq\"}",
+  "new": "}",
+  "tests": "tests/test_network_changes.py -k \"did_not_come_back\" tests/test_dhcp_options.py -k \"is_on_but_does_not_run\""
+ },
+ {
+  "name": "a dnsmasq host is not looked at after the apply",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": ", \"dhcp_host\": \"dnsmasq\"}",
+  "new": "}",
+  "tests": "tests/test_network_changes.py -k \"did_not_come_back\""
+ },
+ {
+  "name": "the fresh read of the services is read from the cache",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    return await dhcp_service.detect(host, fresh=True)",
+  "new": "    return await dhcp_service.detect(host)",
+  "tests": "tests/test_network_changes.py -k \"real_reads_of_the_two_guards\""
+ },
+ {
+  "name": "the check of both services needs only one",
+  "file": "app/services/dhcp_checks.py",
+  "old": "kea.enabled is True and dnsmasq.enabled is True",
+  "new": "kea.enabled is True or dnsmasq.enabled is True",
+  "tests": "tests/test_dhcp_checks.py -k \"kea_and_dnsmasq or one_service_or_none\""
+ },
+ {
+  "name": "both services on is not reported",
+  "file": "app/services/dhcp_checks.py",
+  "old": "return [{\"service\": \"kea\", \"with\": \"dnsmasq\"}], False",
+  "new": "return [], False",
+  "tests": "tests/test_dhcp_checks.py -k \"kea_and_dnsmasq\""
+ },
+ {
+  "name": "an unclear service next to one that is on passes",
+  "file": "app/services/dhcp_checks.py",
+  "old": "return [], bool(unknown) and other_on",
+  "new": "return [], False",
+  "tests": "tests/test_dhcp_checks.py -k \"unknown_is_undecided\""
+ },
+ {
+  "name": "both services on is only a warning",
+  "file": "app/services/dhcp_checks.py",
+  "old": "_finding(w, IDS[15], \"error\", both, ())",
+  "new": "_finding(w, IDS[15], \"warning\", both, ())",
+  "tests": "tests/test_dhcp_checks.py -k \"severities_are_the_ones\""
+ },
+ {
+  "name": "a code that has its own table takes every encoding",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    if number in _ENCODINGS_BY_CODE:\n        return encoding in _ENCODINGS_BY_CODE[number]",
+  "new": "    if number in _ENCODINGS_BY_CODE:\n        return True",
+  "tests": "tests/test_dhcp_options.py -k \"encoding_the_firewall\""
+ },
+ {
+  "name": "a private code takes every encoding",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    if number in PRIVATE_CODES:\n        return encoding == \"hex\"",
+  "new": "    if number in PRIVATE_CODES:\n        return True",
+  "tests": "tests/test_dhcp_options.py -k \"encoding_the_firewall or eight_probes\""
+ },
+ {
+  "name": "the private range ends too early",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "PRIVATE_CODES = range(224, 255)",
+  "new": "PRIVATE_CODES = range(224, 254)",
+  "tests": "tests/test_dhcp_options.py -k \"encoding_the_firewall\""
+ },
+ {
+  "name": "vendor class takes only hex",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "_ENCODINGS_BY_CODE[60] = frozenset({\"hex\", \"string\"})",
+  "new": "_ENCODINGS_BY_CODE[60] = frozenset({\"hex\"})",
+  "tests": "tests/test_dhcp_options.py -k \"encoding_the_firewall\""
+ },
+ {
+  "name": "the encoding is not checked against the code",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        if not _encoding_allowed(merged.get(code, \"\"), merged[encoding]):",
+  "new": "        if False and not _encoding_allowed(merged.get(code, \"\"), merged[encoding]):",
+  "tests": "tests/test_dhcp_options.py -k \"encoding_the_firewall or eight_probes\""
+ },
+ {
+  "name": "a change of the code alone is not checked",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "touched.intersection((data, encoding, code))",
+  "new": "touched.intersection((data, encoding))",
+  "tests": "tests/test_dhcp_options.py -k \"code_counts_for_an_edit\""
+ },
+ {
+  "name": "the refused encoding is blamed on the data",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "raise api_error(422, ErrorCode.NETWORK_FIELD_INVALID, field=encoding)",
+  "new": "raise api_error(422, ErrorCode.NETWORK_FIELD_INVALID, field=data)",
+  "tests": "tests/test_dhcp_options.py -k \"refuses_for_the_code\""
+ },
+ {
+  "name": "hex may carry colons",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "_HEX_BYTES = re.compile(r\"(?:[0-9a-fA-F]{2})+\")",
+  "new": "_HEX_BYTES = re.compile(r\"(?:[0-9a-fA-F]{2}:?)+\")",
+  "tests": "tests/test_dhcp_options.py -k \"does_not_fit_its_encoding or eight_probes\""
+ },
+ {
+  "name": "hex may start with 0x",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "_HEX_BYTES = re.compile(r\"(?:[0-9a-fA-F]{2})+\")",
+  "new": "_HEX_BYTES = re.compile(r\"(?:0x)?(?:[0-9a-fA-F]{2})+\")",
+  "tests": "tests/test_dhcp_options.py -k \"does_not_fit_its_encoding or eight_probes\""
+ },
+ {
+  "name": "integers may be written in hex",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "_DECIMAL = re.compile(r\"-?[0-9]{1,12}\")",
+  "new": "_DECIMAL = re.compile(r\"-?(?:0x[0-9a-fA-F]{1,8}|[0-9]{1,12})\")",
+  "tests": "tests/test_dhcp_options.py -k \"does_not_fit_its_encoding or eight_probes\""
+ },
+ {
+  "name": "a boolean is case sensitive",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "return text.lower() in (\"true\", \"false\", \"0\", \"1\")",
+  "new": "return text in (\"true\", \"false\", \"0\", \"1\")",
+  "tests": "tests/test_dhcp_options.py -k \"fits_its_encoding_is_accepted or eight_probes\""
+ },
+ {
+  "name": "a trailing dot of an FQDN is accepted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    return 0 < len(name) <= 253 and all(_FQDN_LABEL.fullmatch(label) for label in name.split(\".\"))",
+  "new": "    return 0 < len(name.rstrip(\".\")) <= 253 and all(_FQDN_LABEL.fullmatch(label) for label in name.rstrip(\".\").split(\".\"))",
+  "tests": "tests/test_dhcp_options.py -k \"does_not_fit_its_encoding\""
+ },
+ {
+  "name": "a list of FQDNs is accepted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        return _fqdn_ok(text)",
+  "new": "        return all(_fqdn_ok(name.strip()) for name in text.split(\",\"))",
+  "tests": "tests/test_dhcp_options.py -k \"does_not_fit_its_encoding or eight_probes\""
+ },
+ {
+  "name": "a single quote in a string is accepted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "and \"'\" not in data and '\"' not in data",
+  "new": "and '\"' not in data",
+  "tests": "tests/test_dhcp_options.py -k \"does_not_fit_its_encoding or eight_probes\""
+ },
+ {
+  "name": "a double quote in a string is accepted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "and \"'\" not in data and '\"' not in data",
+  "new": "and \"'\" not in data",
+  "tests": "tests/test_dhcp_options.py -k \"does_not_fit_its_encoding\""
+ },
+ {
+  "name": "a Kea assignment without an address is adapted again",
+  "file": "app/services/isc_migration.py",
+  "old": "v.note(\"manual\" if kea else \"adapted\", \"reservation_without_ip\")",
+  "new": "v.note(\"adapted\", \"reservation_without_ip\")",
+  "tests": "tests/test_isc_migration.py -k \"without_an_address or real_configuration_moves\" tests/test_isc_migration_batch.py -k \"without_an_address\""
+ },
+ {
+  "name": "a dnsmasq host without an address is manual",
+  "file": "app/services/isc_migration.py",
+  "old": "v.note(\"manual\" if kea else \"adapted\", \"reservation_without_ip\")",
+  "new": "v.note(\"manual\", \"reservation_without_ip\")",
+  "tests": "tests/test_isc_migration.py -k \"dnsmasq_assignments or worst_rule\""
+ },
+ {
+  "name": "a Kea reservation without an address is not refused",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if concerns(\"ip_address\") and not (merged.get(\"ip_address\") or \"\").strip():",
+  "new": "if False and concerns(\"ip_address\") and not (merged.get(\"ip_address\") or \"\").strip():",
+  "tests": "tests/test_network_changes.py -k \"without_an_address_is_422\""
+ },
+ {
+  "name": "an edit that does not touch the address is judged for it",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if concerns(\"ip_address\") and not (merged.get(\"ip_address\") or \"\").strip():",
+  "new": "if not (merged.get(\"ip_address\") or \"\").strip():",
+  "tests": "tests/test_network_changes.py -k \"without_an_address_is_422\""
+ },
+ {
+  "name": "a hand-written Kea does not block a Kea object",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if context.get(\"kea_manual\") is True:      # read for the Kea object kinds only (dhcp_context)",
+  "new": "if False and context.get(\"kea_manual\") is True:      # read for the Kea object kinds only (dhcp_context)",
+  "tests": "tests/test_network_changes.py -k \"hand_written_configuration\""
+ },
+ {
+  "name": "the manual state of Kea is not read",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    if kind in KEA_OBJECT_KINDS:\n        context[\"kea_manual\"] = await _kea_manual(host)",
+  "new": "    if False:\n        context[\"kea_manual\"] = await _kea_manual(host)",
+  "tests": "tests/test_network_changes.py -k \"hand_written_configuration\""
+ },
+ {
+  "name": "the manual state is read for every DHCP kind",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    if kind in KEA_OBJECT_KINDS:\n        context[\"kea_manual\"] = await _kea_manual(host)",
+  "new": "    if True:\n        context[\"kea_manual\"] = await _kea_manual(host)",
+  "tests": "tests/test_network_changes.py -k \"manual_kea_does_not_block\""
+ },
+ {
+  "name": "the manual flag is read the wrong way round",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    return node[kea_settings_guard.MANUAL] == \"1\"",
+  "new": "    return node[kea_settings_guard.MANUAL] != \"1\"",
+  "tests": "tests/test_network_changes.py -k \"real_reads_of_the_two_guards\""
+ },
+ {
+  "name": "a missing manual flag counts as not manual",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    if kea_settings_guard.MANUAL not in node:\n        return None",
+  "new": "    if kea_settings_guard.MANUAL not in node:\n        return False",
+  "tests": "tests/test_network_changes.py -k \"real_reads_of_the_two_guards\""
+ },
+ {
+  "name": "a private option code keeps its ISC type",
+  "file": "app/services/isc_migration.py",
+  "old": "if fields and fields[\"encoding\"] != \"hex\" and int(fields[\"code\"]) in _PRIVATE_CODES:",
+  "new": "if False and fields and fields[\"encoding\"] != \"hex\" and int(fields[\"code\"]) in _PRIVATE_CODES:",
+  "tests": "tests/test_isc_migration.py -k \"private_option_code or edge_is_223 or real_configuration_moves\""
+ },
+ {
+  "name": "the private range starts too late",
+  "file": "app/services/isc_migration.py",
+  "old": "_PRIVATE_CODES = range(224, 255)",
+  "new": "_PRIVATE_CODES = range(225, 255)",
+  "tests": "tests/test_isc_migration.py -k \"private_option_code or edge_is_223\""
+ },
+ {
+  "name": "the private range ends too early",
+  "file": "app/services/isc_migration.py",
+  "old": "_PRIVATE_CODES = range(224, 255)",
+  "new": "_PRIVATE_CODES = range(224, 254)",
+  "tests": "tests/test_isc_migration.py -k \"private_option_code\""
+ },
+ {
+  "name": "the private range starts too early",
+  "file": "app/services/isc_migration.py",
+  "old": "_PRIVATE_CODES = range(224, 255)",
+  "new": "_PRIVATE_CODES = range(223, 255)",
+  "tests": "tests/test_isc_migration.py -k \"edge_is_223\""
+ },
+ {
+  "name": "a hex option from ISC keeps its colons",
+  "file": "app/services/isc_migration.py",
+  "old": "value.replace(\":\", \"\").lower()}",
+  "new": "value}",
+  "tests": "tests/test_isc_migration.py -k \"typed_kea_options\""
+ },
+ {
+  "name": "a boolean goes as the wrong byte",
+  "file": "app/services/isc_migration.py",
+  "old": "return \"01\" if data == \"true\" else \"00\"",
+  "new": "return \"00\" if data == \"true\" else \"01\"",
+  "tests": "tests/test_isc_migration.py -k \"private_option_code\""
+ },
+ {
+  "name": "integers go in the wrong byte order",
+  "file": "app/services/isc_migration.py",
+  "old": "return int(data).to_bytes(int(encoding[4:]) // 8, \"big\").hex()",
+  "new": "return int(data).to_bytes(int(encoding[4:]) // 8, \"little\").hex()",
+  "tests": "tests/test_isc_migration.py -k \"private_option_code\""
+ },
+ {
+  "name": "a signed integer goes unsigned",
+  "file": "app/services/isc_migration.py",
+  "old": "return int(data).to_bytes(4, \"big\", signed=True).hex()",
+  "new": "return int(data).to_bytes(4, \"big\").hex()",
+  "tests": "tests/test_isc_migration.py -k \"private_option_code\""
+ },
+ {
+  "name": "a text goes in a wrong character set",
+  "file": "app/services/isc_migration.py",
+  "old": "return data.encode(\"utf-8\").hex()",
+  "new": "return data.encode(\"utf-16\").hex()",
+  "tests": "tests/test_isc_migration.py -k \"private_option_code\""
+ }
+]

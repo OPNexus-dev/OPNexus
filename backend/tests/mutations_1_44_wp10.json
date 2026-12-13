@@ -1,0 +1,135 @@
+[
+ {
+  "name": "sync_pending rows raise an alarm again",
+  "file": "app/services/notification_checks.py",
+  "old": "if row[\"status\"] == \"sync_pending\":",
+  "new": "if False:",
+  "tests": "tests/test_network_drift_sync.py -k test_sync_pending_raises_no_alarm"
+ },
+ {
+  "name": "a pending row keeps the plain status",
+  "file": "app/services/network_drift_service.py",
+  "old": "            if _sync_pending(row[\"status\"], present, names, receivers):\n                row[\"status\"] = \"sync_pending\"\n",
+  "new": "            if _sync_pending(row[\"status\"], present, names, receivers):\n                pass\n",
+  "tests": "tests/test_network_drift_sync.py -k test_difference_on_the_sync_receiver_is_sync_pending"
+ },
+ {
+  "name": "missing on any receiver is pending (not all)",
+  "file": "app/services/network_drift_service.py",
+  "old": "return all(n in receivers for n in names if n not in present)",
+  "new": "return any(n in receivers for n in names if n not in present)",
+  "tests": "tests/test_network_drift_sync.py -k three_nodes"
+ },
+ {
+  "name": "differing sources are ignored",
+  "file": "app/services/network_drift_service.py",
+  "old": "for n, sig in present.items() if n not in receivers}) == 1",
+  "new": "for n, sig in present.items()}) >= 1",
+  "tests": "tests/test_network_drift_sync.py -k 'three_nodes or difference_on_the_sync_receiver'"
+ },
+ {
+  "name": "every category may be pending",
+  "file": "app/services/network_drift_service.py",
+  "old": "category in SYNC_ITEM and category in",
+  "new": "category in",
+  "tests": "tests/test_network_drift_sync.py -k categories_that_are_no_synced_section"
+ },
+ {
+  "name": "forwards carried by the dnsmasq item",
+  "file": "app/services/network_drift_service.py",
+  "old": "\"dns_forwards\": ha_sync_service.UNBOUND",
+  "new": "\"dns_forwards\": ha_sync_service.DNSMASQ",
+  "tests": "tests/test_network_drift_sync.py -k 'categories_that_are_no_synced_section or follows_the_category'"
+ },
+ {
+  "name": "a pending row is not told who receives",
+  "file": "app/services/network_drift_service.py",
+  "old": "row[\"sync_receivers\"] = sorted(receivers)",
+  "new": "row[\"sync_receivers\"] = []",
+  "tests": "tests/test_network_drift_sync.py -k test_difference_on_the_sync_receiver_is_sync_pending"
+ },
+ {
+  "name": "category dns_forwards not compared",
+  "file": "app/services/network_drift_service.py",
+  "old": "\"kea_reservations\", \"dhcp_ranges\", \"dns_forwards\", \"dhcp_service\", \"kea_ha\"]",
+  "new": "\"kea_reservations\", \"dhcp_ranges\", \"dhcp_service\", \"kea_ha\"]",
+  "tests": "tests/test_network_drift_sync.py -k forward"
+ },
+ {
+  "name": "kind not part of the forward key",
+  "file": "app/services/network_drift_service.py",
+  "old": "f\"{f.kind}:{f.domain}|{f.server}@{f.port}\"",
+  "new": "f\"{f.domain}|{f.server}@{f.port}\"",
+  "tests": "tests/test_network_drift_sync.py -k same_address_are_two_objects"
+ },
+ {
+  "name": "port not part of the forward key",
+  "file": "app/services/network_drift_service.py",
+  "old": "|{f.server}@{f.port}\"] = ",
+  "new": "|{f.server}\"] = ",
+  "tests": "tests/test_network_drift_sync.py -k 'forward_missing_on_a_node or same_address_are_two'"
+ },
+ {
+  "name": "enabled not part of the forward signature",
+  "file": "app/services/network_drift_service.py",
+  "old": "= f\"{f.enabled}|{f.verify}\"",
+  "new": "= f\"{f.verify}\"",
+  "tests": "tests/test_network_drift_sync.py -k switched_off_or_verified"
+ },
+ {
+  "name": "verify host not part of the forward signature",
+  "file": "app/services/network_drift_service.py",
+  "old": "= f\"{f.enabled}|{f.verify}\"",
+  "new": "= f\"{f.enabled}\"",
+  "tests": "tests/test_network_drift_sync.py -k switched_off_or_verified"
+ },
+ {
+  "name": "dot upstreams read as forwards",
+  "file": "app/services/network_service.py",
+  "old": "\"_kind\": \"dot\"}",
+  "new": "\"_kind\": \"forward\"}",
+  "tests": "tests/test_network_drift_sync.py -k inventory_reads_forwards"
+ },
+ {
+  "name": "an unreadable DoT list is a plain empty list",
+  "file": "app/services/network_service.py",
+  "old": "_optional(\"dns_forwards\", _dns_forward_rows(host), unavailable)",
+  "new": "_optional(\"dns_forwards\", opnsense_client.unbound_search_forward(host), unavailable)",
+  "tests": "tests/test_network_drift_sync.py -k cannot_deliver"
+ },
+ {
+  "name": "own source items are still received",
+  "file": "app/services/ha_sync_service.py",
+  "old": "{name: got - sources.get(name, frozenset()) for name, got in received.items()}",
+  "new": "{name: got for name, got in received.items()}",
+  "tests": "tests/test_network_drift_sync.py -k each_other"
+ },
+ {
+  "name": "ticked items without a target make a source",
+  "file": "app/services/ha_sync_service.py",
+  "old": "sync_items(answer) if has_sync_target(answer) else frozenset()",
+  "new": "sync_items(answer)",
+  "tests": "tests/test_network_drift_sync.py -k 'without_a_target or leftover_ticks'"
+ },
+ {
+  "name": "a receiver with unreadable settings is not a receiver",
+  "file": "app/services/ha_sync_service.py",
+  "old": "{name: got - sources.get(name, frozenset()) for name, got in received.items()}",
+  "new": "{name: (got - sources.get(name, frozenset())) if name in sources else frozenset() for name, got in received.items()}",
+  "tests": "tests/test_network_drift_sync.py -k cannot_be_read"
+ },
+ {
+  "name": "alarm label of forwards missing",
+  "file": "app/services/notification_checks.py",
+  "old": ", \"dns_forwards\": \"DNS-Weiterleitung\",",
+  "new": ",",
+  "tests": "tests/test_network_drift_sync.py -k alarm_report_a_forward"
+ },
+ {
+  "name": "English label of forwards missing",
+  "file": "app/services/notification_i18n.py",
+  "old": ", \"DNS-Weiterleitung\": \"DNS forward\",",
+  "new": ",",
+  "tests": "tests/test_network_drift_sync.py -k alarm_report_a_forward"
+ }
+]

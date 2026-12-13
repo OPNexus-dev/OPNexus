@@ -1,0 +1,170 @@
+[
+ {
+  "name": "reservation: address match inverted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "elif own in ips or bool(own_macs & macs):",
+  "new": "elif own not in ips or bool(own_macs & macs):",
+  "tests": "tests/test_network_changes.py -k 'test_reservation_of_the_opnexus_address_needs_ack or test_unrelated_reservation_has_no_dhcp_risk'"
+ },
+ {
+  "name": "reservation: hardware address ignored",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "elif own in ips or bool(own_macs & macs):",
+  "new": "elif own in ips:",
+  "tests": "tests/test_network_changes.py -k 'test_reservation_with_the_opnexus_mac_needs_ack or test_an_edit_that_moves_a_reservation_away'"
+ },
+ {
+  "name": "reservation: address ignored, hardware address only",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "elif own in ips or bool(own_macs & macs):",
+  "new": "elif bool(own_macs & macs):",
+  "tests": "tests/test_network_changes.py -k 'test_reservation_of_the_opnexus_address_needs_ack'"
+ },
+ {
+  "name": "range: containment inverted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "elif any(_in_span(own, span) for span in spans):",
+  "new": "elif not any(_in_span(own, span) for span in spans):",
+  "tests": "tests/test_network_changes.py -k 'test_range_containing_the_opnexus_address_needs_ack or test_a_new_range_is_checked or test_unrelated_reservation_has_no_dhcp_risk'"
+ },
+ {
+  "name": "reservation: own-is-None branch swapped",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        if own is None:\n            warnings.append(_risk(\"dhcp_opnexus_address_unknown\"))",
+  "new": "        if own is not None:\n            warnings.append(_risk(\"dhcp_opnexus_address_unknown\"))",
+  "tests": "tests/test_network_changes.py -k 'test_unknown_own_address_risks_ranges_and_only_warns_reservations'"
+ },
+ {
+  "name": "range: own-is-None branch swapped",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        if own is None:\n            risks.append(_risk(\"dhcp_opnexus_address_unknown\"))",
+  "new": "        if own is not None:\n            risks.append(_risk(\"dhcp_opnexus_address_unknown\"))",
+  "tests": "tests/test_network_changes.py -k 'test_unknown_own_address_risks_ranges_and_only_warns_reservations or test_range_containing_the_opnexus_address_needs_ack or test_a_new_range_is_checked'"
+ },
+ {
+  "name": "range: unknown own address only warns",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            risks.append(_risk(\"dhcp_opnexus_address_unknown\"))",
+  "new": "            warnings.append(_risk(\"dhcp_opnexus_address_unknown\"))",
+  "tests": "tests/test_network_changes.py -k 'test_unknown_own_address_risks_ranges_and_only_warns_reservations'"
+ },
+ {
+  "name": "reservation: unknown own address needs the acknowledgement",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            warnings.append(_risk(\"dhcp_opnexus_address_unknown\"))",
+  "new": "            risks.append(_risk(\"dhcp_opnexus_address_unknown\"))",
+  "tests": "tests/test_network_changes.py -k 'test_unknown_own_address_risks_ranges_and_only_warns_reservations'"
+ },
+ {
+  "name": "execute: acknowledgement duty removed",
+  "file": "app/services/network_change_service.py",
+  "old": "    if plan[\"requires_acknowledgement\"] and not acknowledged:",
+  "new": "    if False and plan[\"requires_acknowledgement\"] and not acknowledged:",
+  "tests": "tests/test_network_changes.py -k 'test_reservation_of_the_opnexus_address_is_refused_without_ack or test_the_acknowledgement_is_decided_at_execute_time or test_an_unknown_own_address_without_the_acknowledgement'"
+ },
+ {
+  "name": "preview: risks no longer demand an acknowledgement",
+  "file": "app/services/network_change_service.py",
+  "old": "\"requires_acknowledgement\": bool(risks),",
+  "new": "\"requires_acknowledgement\": False,",
+  "tests": "tests/test_network_changes.py -k 'test_reservation_of_the_opnexus_address_needs_ack or test_unknown_own_address_risks_ranges_and_only_warns_reservations'"
+ },
+ {
+  "name": "assess: guard not called",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        _assess_dhcp_lockout(kind, before, after, context.get(\"dhcp_guard\"), risks, warnings)",
+  "new": "        pass",
+  "tests": "tests/test_network_changes.py -k 'test_reservation_of_the_opnexus_address_needs_ack or test_range_containing_the_opnexus_address_needs_ack or test_a_new_range_is_checked'"
+ },
+ {
+  "name": "preview: guard context not built",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "context[\"dhcp_guard\"] = await _dhcp_guard(db, host, kind, fresh)",
+  "new": "pass",
+  "tests": "tests/test_network_changes.py -k 'test_reservation_of_the_opnexus_address_needs_ack or test_range_containing_the_opnexus_address_needs_ack or test_a_new_range_is_checked or test_unknown_own_address_risks_ranges_and_only_warns_reservations'"
+ },
+ {
+  "name": "sides: the old side dropped",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "sides = [side for side in (before, after) if side]",
+  "new": "sides = [side for side in (after,) if side]",
+  "tests": "tests/test_network_changes.py -k 'test_reservation_of_the_opnexus_address_needs_ack or test_range_containing_the_opnexus_address_needs_ack or test_a_new_range_is_checked or test_reservation_with_the_opnexus_mac_needs_ack or test_an_edit_that_moves_a_reservation_away'"
+ },
+ {
+  "name": "sides: the new side dropped",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "sides = [side for side in (before, after) if side]",
+  "new": "sides = [side for side in (before,) if side]",
+  "tests": "tests/test_network_changes.py -k 'test_reservation_of_the_opnexus_address_needs_ack or test_range_containing_the_opnexus_address_needs_ack or test_a_new_range_is_checked or test_reservation_with_the_opnexus_mac_needs_ack or test_an_edit_that_moves_a_reservation_away'"
+ },
+ {
+  "name": "range: first address excluded",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "int(first) <= int(address) <= int(last)",
+  "new": "int(first) < int(address) <= int(last)",
+  "tests": "tests/test_network_changes.py -k 'test_range_containing_the_opnexus_address_needs_ack or test_a_new_range_is_checked'"
+ },
+ {
+  "name": "range: last address excluded",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "int(first) <= int(address) <= int(last)",
+  "new": "int(first) <= int(address) < int(last)",
+  "tests": "tests/test_network_changes.py -k 'test_range_containing_the_opnexus_address_needs_ack or test_a_new_range_is_checked'"
+ },
+ {
+  "name": "range: ip version not compared",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "first.version == address.version and last.version == address.version and ",
+  "new": "",
+  "tests": "tests/test_network_changes.py -k 'test_a_range_of_the_other_ip_version_never_matches'"
+ },
+ {
+  "name": "hardware address: dashes not read",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "return {part.lower().replace(\"-\", \":\") for part",
+  "new": "return {part.lower() for part",
+  "tests": "tests/test_network_changes.py -k 'test_reservation_with_the_opnexus_mac_needs_ack or test_an_edit_that_moves_a_reservation_away'"
+ },
+ {
+  "name": "hardware address of the own lease not read",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "own is not None and kind in RESERVATION_FIELDS",
+  "new": "False",
+  "tests": "tests/test_network_changes.py -k 'test_the_mac_of_the_own_lease_is_read_through_the_firewall'"
+ },
+ {
+  "name": "own address: refusal of the firewall breaks the preview",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        except OpnsenseAPIError:\n            text = None\n        if text:",
+  "new": "        except KeyError:\n            text = None\n        if text:",
+  "tests": "tests/test_network_changes.py -k 'test_unknown_own_address_risks_ranges_and_only_warns_reservations'"
+ },
+ {
+  "name": "managed reservation: match inverted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "hit = sorted(str(a) for a in addresses if a in ips)",
+  "new": "hit = sorted(str(a) for a in addresses if a not in ips)",
+  "tests": "tests/test_network_changes.py -k 'test_reservation_of_a_managed_firewall_needs_ack or test_range_over_a_managed_firewall or test_unrelated_reservation_has_no_dhcp_risk'"
+ },
+ {
+  "name": "managed range: match inverted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "hit = sorted(str(a) for a in addresses if any(_in_span(a, span) for span in spans))",
+  "new": "hit = sorted(str(a) for a in addresses if not any(_in_span(a, span) for span in spans))",
+  "tests": "tests/test_network_changes.py -k 'test_reservation_of_a_managed_firewall_needs_ack or test_range_over_a_managed_firewall'"
+ },
+ {
+  "name": "managed: this firewall counts as managed too",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "select(OpnsenseHost).where(OpnsenseHost.id != host.id)",
+  "new": "select(OpnsenseHost)",
+  "tests": "tests/test_network_changes.py -k 'test_range_over_a_managed_firewall_needs_ack_and_the_firewall_itself_does_not_count'"
+ },
+ {
+  "name": "managed: a slow name breaks the preview",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        except asyncio.TimeoutError:\n            return set()",
+  "new": "        except KeyError:\n            return set()",
+  "tests": "tests/test_network_changes.py -k 'test_an_unresolvable_name_of_another_firewall_does_not_break_the_preview'"
+ }
+]

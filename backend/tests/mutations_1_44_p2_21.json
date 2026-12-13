@@ -1,0 +1,702 @@
+[
+ {
+  "name": "a delete is taken back although the object exists again",
+  "file": "app/services/network_undo_service.py",
+  "old": "        if live is not None:\n            raise refuse(\"exists\", row)",
+  "new": "        if False and live is not None:\n            raise refuse(\"exists\", row)",
+  "tests": "tests/test_network_undo.py -k \"object_is_there_again or decide_refuses\""
+ },
+ {
+  "name": "an add is taken back although its fields were edited since",
+  "file": "app/services/network_undo_service.py",
+  "old": "wrong = _differs(kind, live, spec[\"after\"], sorted(spec[\"after\"]))",
+  "new": "wrong = _differs(kind, live, spec[\"after\"], [])",
+  "tests": "tests/test_network_undo.py -k \"object_is_gone_or_was_edited\""
+ },
+ {
+  "name": "a set is taken back although a changed field was changed again",
+  "file": "app/services/network_undo_service.py",
+  "old": "wrong = _differs(kind, live, spec[\"after\"], changed)",
+  "new": "wrong = _differs(kind, live, spec[\"after\"], [])",
+  "tests": "tests/test_network_undo.py -k \"changed_field_was_changed_again\""
+ },
+ {
+  "name": "a set already taken back is reported as changed since",
+  "file": "app/services/network_undo_service.py",
+  "old": "if not _differs(kind, live, spec[\"before\"], changed):",
+  "new": "if False and not _differs(kind, live, spec[\"before\"], changed):",
+  "tests": "tests/test_network_undo.py -k \"already_taken_back\""
+ },
+ {
+  "name": "an object that is gone is not noticed",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if live is None:\n        raise refuse(\"gone\", row)",
+  "new": "    if False and live is None:\n        raise refuse(\"gone\", row)",
+  "tests": "tests/test_network_undo.py -k \"object_is_gone_or_was_edited\""
+ },
+ {
+  "name": "a set takes back fields it did not change",
+  "file": "app/services/network_undo_service.py",
+  "old": "return sorted(k for k, v in spec[\"after\"].items() if spec[\"before\"].get(k, \"\") != v)",
+  "new": "return sorted(k for k, v in spec[\"after\"].items() if True)",
+  "tests": "tests/test_network_undo.py -k \"set_is_taken_back_by_setting\""
+ },
+ {
+  "name": "the counter-change of a set writes the new values again",
+  "file": "app/services/network_undo_service.py",
+  "old": "\"fields\": {k: spec[\"before\"].get(k, \"\") for k in changed}",
+  "new": "\"fields\": {k: spec[\"after\"].get(k, \"\") for k in changed}",
+  "tests": "tests/test_network_undo.py -k \"set_is_taken_back_by_setting\""
+ },
+ {
+  "name": "a set that changed nothing is offered",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if not changed:\n        raise refuse(\"no_data\", row)",
+  "new": "    if False and not changed:\n        raise refuse(\"no_data\", row)",
+  "tests": "tests/test_network_undo.py -k \"entries_that_cannot_be_taken_back\""
+ },
+ {
+  "name": "a delete is taken back with empty fields",
+  "file": "app/services/network_undo_service.py",
+  "old": "fields = {k: v for k, v in spec[\"before\"].items() if v != \"\"}",
+  "new": "fields = {k: v for k, v in spec[\"before\"].items()}",
+  "tests": "tests/test_network_undo.py -k \"delete_is_taken_back_by_adding\""
+ },
+ {
+  "name": "an entry that did not end applied is offered",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if event.status not in UNDOABLE_STATUS:\n        raise refuse(\"not_applied\")",
+  "new": "    if False and event.status not in UNDOABLE_STATUS:\n        raise refuse(\"not_applied\")",
+  "tests": "tests/test_network_undo.py -k \"only_a_finished_change\""
+ },
+ {
+  "name": "an unverified change cannot be taken back",
+  "file": "app/services/network_undo_service.py",
+  "old": "UNDOABLE_STATUS = (\"applied\", \"unverified\")",
+  "new": "UNDOABLE_STATUS = (\"applied\",)",
+  "tests": "tests/test_network_undo.py -k \"only_a_finished_change\""
+ },
+ {
+  "name": "an entry of another firewall is read",
+  "file": "app/services/network_undo_service.py",
+  "old": "if event is None or event.host_id != str(host.id):",
+  "new": "if event is None:",
+  "tests": "tests/test_network_undo.py -k \"another_firewall\""
+ },
+ {
+  "name": "a kind that wires the network is offered",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if kind not in UNDO_KINDS or action not in (\"add\", \"set\", \"del\") or (kind in SINGLETON_KINDS and action != \"set\"):",
+  "new": "    if action not in (\"add\", \"set\", \"del\") or (kind in SINGLETON_KINDS and action != \"set\"):",
+  "tests": "tests/test_network_undo.py -k \"entries_that_cannot_be_taken_back\""
+ },
+ {
+  "name": "a row of a batch is taken back alone",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if details.get(\"batch_id\"):\n        raise refuse(\"part_of_batch\")\n    wait = dhcp_leases.claim(host.id, \"undo_plan\"",
+  "new": "    if False and details.get(\"batch_id\"):\n        raise refuse(\"part_of_batch\")\n    wait = dhcp_leases.claim(host.id, \"undo_plan\"",
+  "tests": "tests/test_network_undo.py -k \"entries_that_cannot_be_taken_back\""
+ },
+ {
+  "name": "an add is taken back by a guessed object (the entity of the entry)",
+  "file": "app/services/network_undo_service.py",
+  "old": "uuid = details.get(\"result_uuid\") if action == \"add\" else event.entity_id",
+  "new": "uuid = event.entity_id",
+  "tests": "tests/test_network_undo.py -k \"add_is_taken_back_by_deleting\""
+ },
+ {
+  "name": "the id of the object is not checked",
+  "file": "app/services/network_undo_service.py",
+  "old": "    elif not isinstance(uuid, str) or not _UUID.match(uuid):",
+  "new": "    elif not isinstance(uuid, str):",
+  "tests": "tests/test_network_undo.py -k \"entries_that_cannot_be_taken_back\""
+ },
+ {
+  "name": "a batch is walked first row first",
+  "file": "app/services/network_undo_service.py",
+  "old": "    for entry in reversed(events):\n        row = entry.details[\"index\"]",
+  "new": "    for entry in events:\n        row = entry.details[\"index\"]",
+  "tests": "tests/test_network_undo.py -k \"batch_is_taken_back_in_reverse\""
+ },
+ {
+  "name": "a batch row is judged by its first step, not its last",
+  "file": "app/services/network_undo_service.py",
+  "old": "            last[index] = event",
+  "new": "            last.setdefault(index, event)",
+  "tests": "tests/test_network_undo.py -k \"batch_is_taken_back_in_reverse\""
+ },
+ {
+  "name": "a subnet that comes back is not moved before its reservation",
+  "file": "app/services/network_undo_service.py",
+  "old": "if part in readded and at(readded[part]) > at(item):",
+  "new": "if False and part in readded and at(readded[part]) > at(item):",
+  "tests": "tests/test_network_undo.py -k \"subnet_that_comes_back_is_moved or deleted_subnet_with_its_reservation\""
+ },
+ {
+  "name": "a reservation keeps the old uuid of the subnet that comes back",
+  "file": "app/services/network_undo_service.py",
+  "old": "item[\"fields\"][field] = \",\".join(f\"$ref:{at(readded[p])}\" if p in readded else p for p in parts(kind, field, item))",
+  "new": "item[\"fields\"][field] = item[\"fields\"][field]",
+  "tests": "tests/test_network_undo.py -k \"subnet_that_comes_back_is_moved or deleted_subnet_with_its_reservation\""
+ },
+ {
+  "name": "the check of a batch is not throttled",
+  "file": "app/services/network_undo_service.py",
+  "old": "    wait = dhcp_leases.claim(host.id, \"undo_check\", CHECK_INTERVAL)\n    if wait:",
+  "new": "    wait = dhcp_leases.claim(host.id, \"undo_check\", CHECK_INTERVAL)\n    if False and wait:",
+  "tests": "tests/test_network_undo.py -k \"at_most_once_per_interval\""
+ },
+ {
+  "name": "a batch with too many rows is offered",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if len(events) > MAX_ROWS:",
+  "new": "    if False and len(events) > MAX_ROWS:",
+  "tests": "tests/test_network_undo.py -k \"too_big_one\""
+ },
+ {
+  "name": "a batch row that did not end applied is offered",
+  "file": "app/services/network_undo_service.py",
+  "old": "        if entry.status not in UNDOABLE_STATUS:\n            raise refuse(\"not_applied\", row)",
+  "new": "        if False and entry.status not in UNDOABLE_STATUS:\n            raise refuse(\"not_applied\", row)",
+  "tests": "tests/test_network_undo.py -k \"did_not_end_applied\""
+ },
+ {
+  "name": "the row of a refused batch is not named",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if row is not None:\n        params[\"row\"] = row",
+  "new": "    if False and row is not None:\n        params[\"row\"] = row",
+  "tests": "tests/test_network_undo.py -k \"names_the_row\""
+ },
+ {
+  "name": "a delete that lost its aliases (recorded in the history) is not flagged",
+  "file": "app/services/network_undo_service.py",
+  "old": "    for _row, event, spec in entries:\n        if spec[\"action\"] != \"del\":\n            continue\n        details = event.details or {}\n        if",
+  "new": "    for _row, event, spec in entries:\n        if spec[\"action\"] != \"del\":\n            continue\n        details = event.details or {}\n        if False and",
+  "tests": "tests/test_network_undo.py -k \"lossy_is_only_claimed\""
+ },
+ {
+  "name": "the history of an add does not keep the object it made",
+  "file": "app/services/network_change_service.py",
+  "old": "    if action == \"add\" and new_uuid:\n        details = {**details, \"result_uuid\": new_uuid}",
+  "new": "    if False and action == \"add\" and new_uuid:\n        details = {**details, \"result_uuid\": new_uuid}",
+  "tests": "tests/test_network_undo.py -k \"add_is_taken_back_by_deleting\""
+ },
+ {
+  "name": "the history of a set keeps a result uuid",
+  "file": "app/services/network_change_service.py",
+  "old": "    if action == \"add\" and new_uuid:\n        details = {**details, \"result_uuid\": new_uuid}",
+  "new": "    if new_uuid:\n        details = {**details, \"result_uuid\": new_uuid}",
+  "tests": "tests/test_network_undo.py -k \"no_secret_reaches_the_plan\""
+ },
+ {
+  "name": "the plan route needs the right to read the audit, not hosts.read only",
+  "file": "app/route_permissions.py",
+  "old": "'/api/hosts/{host_id}/network/undo/{event_id}', 'audit.read', '')",
+  "new": "'/api/hosts/{host_id}/network/undo/{event_id}', 'hosts.read', '')",
+  "tests": "tests/test_network_undo.py -k \"audit_read_and_hosts_read_both or one_audit_read_row\""
+ },
+ {
+  "name": "a masked secret in the history of the old values is accepted",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if MASKED in before.values() or MASKED in after.values() or any(",
+  "new": "    if False or MASKED in after.values() or any(",
+  "tests": "tests/test_network_undo.py -k \"each_way_a_secret\""
+ },
+ {
+  "name": "a masked secret in the history of the new values is accepted",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if MASKED in before.values() or MASKED in after.values() or any(",
+  "new": "    if MASKED in before.values() or False or any(",
+  "tests": "tests/test_network_undo.py -k \"each_way_a_secret\""
+ },
+ {
+  "name": "a secret field named by the kind is accepted",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if MASKED in before.values() or MASKED in after.values() or any(",
+  "new": "    if MASKED in before.values() or MASKED in after.values() or False and any(",
+  "tests": "tests/test_network_undo.py -k \"each_way_a_secret\""
+ },
+ {
+  "name": "an entry that was taken back is not noticed (second undo makes a duplicate)",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if await undone_by(db, host, event.id):\n        raise refuse(\"already_undone\")\n    await _touched_again",
+  "new": "    if False and await undone_by(db, host, event.id):\n        raise refuse(\"already_undone\")\n    await _touched_again",
+  "tests": "tests/test_network_undo.py -k \"cannot_be_taken_back_twice\""
+ },
+ {
+  "name": "a taken-back undo still counts as taking back",
+  "file": "app/services/network_undo_service.py",
+  "old": "    return bool(set(ids) - redone)",
+  "new": "    return bool(ids)",
+  "tests": "tests/test_network_undo.py -k \"taking_back_the_undo_makes_it_possible\""
+ },
+ {
+  "name": "an undo that did not finish counts as taking back",
+  "file": "app/services/network_undo_service.py",
+  "old": "        AuditEvent.host_id == str(host.id), marked == str(event_id), AuditEvent.status.in_(UNDOABLE_STATUS),",
+  "new": "        AuditEvent.host_id == str(host.id), marked == str(event_id),",
+  "tests": "tests/test_network_undo.py -k \"cannot_be_taken_back_twice or marker_of_an_execute\""
+ },
+ {
+  "name": "the marker of an execute may name an entry of another firewall",
+  "file": "app/services/network_undo_service.py",
+  "old": "event.host_id != str(host.id) or event.kind not in (\"network\", \"network_batch\") or event.status not in UNDOABLE_STATUS:\n        raise api_error(422",
+  "new": "event.kind not in (\"network\", \"network_batch\") or event.status not in UNDOABLE_STATUS:\n        raise api_error(422",
+  "tests": "tests/test_network_undo.py tests/test_g4fix.py -k \"marker_of_an_execute or refuses_an_entry_of_another_firewall\""
+ },
+ {
+  "name": "the marker of an execute may name an entry that is no change",
+  "file": "app/services/network_undo_service.py",
+  "old": "or event.kind not in (\"network\", \"network_batch\") or event.status not in UNDOABLE_STATUS:\n        raise api_error(422",
+  "new": "or event.status not in UNDOABLE_STATUS:\n        raise api_error(422",
+  "tests": "tests/test_network_undo.py tests/test_g4fix.py -k \"marker_of_an_execute or refuses_an_entry_of_another_firewall\""
+ },
+ {
+  "name": "the marker of an execute may name an entry that did not finish",
+  "file": "app/services/network_undo_service.py",
+  "old": "event.kind not in (\"network\", \"network_batch\") or event.status not in UNDOABLE_STATUS:\n        raise api_error(422",
+  "new": "event.kind not in (\"network\", \"network_batch\"):\n        raise api_error(422",
+  "tests": "tests/test_network_undo.py tests/test_g4fix.py -k \"marker_of_an_execute or refuses_an_entry_of_another_firewall\""
+ },
+ {
+  "name": "the marker of an execute is not checked for an earlier undo",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if await undone_by(db, host, event.id):\n        raise refuse(\"already_undone\")\n    try:\n        expected = await expected_counter",
+  "new": "    if False and await undone_by(db, host, event.id):\n        raise refuse(\"already_undone\")\n    try:\n        expected = await expected_counter",
+  "tests": "tests/test_network_undo.py -k \"cannot_be_taken_back_twice\""
+ },
+ {
+  "name": "a single change does not check its marker",
+  "file": "app/services/network_change_service.py",
+  "old": "    await network_undo_service.check_marker(db, host, undo_of, change={\"kind\": kind, \"action\": action, \"uuid\": uuid, \"fields\": fields})",
+  "new": "    pass",
+  "tests": "tests/test_network_undo.py -k \"marker_of_an_execute or cannot_be_taken_back_twice\""
+ },
+ {
+  "name": "a batch does not check its marker",
+  "file": "app/services/network_batch_service.py",
+  "old": "    await network_undo_service.check_marker(db, host, request.undo_of, items=[i.model_dump() for i in request.items])",
+  "new": "    pass",
+  "tests": "tests/test_network_undo.py -k \"a_batch_cannot_be_taken_back_twice\""
+ },
+ {
+  "name": "a single change does not record the marker",
+  "file": "app/services/network_change_service.py",
+  "old": "    if undo_of:\n        details[\"undo_of\"] = undo_of",
+  "new": "    if False and undo_of:\n        details[\"undo_of\"] = undo_of",
+  "tests": "tests/test_network_undo.py -k \"cannot_be_taken_back_twice\""
+ },
+ {
+  "name": "a batch does not record the marker",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if request.undo_of:\n        run[\"details\"][\"undo_of\"] = request.undo_of",
+  "new": "    if False and request.undo_of:\n        run[\"details\"][\"undo_of\"] = request.undo_of",
+  "tests": "tests/test_network_undo.py -k \"a_batch_cannot_be_taken_back_twice\""
+ },
+ {
+  "name": "a deleted object is added again although an object with its natural key exists",
+  "file": "app/services/network_undo_service.py",
+  "old": "        if item[\"action\"] == \"add\" and _duplicate(kind, item[\"fields\"], listings.get(kind, []), None, None):",
+  "new": "        if False and item[\"action\"] == \"add\" and _duplicate(kind, item[\"fields\"], listings.get(kind, []), None, None):",
+  "tests": "tests/test_network_undo.py -k \"made_again_in_the_meantime\""
+ },
+ {
+  "name": "a set back to a value another object holds is not refused",
+  "file": "app/services/network_undo_service.py",
+  "old": "            if _duplicate(kind, merged, listings.get(kind, []), item[\"uuid\"], set(item[\"fields\"])):",
+  "new": "            if False and _duplicate(kind, merged, listings.get(kind, []), item[\"uuid\"], set(item[\"fields\"])):",
+  "tests": "tests/test_network_undo.py -k \"name_that_another_object_holds\""
+ },
+ {
+  "name": "an object counts as the duplicate of itself",
+  "file": "app/services/network_undo_service.py",
+  "old": "            if own is not None and str(row.get(\"uuid\")) == own:\n                continue",
+  "new": "            if False and own is not None and str(row.get(\"uuid\")) == own:\n                continue",
+  "tests": "tests/test_network_undo.py -k \"name_that_another_object_holds or natural_key\""
+ },
+ {
+  "name": "a key without a changed field is looked at for a set",
+  "file": "app/services/network_undo_service.py",
+  "old": "        if touched is not None and not touched & set(fields):",
+  "new": "        if False and touched is not None and not touched & set(fields):",
+  "tests": "tests/test_network_undo.py -k \"only_a_key_that_contains or name_that_another_object_holds\""
+ },
+ {
+  "name": "one shared MAC address is not a duplicate",
+  "file": "app/services/network_undo_service.py",
+  "old": "        return bool(left & right)",
+  "new": "        return left == right",
+  "tests": "tests/test_network_undo.py -k \"natural_key_of_each_kind\""
+ },
+ {
+  "name": "an empty field of a required key is compared",
+  "file": "app/services/network_undo_service.py",
+  "old": "for f in fields if f not in optional) or",
+  "new": "for f in fields) or",
+  "tests": "tests/test_network_undo.py -k \"natural_key_of_each_kind\""
+ },
+ {
+  "name": "an optional field that is empty makes a key unusable",
+  "file": "app/services/network_undo_service.py",
+  "old": "for f in fields if f not in optional) or",
+  "new": "for f in fields if f in optional) or",
+  "tests": "tests/test_network_undo.py -k \"natural_key_of_each_kind\""
+ },
+ {
+  "name": "a subnet with reservations is deleted",
+  "file": "app/services/network_undo_service.py",
+  "old": "        if item[\"action\"] == \"del\" and kind == \"kea_subnet\":\n            if any(",
+  "new": "        if False and item[\"action\"] == \"del\" and kind == \"kea_subnet\":\n            if any(",
+  "tests": "tests/test_network_undo.py -k \"subnet_is_not_deleted\""
+ },
+ {
+  "name": "reservations the same undo deletes also block the subnet",
+  "file": "app/services/network_undo_service.py",
+  "old": "str(r.get(\"uuid\")) not in deleting",
+  "new": "True",
+  "tests": "tests/test_network_undo.py -k \"subnet_is_not_deleted or subnet_and_its_reservation_is_taken_back\""
+ },
+ {
+  "name": "the reservations are not read when a subnet is deleted",
+  "file": "app/services/network_undo_service.py",
+  "old": "        elif item[\"action\"] == \"del\" and item[\"kind\"] == \"kea_subnet\":\n            kinds.add(\"kea_reservation\")",
+  "new": "        elif item[\"action\"] == \"del\" and item[\"kind\"] == \"kea_subnet\":\n            pass",
+  "tests": "tests/test_network_undo.py -k \"subnet_is_not_deleted\""
+ },
+ {
+  "name": "a batch with a missing row is taken back by what is left",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if not isinstance(writes, int) or isinstance(writes, bool) or writes != len(events):",
+  "new": "    if False:",
+  "tests": "tests/test_network_undo.py -k \"not_all_in_the_history\""
+ },
+ {
+  "name": "a batch whose entry does not say how many rows it wrote is taken back",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if not isinstance(writes, int) or isinstance(writes, bool) or writes != len(events):",
+  "new": "    if writes != len(events):",
+  "tests": "tests/test_network_undo.py -k \"not_all_in_the_history\""
+ },
+ {
+  "name": "a batch with fewer rows than written is taken back",
+  "file": "app/services/network_undo_service.py",
+  "old": "or writes != len(events):",
+  "new": "or False:",
+  "tests": "tests/test_network_undo.py -k \"not_all_in_the_history\""
+ },
+ {
+  "name": "a value that went from B to A to B is not noticed",
+  "file": "app/services/network_undo_service.py",
+  "old": "            if touched:\n                raise refuse(\"changed_since\", row, fields=_fields_text(sorted(touched)))",
+  "new": "            if False and touched:\n                raise refuse(\"changed_since\", row, fields=_fields_text(sorted(touched)))",
+  "tests": "tests/test_network_undo.py -k \"changed_and_changed_back\""
+ },
+ {
+  "name": "an older entry of the object counts as a later one",
+  "file": "app/services/network_undo_service.py",
+  "old": "or other.created_at <= event.created_at:",
+  "new": "or False:",
+  "tests": "tests/test_network_undo.py -k \"changed_and_changed_back or later_change_of_another_field or a_set_is_taken_back_by_setting\""
+ },
+ {
+  "name": "any later change of the object blocks, not only of the same fields",
+  "file": "app/services/network_undo_service.py",
+  "old": "touched = mine if other.action.endswith(\".del\") or not isinstance(after, dict) else mine & set(after)",
+  "new": "touched = mine",
+  "tests": "tests/test_network_undo.py -k \"later_change_of_another_field\""
+ },
+ {
+  "name": "the history of the check reads more than the newer entries of the same host",
+  "file": "app/services/network_undo_service.py",
+  "old": "AuditEvent.kind == \"network\", AuditEvent.host_id == str(host.id), AuditEvent.status.in_(UNDOABLE_STATUS),",
+  "new": "AuditEvent.kind == \"network\", AuditEvent.status.in_(UNDOABLE_STATUS),",
+  "tests": "tests/test_network_undo.py -k \"another_firewall_with_the_same_object_id\""
+ },
+ {
+  "name": "a delete that lost nothing recorded is flagged",
+  "file": "app/services/network_undo_service.py",
+  "old": "\"batch_del_not_restorable\" in (details.get(\"risks\") or [])",
+  "new": "True",
+  "tests": "tests/test_network_undo.py -k \"lossy_is_only_claimed\""
+ },
+ {
+  "name": "the lost aliases of a single delete are not flagged",
+  "file": "app/services/network_undo_service.py",
+  "old": "if \"dns_host_aliases_deleted\" in (details.get(\"warnings\") or []) or",
+  "new": "if False or",
+  "tests": "tests/test_network_undo.py -k \"lossy_is_only_claimed\""
+ },
+ {
+  "name": "an add or set is flagged as losing something",
+  "file": "app/services/network_undo_service.py",
+  "old": "        if spec[\"action\"] != \"del\":\n            continue\n        details = event.details or {}",
+  "new": "        details = event.details or {}",
+  "tests": "tests/test_network_undo.py -k \"lossy_is_only_claimed\""
+ },
+ {
+  "name": "a reservation that is only set back to a re-added subnet is not ordered",
+  "file": "app/services/network_undo_service.py",
+  "old": "i[\"action\"] in (\"add\", \"set\") and any(p in readded for p in parts(kind, field, i))",
+  "new": "i[\"action\"] == \"add\" and any(p in readded for p in parts(kind, field, i))",
+  "tests": "tests/test_network_undo.py -k \"reservation_moved_to_another_subnet\""
+ },
+ {
+  "name": "a set row that changed nothing is taken back",
+  "file": "app/services/network_undo_service.py",
+  "old": "        if action == \"set\" and not _changed(spec):\n            continue",
+  "new": "        if False and action == \"set\" and not _changed(spec):\n            continue",
+  "tests": "tests/test_network_undo.py -k \"changed_nothing\""
+ },
+ {
+  "name": "a batch of rows that changed nothing is offered empty",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if not entries:\n        raise refuse(\"no_data\")\n    items = await _build",
+  "new": "    if False and not entries:\n        raise refuse(\"no_data\")\n    items = await _build",
+  "tests": "tests/test_network_undo.py -k \"changed_nothing\""
+ },
+ {
+  "name": "the handler does not ask for hosts.read",
+  "file": "app/routers/network_undo.py",
+  "old": "    for needed in (\"hosts.read\", \"hosts.prepare\"):",
+  "new": "    for needed in (\"hosts.prepare\",):",
+  "tests": "tests/test_network_undo.py -k \"the_plan_needs_audit_read_and_hosts_read_and_prepare\""
+ },
+ {
+  "name": "the MCP reader may call the route",
+  "file": "app/routers/mcp.py",
+  "old": "    r\"^/api/hosts/[^/]+/network/undo(?:/|$)\",",
+  "new": "    r\"^/api/hosts/[^/]+/network/undo-never(?:/|$)\",",
+  "tests": "tests/test_network_undo.py -k \"mcp_reader_refuses\""
+ },
+ {
+  "name": "a settings object may be added or deleted by an undo",
+  "file": "app/services/network_undo_service.py",
+  "old": "(kind in SINGLETON_KINDS and action != \"set\"):",
+  "new": "False:",
+  "tests": "tests/test_network_undo_kinds.py -k \"other_kinds_and_impossible\""
+ },
+ {
+  "name": "a kind this undo does not know is offered",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if kind not in UNDO_KINDS or action",
+  "new": "    if action",
+  "tests": "tests/test_network_undo_kinds.py -k \"other_kinds_and_impossible\""
+ },
+ {
+  "name": "a settings object has an object id to check",
+  "file": "app/services/network_undo_service.py",
+  "old": "    if kind in SINGLETON_KINDS:\n        uuid = None ",
+  "new": "    if False:\n        uuid = None ",
+  "tests": "tests/test_network_undo_kinds.py -k \"settings_change_is_taken_back\""
+ },
+ {
+  "name": "the live settings are not normalised like a change reads them",
+  "file": "app/services/network_undo_service.py",
+  "old": "            return network_kinds_dhcp.normalize(kind, await ncs.item(host, kind, \"\"))",
+  "new": "            return await ncs.item(host, kind, \"\")",
+  "tests": "tests/test_network_undo_kinds.py -k \"interface_list_of_kea\""
+ },
+ {
+  "name": "a list field in another order counts as changed",
+  "file": "app/services/network_undo_service.py",
+  "old": "ncs._same_value(kind, k, wanted.get(k, \"\"), live.get(k, \"\"))",
+  "new": "wanted.get(k, \"\") == live.get(k, \"\")",
+  "tests": "tests/test_network_undo_kinds.py -k \"access_list_and_a_domain_override\""
+ },
+ {
+  "name": "a later change of a settings object is not looked for",
+  "file": "app/services/network_undo_service.py",
+  "old": "    settings = {f\"{spec['kind']}.set\" for _r, _e, spec in entries if spec[\"kind\"] in SINGLETON_KINDS}",
+  "new": "    settings = set()",
+  "tests": "tests/test_network_undo_kinds.py -k \"settings_value_that_went_away\""
+ },
+ {
+  "name": "a missing object that a field names is not noticed",
+  "file": "app/services/network_undo_service.py",
+  "old": "        if any(part not in known for part in",
+  "new": "        if False and any(part not in known for part in",
+  "tests": "tests/test_network_undo_kinds.py -k \"host_alias_is_not_brought_back or subnet_is_not_set_back or tag_is_not_deleted\""
+ },
+ {
+  "name": "an object this undo adds again is not known to the reference check",
+  "file": "app/services/network_undo_service.py",
+  "old": "    coming_back = {i[\"old_uuid\"] for _r, i in entries if i[\"action\"] == \"add\" and i.get(\"old_uuid\")}",
+  "new": "    coming_back = set()",
+  "tests": "tests/test_network_undo.py -k \"deleted_subnet_with_its_reservation or reservation_moved_to_another_subnet\""
+ },
+ {
+  "name": "the targets of the references are not read",
+  "file": "app/services/network_undo_service.py",
+  "old": "            kinds.update(target for (kind, field), target in REFERENCES.items() if kind == item[\"kind\"] and field in item[\"fields\"])",
+  "new": "            pass",
+  "tests": "tests/test_network_undo_kinds.py -k \"host_alias_is_not_brought_back or subnet_is_not_set_back\""
+ },
+ {
+  "name": "an own option that something uses is deleted",
+  "file": "app/services/network_undo_service.py",
+  "old": "            if users - gone:\n                raise refuse(\"referenced\", row)",
+  "new": "            if False and users - gone:\n                raise refuse(\"referenced\", row)",
+  "tests": "tests/test_network_undo_kinds.py -k \"own_dhcp_option_comes_back or tag_is_not_deleted\""
+ },
+ {
+  "name": "a batch row of a kind outside the batch kinds is taken back",
+  "file": "app/services/network_undo_service.py",
+  "old": "        if kind not in BATCH_KINDS:\n            raise refuse(\"wrong_kind\", row)",
+  "new": "        if False and kind not in BATCH_KINDS:\n            raise refuse(\"wrong_kind\", row)",
+  "tests": "tests/test_network_undo_kinds.py -k \"not_one_of_the_batch_kinds\""
+ },
+ {
+  "name": "the host alias key ignores the host override",
+  "file": "app/services/network_undo_service.py",
+  "old": "    \"dns_host_alias\": [((\"host\", \"hostname\", \"domain\"), frozenset({\"domain\"}))],",
+  "new": "    \"dns_host_alias\": [((\"hostname\", \"domain\"), frozenset({\"domain\"}))],",
+  "tests": "tests/test_network_undo_kinds.py -k \"host_alias_is_not_brought_back\""
+ },
+ {
+  "name": "the description is not the key of an own option",
+  "file": "app/services/network_undo_service.py",
+  "old": "    \"kea_option\": [((\"description\",), frozenset())],",
+  "new": "    \"kea_option\": [],",
+  "tests": "tests/test_network_undo_kinds.py -k \"own_dhcp_option_comes_back\""
+ },
+ {
+  "name": "the undo marker is dropped from the stored call of a single change",
+  "file": "app/services/approval_registry.py",
+  "old": "\"acknowledge\", \"acknowledged_risks\", \"undo_of\"}",
+  "new": "\"acknowledge\", \"acknowledged_risks\"}",
+  "tests": "tests/test_approval_registry.py -k marker_of_an_undo"
+ },
+ {
+  "name": "the undo marker is dropped from the stored call of a batch",
+  "file": "app/services/approval_registry.py",
+  "old": "\"planned_at\", \"undo_of\", \"preview_token\"",
+  "new": "\"planned_at\", \"preview_token\"",
+  "tests": "tests/test_approval_registry.py -k marker_of_an_undo"
+ },
+ {
+  "name": "undo: a user that the same undo deletes earlier still stops the option delete",
+  "file": "app/services/network_undo_service.py",
+  "old": "            if users - gone:\n                raise refuse(\"referenced\", row)",
+  "new": "            if users:\n                raise refuse(\"referenced\", row)",
+  "tests": "tests/test_network_undo.py -k \"reservation_subnet_option_in_one_batch\""
+ },
+ {
+  "name": "undo: an option that something else still uses is taken back anyway",
+  "file": "app/services/network_undo_service.py",
+  "old": "            if users - gone:\n                raise refuse(\"referenced\", row)",
+  "new": "            if False and users - gone:\n                raise refuse(\"referenced\", row)",
+  "tests": "tests/test_network_undo.py -k \"something_else_uses_now\""
+ },
+ {
+  "name": "undo: the rows of a batch are taken back in the order they ran (option before subnet before reservation)",
+  "file": "app/services/network_undo_service.py",
+  "old": "    for entry in reversed(events):\n        row = entry.details[\"index\"]",
+  "new": "    for entry in events:\n        row = entry.details[\"index\"]",
+  "tests": "tests/test_network_undo.py -k \"reservation_subnet_option_in_one_batch\""
+ },
+ {
+  "name": "batch: an option delete is released although a user is not deleted before it",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if complete and users and users <= gone:",
+  "new": "        if complete and users:",
+  "tests": "tests/test_network_undo.py -k \"batch_guard_lets_an_option_go\""
+ },
+ {
+  "name": "batch: a user that a LATER row deletes counts as gone for the option delete",
+  "file": "app/services/network_batch_service.py",
+  "old": "        gone = {(r[\"kind\"], r[\"uuid\"]) for r in planned if r[\"action\"] == \"del\" and r[\"index\"] < row[\"index\"]}",
+  "new": "        gone = {(r[\"kind\"], r[\"uuid\"]) for r in planned if r[\"action\"] == \"del\" and r[\"index\"] != row[\"index\"]}",
+  "tests": "tests/test_network_undo.py -k \"batch_guard_lets_an_option_go\""
+ },
+ {
+  "name": "batch: the option block is never lifted (a migration cannot be taken back in one batch)",
+  "file": "app/services/network_batch_service.py",
+  "old": "    await _release_option_blocks(host, planned)\n",
+  "new": "    pass\n",
+  "tests": "tests/test_isc_migration_batch.py -k \"deleted_by_the_normal_means\""
+ },
+ {
+  "name": "batch: an option named by a row that stands BEFORE the row that deletes it is not noticed",
+  "file": "app/services/network_batch_service.py",
+  "old": "                elif (part in deleted or part in deleted_options) and item.action != \"del\":",
+  "new": "                elif part in deleted and item.action != \"del\":",
+  "tests": "tests/test_isc_migration_batch.py -k \"either_order\""
+ },
+ {
+  "name": "batch: the options of a reservation that names a deleted option are not looked at",
+  "file": "app/services/network_batch_service.py",
+  "old": "        for (ref_kind, field) in PLAIN_ID_FIELDS:\n            value = item.fields.get(field)",
+  "new": "        for (ref_kind, field) in ():\n            value = item.fields.get(field)",
+  "tests": "tests/test_isc_migration_batch.py -k \"either_order\""
+ },
+ {
+  "name": "batch: the options of a reservation are not split into parts",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if (kind, field) in LIST_REF_FIELDS or (kind, field) in PLAIN_ID_FIELDS:",
+  "new": "    if (kind, field) in LIST_REF_FIELDS:",
+  "tests": "tests/test_isc_migration_batch.py -k \"either_order\""
+ },
+ {
+  "name": "undo order: a list field is matched as a whole value",
+  "file": "app/services/network_undo_service.py",
+  "old": "        return [p.strip() for p in value.split(\",\") if p.strip()] if (kind, field) in LIST_REF_FIELDS else [value]",
+  "new": "        return [value]",
+  "tests": "tests/test_network_undo.py -k \"list_field_part_by_part or points_a_subnet_back\""
+ },
+ {
+  "name": "undo order: a literal id in a list is dropped when the other parts become references",
+  "file": "app/services/network_undo_service.py",
+  "old": "f\"$ref:{at(readded[p])}\" if p in readded else p for p in parts(kind, field, item)",
+  "new": "f\"$ref:{at(readded[p])}\" if p in readded else \"\" for p in parts(kind, field, item)",
+  "tests": "tests/test_network_undo.py -k \"list_field_part_by_part\""
+ },
+ {
+  "name": "undo order: only the first option of a list is moved before the subnet",
+  "file": "app/services/network_undo_service.py",
+  "old": "                    if part in readded and at(readded[part]) > at(item):",
+  "new": "                    if part in readded and at(readded[part]) > at(item) and part == parts(kind, field, item)[0]:",
+  "tests": "tests/test_network_undo.py -k \"list_field_part_by_part or undo_of_the_undo\""
+ },
+ {
+  "name": "compensation: the options of a reservation keep the old uuid of an option that came back",
+  "file": "app/services/network_batch_service.py",
+  "old": "    for (ref_kind, field) in (*REF_FIELDS, *PLAIN_ID_FIELDS):\n        value = out.get(field)",
+  "new": "    for (ref_kind, field) in REF_FIELDS:\n        value = out.get(field)",
+  "tests": "tests/test_network_batch.py -k \"lists_the_new_uuid_of_the_option\""
+ },
+ {
+  "name": "undo: a reservation is added again with an option that comes back under a new uuid",
+  "file": "app/services/network_undo_service.py",
+  "old": "        if (kind, field) in PLAIN_ID_FIELDS and any(",
+  "new": "        if False and any(",
+  "tests": "tests/test_network_undo.py -k \"not_taken_back_blind\""
+ },
+ {
+  "name": "batch: an option delete is released although not all users could be read",
+  "file": "app/services/network_batch_service.py",
+  "old": "        if complete and users and users <= gone:",
+  "new": "        if users and users <= gone:",
+  "tests": "tests/test_network_undo.py -k \"could_not_all_be_read\""
+ },
+ {
+  "name": "batch: a user that an earlier row only changes counts as gone",
+  "file": "app/services/network_batch_service.py",
+  "old": "if r[\"action\"] == \"del\" and r[\"index\"] < row[\"index\"]}",
+  "new": "if r[\"action\"] in (\"del\", \"set\") and r[\"index\"] < row[\"index\"]}",
+  "tests": "tests/test_network_undo.py -k \"only_changes\""
+ },
+ {
+  "name": "undo: a set row counts as a deleted user for the option row after it",
+  "file": "app/services/network_undo_service.py",
+  "old": "        if item[\"action\"] == \"del\":\n            gone.add((item[\"kind\"], item[\"uuid\"]))",
+  "new": "        gone.add((item[\"kind\"], item[\"uuid\"]))",
+  "tests": "tests/test_network_undo.py -k \"pointed_a_subnet_at_it_is_refused_as_referenced\""
+ },
+ {
+  "name": "option refs: the ids of the users are read again instead of from the shared read",
+  "file": "app/services/dhcp_option_refs.py",
+  "old": "    refs, complete = await _scan(host, target)\n    return frozenset(",
+  "new": "    refs, complete = await _gather(host, target, Reads(host))\n    return frozenset(",
+  "tests": "tests/test_dhcp_options.py -k \"come_from_one_read\""
+ }
+]

@@ -1,0 +1,353 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "read-only GET, anonymised"
+  },
+  "status": "ok",
+  "data": {
+    "thread0": {
+      "num": {
+        "queries": "15904",
+        "queries_ip_ratelimited": "0",
+        "queries_cookie_valid": "0",
+        "queries_cookie_client": "0",
+        "queries_cookie_invalid": "0",
+        "queries_discard_timeout": "0",
+        "queries_replyaddr_limit": "0",
+        "queries_wait_limit": "0",
+        "cachehits": "14141",
+        "cachemiss": "1763",
+        "prefetch": "0",
+        "queries_timed_out": "0",
+        "expired": "0",
+        "recursivereplies": "1763",
+        "dnscrypt": {
+          "crypted": "0",
+          "cert": "0",
+          "cleartext": "0",
+          "malformed": "0"
+        },
+        "dns_error_reports": "0"
+      },
+      "query": {
+        "queue_time_us": {
+          "max": "0"
+        }
+      },
+      "requestlist": {
+        "avg": "0.646058",
+        "max": "11",
+        "overwritten": "0",
+        "exceeded": "0",
+        "current": {
+          "all": "0",
+          "user": "0",
+          "replies": "0"
+        }
+      },
+      "recursion": {
+        "time": {
+          "avg": "0.039434",
+          "median": "0.0376632"
+        }
+      },
+      "tcpusage": "0"
+    },
+    "thread1": {
+      "num": {
+        "queries": "15775",
+        "queries_ip_ratelimited": "0",
+        "queries_cookie_valid": "0",
+        "queries_cookie_client": "0",
+        "queries_cookie_invalid": "0",
+        "queries_discard_timeout": "0",
+        "queries_replyaddr_limit": "0",
+        "queries_wait_limit": "0",
+        "cachehits": "14054",
+        "cachemiss": "1721",
+        "prefetch": "0",
+        "queries_timed_out": "0",
+        "expired": "0",
+        "recursivereplies": "1721",
+        "dnscrypt": {
+          "crypted": "0",
+          "cert": "0",
+          "cleartext": "0",
+          "malformed": "0"
+        },
+        "dns_error_reports": "0"
+      },
+      "query": {
+        "queue_time_us": {
+          "max": "0"
+        }
+      },
+      "requestlist": {
+        "avg": "0.629866",
+        "max": "11",
+        "overwritten": "0",
+        "exceeded": "0",
+        "current": {
+          "all": "0",
+          "user": "0",
+          "replies": "0"
+        }
+      },
+      "recursion": {
+        "time": {
+          "avg": "0.039326",
+          "median": "0.0365327"
+        }
+      },
+      "tcpusage": "0"
+    },
+    "thread2": {
+      "num": {
+        "queries": "15910",
+        "queries_ip_ratelimited": "0",
+        "queries_cookie_valid": "0",
+        "queries_cookie_client": "0",
+        "queries_cookie_invalid": "0",
+        "queries_discard_timeout": "0",
+        "queries_replyaddr_limit": "0",
+        "queries_wait_limit": "0",
+        "cachehits": "14097",
+        "cachemiss": "1813",
+        "prefetch": "0",
+        "queries_timed_out": "0",
+        "expired": "0",
+        "recursivereplies": "1813",
+        "dnscrypt": {
+          "crypted": "0",
+          "cert": "0",
+          "cleartext": "0",
+          "malformed": "0"
+        },
+        "dns_error_reports": "0"
+      },
+      "query": {
+        "queue_time_us": {
+          "max": "0"
+        }
+      },
+      "requestlist": {
+        "avg": "0.661335",
+        "max": "6",
+        "overwritten": "0",
+        "exceeded": "0",
+        "current": {
+          "all": "0",
+          "user": "0",
+          "replies": "0"
+        }
+      },
+      "recursion": {
+        "time": {
+          "avg": "0.040307",
+          "median": "0.0360688"
+        }
+      },
+      "tcpusage": "0"
+    },
+    "thread3": {
+      "num": {
+        "queries": "15766",
+        "queries_ip_ratelimited": "0",
+        "queries_cookie_valid": "0",
+        "queries_cookie_client": "0",
+        "queries_cookie_invalid": "0",
+        "queries_discard_timeout": "0",
+        "queries_replyaddr_limit": "0",
+        "queries_wait_limit": "0",
+        "cachehits": "13940",
+        "cachemiss": "1826",
+        "prefetch": "0",
+        "queries_timed_out": "0",
+        "expired": "0",
+        "recursivereplies": "1826",
+        "dnscrypt": {
+          "crypted": "0",
+          "cert": "0",
+          "cleartext": "0",
+          "malformed": "0"
+        },
+        "dns_error_reports": "0"
+      },
+      "query": {
+        "queue_time_us": {
+          "max": "0"
+        }
+      },
+      "requestlist": {
+        "avg": "0.680175",
+        "max": "10",
+        "overwritten": "0",
+        "exceeded": "0",
+        "current": {
+          "all": "0",
+          "user": "0",
+          "replies": "0"
+        }
+      },
+      "recursion": {
+        "time": {
+          "avg": "0.039714",
+          "median": "0.0380569"
+        }
+      },
+      "tcpusage": "0"
+    },
+    "thread4": {
+      "num": {
+        "queries": "16087",
+        "queries_ip_ratelimited": "0",
+        "queries_cookie_valid": "0",
+        "queries_cookie_client": "0",
+        "queries_cookie_invalid": "0",
+        "queries_discard_timeout": "0",
+        "queries_replyaddr_limit": "0",
+        "queries_wait_limit": "0",
+        "cachehits": "14255",
+        "cachemiss": "1832",
+        "prefetch": "0",
+        "queries_timed_out": "0",
+        "expired": "0",
+        "recursivereplies": "1832",
+        "dnscrypt": {
+          "crypted": "0",
+          "cert": "0",
+          "cleartext": "0",
+          "malformed": "0"
+        },
+        "dns_error_reports": "0"
+      },
+      "query": {
+        "queue_time_us": {
+          "max": "0"
+        }
+      },
+      "requestlist": {
+        "avg": "0.629913",
+        "max": "16",
+        "overwritten": "0",
+        "exceeded": "0",
+        "current": {
+          "all": "0",
+          "user": "0",
+          "replies": "0"
+        }
+      },
+      "recursion": {
+        "time": {
+          "avg": "0.040414",
+          "median": "0.0372257"
+        }
+      },
+      "tcpusage": "0"
+    },
+    "thread5": {
+      "num": {
+        "queries": "16048",
+        "queries_ip_ratelimited": "0",
+        "queries_cookie_valid": "0",
+        "queries_cookie_client": "0",
+        "queries_cookie_invalid": "0",
+        "queries_discard_timeout": "1",
+        "queries_replyaddr_limit": "0",
+        "queries_wait_limit": "0",
+        "cachehits": "14313",
+        "cachemiss": "1735",
+        "prefetch": "0",
+        "queries_timed_out": "0",
+        "expired": "0",
+        "recursivereplies": "1734",
+        "dnscrypt": {
+          "crypted": "0",
+          "cert": "0",
+          "cleartext": "0",
+          "malformed": "0"
+        },
+        "dns_error_reports": "0"
+      },
+      "query": {
+        "queue_time_us": {
+          "max": "0"
+        }
+      },
+      "requestlist": {
+        "avg": "0.662824",
+        "max": "8",
+        "overwritten": "0",
+        "exceeded": "0",
+        "current": {
+          "all": "0",
+          "user": "0",
+          "replies": "0"
+        }
+      },
+      "recursion": {
+        "time": {
+          "avg": "0.041737",
+          "median": "0.0368278"
+        }
+      },
+      "tcpusage": "0"
+    },
+    "total": {
+      "num": {
+        "queries": "95490",
+        "queries_ip_ratelimited": "0",
+        "queries_cookie_valid": "0",
+        "queries_cookie_client": "0",
+        "queries_cookie_invalid": "0",
+        "queries_discard_timeout": "1",
+        "queries_replyaddr_limit": "0",
+        "queries_wait_limit": "0",
+        "cachehits": "84800",
+        "cachemiss": "10690",
+        "prefetch": "0",
+        "queries_timed_out": "0",
+        "expired": "0",
+        "recursivereplies": "10689",
+        "dnscrypt": {
+          "crypted": "0",
+          "cert": "0",
+          "cleartext": "0",
+          "malformed": "0"
+        },
+        "dns_error_reports": "0"
+      },
+      "query": {
+        "queue_time_us": {
+          "max": "0"
+        }
+      },
+      "requestlist": {
+        "avg": "0.651824",
+        "max": "16",
+        "overwritten": "0",
+        "exceeded": "0",
+        "current": {
+          "all": "0",
+          "user": "0",
+          "replies": "0"
+        }
+      },
+      "recursion": {
+        "time": {
+          "avg": "0.040154",
+          "median": "0.0370625"
+        }
+      },
+      "tcpusage": "0"
+    },
+    "time": {
+      "now": "1796772234.026112",
+      "up": "632635.642438",
+      "elapsed": "632635.642438"
+    }
+  }
+}

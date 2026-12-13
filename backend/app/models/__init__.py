@@ -126,3 +126,9 @@ from app.models.approval import ApprovalSettings, ApprovalHost, ApprovalRequest,
 __all__ += ["ApprovalSettings", "ApprovalHost", "ApprovalRequest", "ApprovalItem"]
 from app.models.rule_lifecycle import RuleLifecycle
 __all__ += ["RuleLifecycle"]
+from app.models.network_inventory import NetworkInventory
+__all__ += ["NetworkInventory"]
+from app.models.network_drift_seen import NetworkDriftSeen
+__all__ += ["NetworkDriftSeen"]
+from app.models.naming_sample import NamingSample
+__all__ += ["NamingSample"]

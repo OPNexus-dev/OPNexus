@@ -32,6 +32,7 @@ SKIP_TARGETS = re.compile(r"(_DE|_LABELS|LABELS_DE)$")
 SKIP_TEXTS = {"CONNECT {}:{} HTTP/1.1\r\nHost: {}:{}\r\n\r\n",
               "alter Primaer ist aus",   # the typed confirmation sentence (the English one is next to it), not shown via the table
               "Verbindung zu",           # matched against the text of an error to classify it, never shown
+              "beschädigte HTTP-Antwort",  # dns_inventory: marks the opnsense_client error for a response whose HTTP framing broke (kTLS), never shown
               "cli (Host-Konsole)"}      # audit actor of the config-as-code CLI: an identifier like a user name, stored in existing audit entries
 
 

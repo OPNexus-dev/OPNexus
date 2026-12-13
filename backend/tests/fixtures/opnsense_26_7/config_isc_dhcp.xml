@@ -1,0 +1,46 @@
+<?xml version="1.0"?>
+<!-- derived (from source code, not live): interfaces excerpt live from test-fw-3, `dhcpd` rebuilt from os-isc-dhcp services_dhcp.php because the lab config has an empty <dhcpd/>; OPNsense 26.7.10, captured 2026-12-09 -->
+<opnsense>
+  <interfaces>
+    <lan>
+      <enable>1</enable>
+      <if>vtnet1_vlan10</if>
+      <descr />
+      <ipaddr>192.0.2.4</ipaddr>
+      <subnet>24</subnet>
+    </lan>
+    <wan>
+      <enable>1</enable>
+      <if>vtnet0</if>
+      <descr />
+      <ipaddr>203.0.113.60</ipaddr>
+      <subnet>24</subnet>
+    </wan>
+  </interfaces>
+  <dhcpd>
+    <lan>
+      <enable>1</enable>
+      <range>
+        <from>192.0.2.100</from>
+        <to>192.0.2.199</to>
+      </range>
+      <defaultleasetime>7200</defaultleasetime>
+      <maxleasetime>86400</maxleasetime>
+      <gateway>192.0.2.1</gateway>
+      <domain>example.test</domain>
+      <dnsserver>192.0.2.1</dnsserver>
+      <pool>
+        <range>
+          <from>192.0.2.200</from>
+          <to>192.0.2.220</to>
+        </range>
+      </pool>
+      <staticmap>
+        <mac>00:00:5e:00:53:63</mac>
+        <ipaddr>192.0.2.50</ipaddr>
+        <hostname>host-d</hostname>
+        <descr>Printer</descr>
+      </staticmap>
+    </lan>
+  </dhcpd>
+</opnsense>

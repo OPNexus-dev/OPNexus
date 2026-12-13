@@ -46,6 +46,17 @@ def test_pattern_values_are_translated():
     assert "reason: Packet loss 25 %, Latency 600 ms" in body and "resource: Disk /dev/ada0" in body
 
 
+def test_the_network_deviation_object_is_translated_in_english():
+    problem = _problem("network_drift", cluster_name="ha", object="DHCP-Bereich lan|198.51.100.41|198.51.100.245",
+                       status="fehlt auf einem Knoten", present_on=["fw-a"], missing_from=["fw-b"])
+    _s, body = notification_delivery.render_message(problem, "opened", "en")
+    assert "object: DHCP range lan|198.51.100.41|198.51.100.245" in body and "status: missing on a node" in body
+    service = _problem("network_drift", cluster_name="ha", object="DHCP-Dienst isc", status="Einstellungen weichen ab")
+    assert "object: DHCP service isc" in notification_delivery.render_message(service, "opened", "en")[1]
+    _s, german = notification_delivery.render_message(problem, "opened", "de")
+    assert "object: DHCP-Bereich lan|198.51.100.41|198.51.100.245" in german
+
+
 def test_language_follows_the_running_delivery():
     token = notification_i18n.set_current("en")
     try:

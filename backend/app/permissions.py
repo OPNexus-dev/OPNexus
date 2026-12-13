@@ -43,8 +43,9 @@ def _p(name: str, tier: str, *, secret: bool = False, admin_only: bool = False) 
 
 
 CATALOGUE: tuple[Permission, ...] = (
-    # firewalls
-    _p("hosts.read", "read"), _p("hosts.prepare", "prepare"), _p("hosts.operate", "deploy"), _p("hosts.manage", "admin"), _p("hosts.gui", "admin"),
+    # firewalls. hosts.leases (1.44): the DHCP lease table and the static ISC assignments (MAC addresses and device names are personal data); "secret",
+    # so no token below scope admin holds it; a custom role does not get it by itself.
+    _p("hosts.read", "read"), _p("hosts.leases", "read", secret=True), _p("hosts.prepare", "prepare"), _p("hosts.operate", "deploy"), _p("hosts.manage", "admin"), _p("hosts.gui", "admin"),
     # rules, aliases, NAT, hierarchy, groups, order, analysis
     _p("policy.read", "read"), _p("policy.write", "prepare"), _p("policy.deploy", "deploy"), _p("policy.cleanup", "admin"), _p("policy.recertify", "prepare"),
     _p("vpn.read", "read"), _p("vpn.write", "prepare"), _p("vpn.deploy", "deploy"),

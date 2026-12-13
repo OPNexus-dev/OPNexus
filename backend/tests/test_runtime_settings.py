@@ -192,3 +192,29 @@ async def test_server_disk_alert_follows_the_threshold(client, monkeypatch):
 async def test_server_disk_metric(client, monkeypatch):
     monkeypatch.setattr(notification_checks, "server_disk_usage", lambda: (81.25, 8125, 10000))
     assert "opnexus_server_disk_used_percent 81.2" in (await client.get("/api/metrics")).text
+
+
+# ── P2-02: grace period of a pending HA sync (network_sync_grace_hours) ───────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_the_sync_grace_period_is_a_notification_setting_with_bounds(client):
+    item = _by_key((await client.get("/api/settings/system")).json())["network_sync_grace_hours"]
+    assert item == {**item, "group": "notifications", "unit": "hours", "min": 1, "max": 168, "value": 24, "default": 24, "source": "default"}
+    assert rs.value("network_sync_grace_hours") == 24
+    for bad in (0, 169, 1.5, "x"):
+        resp = await client.put("/api/settings/system", json={"values": {"network_sync_grace_hours": bad}})
+        assert resp.status_code in (422, 400), bad
+    assert rs.value("network_sync_grace_hours") == 24
+    for good in (1, 168, 48):
+        assert (await client.put("/api/settings/system", json={"values": {"network_sync_grace_hours": good}})).status_code == 200
+        assert rs.value("network_sync_grace_hours") == good
+    assert _by_key((await client.put("/api/settings/system", json={"values": {"network_sync_grace_hours": None}})).json())["network_sync_grace_hours"]["source"] == "default"
+
+
+@pytest.mark.asyncio
+async def test_changing_the_sync_grace_period_changes_the_settings_version(client):
+    before = (await client.get("/api/settings/system")).json()["version"]
+    after = (await client.put("/api/settings/system", json={"values": {"network_sync_grace_hours": 36}})).json()["version"]
+    assert before != after and (await client.get("/api/settings/system")).json()["version"] == after
+    stale = await client.put("/api/settings/system", json={"values": {"network_sync_grace_hours": 2}, "expected_version": before})
+    assert stale.status_code == 409 and rs.value("network_sync_grace_hours") == 36      # R23: the editor started from an older state

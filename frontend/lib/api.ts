@@ -4,6 +4,16 @@
 // runs client-side in the viewer's own browser, deriving the backend URL
 // from window.location at runtime instead adapts automatically — the
 // backend is reached on this same origin (proxy) or, in direct dev mode, on port 8100.
+import type { DhcpChecks, DhcpOverview, KeaHaCluster, KeaHaNode, LeaseList } from "@/lib/dhcp";
+import type { DhcpMore } from "@/lib/dhcpMore";
+import type { DhcpUsage, DnsUsage } from "@/lib/naming";
+import type { DnsLiveCheck, DnsLocalData, DnsUpstreams } from "@/lib/dnsDiag";
+import type { AddressConflicts, AddressLeaseSearch, AddressSearch, FreeAddresses } from "@/lib/addresses";
+import type { MigrationAnswer, MigrationBatchAnswer, MigrationTargetService } from "@/lib/dhcpMigration";
+import type { BatchPreview, BatchRequest, BatchResult } from "@/lib/networkBatch";
+import type { CsvKind, CsvParse } from "@/lib/networkCsv";
+import type { NetworkUndoPlan } from "@/lib/networkUndo";
+import type { DnsBlocklistTest, DnsConsistency, DnsFleetRow, DnsRecordRow, DnsResolveResponse, DnsStats, HostDns } from "@/lib/dns";
 import { detectLanguage, translate, translateReasonParams, translateServerParams, translateServerText, type Language } from "@/lib/i18n";
 export type { Language } from "@/lib/i18n";
 import type { Blueprint, BlueprintPreview, BlueprintRun, BlueprintSchema, BlueprintWrite, StartRunBody } from "@/lib/blueprints";
@@ -104,7 +114,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 // Content-Disposition, which the backend's CORS config explicitly exposes
 // (browsers hide all but a few standard response headers cross-origin by
 // default).
-async function requestBlob(path: string): Promise<{ blob: Blob; filename: string }> {
+async function requestBlob(path: string): Promise<{ blob: Blob; filename: string; truncated: boolean }> {
   const res = await fetch(`${API_URL}/api${path}`, { cache: "no-store", credentials: "include" });
   if (!res.ok) {
     let detail = res.statusText;
@@ -122,7 +132,7 @@ async function requestBlob(path: string): Promise<{ blob: Blob; filename: string
     throw makeApiError(res.status, detail, code, params);
   }
   const match = (res.headers.get("Content-Disposition") ?? "").match(/filename="?([^"]+)"?/);
-  return { blob: await res.blob(), filename: match?.[1] ?? "backup.xml" };
+  return { blob: await res.blob(), filename: match?.[1] ?? "backup.xml", truncated: res.headers.get("X-OPNexus-Truncated") === "1" };
 }
 
 export type HostStatus = "online" | "offline" | "disabled";
@@ -257,7 +267,10 @@ export interface NetRoute {
 export type NetworkKind =
   | "vlan" | "vip" | "gateway" | "route" | "interface" | "dns_host" | "dhcp_host" | "kea_subnet" | "kea_reservation"
   | "tunable" | "cron_job" | "syslog_destination" | "gateway_group" | "lagg" | "bridge" | "loopback" | "gre" | "gif" | "vxlan"
-  | "dns_forward" | "dhcp_range";
+  | "dns_forward" | "dns_dot" | "dhcp_range"
+  | "dns_host_alias" | "dns_acl" | "dnsmasq_domain" | "unbound_settings" | "dnsmasq_settings" | "dns_dnsbl"
+  | "kea_option" | "dnsmasq_option" | "dnsmasq_boot" | "dnsmasq_tag"
+  | "kea_settings";
 
 export interface PingResult {
   target: string;
@@ -291,6 +304,7 @@ export interface DnsLookupResult {
 
 export interface NetworkObjects {
   available: boolean;
+  reason?: "forbidden";   // available=false because the API user lacks the OPNsense privilege (no reason: the version has no API)
   columns: string[];
   rows: Record<string, string>[];
 }
@@ -298,10 +312,17 @@ export interface NetworkObjects {
 export interface NetworkDifference {
   category: string;
   key: string;
-  status: "missing" | "different";
+  // sync_pending: the difference lies only on nodes that receive the section by HA sync (the next sync evens it out; no alarm)
+  // sync_overdue: sync_pending for longer than the grace period (setting network_sync_grace_hours): the alarm is raised
+  status: "missing" | "different" | "sync_pending" | "sync_overdue";
+  /** deleted_on_source: the entry was the same on every node before and now exists only on a receiver (deleted on the sync source) */
+  reason?: "deleted_on_source";
+  /** since when the row has had this status (only when the periodic check has seen it before) */
+  since?: string;
   present_on: string[];
   missing_from: string[];
   signatures: Record<string, string>;
+  sync_receivers?: string[];
 }
 
 export interface ClusterNetworkDrift {
@@ -310,6 +331,7 @@ export interface ClusterNetworkDrift {
   compared: string[];
   unreachable: string[];
   differences: NetworkDifference[];
+  grace_hours?: number;
 }
 
 export interface HostSnapshot {
@@ -342,12 +364,16 @@ export interface NetworkChangePreview {
   host_id: string;
   host_name: string;
   changes: { field: string; before: string | null; after: string | null }[];
+  /** A readable name for a value of `changes` that is an id on the firewall: field -> value -> name (Kea reservation `subnet`: uuid -> network). */
+  labels?: Record<string, Record<string, string>>;
   risks: NetworkRisk[];
   warnings: NetworkRisk[];
   blocks: NetworkRisk[];
   requires_acknowledgement: boolean;
   management_device: string | null;
   can_execute: boolean;
+  /** DNS kinds only: the firewall's role in the HA config sync of Unbound (null for every other kind). */
+  ha_sync?: { role: "source" | "receiver" | "none" | "unknown"; source_host: string | null } | null;
 }
 
 export interface NetworkChangeResult {
@@ -356,6 +382,8 @@ export interface NetworkChangeResult {
   verified: boolean;
   mismatches: string[];
   backup_id: string;
+  /** P2-12: only for a host override (A/AAAA); extra information, never part of `verified`. */
+  live_check?: DnsLiveCheck | null;
 }
 
 export type NetworkTemplate = Record<string, { value: string; options: { value: string; label: string; selected: boolean }[] | null }>;
@@ -387,6 +415,8 @@ export interface NetKeaSubnet {
   routers: string;
   dns_servers: string;
   description: string;
+  /** null = the firewall's answer did not say. */
+  option_data_autocollect?: boolean | null;
 }
 
 export interface NetKeaReservation {
@@ -395,6 +425,29 @@ export interface NetKeaReservation {
   ip_address: string;
   hw_address: string;
   hostname: string;
+  description: string;
+}
+
+export interface NetDhcpRange {
+  uuid: string;
+  interface: string;
+  start_addr: string;
+  end_addr: string;
+  subnet_mask: string;
+  lease_time: string;
+  domain: string;
+  nosync: boolean;
+  description: string;
+}
+
+export interface NetDnsForward {
+  uuid: string;
+  kind: "forward" | "dot";
+  enabled: boolean;
+  domain: string;
+  server: string;
+  port: string;
+  verify: string;
   description: string;
 }
 
@@ -410,6 +463,8 @@ export interface HostNetwork {
   dhcp_hosts: NetDhcpHost[];
   kea_subnets: NetKeaSubnet[];
   kea_reservations: NetKeaReservation[];
+  dhcp_ranges: NetDhcpRange[];
+  dns_forwards?: NetDnsForward[];   // always sent by the backend since 1.44; optional here so older fixtures stay valid
   management_device: string | null;
   can_configure_interfaces: boolean;
   unavailable: string[];
@@ -1418,6 +1473,8 @@ export interface SearchHit {
   id: string;
   title: string;
   subtitle: string | null;
+  /** Addresses only: the kind of source as a code; the palette translates it. */
+  source?: string | null;
   href: string;
 }
 
@@ -1444,13 +1501,13 @@ export interface UpdaterJob {
 
 export type SystemSetting = {
   key: string;
-  group: "security" | "operation" | "monitoring" | "integrations";
-  kind: "int" | "float" | "secret_url" | "pem";
+  group: "security" | "operation" | "monitoring" | "notifications" | "integrations";
+  kind: "int" | "float" | "bool" | "secret_url" | "pem";
   unit: string;
   min: number | null;
   max: number | null;
-  value: number | string | null;
-  default: number | null;
+  value: number | string | boolean | null;
+  default: number | boolean | null;
   /** default: built-in value; ui: changed here; server: set in the server's .env (read-only here) */
   source: "default" | "ui" | "server";
   env: string | null;
@@ -1634,7 +1691,7 @@ export const api = {
   dashboard: () => request<DashboardSummary>("/dashboard"),
   versionCheck: () => request<VersionCheck>("/system/version-check"),
   systemSettings: () => request<{ settings: SystemSetting[]; version?: string }>("/settings/system"),
-  saveSystemSettings: (values: Record<string, number | string | null>, expectedVersion?: string) =>
+  saveSystemSettings: (values: Record<string, number | string | boolean | null>, expectedVersion?: string) =>
     request<{ settings: SystemSetting[]; version?: string }>("/settings/system", { method: "PUT", body: JSON.stringify({ values, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
   updateCheck: () => request<UpdateCheckSettings>("/system/update-check"),
   updateUpdateCheck: (body: { enabled?: boolean; feed_url?: string; expected_version?: string }) => request<UpdateCheckSettings>("/system/update-check", { method: "PUT", body: JSON.stringify(body) }),
@@ -1710,6 +1767,27 @@ export const api = {
     request<DnsLookupResult>(`/hosts/${id}/diagnostics/dns`, { method: "POST", body: JSON.stringify(data) }),
   listNetworkObjects: (id: string, kind: NetworkKind) => request<NetworkObjects>(`/hosts/${id}/network/objects/${kind}`),
   getNetworkDrift: () => request<{ clusters: ClusterNetworkDrift[] }>("/network/drift"),
+  // ── DNS (1.44) ── calls of the DNS strand (WP-01, 12b, 17, 19): append at the end of this block; types go to lib/dns.ts
+  // WP-12b: the DNS view. Reads only: the inventory of one firewall from the cache, "read again" (a POST that only reads, at most once a minute
+  // per firewall: within it the stored copy comes back), the fleet table and the host overrides of all firewalls (from the cache, at most 500).
+  getHostDns: (id: string) => request<HostDns>(`/hosts/${id}/dns`),
+  refreshHostDns: (id: string) => request<HostDns>(`/hosts/${id}/dns/refresh`, { method: "POST" }),
+  getDnsFleet: () => request<DnsFleetRow[]>("/dns/fleet"),
+  getDnsRecords: (q = "") => request<DnsRecordRow[]>(`/dns/records${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  // WP-17: diagnostics. Nothing is stored or changed on a firewall: a name test (the firewalls look it up themselves, at most 20 per call, `server` only
+  // an upstream of their forwards), the Unbound sums, and "would the blocklist block this name".
+  resolveDns: (data: { name: string; host_ids: string[]; server?: string }) =>
+    request<DnsResolveResponse>("/dns/resolve", { method: "POST", body: JSON.stringify(data) }),
+  getDnsStats: (id: string) => request<DnsStats>(`/hosts/${id}/dns/stats`),
+  // P2-12: the upstreams (infra cache of Unbound) and the effective local data (needs hosts.leases)
+  getDnsUpstreams: (id: string) => request<DnsUpstreams>(`/hosts/${id}/dns/upstreams`),
+  getDnsLocalData: (id: string, q: string) => request<DnsLocalData>(`/hosts/${id}/dns/localdata?q=${encodeURIComponent(q)}`),
+  testDnsBlocklist: (id: string, domain: string) =>
+    request<DnsBlocklistTest>(`/hosts/${id}/dns/blocklist-test`, { method: "POST", body: JSON.stringify({ domain }) }),
+  // WP-19: hints over the cached inventories of all firewalls (reads the database, asks no firewall, changes nothing).
+  getDnsConsistency: () => request<DnsConsistency>("/dns/consistency"),
+  // ── end DNS (1.44)
+  // ── DNS (1.44 P2) ── calls of the DNS packages of phase 2 (P2-12, 16, 17, 18, 21): append at the end of this block; types go to lib/dns.ts
   listSnapshots: (id: string) => request<{ supported: boolean; rows: HostSnapshot[] }>(`/hosts/${id}/snapshots`),
   createSnapshot: (id: string, name: string, note: string) =>
     request<HostSnapshot>(`/hosts/${id}/snapshots`, { method: "POST", body: JSON.stringify({ name, note }) }),
@@ -1718,10 +1796,12 @@ export const api = {
   getNetworkTemplate: (id: string, kind: NetworkKind) => request<NetworkTemplate>(`/hosts/${id}/network/template/${kind}`),
   previewNetworkChange: (id: string, data: NetworkChangeRequest) =>
     request<NetworkChangePreview>(`/hosts/${id}/network/changes/preview`, { method: "POST", body: JSON.stringify(data) }),
-  executeNetworkChange: (id: string, data: NetworkChangeRequest, previewToken: string, acknowledge: boolean) =>
+  // `acknowledgedRisks`: the codes of the risks the person was shown (Q7-03); the server refuses (409 NETWORK_ACK_STALE) when the change shows others now.
+  // `undoOf`: the history entry this change takes back (P2-21); the server checks it and writes it to the audit row.
+  executeNetworkChange: (id: string, data: NetworkChangeRequest, previewToken: string, acknowledge: boolean, acknowledgedRisks?: string[], undoOf?: string) =>
     request<NetworkChangeResult>(`/hosts/${id}/network/changes`, {
       method: "POST",
-      body: JSON.stringify({ ...data, preview_token: previewToken, acknowledge }),
+      body: JSON.stringify({ ...data, preview_token: previewToken, acknowledge, ...(acknowledgedRisks ? { acknowledged_risks: acknowledgedRisks } : {}), ...(undoOf ? { undo_of: undoOf } : {}) }),
     }),
   getHostPortForwards: (id: string) => request<NatLiveSplit>(`/port-forward/hosts/${id}/live`),
   getHostOneToOne: (id: string) => request<NatLiveSplit>(`/one-to-one/hosts/${id}/live`),
@@ -2048,6 +2128,49 @@ export const api = {
   approveApproval: (id: string, body: ApprovalDecide = {}) => request<ApprovalDecision>(`/approvals/${id}/approve`, { method: "POST", body: JSON.stringify(body) }),
   approvalSettings: () => request<ApprovalSettings>("/settings/approvals"),
   saveApprovalSettings: (data: ApprovalSettingsUpdate) => request<ApprovalSettings>("/settings/approvals", { method: "PUT", body: JSON.stringify(data) }),
+  // ── Network batch/CSV (1.44 P2) ── calls of the batch change and the CSV export/import (P2-06, P2-19, P2-20): append at the end of this block; types go to lib/networkBatch.ts
+  // The batch change of ONE firewall (P2-06): up to 100 DNS/DHCP rows, checked together; the preview needs hosts.read AND hosts.prepare, the execute hosts.operate (approval duty like a single change).
+  previewNetworkBatch: (id: string, data: BatchRequest) =>
+    request<BatchPreview>(`/hosts/${id}/network/batches/preview`, { method: "POST", body: JSON.stringify(data) }),
+  // `acknowledgedRisks`: the codes of the risks the person was shown; the server wants exactly the codes it finds when it runs (409 NETWORK_ACK_STALE).
+  executeNetworkBatch: (id: string, data: BatchRequest, previewToken: string, acknowledge: boolean, acknowledgedRisks?: string[]) =>
+    request<BatchResult>(`/hosts/${id}/network/batches`, {
+      method: "POST",
+      body: JSON.stringify({ ...data, preview_token: previewToken, acknowledge, ...(acknowledgedRisks ? { acknowledged_risks: acknowledgedRisks } : {}) }),
+    }),
+  // P2-20: the rows of the batch change that creates the Kea objects of ONE ISC interface (reads only; the rows go to previewNetworkBatch/executeNetworkBatch with source "migration").
+  planMigrationBatch: (id: string, data: { interface: string; selected?: string[]; report_fingerprint?: string }) =>
+    request<MigrationBatchAnswer>(`/hosts/${id}/dhcp/migration/batch?target=kea`, { method: "POST", body: JSON.stringify(data) }),
+  // P2-19: CSV export (a file; devices need hosts.leases and are audited) and import (the file is READ and answered as the rows of a batch change; nothing is written).
+  exportNetworkCsv: (id: string, kind: CsvKind) => requestBlob(`/hosts/${id}/csv/${kind}`),
+  parseNetworkCsv: (id: string, kind: CsvKind, contentBase64: string) =>
+    request<CsvParse>(`/hosts/${id}/csv/${kind}/parse`, { method: "POST", body: JSON.stringify({ content_b64: contentBase64 }) }),
+  // The counter-change of one history entry (P2-21), read only: the server works it out of the stored before/after values and refuses (409 NETWORK_UNDO_REFUSED) when the object changed since.
+  getNetworkUndoPlan: (id: string, eventId: string) => request<NetworkUndoPlan>(`/hosts/${id}/network/undo/${eventId}`),
+  // ── DHCP (1.44) ── calls of the DHCP strand (WP-11, 14, 16, 18): append at the end of this block; types go to lib/dhcp.ts
+  getDhcpOverview: (id: string, fresh = false) => request<DhcpOverview>(`/hosts/${id}/dhcp${fresh ? "?fresh=1" : ""}`),
+  // Personal data (MAC addresses, names): the server needs hosts.leases and reads the firewall at most every 10 s; nothing here keeps the answer.
+  getDhcpLeases: (id: string) => request<LeaseList>(`/hosts/${id}/dhcp/leases`),
+  // WP-16: the check catalogue (configuration only; the server reads leases for a caller with hosts.leases and names nothing personal in a finding).
+  getDhcpChecks: (id: string) => request<DhcpChecks>(`/hosts/${id}/dhcp/checks`),
+  // ── DHCP (1.44 P2) ── calls of the DHCP packages of phase 2 (P2-07 to P2-15, P2-20): append at the end of this block; types go to lib/dhcp.ts
+  // P2-09: Kea high availability, configuration only (no secret, no running state: OPNsense offers none).
+  getKeaHa: (id: string) => request<KeaHaNode>(`/hosts/${id}/dhcp/ha`),
+  getKeaHaCluster: (cluster: string) => request<KeaHaCluster>(`/clusters/${encodeURIComponent(cluster)}/dhcp/ha`),
+  // P2-10: read-only inventory of RA, relay, Kea v6 and Kea DDNS (no key is ever sent)
+  getDhcpMore: (id: string) => request<DhcpMore>(`/hosts/${id}/dhcp/more`),
+  // P2-13: the report of the move from ISC (read only); the assignments with MAC addresses are in it only for a caller with hosts.leases
+  getDhcpMigration: (id: string, target: MigrationTargetService = "kea") => request<MigrationAnswer>(`/hosts/${id}/dhcp/migration?target=${target}`),
+  // P2-08: pool use and Unbound sums from the sampler (numbers only, read from the database; no firewall is asked).
+  getDhcpUsage: (id: string) => request<DhcpUsage>(`/hosts/${id}/dhcp/usage`),
+  getDnsUsage: (id: string) => request<DnsUsage>(`/hosts/${id}/dns/usage`),
+  // ── Addresses (1.44 P2) ── the address overview (P2-11): append at the end of this block; types go to lib/addresses.ts
+  // Searches the caches (no firewall is asked). MAC addresses and ISC assignments come only for an account with hosts.leases (the server decides and audits).
+  searchAddresses: (q: string) => request<AddressSearch>(`/addresses?q=${encodeURIComponent(q)}`),
+  getAddressConflicts: () => request<AddressConflicts>("/addresses/conflicts"),
+  // LIVE leases of at most 10 firewalls (hosts.leases, audited, throttled): personal data, the answer is never stored by the server and must not be kept here either.
+  searchAddressLeases: (q: string, hostIds: string[] = []) => request<AddressLeaseSearch>(`/addresses/leases?q=${encodeURIComponent(q)}${hostIds.length ? `&host_ids=${hostIds.join(",")}` : ""}`),
+  getFreeAddresses: (hostId: string, subnet: string, count = 5) => request<FreeAddresses>(`/hosts/${hostId}/dhcp/free?subnet=${encodeURIComponent(subnet)}&count=${count}`),
 };
 
 // Approvals (R18)
@@ -2592,7 +2715,9 @@ export type ProblemType =
   | "rollout_paused" | "rollout_start_failed" | "server_disk"
   | "ha_standby_down" | "ha_replication_lag" | "ha_slot_retention" | "ha_sync_stale" | "ha_split_brain" | "ha_agent_down"
   | "approval_pending" | "approvals_disabled"
-  | "rule_review_due" | "rule_expiring" | "rule_expiry_problem";
+  | "rule_review_due" | "rule_expiring" | "rule_expiry_problem"
+  | "network_batch_partial"
+  | "dhcp_pool_exhausted";
 
 export interface CarpEvent {
   id: string;

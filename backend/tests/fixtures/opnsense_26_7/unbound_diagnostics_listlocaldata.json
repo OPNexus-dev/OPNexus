@@ -1,0 +1,54 @@
+{
+  "_fixture": {
+    "source": "live+derived",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "keys and types read live; the values are made up (the real list names real upstream servers and local zones), rows are a short selection of the kinds that occur (code, not live)"
+  },
+  "status": "ok",
+  "data": [
+    {
+      "name": "host-a.example.test.",
+      "ttl": "3600",
+      "type": "IN",
+      "rrtype": "A",
+      "value": "192.0.2.10"
+    },
+    {
+      "name": "113.0.203.in-addr.arpa.",
+      "ttl": "3600",
+      "type": "IN",
+      "rrtype": "NS",
+      "value": "host-a.example.test."
+    },
+    {
+      "name": "host-b.example.test.",
+      "ttl": "3600",
+      "type": "IN",
+      "rrtype": "CNAME",
+      "value": "host-a.example.test."
+    },
+    {
+      "name": "example.test.",
+      "ttl": "3600",
+      "type": "IN",
+      "rrtype": "SOA",
+      "value": "example.test. nobody.example.test. 1 3600 900 604800 3600"
+    },
+    {
+      "name": "example.test.",
+      "ttl": "3600",
+      "type": "IN",
+      "rrtype": "NS",
+      "value": "host-a.example.test."
+    },
+    {
+      "name": "host-c.example.test.",
+      "ttl": "3600",
+      "type": "IN",
+      "rrtype": "TXT",
+      "value": "\"v=spf1 -all\""
+    }
+  ]
+}

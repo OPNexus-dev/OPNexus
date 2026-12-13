@@ -1,0 +1,338 @@
+[
+ {
+  "name": "a range outside the interface network is never found",
+  "file": "app/services/dhcp_checks.py",
+  "old": "elif not _in_any(nets, r.first, r.last):",
+  "new": "elif False:",
+  "tests": "tests/test_dhcp_checks.py -k \"range_outside or lab_firewall or edges\""
+ },
+ {
+  "name": "the edge addresses of a network no longer count as inside",
+  "file": "app/services/dhcp_checks.py",
+  "old": "return any(int(n.network_address) <= first and last <= int(n.broadcast_address) for n in net_list)",
+  "new": "return any(int(n.network_address) < first and last < int(n.broadcast_address) for n in net_list)",
+  "tests": "tests/test_dhcp_checks.py -k \"edges\""
+ },
+ {
+  "name": "a Kea subnet is never outside the interface networks",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if not any(net.subnet_of(n) for n in nets):",
+  "new": "if False:",
+  "tests": "tests/test_dhcp_checks.py -k \"kea_subnet_outside\""
+ },
+ {
+  "name": "IPv6 addresses are taken as IPv4 ranges",
+  "file": "app/services/dhcp_checks.py",
+  "old": "return ip if isinstance(ip, ipaddress.IPv4Address) else None",
+  "new": "return ip",
+  "tests": "tests/test_dhcp_checks.py -k \"lab_firewall or reservation_that_names_no_address or outside_the_network_or_without\""
+ },
+ {
+  "name": "a pool inside its subnet is reported, one outside is not",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if net is not None and not (int(net.network_address) <= first and last <= int(net.broadcast_address)):",
+  "new": "if net is not None and (int(net.network_address) <= first and last <= int(net.broadcast_address)):",
+  "tests": "tests/test_dhcp_checks.py -k \"pool_outside_subnet or pool_inside\""
+ },
+ {
+  "name": "adjacent ranges that share an address are no overlap",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if max(a.first, b.first) <= min(a.last, b.last):",
+  "new": "if max(a.first, b.first) < min(a.last, b.last):",
+  "tests": "tests/test_dhcp_checks.py -k \"overlap\""
+ },
+ {
+  "name": "ranges of different services never overlap",
+  "file": "app/services/dhcp_checks.py",
+  "old": "for b in rs[i + 1:]:",
+  "new": "for b in [x for x in rs[i + 1:] if x.service == a.service]:",
+  "tests": "tests/test_dhcp_checks.py -k \"overlap\""
+ },
+ {
+  "name": "a switched-off service is checked like an active one",
+  "file": "app/services/dhcp_checks.py",
+  "old": "return state is None or state.enabled is not False",
+  "new": "return True",
+  "tests": "tests/test_dhcp_checks.py -k \"switched_off or orphan\""
+ },
+ {
+  "name": "a service whose state is unknown is taken as off",
+  "file": "app/services/dhcp_checks.py",
+  "old": "return state is None or state.enabled is not False",
+  "new": "return state is not None and state.enabled is True",
+  "tests": "tests/test_dhcp_checks.py -k \"unknown or failed_service_detection\""
+ },
+ {
+  "name": "Kea reservations are checked against the networks too",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if r.service == \"kea\" or r.ip is None:",
+  "new": "if r.ip is None:",
+  "tests": "tests/test_dhcp_checks.py -k \"outside_every_network\""
+ },
+ {
+  "name": "reservation in the dynamic range becomes a warning",
+  "file": "app/services/dhcp_checks.py",
+  "old": "_finding(w, IDS[4], \"info\", ",
+  "new": "_finding(w, IDS[4], \"warning\", ",
+  "tests": "tests/test_dhcp_checks.py -k \"severities\""
+ },
+ {
+  "name": "pool outside the subnet becomes a warning",
+  "file": "app/services/dhcp_checks.py",
+  "old": "_finding(w, IDS[1], \"error\", ",
+  "new": "_finding(w, IDS[1], \"warning\", ",
+  "tests": "tests/test_dhcp_checks.py -k \"severities\""
+ },
+ {
+  "name": "duplicate MAC becomes a warning",
+  "file": "app/services/dhcp_checks.py",
+  "old": "_finding(w, IDS[6], \"error\", ",
+  "new": "_finding(w, IDS[6], \"warning\", ",
+  "tests": "tests/test_dhcp_checks.py -k \"severities\""
+ },
+ {
+  "name": "the count of reservations in the range is lost",
+  "file": "app/services/dhcp_checks.py",
+  "old": "of=with_ip",
+  "new": "of=0",
+  "tests": "tests/test_dhcp_checks.py -k \"every_reservation_inside\""
+ },
+ {
+  "name": "the edges of a pool no longer count as inside",
+  "file": "app/services/dhcp_checks.py",
+  "old": "g.first <= int(r.ip) <= g.last",
+  "new": "g.first < int(r.ip) < g.last",
+  "tests": "tests/test_dhcp_checks.py -k \"edges_are_inside\""
+ },
+ {
+  "name": "the list of items is not cut",
+  "file": "app/services/dhcp_checks.py",
+  "old": "MAX_ITEMS = 20",
+  "new": "MAX_ITEMS = 50",
+  "tests": "tests/test_dhcp_checks.py -k \"every_reservation_inside\""
+ },
+ {
+  "name": "a lease of the reserved device itself is a conflict",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if mac and mac[0] not in r.macs:",
+  "new": "if mac and mac[0] in r.macs:",
+  "tests": "tests/test_dhcp_checks.py -k \"lease\""
+ },
+ {
+  "name": "an expired lease is a conflict",
+  "file": "app/services/dhcp_checks.py",
+  "old": "(lease.expires_at is not None and lease.expires_at < now):\n            continue\n        by_ip",
+  "new": "False:\n            continue\n        by_ip",
+  "tests": "tests/test_dhcp_checks.py -k \"expired\""
+ },
+ {
+  "name": "without leases the check still runs",
+  "file": "app/services/dhcp_checks.py",
+  "old": "    if leases is None:\n        out.append(DhcpFinding(id=IDS[5]",
+  "new": "    if False:\n        out.append(DhcpFinding(id=IDS[5]",
+  "tests": "tests/test_dhcp_checks.py -k \"without_leases or lease\""
+ },
+ {
+  "name": "an incomplete lease list decides",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if conflicts or not leases_partial:",
+  "new": "if True:",
+  "tests": "tests/test_dhcp_checks.py -k \"incomplete_lease_list\""
+ },
+ {
+  "name": "the lease finding carries the MAC address",
+  "file": "app/services/dhcp_checks.py",
+  "old": "\"lease_service\": lease.backend}",
+  "new": "\"lease_service\": lease.backend, \"mac\": lease.mac}",
+  "tests": "tests/test_dhcp_checks.py -k \"lease_in_the_finding or never_carry or hosts_leases_gets\""
+ },
+ {
+  "name": "the same MAC in two networks is a finding",
+  "file": "app/services/dhcp_checks.py",
+  "old": "net = r.interface or (w.interface_of(r.ip) if r.ip else None)",
+  "new": "net = \"x\"",
+  "tests": "tests/test_dhcp_checks.py -k \"same_mac or mac_is_compared or mac_without\""
+ },
+ {
+  "name": "a MAC without a known network is compared with others",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if net is None:\n            continue                 # no network known",
+  "new": "if False:\n            continue                 # no network known",
+  "tests": "tests/test_dhcp_checks.py -k \"same_mac or mac_is_compared or mac_without\""
+ },
+ {
+  "name": "MAC spellings are compared as written",
+  "file": "app/services/dhcp_checks.py",
+  "old": ".strip().lower().replace(\"-\", \":\")",
+  "new": ".strip().lower()",
+  "tests": "tests/test_dhcp_checks.py -k \"spellings\""
+ },
+ {
+  "name": "a duplicate address needs three entries",
+  "file": "app/services/dhcp_checks.py",
+  "old": "\"n\": len(g)} for g in groups.values() if len(g) > 1]",
+  "new": "\"n\": len(g)} for g in groups.values() if len(g) > 2]",
+  "tests": "tests/test_dhcp_checks.py -k \"same_address_twice\""
+ },
+ {
+  "name": "an address of the firewall in a reservation is no collision",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if r.ip is not None and int(r.ip) in w.own:",
+  "new": "if False:",
+  "tests": "tests/test_dhcp_checks.py -k \"collides or address_of_the_firewall\""
+ },
+ {
+  "name": "a virtual IP is not an address of the firewall",
+  "file": "app/services/dhcp_checks.py",
+  "old": "self.own.setdefault(int(face.ip), \"vip\")",
+  "new": "pass",
+  "tests": "tests/test_dhcp_checks.py -k \"address_of_the_firewall\""
+ },
+ {
+  "name": "a range that contains an address of the firewall is no collision",
+  "file": "app/services/dhcp_checks.py",
+  "old": "hit = next((a for a in sorted(w.own) if g.first <= a <= g.last), None)",
+  "new": "hit = None",
+  "tests": "tests/test_dhcp_checks.py -k \"range_that_contains\""
+ },
+ {
+  "name": "an IPv6 reservation counts as one without an address",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if r.service != \"kea\" and not r.ip_given]",
+  "new": "if r.service != \"kea\" and r.ip is None]",
+  "tests": "tests/test_dhcp_checks.py -k \"names_no_address\""
+ },
+ {
+  "name": "a switched-off dnsmasq has no orphans",
+  "file": "app/services/dhcp_checks.py",
+  "old": "w.state[\"dnsmasq\"].enabled is False:",
+  "new": "w.state[\"dnsmasq\"].enabled is True:",
+  "tests": "tests/test_dhcp_checks.py -k \"orphan\""
+ },
+ {
+  "name": "hosts without a MAC count as orphans of dnsmasq",
+  "file": "app/services/dhcp_checks.py",
+  "old": "reservations = sum(1 for h in inv.dhcp_hosts if h.hwaddr.strip())",
+  "new": "reservations = len(inv.dhcp_hosts)",
+  "tests": "tests/test_dhcp_checks.py -k \"kea_and_isc_orphans\""
+ },
+ {
+  "name": "every Kea subnet collects options",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if s.option_data_autocollect is True]",
+  "new": "if s.option_data_autocollect is not None]",
+  "tests": "tests/test_dhcp_checks.py -k \"collects_options\""
+ },
+ {
+  "name": "a subnet that does not say is taken as not collecting",
+  "file": "app/services/dhcp_checks.py",
+  "old": "unknown = any(s.option_data_autocollect is None for s in w.inv.kea_subnets)",
+  "new": "unknown = False",
+  "tests": "tests/test_dhcp_checks.py -k \"collects_options\""
+ },
+ {
+  "name": "a section that could not be read passes",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if section not in w.inv.unavailable:\n            continue",
+  "new": "if True:\n            continue",
+  "tests": "tests/test_dhcp_checks.py -k \"could_not_be_read or isc_configuration_that_could_not\""
+ },
+ {
+  "name": "the section of a switched-off service counts as missing",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if state is not None and (state.installed is False or state.enabled is False):",
+  "new": "if False:",
+  "tests": "tests/test_dhcp_checks.py -k \"off_or_not_installed\""
+ },
+ {
+  "name": "the ISC assignments are named for everyone",
+  "file": "app/services/dhcp_checks.py",
+  "old": "if ip and inv.show_isc_assignments:",
+  "new": "if ip:",
+  "tests": "tests/test_dhcp_checks.py -k \"isc_assignments or never_carry\""
+ },
+ {
+  "name": "the lease check reads leases without being asked",
+  "file": "app/services/dhcp_checks.py",
+  "old": "return any(r.ip is not None and r.macs for r in w.reservations)",
+  "new": "return True",
+  "tests": "tests/test_dhcp_checks.py -k \"needs_leases\""
+ },
+ {
+  "name": "the inventory shows the ISC assignments by default",
+  "file": "app/schemas/dhcp.py",
+  "old": "show_isc_assignments: bool = False",
+  "new": "show_isc_assignments: bool = True",
+  "tests": "tests/test_dhcp_checks.py -k \"default_of_the_inventory\""
+ },
+ {
+  "name": "the Kea subnet row never says it does not know",
+  "file": "app/services/network_service.py",
+  "old": "if \"option_data_autocollect\" in row else None",
+  "new": "if \"option_data_autocollect\" in row else False",
+  "tests": "tests/test_dhcp_checks.py -k \"kea_subnet_row\""
+ },
+ {
+  "name": "the checks route needs hosts.leases",
+  "file": "app/route_permissions.py",
+  "old": "'/api/hosts/{host_id}/dhcp/checks', 'hosts.read'",
+  "new": "'/api/hosts/{host_id}/dhcp/checks', 'hosts.leases'",
+  "tests": "tests/test_dhcp_checks.py -k \"only_hosts_read or read_token\""
+ },
+ {
+  "name": "every caller may read leases for the checks",
+  "file": "app/routers/dhcp.py",
+  "old": "may_see_leases = permissions.has(request, \"hosts.leases\")",
+  "new": "may_see_leases = True",
+  "tests": "tests/test_dhcp_checks.py -k \"only_hosts_read or read_token\""
+ },
+ {
+  "name": "the ISC assignments are named for every caller of the route",
+  "file": "app/routers/dhcp.py",
+  "old": "show_isc_assignments=may_see_leases",
+  "new": "show_isc_assignments=True",
+  "tests": "tests/test_dhcp_checks.py -k \"isc_section_is_checked\""
+ },
+ {
+  "name": "the leases of the checks are not throttled",
+  "file": "app/routers/dhcp.py",
+  "old": "elif dhcp_leases.claim(host.id, \"checks_leases\", dhcp_leases.THROTTLE_SECONDS, account=dhcp_leases.account_key(request)):",
+  "new": "elif False:",
+  "tests": "tests/test_dhcp_checks.py -k \"at_most_every_10_seconds\""
+ },
+ {
+  "name": "the lease read happens although nothing can conflict",
+  "file": "app/routers/dhcp.py",
+  "old": "if not dhcp_checks.needs_leases(inv):",
+  "new": "if False:",
+  "tests": "tests/test_dhcp_checks.py -k \"no_lease_is_read\""
+ },
+ {
+  "name": "an incomplete lease read decides",
+  "file": "app/routers/dhcp.py",
+  "old": "partial = bool(listed.unavailable) or listed.stats.get(\"truncated\") == 1",
+  "new": "partial = False",
+  "tests": "tests/test_dhcp_checks.py -k \"cannot_list_its_leases\""
+ },
+ {
+  "name": "the checks read the config on their own",
+  "file": "app/routers/dhcp.py",
+  "old": "return await _isc_parsed(host, request)",
+  "new": "return None, \"unavailable\"",
+  "tests": "tests/test_dhcp_checks.py -k \"share_one_download\""
+ },
+ {
+  "name": "the config is downloaded without any pause",
+  "file": "app/services/isc_source.py",
+  "old": "dhcp_leases.claim(host.id, \"isc_config\", dhcp_leases.CONFIG_THROTTLE_SECONDS, account=account)",
+  "new": "dhcp_leases.claim(host.id, \"isc_config\", 0, account=account)",
+  "tests": "tests/test_dhcp_checks.py -k \"failed_is_not_repeated or share_one_download\""
+ },
+ {
+  "name": "the ISC config is downloaded for a firewall without ISC",
+  "file": "app/routers/dhcp.py",
+  "old": "if installed is not True:\n        return None, \"none\"",
+  "new": "if False:\n        return None, \"none\"",
+  "tests": "tests/test_dhcp_checks.py -k \"isc_section_is_checked or leases_are_read_once\""
+ }
+]

@@ -22,6 +22,11 @@ TARGET = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.:_-]{0,251}[A-Za-z0-9])?$")
 _SLOTS = asyncio.Semaphore(4)
 
 
+def slot_free() -> bool:
+    """Is a probe slot free right now? For a caller that must not wait for one (the live check after a DNS change, P2-12)."""
+    return not _SLOTS.locked()
+
+
 def clean_target(value: str, field: str = "target") -> str:
     value = (value or "").strip()
     if not TARGET.match(value):
@@ -112,11 +117,17 @@ async def dns_lookup(host: OpnsenseHost, name: str, server: str | None) -> dict:
     async def call():
         data = await opnsense_client.diagnostic_set(host, "/diagnostics/dns_diagnostics/set", "dns", {"hostname": name, "server": server})
         out = {}
-        for rtype, rec in (data.get("response") or {}).items():
+        response = data.get("response") or {}
+        for rtype, rec in response.items():
             if isinstance(rec, dict):
-                out[str(rtype)] = {"answers": [str(a) for a in rec.get("answers", [])], "query_time": str(rec.get("query_time", "")),
-                                   "server": str(rec.get("server", ""))}
-        return {"name": name, "records": out}
+                out[str(rtype)] = {"answers": [str(a) for a in rec.get("answers", [])], "query_time": str(rec.get("query_time") or ""),
+                                   "server": str(rec.get("server") or "")}
+        result = {"name": name, "records": out}
+        # query_dns.py (OPNsense 26.7.10) puts the stderr of its `drill` call in `error_message` and stops there; without this the answer of a
+        # query that failed (a server that does not answer) would look like "no record".
+        if response.get("error_message"):
+            result["error"] = str(response["error_message"])[:300]
+        return result
     return await _guarded(host, "dns", name, params, call)
 
 

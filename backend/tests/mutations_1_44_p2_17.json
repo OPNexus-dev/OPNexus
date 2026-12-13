@@ -1,0 +1,261 @@
+[
+ {
+  "name": "the ACL guard also runs for other settings",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if kind == \"dns_acl\" or (kind == \"unbound_settings\" and \"acls.default_action\" in fields):",
+  "new": "if kind in (\"dns_acl\", \"unbound_settings\"):",
+  "tests": "tests/test_unbound_settings.py -k \"test_a_change_to_a_default_action_runs_the_acl_guard_and_the_others_do_not or test_a_change_that_leaves_the_default_action_alone_does_not_read_the_access_lists\""
+ },
+ {
+  "name": "a core switch of Unbound is writable",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"acls.default_action\", \"forwarding.enabled\",\n    },",
+  "new": "\"acls.default_action\", \"forwarding.enabled\", \"general.enabled\",\n    },",
+  "tests": "tests/test_unbound_settings.py -k \"test_the_whitelist_is_exactly or test_core_switches_are_not_writable\""
+ },
+ {
+  "name": "a port of Unbound is writable",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"general.regdhcpdomain\",\n        \"advanced.hideidentity\"",
+  "new": "\"general.regdhcpdomain\", \"general.port\",\n        \"advanced.hideidentity\"",
+  "tests": "tests/test_unbound_settings.py -k \"test_the_whitelist_is_exactly or test_core_switches_are_not_writable\""
+ },
+ {
+  "name": "a setting of the plan is missing",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"advanced.hideidentity\", \"advanced.hideversion\", \"advanced.prefetch\", \"advanced.prefetchkey\", \"advanced.dnssecstripped\",",
+  "new": "\"advanced.hideidentity\", \"advanced.hideversion\", \"advanced.prefetch\", \"advanced.prefetchkey\",",
+  "tests": "tests/test_unbound_settings.py -k \"test_the_whitelist_is_exactly\""
+ },
+ {
+  "name": "an empty list of private ranges is accepted",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if kind == \"unbound_settings\" and name == \"advanced.privateaddress\" and not _entries(sent[name]):",
+  "new": "if False:",
+  "tests": "tests/test_unbound_settings.py -k \"test_an_empty_list_of_private_ranges_is_refused\""
+ },
+ {
+  "name": "a range that was never covered counts as lost",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if _covered(old, r) and not _covered(new, r)]",
+  "new": "if not _covered(new, r)]",
+  "tests": "tests/test_unbound_settings.py -k \"test_a_list_that_was_already_weak_raises_no_risk\""
+ },
+ {
+  "name": "DNSSEC on gives no warning",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if turned_on(\"general.dnssec\"):",
+  "new": "    if False:",
+  "tests": "tests/test_unbound_settings.py -k \"test_dnssec_on_warns_about_the_upstream\""
+ },
+ {
+  "name": "DNSSEC that is already on warns again",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return after.get(key) == \"1\" and before.get(key) != \"1\"",
+  "new": "return after.get(key) == \"1\"",
+  "tests": "tests/test_unbound_settings.py -k \"test_dnssec_that_is_already_on\""
+ },
+ {
+  "name": "the system forwarding is no risk for DNSSEC",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if after.get(\"forwarding.enabled\") == \"1\" or context.get(\"forward_all\") is not False:",
+  "new": "if context.get(\"forward_all\") is not False:",
+  "tests": "tests/test_unbound_settings.py -k \"test_dnssec_on_warns_about_the_upstream or test_dnssec_with_an_upstream_that_takes_every_name\""
+ },
+ {
+  "name": "query logging gives no warning",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if turned_on(\"advanced.logqueries\") or turned_on(\"advanced.logreplies\"):",
+  "new": "    if False:",
+  "tests": "tests/test_unbound_settings.py -k \"test_query_logging_on_names_the_privacy\""
+ },
+ {
+  "name": "reply logging gives no warning",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "turned_on(\"advanced.logqueries\") or turned_on(\"advanced.logreplies\")",
+  "new": "turned_on(\"advanced.logqueries\")",
+  "tests": "tests/test_unbound_settings.py -k \"test_query_logging_on_names_the_privacy or test_reply_logging_on_names_the_privacy_too\""
+ },
+ {
+  "name": "switching logging off warns",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "turned_on(\"advanced.logqueries\") or turned_on(\"advanced.logreplies\")",
+  "new": "\"advanced.logqueries\" in after or \"advanced.logreplies\" in after",
+  "tests": "tests/test_unbound_settings.py -k \"test_query_logging_on_names_the_privacy\""
+ },
+ {
+  "name": "the forwarding switch is no risk",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if \"forwarding.enabled\" in after and after.get(\"forwarding.enabled\") != before.get(\"forwarding.enabled\"):",
+  "new": "    if False:",
+  "tests": "tests/test_unbound_settings.py -k \"test_system_forwarding_is_an_unclear_change\""
+ },
+ {
+  "name": "an unchanged forwarding switch is a risk",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"forwarding.enabled\" in after and after.get(\"forwarding.enabled\") != before.get(\"forwarding.enabled\")",
+  "new": "\"forwarding.enabled\" in after",
+  "tests": "tests/test_unbound_settings.py -k \"test_system_forwarding_is_an_unclear_change\""
+ },
+ {
+  "name": "registering static mappings says nothing",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if \"general.regdhcpstatic\" in after and after.get(\"general.regdhcpstatic\") != before.get(\"general.regdhcpstatic\"):",
+  "new": "    if False:",
+  "tests": "tests/test_unbound_settings.py -k \"test_regdhcpstatic_says_that\""
+ },
+ {
+  "name": "an unchanged regdhcpstatic warns",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"general.regdhcpstatic\" in after and after.get(\"general.regdhcpstatic\") != before.get(\"general.regdhcpstatic\")",
+  "new": "\"general.regdhcpstatic\" in after",
+  "tests": "tests/test_unbound_settings.py -k \"test_regdhcpstatic_says_that\""
+ },
+ {
+  "name": "the restart is not announced",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    warnings.append(risk(\"dns_unbound_settings_restart\"))",
+  "new": "    pass",
+  "tests": "tests/test_unbound_settings.py -k \"test_every_change_says_that_unbound_restarts\""
+ },
+ {
+  "name": "the rules of the settings are not applied",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        _assess_unbound_settings(before, after, context, warnings, risks)",
+  "new": "        pass",
+  "tests": "tests/test_unbound_settings.py -k \"test_clearing_the_private_ranges_is_a_risk or test_every_change_says_that_unbound_restarts\""
+ },
+ {
+  "name": "a settings change asks for the name only sometimes",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "_UNCLEAR_KINDS = {\"dns_acl\", \"unbound_settings\", \"dnsmasq_settings\"}",
+  "new": "_UNCLEAR_KINDS = {\"dns_acl\", \"dnsmasq_settings\"}",
+  "tests": "tests/test_unbound_settings.py -k \"test_on_a_firewall_entered_by_name_every_settings_change\""
+ },
+ {
+  "name": "a switch is not checked to be 0 or 1",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"advanced.prefetchkey\", \"advanced.dnssecstripped\", \"advanced.logqueries\", \"advanced.logreplies\", \"forwarding.enabled\"},",
+  "new": "\"advanced.prefetchkey\", \"advanced.dnssecstripped\", \"advanced.logqueries\", \"advanced.logreplies\"},",
+  "tests": "tests/test_dns_write.py -k \"test_what_is_sent_is_checked_before_anything_is_read\""
+ },
+ {
+  "name": "the default action is not checked",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if kind == \"unbound_settings\" and \"acls.default_action\" in sent and sent[\"acls.default_action\"] not in DEFAULT_ACTIONS:",
+  "new": "if False:",
+  "tests": "tests/test_dns_write.py -k \"test_what_is_sent_is_checked_before_anything_is_read\""
+ },
+ {
+  "name": "the private ranges are not checked",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "_NETWORK_LIST_FIELDS = {\"unbound_settings\": {\"advanced.privateaddress\"}, \"dns_acl\": {\"networks\"}}",
+  "new": "_NETWORK_LIST_FIELDS = {\"dns_acl\": {\"networks\"}}",
+  "tests": "tests/test_dns_write.py -k \"test_what_is_sent_is_checked_before_anything_is_read\""
+ },
+ {
+  "name": "forward rows are not looked at for DNSSEC",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if after.get(\"forwarding.enabled\") == \"1\" or context.get(\"forward_all\") is not False:",
+  "new": "if after.get(\"forwarding.enabled\") == \"1\":",
+  "tests": "tests/test_unbound_settings.py -k \"test_dnssec_with_an_upstream_that_takes_every_name or test_dnssec_with_forwards_that_cannot_be_read or test_dnssec_on_warns_about_the_upstream\""
+ },
+ {
+  "name": "forwards that cannot be read count as no",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "context.get(\"forward_all\") is not False:",
+  "new": "context.get(\"forward_all\") is True:",
+  "tests": "tests/test_unbound_settings.py -k \"test_dnssec_with_an_upstream_that_takes_every_name or test_dnssec_with_forwards_that_cannot_be_read or test_dnssec_on_warns_about_the_upstream\""
+ },
+ {
+  "name": "DNSSEC with an upstream that takes every name is only a warning",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "            risks.append(risk(\"dns_dnssec_forwarding\"))",
+  "new": "            warnings.append(risk(\"dns_dnssec_forwarding\"))",
+  "tests": "tests/test_unbound_settings.py -k \"test_dnssec_with_an_upstream_that_takes_every_name or test_dnssec_with_forwards_that_cannot_be_read or test_dnssec_on_warns_about_the_upstream\""
+ },
+ {
+  "name": "a switched-off forward counts as taking every name",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return any(f.enabled and not f.domain.strip() for f in net.dns_forwards)",
+  "new": "return any(not f.domain.strip() for f in net.dns_forwards)",
+  "tests": "tests/test_unbound_settings.py -k \"test_dnssec_with_an_upstream_that_takes_every_name or test_dnssec_with_forwards_that_cannot_be_read or test_dnssec_on_warns_about_the_upstream or test_the_forwards_come_from_the_inventory\""
+ },
+ {
+  "name": "a forward with a domain counts as taking every name",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return any(f.enabled and not f.domain.strip() for f in net.dns_forwards)",
+  "new": "return any(f.enabled for f in net.dns_forwards)",
+  "tests": "tests/test_unbound_settings.py -k \"test_dnssec_with_an_upstream_that_takes_every_name or test_dnssec_with_forwards_that_cannot_be_read or test_dnssec_on_warns_about_the_upstream or test_the_forwards_come_from_the_inventory\""
+ },
+ {
+  "name": "an unreadable inventory of the forwards counts as no",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "could not be read.\"\"\"\n    if net is None or \"dns_forwards\" in net.unavailable:",
+  "new": "could not be read.\"\"\"\n    if net is None:",
+  "tests": "tests/test_unbound_settings.py -k \"test_dnssec_with_an_upstream_that_takes_every_name or test_dnssec_with_forwards_that_cannot_be_read or test_dnssec_on_warns_about_the_upstream or test_the_forwards_come_from_the_inventory\""
+ },
+ {
+  "name": "the forwards are never looked at for DNSSEC",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if kind == \"unbound_settings\" and fields.get(\"general.dnssec\") == \"1\":",
+  "new": "if kind == \"unbound_settings\" and False:",
+  "tests": "tests/test_unbound_settings.py -k \"test_dnssec_with_an_upstream_that_takes_every_name or test_dnssec_with_forwards_that_cannot_be_read or test_dnssec_on_warns_about_the_upstream or test_the_forwards_come_from_the_inventory\""
+ },
+ {
+  "name": "public ranges are not checked",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    public = _public_ranges(before, after)",
+  "new": "    public = []",
+  "tests": "tests/test_unbound_settings.py -k \"test_a_range_that_is_not_private or test_public_ranges_added\""
+ },
+ {
+  "name": "a range that is already in the list counts again",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if network is None or str(network) in old:",
+  "new": "if network is None:",
+  "tests": "tests/test_unbound_settings.py -k \"test_public_ranges_added\""
+ },
+ {
+  "name": "every added range is public",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if not any(network.version == b.version and network.subnet_of(b) for b in PRIVATE_BLOCKS):",
+  "new": "if True:",
+  "tests": "tests/test_unbound_settings.py -k \"test_public_ranges_added or test_a_range_that_is_not_private\""
+ },
+ {
+  "name": "shared address space is not private",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"127.0.0.0/8\", \"100.64.0.0/10\", \"fc00::/7\"",
+  "new": "\"127.0.0.0/8\", \"fc00::/7\"",
+  "tests": "tests/test_unbound_settings.py -k \"test_public_ranges_added or test_a_range_that_is_not_private\""
+ },
+ {
+  "name": "unique local addresses are not private",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"100.64.0.0/10\", \"fc00::/7\", \"fe80::/10\"",
+  "new": "\"100.64.0.0/10\", \"fe80::/10\"",
+  "tests": "tests/test_unbound_settings.py -k \"test_public_ranges_added\""
+ },
+ {
+  "name": "a public range is no risk",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        risks.append(risk(\"dns_private_range_public\"",
+  "new": "        warnings.append(risk(\"dns_private_range_public\"",
+  "tests": "tests/test_unbound_settings.py -k \"test_a_range_that_is_not_private\""
+ },
+ {
+  "name": "a stopped Unbound does not unverify a settings change",
+  "file": "app/services/network_change_service.py",
+  "old": "        verified = False\n        mismatches = [*mismatches, \"unbound_not_running\"]",
+  "new": "        mismatches = [*mismatches, \"unbound_not_running\"]",
+  "tests": "tests/test_unbound_settings.py -k \"test_after_a_settings_change_unbound_must_still_run\""
+ },
+ {
+  "name": "the settings are not asked whether Unbound runs",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "RUNNING_CHECK_KINDS = {\"dns_acl\", \"unbound_settings\", \"dns_dnsbl\"}",
+  "new": "RUNNING_CHECK_KINDS = {\"dns_acl\", \"dns_dnsbl\"}",
+  "tests": "tests/test_unbound_settings.py -k \"test_after_a_settings_change_unbound_must_still_run\""
+ }
+]

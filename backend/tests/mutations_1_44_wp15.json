@@ -1,0 +1,275 @@
+[
+ {
+  "name": "DNS checks also when Unbound is off",
+  "file": "app/services/compliance_service.py",
+  "old": "    if _text(root, f\"{base}/general/enabled\") != \"1\":\n        return []",
+  "new": "    if False:\n        return []",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "listening on the WAN always true",
+  "file": "app/services/compliance_service.py",
+  "old": "    return not active or bool(active & wans)",
+  "new": "    return True",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "no interface selected no longer means all",
+  "file": "app/services/compliance_service.py",
+  "old": "    return not active or bool(active & wans)",
+  "new": "    return bool(active & wans)",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "default action allow not recognised",
+  "file": "app/services/compliance_service.py",
+  "old": "if (_text(root, f\"{base}/default_action\") or \"allow\").lower() in _ALLOWING:",
+  "new": "if (_text(root, f\"{base}/default_action\") or \"deny\").lower() in _ALLOWING:",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "ACL for ::/0 ignored",
+  "file": "app/services/compliance_service.py",
+  "old": "{\"0.0.0.0/0\", \"::/0\"} & set(",
+  "new": "{\"0.0.0.0/0\"} & set(",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "disabled ACL entry counts",
+  "file": "app/services/compliance_service.py",
+  "old": "        if _text(acl, \"enabled\") == \"0\":\n            continue",
+  "new": "        if False:\n            continue",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "allow_snoop is not allowing",
+  "file": "app/services/compliance_service.py",
+  "old": "if (_text(acl, \"action\") or \"allow\").lower() in _ALLOWING and",
+  "new": "if (_text(acl, \"action\") or \"allow\").lower() in (\"allow\",) and",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "certainty branch swapped",
+  "file": "app/services/compliance_service.py",
+  "old": "(possible if \"alias\" in states else sure).append(_label(rule))",
+  "new": "(sure if \"alias\" in states else possible).append(_label(rule))",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "port range not honoured",
+  "file": "app/services/compliance_service.py",
+  "old": "elif int(match[1]) <= 53 <= int(match[2] or match[1]):",
+  "new": "elif int(match[1]) == 53:",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "empty port is not any",
+  "file": "app/services/compliance_service.py",
+  "old": "    if not spec or spec.lower() == \"any\":\n        return \"yes\"",
+  "new": "    if not spec or spec.lower() == \"any\":\n        return \"no\"",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "own address as destination ignored",
+  "file": "app/services/compliance_service.py",
+  "old": "if low == \"(self)\" or value in own:",
+  "new": "if low == \"(self)\":",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "wanip destination ignored",
+  "file": "app/services/compliance_service.py",
+  "old": "if match and match[1] in interfaces:",
+  "new": "if False:",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "ICMP rule counts",
+  "file": "app/services/compliance_service.py",
+  "old": "(\"any\", \"\", \"udp\", \"tcp\", \"tcp/udp\")",
+  "new": "(\"any\", \"\", \"udp\", \"tcp\", \"tcp/udp\", \"icmp\")",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "outbound rule counts",
+  "file": "app/services/compliance_service.py",
+  "old": "rule[\"direction\"] not in (\"in\", \"any\")",
+  "new": "rule[\"direction\"] not in (\"in\", \"any\", \"out\")",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "rule on the LAN counts",
+  "file": "app/services/compliance_service.py",
+  "old": "        if rule[\"interfaces\"] and not set(rule[\"interfaces\"]) & wans:\n            continue",
+  "new": "        if False:\n            continue",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "disabled rule counts",
+  "file": "app/services/compliance_service.py",
+  "old": "for rule in (r for r in rules if r[\"enabled\"] and r[\"action\"] == \"pass\"):",
+  "new": "for rule in (r for r in rules if r[\"action\"] == \"pass\"):",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "block rule counts",
+  "file": "app/services/compliance_service.py",
+  "old": "for rule in (r for r in rules if r[\"enabled\"] and r[\"action\"] == \"pass\"):",
+  "new": "for rule in (r for r in rules if r[\"enabled\"]):",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "schedule ignored",
+  "file": "app/services/compliance_service.py",
+  "old": "        if rule[\"sched\"]:\n            states.append(\"alias\")",
+  "new": "        if False:\n            states.append(\"alias\")",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "restricted rule counts",
+  "file": "app/services/compliance_service.py",
+  "old": "        if \"no\" in states:\n            continue",
+  "new": "        if False:\n            continue",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "negated source is trusted",
+  "file": "app/services/compliance_service.py",
+  "old": "    if negated:\n        return \"alias\"",
+  "new": "    if False:\n        return \"alias\"",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "possible is high",
+  "file": "app/services/compliance_service.py",
+  "old": "return _finding(\"dns_open_resolver\", \"medium\", False, certainty=\"possible\"",
+  "new": "return _finding(\"dns_open_resolver\", \"high\", False, certainty=\"possible\"",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "sure is medium",
+  "file": "app/services/compliance_service.py",
+  "old": "return _finding(\"dns_open_resolver\", \"high\", False, certainty=\"sure\"",
+  "new": "return _finding(\"dns_open_resolver\", \"medium\", False, certainty=\"sure\"",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "rebind: a filled list fails",
+  "file": "app/services/compliance_service.py",
+  "old": "private is None or bool((private.text or \"\").strip())",
+  "new": "private is None",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "DoT: plain forward counts",
+  "file": "app/services/compliance_service.py",
+  "old": " and _text(dot, \"type\") != \"forward\" and not _text(dot, \"verify\")]",
+  "new": " and not _text(dot, \"verify\")]",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "DoT: disabled row counts",
+  "file": "app/services/compliance_service.py",
+  "old": "if _text(dot, \"enabled\") != \"0\" and",
+  "new": "if True and",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "identity: either one is enough",
+  "file": "app/services/compliance_service.py",
+  "old": "== \"1\"\n                             and _text(root, f\"{base}/advanced/hideversion\") == \"1\"))",
+  "new": "== \"1\"\n                             or _text(root, f\"{base}/advanced/hideversion\") == \"1\"))",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "DNSSEC is not a note",
+  "file": "app/services/compliance_service.py",
+  "old": "_finding(\"dns_dnssec\", \"info\",",
+  "new": "_finding(\"dns_dnssec\", \"low\",",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "query logging inverted",
+  "file": "app/services/compliance_service.py",
+  "old": "_text(root, f\"{base}/advanced/logqueries\") != \"1\"",
+  "new": "_text(root, f\"{base}/advanced/logqueries\") == \"1\"",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "DHCP checks without a server",
+  "file": "app/services/compliance_service.py",
+  "old": "    if not servers:\n        return []",
+  "new": "    if False:\n        return []",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "dhcp_on_wan is critical",
+  "file": "app/services/compliance_service.py",
+  "old": "_finding(\"dhcp_on_wan\", \"high\",",
+  "new": "_finding(\"dhcp_on_wan\", \"critical\",",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "every interface counts as WAN",
+  "file": "app/services/compliance_service.py",
+  "old": "for service, interface in servers if interface in wans}",
+  "new": "for service, interface in servers if interface}",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "exactly seven days is huge",
+  "file": "app/services/compliance_service.py",
+  "old": "        if seconds > HUGE_LEASE_S:",
+  "new": "        if seconds >= HUGE_LEASE_S:",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "ISC: a disabled interface counts",
+  "file": "app/services/compliance_service.py",
+  "old": "if enable is None or (enable.text or \"\").strip() == \"0\":",
+  "new": "if enable is None:",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "ISC: smaller of the two lease times",
+  "file": "app/services/compliance_service.py",
+  "old": "max(v for v in values if v is not None)",
+  "new": "min(v for v in values if v is not None)",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "dnsmasq off but its ranges count",
+  "file": "app/services/compliance_service.py",
+  "old": "if dnsmasq is not None and _text(dnsmasq, \"enable\") == \"1\":",
+  "new": "if dnsmasq is not None:",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "Kea off but its interfaces count",
+  "file": "app/services/compliance_service.py",
+  "old": "if kea is not None and _text(kea, \"general/enabled\") == \"1\":",
+  "new": "if kea is not None:",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "dnsmasq lease 0 is not infinite",
+  "file": "app/services/compliance_service.py",
+  "old": "lease = _lease_seconds(_text(rng, \"lease_time\"), zero_is_infinite=True)",
+  "new": "lease = _lease_seconds(_text(rng, \"lease_time\"), zero_is_infinite=False)",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "Kea subnet lifetime ignored",
+  "file": "app/services/compliance_service.py",
+  "old": "\"subnets/subnet4/valid_lifetime\"",
+  "new": "\"subnets/subnet4/x_valid_lifetime\"",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ },
+ {
+  "name": "dnsmasq range without interface: any address counts",
+  "file": "app/services/compliance_service.py",
+  "old": "start.version == n.version and start.network_address in n",
+  "new": "start.version == n.version",
+  "tests": "tests/test_compliance.py -k \"dns or dhcp or resolver or lease or dot or rebind or isc or default_action\""
+ }
+]

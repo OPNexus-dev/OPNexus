@@ -72,10 +72,68 @@ nie; fehlt nur das Dashboard-Recht, fehlen allein die Zustände (sie ändern das
 | Statische Routen | System: Static Routes | `page-system-staticroutes` |
 | Dnsmasq (DHCP-Hosts, Bereiche, DNS-Weiterleitung) | Services: Dnsmasq DNS/DHCP: Settings | `page-services-dnsforwarder` |
 | Kea DHCPv4 | Services: DHCP: Kea(v4) | `page-dhcp-kea-v4` |
-| Unbound: Host-Überschreibungen | Services: Unbound DNS: Edit Host and Domain Override **oder** Services: Unbound | `page-services-dnsresolver-overrides` / `page-services-unbound` |
-| Unbound: Weiterleitungen (DNS over TLS) | Services: Unbound | `page-services-unbound` |
+| dnsmasq und Kea: Leases lesen (1.44) | dasselbe Recht wie in den zwei Zeilen darüber; dnsmasq und Kea haben kein reines Leserecht, ein Benutzer, der Leases lesen darf, darf dort auch schreiben (aus den ACL-Mustern `api/dnsmasq/*` und `api/kea/*` abgeleitet, nicht live geprüft) | – |
+| DHCP-Optionen, Netzwerk-Boot und Tags anlegen, ändern, löschen (1.44) | dasselbe Recht wie die Zeilen „Dnsmasq“ und „Kea DHCPv4“ darüber, kein zusätzliches: Services: Dnsmasq DNS/DHCP: Settings (`dnsmasq/settings/*_option`, `*_boot`, `*_tag`) und Services: DHCP: Kea(v4) (`kea/dhcpv4/*_option`); beide Dienste lesen vor dem Löschen die Objekte, die auf eine Option oder ein Tag verweisen (Suche und einzelnes Abrufen), und der Hinweis „Clients nutzen die Boot-Werte“ liest die Leases mit den Regeln der Lease-Tabelle (nur Adressen, nichts wird gezeigt oder gespeichert). Die Aufrufnamen sind die der Firewall 26.7.10 in der Schreibweise `snake_case` (aus Modell und Controller; ein Lauf gegen eine echte Firewall steht aus: `UNCHECKED`) | `page-services-dnsforwarder`, `page-dhcp-kea-v4` |
+| Kea-Einstellungen ändern (1.44) | dasselbe Recht wie „Kea DHCPv4“ darüber, kein zusätzliches: Services: DHCP: Kea(v4) (`kea/dhcpv4/get`, `kea/dhcpv4/set` mit vier Feldern, `kea/service/reconfigure`; in einem Laborlauf gegen eine echte Firewall bestätigt). Für die Schutzprüfung liest die Vorschau zusätzlich, was die Seiten ohnehin lesen: die Schnittstellen und Kea-Subnetze und -Reservierungen, die Dienste von dnsmasq und ISC (Status und Konfiguration, nur lesend), einzelne Subnetze (die alten Router-, DNS- und NTP-Werte) und, nur wenn ein Netz seinen Dienst verliert, die Leases mit den Regeln der Lease-Tabelle (nur Zahlen, nichts wird gezeigt oder gespeichert) | `page-dhcp-kea-v4` |
+| ISC-DHCP: Leases lesen (Plugin, 1.44) | Services: ISC DHCPv4: Leases | `page-status-dhcpleases` |
+| ISC-DHCP: Bereiche und statische Zuordnungen lesen (1.44) | Diagnostics: Configuration History (OPNexus lädt die config.xml und liest nur den DHCP-Abschnitt) | `page-diagnostics-configurationhistory` |
+| ISC-DHCP: Migrationsbericht nach Kea oder dnsmasq (nur lesend, 1.44) | dasselbe Recht wie in der Zeile darüber (Diagnostics: Configuration History); OPNexus schreibt nichts. Im Bericht erscheinen Zuordnungen nur mit `hosts.leases` und die vorgeschlagenen Objekte (mit Optionswerten wie Boot-Datei, TFTP-Server, LDAP-URL) nur mit `hosts.prepare`; MCP `api_get` sperrt den Pfad `/api/hosts/{id}/dhcp/migration` | `page-diagnostics-configurationhistory` |
+| ISC-DHCP: Kea-Objekte aus dem Migrationsbericht anlegen (Stufe 2, 1.44) | **keine zusätzlichen Rechte:** die Vorbereitung liest nur (ISC-Konfiguration wie in der Zeile darüber, Kea-Subnetze und -Reservierungen, Kea-Einstellungen, Kea-Dienststatus, Sync-Rolle) und schreibt nichts; das Anlegen läuft als gewöhnliche Sammeländerung (`network.batch_execute`, Quelle `migration`) mit den Rechten der Zeile „Kea DHCPv4“ (`kea/dhcpv4/set`, `kea/service/reconfigure`) und `hosts.prepare` bzw. der Freigabepflicht von OPNexus. Reservierungen (MAC-Adressen) nur mit `hosts.leases`; MCP `api_get` sperrt den Pfad `/api/hosts/{id}/dhcp/migration` auch hier; OPNexus schaltet Kea nicht ein | `page-dhcp-kea-v4` |
+| Gespeicherte DHCP-Konfiguration alle 15 Minuten (1.44) | keine zusätzlichen Rechte: dieselben Lese-Aufrufe wie die Netzwerk-Seiten (Schnittstellen, virtuelle IPs, dnsmasq-Hosts und -Bereiche, Kea-Subnetze und -Reservierungen, Kea-Einstellungen, Dienstliste). Die ISC-Daten kommen aus der neuesten lokalen Sicherung (höchstens 7 Tage alt), nicht aus einem eigenen Download | – |
+| Adressübersicht: live nach Leases suchen, freie Adressen mit Leases (1.44) | keine zusätzlichen Rechte: dieselben Lease-Aufrufe wie die Lease-Tabelle (siehe oben, nur mit `hosts.leases` in OPNexus; das gilt auch für `GET /api/hosts/{id}/dhcp/free`, das für ein Konto mit `hosts.leases` die Leases der Firewall live liest). Suche, Konflikte und freie Adressen ohne Leases lesen nur die gespeicherten Kopien und fragen die Firewall nicht | – |
+| Unbound: Host-Überschreibungen lesen, anlegen, ändern, löschen | Services: Unbound DNS: Edit Host and Domain Override **oder** Services: Unbound | `page-services-dnsresolver-overrides` / `page-services-unbound` |
+| CSV-Export und -Import für DNS und DHCP (1.44) | **keine zusätzlichen Rechte bei der Firewall:** Export und Einlesen benutzen nur die Such-Aufrufe, die die Netzwerk-Seiten schon verwenden (Unbound-Host-Überschreibungen, dnsmasq-Hosts, Kea-Subnetze und -Reservierungen; für den ISC-Export die config.xml wie oben). Der Import **schreibt nicht selbst**: Erst die Sammeländerung (Zeile unten) schreibt, mit den Rechten der jeweiligen Art. In OPNexus: `GET /api/hosts/{id}/csv/dns_host` braucht `hosts.read`; `GET /api/hosts/{id}/csv/kea_reservation`, `.../dhcp_host` und `.../isc_staticmap` brauchen `hosts.leases` (Geräte mit MAC-Adresse, im Audit-Log als `csv.export` ohne Inhalt; ein API-Token erst ab dem Bereich *admin*); `POST /api/hosts/{id}/csv/{kind}/parse` (liest die Datei, schreibt nichts) braucht `hosts.prepare` und zum Anzeigen der bisherigen Werte `hosts.read`. Das Werkzeug `api_get` des KI-Assistenten sperrt diese Pfade | – |
+| Unbound: Überschreibungen **anwenden** (jede Änderung am DNS endet damit) | **nur** Services: Unbound | `page-services-unbound` |
+| Unbound: Weiterleitungen und DNS over TLS lesen, anlegen, ändern, löschen | Services: Unbound | `page-services-unbound` |
+| Unbound: Host-Aliase lesen, anlegen, ändern, löschen (1.44; Aufrufe `*_host_alias`) | Services: Unbound DNS: Edit Host and Domain Override **oder** Services: Unbound; ob das schmale Recht die Alias-Aufrufe in jeder Version abdeckt, ist nicht live geprüft (`UNCHECKED`): lehnt die Firewall ab, „Services: Unbound“ vergeben | `page-services-dnsresolver-overrides` / `page-services-unbound` |
+| Unbound: Zugriffslisten (ACL) lesen, anlegen, ändern, löschen (1.44) | Services: Unbound | `page-services-unbound` |
+| dnsmasq: Domain-Weiterleitungen und Einstellungen lesen, anlegen, ändern, löschen (1.44; Anwenden: `dnsmasq/service/reconfigure`) | Services: Dnsmasq DNS/DHCP: Settings | `page-services-dnsforwarder` |
+| Unbound: Einstellungen ändern (1.44; `unbound/settings/get` und `set`, Anwenden mit `unbound/service/reconfigure`) | Services: Unbound; ob `reconfigure` für jedes Feld genügt, ist nicht live geprüft (`UNCHECKED`) | `page-services-unbound` |
+| Unbound: DNS-Inventar (Einstellungen, Zugriffslisten, Blocklisten) für die Ansicht „Alle Firewalls“, die Suche und die Konsistenzprüfung (1.44) | Services: Unbound (Einstellungen von dnsmasq: Services: Dnsmasq DNS/DHCP: Settings) | `page-services-unbound` / `page-services-dnsforwarder` |
+| Unbound: Blocklisten-Richtlinien lesen, anlegen, ändern, löschen (1.44; Aufrufe `*_dnsbl`, Anwenden mit `unbound/service/dnsbl`, lädt die Listen herunter, Zeitlimit 5 Minuten; beim Anwenden hält der Aufruf nur die Sperre dieser Firewall, nicht die globale Änderungssperre) | Services: Unbound; Antwort und Dauer von `dnsbl` sind nicht live geprüft (`UNCHECKED`) | `page-services-unbound` |
+| Unbound: Statistik und Blocklisten-Test (1.44) | Services: Unbound | `page-services-unbound` |
+| DNS-Diagnose „Namen auflösen“ und „Weiterleitung testen“ (1.44) | Interfaces: Diagnostics: DNS Lookup | `page-diagnostics-dns_diagnostics` |
+| HA-Einstellungen lesen: Prüfung, ob ein Knoten Unbound, dnsmasq oder Kea per Sync empfängt (1.44) | System: High Availability | `page-system-hasync` |
+| Kea-HA lesen und prüfen (nur Konfiguration, OPNsense hat keinen Aufruf für den HA-Laufzustand) | Services: DHCP: Kea(v4) (`kea/dhcpv4/get`, `kea/dhcpv4/searchPeer`; Hülle der Peer-Liste live gelesen, Zeilen aus dem Modell 26.7.10, das Recht selbst nicht live geprüft: `UNCHECKED`); für „Kea im Konfigurations-Sync?“ zusätzlich System: High Availability | `page-dhcp-kea-v4`, `page-system-hasync` |
+| Weitere DHCP-Dienste lesen (radvd, DHCP-Relay, Kea-DHCPv6, Kea-DDNS, dnsmasq-RA-Bereiche; nur Konfiguration, kein Schlüssel) | je Abschnitt ein eigenes Recht, fehlt es, steht der Abschnitt auf „nicht verfügbar“: Services: Router Advertisement (`radvd/settings/searchEntry`), Services: DHCRelay (`dhcrelay/settings/searchRelay`, `searchDest`; das Ziel-Recht ist `UNCHECKED`), Services: DHCP: Kea(v6) (`kea/dhcpv6/get`, `searchSubnet`), Services: DHCP: Kea(v4) (`kea/dhcpv4/searchSubnet`, `kea/ddns/get`), Services: Dnsmasq DNS/DHCP (`dnsmasq/settings/search_range`); die Rechte selbst nicht live geprüft: `UNCHECKED` | `page-services-router-advertisement`, `page-services-dhcrelay`, `page-dhcp-kea-v6`, `page-dhcp-kea-v4`, `page-services-dnsmasq` |
+| DNS-Upstreams und wirksame Namen lesen (Upstream-Zustand `unbound/diagnostics/dumpinfra`, wirksame Namen `unbound/diagnostics/listlocaldata`, Live-Prüfung über die vorhandene DNS-Abfrage `diagnostics/dns_diagnostics/set`) | Services: Unbound (`page-services-unbound`, wie die übrigen Unbound-Diagnosen); für die Live-Prüfung zusätzlich das Recht der DNS-Abfrage (Interfaces: Diagnostics: DNS Lookup): fehlt es, steht die Live-Prüfung auf „nicht geprüft“, die Änderung selbst bleibt unberührt; die Rechte selbst nicht live geprüft: `UNCHECKED` | `page-services-unbound`, `page-diagnostics-dns_diagnostics` |
 
-Für die Unbound-Weiterleitungen gibt es in OPNsense kein schmaleres Recht als „Services: Unbound“.
+Für die Unbound-Weiterleitungen gibt es in OPNsense kein schmaleres Recht als „Services: Unbound“. Das schmale Recht „Edit Host and
+Domain Override“ deckt nur die Aktionen für Host-Überschreibungen, Host-Aliase und Domain-Überschreibungen ab, **nicht** das Anwenden
+(`unbound/service/reconfigure`) und nicht den Dienststatus: Mit nur diesem Recht würde eine Änderung gespeichert, aber nie wirksam.
+OPNexus erkennt das in der Vorschau (der Abruf des Dienststatus wird mit 403 abgewiesen) und schreibt dann nichts.
+
+Das DNS-Inventar (1.44) liest den ganzen Unbound mit einem Aufruf (`unbound/settings/get`); dafür braucht es „Services: Unbound“ (Muster
+`api/unbound/*`, `ACL.xml` 26.7.10). Die Seite *Netzwerk › DNS* liest die Einträge und die zwei Weiterleitungslisten selbst live
+(`search_host_override`, `search_forward`, `search_dot`); die beiden Weiterleitungslisten brauchen ebenfalls „Services: Unbound“. Hat der API-Benutzer nur
+„Services: Unbound DNS: Edit Host and Domain Override“, liest OPNexus die Host-Überschreibungen samt Alias-Namen über `search_host_override`;
+Weiterleitungen, Zugriffslisten, Blocklisten und Einstellungen stehen dann als „nicht verfügbar“ (die beiden Weiterleitungslisten sagen, dass das Recht fehlt).
+Für den DNS-Teil von dnsmasq (`dnsmasq/settings/get`) gilt „Services: Dnsmasq DNS/DHCP: Settings“. Live geprüft am 09.12.2026 (OPNsense 26.7.10, Testfirewall,
+Benutzer mit den Netzwerk-Rechten und dem schmalen Override-Recht, ohne „Services: Unbound“): Speichern einer Überschreibung 200, `service/reconfigure` und
+`service/status` 403, die Vorschau in OPNexus blockiert mit „darf speichern, aber nicht anwenden“ und schreibt nichts; das Inventar fällt auf
+`search_host_override/` zurück. `search_host_override/` und `search_host_alias/?host=…` antworten mit dem schmalen Recht nur **mit** dem Schrägstrich vor dem
+Query-String (ohne: 403), die camelCase-Form `searchHostOverride/` ebenfalls 403.
+
+Die DNS-Diagnose (1.44) braucht für die Statistik (`unbound/diagnostics/stats`) und den Blocklisten-Test (`unbound/diagnostics/test_blocklist`) „Services: Unbound“
+(`page-services-unbound`) und für die Namensabfrage „Interfaces: Diagnostics: DNS Lookup“ (`page-diagnostics-dns_diagnostics`, dasselbe Recht wie die Abfrage unter
+Host-System). Ohne das passende Recht zeigt die Karte „darf die Statistik nicht lesen“ bzw. die Firewall verweigert den Test. Die Statistik ist live auf einer
+Testfirewall gelesen, die Antwort des Blocklisten-Tests ist nur aus dem Quellcode abgeleitet.
+
+Die Vorschau einer DNS- oder DHCP-Änderung liest bei einem HA-Paar die HA-Einstellungen beider Knoten (`core/hasync/get`, Recht „System: High Availability“),
+um zu erkennen, welcher Knoten Unbound, dnsmasq oder Kea per Sync bekommt. Fehlt das Recht auf dem Partner, blockiert OPNexus nicht: Bei DNS zeigt die Vorschau einen
+Hinweis, dass der Sync-Zustand unbekannt ist, bei DHCP erscheint kein Hinweis. Das Synchronisationspasswort in der Antwort wird weder gespeichert noch angezeigt.
+
+Welcher Knoten der Empfänger ist, entscheidet die Adresse, an die die Quelle synchronisiert (`synchronizetoip`): OPNexus vergleicht sie mit den Schnittstellenadressen der
+Knoten (`interfaces/overview/interfacesInfo`, Recht „Status: Interfaces“, `page-status-interfaces`). Liegt das Ziel auf keinem Knoten, ist die Rolle „unbekannt“ und die Vorschau
+warnt (DNS und DHCP). Das gilt nur, wenn die Schnittstellenliste **jedes** Knotens gelesen werden konnte. Fehlt das Recht (oder liegt das Ziel auf einer eigenen Sync-Leitung, die
+OPNexus nicht kennt), bleibt es beim Verhalten davor: Der Knoten gilt als Empfänger, Unbound-Änderungen bleiben blockiert.
+
+Die Sammeländerung (1.44, Schnittstelle `POST /api/hosts/{id}/network/batches`; die Oberfläche ist der CSV-Import) braucht keine neuen Rechte: Sie schreibt mit
+denselben Rechten wie die Einzeländerungen oben, je nach Art der Zeile (Unbound, dnsmasq, Kea). Nach dem Anwenden fragt OPNexus den Dienststatus ab
+(`unbound/service/status`, `dnsmasq/service/status`, `kea/service/status`). Ob die beiden letzten Aufrufe in 26.7.10 mit dem Recht des Dienstes antworten, ist
+**UNCHECKED** (der Live-Test der Sammeländerung prüft es); antwortet der Aufruf mit einem Fehler (zum Beispiel 403, weil das Recht fehlt), ist der Zustand des Dienstes unbekannt: Die Sammeländerung endet dann als „Anwenden unsicher“ (`NETWORK_APPLY_UNCERTAIN`, 502), nicht als gelungen.
+
+Das Zurücknehmen aus dem Verlauf (1.44, `GET /api/hosts/{id}/network/undo/{eintrag}`) braucht `audit.read` (Routentabelle) sowie `hosts.read` und `hosts.prepare` (im Handler, wegen der Firewall-Abfrage; begrenzt wie die Vorschau) und liest nur; für MCP-Clients ist der Pfad gesperrt, weil die Antwort personenbezogene Verlaufsdaten enthält: Es holt den Verlaufseintrag, vergleicht das Objekt auf der Firewall mit dem, was die Änderung hinterlassen hat, und antwortet mit der Gegenänderung oder, wenn jemand das Objekt seitdem geändert hat, mit `409 NETWORK_UNDO_REFUSED` und einem `reason` (die Felder, die abweichen, ohne Werte). Die Gegenänderung selbst trägt in ihrem Verlaufseintrag die Markierung `undo_of` (der Ausführen-Aufruf und die Freigabeanforderung prüfen sie, `422 bad_marker` bzw. `409 already_undone`, und dass genau die Gegenänderung dieses Eintrags angewendet wird, sonst `422 marker_mismatch`) und läuft über die bekannten Routen mit deren Rechten (Vorschau `hosts.prepare`, Anwenden `hosts.operate`, Freigabepflicht wie bei jeder Änderung); es gibt keine neue schreibende Route.
 
 ### System
 
@@ -129,8 +187,18 @@ Abfrage mit „403“ fehl.
 
 **Nur aus den ACL-Definitionen abgeleitet, nicht live aufgerufen:** alles, was etwas auslöst: Neustart, Firmware-Update,
 Snapshot aktivieren, CARP-Wartungsmodus, Dienste starten/stoppen, „Anwenden“ und „Neu laden“ der Bereiche sowie
-Ping/Traceroute/Port-Test/DNS-Abfrage. Schreibende Endpunkte wurden ohne Inhalt aufgerufen (OPNsense lehnt das ab, es
+Ping/Traceroute/Port-Test/DNS-Abfrage. Dazu gehört der Befund, dass das schmale Unbound-Recht „Edit Host and Domain Override“ das
+Anwenden nicht abdeckt: Er stammt aus der Rechte-Definition (`ACL.xml`, Recht `page-services-dnsresolver-overrides` gegenüber
+`page-services-unbound`) und ist seit dem 09.12.2026 live bestätigt (siehe Abschnitt Netzwerk). Schreibende Endpunkte wurden ohne Inhalt aufgerufen (OPNsense lehnt das ab, es
 wird nichts angelegt); ob ein Anlegen mit gültigen Daten gelingt, hängt dann nur noch vom Recht ab.
+
+Am 09.12.2026 (1.44, OPNsense 26.7.10, Testfirewall) zusätzlich die DHCP- und HA-Rechte mit je einem Test-Benutzer und **genau einem** Recht, nur lesend:
+„Services: Dnsmasq DNS/DHCP: Settings“ liest Einstellungen, Hosts, Bereiche, Leases und Dienststatus von dnsmasq; „Services: DHCP: Kea(v4)“ liest Einstellungen,
+Subnetze, Reservierungen, `kea/leases4/search` und den Kea-Dienststatus; „Services: ISC DHCPv4: Leases“ liest nur die ISC-Leases; „Status: Services“ nur die
+Dienstliste; „System: High Availability“ nur `core/hasync/get`; „Diagnostics: Configuration History“ die config.xml. Jeweils beide Schreibweisen (camelCase und
+`snake_case`) und mit Query-Zeichenkette 200, alles Fremde 403. „Diagnostics: ARP Table“ erlaubt `get_arp` und `search_arp`, aber nicht `getArp` (403).
+`kea/leases/search` antwortet mit 404 für jeden Benutzer. Damit bestätigt: dnsmasq und Kea haben kein reines Leserecht, wer DHCP anzeigen lassen will, gibt das
+volle Dienstrecht.
 
 ## Ältere OPNsense-Versionen
 

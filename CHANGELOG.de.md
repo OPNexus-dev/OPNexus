@@ -35,6 +35,10 @@ den Einstellungen.
 Nächste Codenamen (der Reihe nach, wenn die jeweils nächste MINOR-Version
 ansteht): Florence, Geneva.
 
+## [Unveröffentlicht]
+
+- **Hostseite einer Rolle, die nur Hosts lesen darf.** Eine eigene Rolle mit `hosts.read`, aber ohne `policy.read`, sah auf *Hosts* „Deine Rolle enthält dieses Recht nicht“ statt ihrer Firewalls: Die Seite fragte die Hierarchie-Gruppen (nur eine Spalte und ein Formularfeld) zusammen mit der Hostliste ab, und deren Ablehnung ließ die ganze Seite scheitern. Ohne `policy.read` werden die Gruppen nicht mehr abgefragt.
+
 ## [1.43.1] "Edinburgh" — 2026-12-07
 
 - **Links auf den neuen Seiten waren im dunklen Design schlecht lesbar.** Die blauen Links auf *Blueprints* und *Freigaben* (und der *Zurück*-Link, der Objekt-Link in einem Antrag, die Links „Lauf fortsetzen“ und die Filter-Chips) behielten das dunkle Markenblau auf dunklem Grund und fielen durch die Kontrastprüfung. Sie haben jetzt das helle Markenblau wie die übrigen Links.

@@ -768,6 +768,31 @@ async def test_a_window_that_is_about_to_close_is_not_confirmed_by_the_machine_c
     assert {d.status for d in await _deployments(rule_id)} == {"pending"}               # not confirmed: the sweeper reverts it
 
 
+class _MarginThatGrows:
+    """VERIFY_MARGIN as the job adds it to a time: nothing the first time (the first look at the windows), two hours from then on (the look with the
+    rows locked, after the reads of the firewalls took their time: a window that was open at the first look is about to close at the second)."""
+
+    def __init__(self):
+        self.used = 0
+
+    def __radd__(self, moment):
+        self.used += 1
+        return moment + (timedelta(0) if self.used == 1 else timedelta(hours=2))
+
+
+@pytest.mark.asyncio
+async def test_a_window_that_closes_between_the_two_looks_is_not_confirmed(client, respx_mock, guard_ok, monkeypatch):
+    """The second look (rows locked) is what keeps the job from racing the sweeper: ``confirm_rule`` itself only asks that the window is not over."""
+    rule_id, fw, _ = await _world(client, respx_mock)
+    await _arm(client, rule_id)
+    margin = _MarginThatGrows()
+    monkeypatch.setattr(job, "VERIFY_MARGIN", margin)
+    assert await _run() == {"failed": 1}
+    assert margin.used >= 2, "the first look passed and the second one was made"
+    assert (await _row(rule_id)).expiry_detail["code"] == "verify_failed"
+    assert {d.status for d in await _deployments(rule_id)} == {"pending"}               # not confirmed: the sweeper reverts it
+
+
 @pytest.mark.asyncio
 async def test_a_dead_run_that_had_already_been_confirmed_is_just_closed(client, respx_mock, guard_ok):
     rule_id, fw, _ = await _world(client, respx_mock)

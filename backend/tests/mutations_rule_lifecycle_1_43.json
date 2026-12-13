@@ -44,8 +44,8 @@
  {
   "name": "missed rule removed",
   "file": "app/services/rule_lifecycle_service.py",
-  "old": "    if enabled_at is not None and row.expires_at < enabled_at:\n",
-  "new": "    if False:\n",
+  "old": "    if late or (enabled_at is not None and row.expires_at < enabled_at):",
+  "new": "    if late:",
   "tests": "tests/test_rule_lifecycle_job.py -k test_an_expiry_that_passed_while"
  },
  {
@@ -135,8 +135,8 @@
  {
   "name": "dead run: nothing written is not restarted",
   "file": "app/services/rule_lifecycle_service.py",
-  "old": "    return Outcome(\"done\")      # written AND confirmed before the process died\n    return None\n",
-  "new": "    return Outcome(\"done\")      # written AND confirmed before the process died\n    return Outcome(\"done\")\n",
+  "old": "(reverted or rule.deployments) if d.host is not None))\n    return None",
+  "new": "(reverted or rule.deployments) if d.host is not None))\n    return Outcome(\"done\")",
   "tests": "tests/test_rule_lifecycle_job.py -k test_a_process_that_died_before_the_push"
  },
  {
@@ -154,11 +154,11 @@
   "tests": "tests/test_rule_lifecycle_job.py -k test_already_disabled_everywhere"
  },
  {
-  "name": "a closing window still gets confirmed",
+  "name": "a window that closes between the two looks is still confirmed",
   "file": "app/services/rule_lifecycle_service.py",
-  "old": "bad += [d.host for d in pending if d.revert_deadline is None or d.revert_deadline <= now + VERIFY_MARGIN]",
-  "new": "pass",
-  "tests": "tests/test_rule_lifecycle_job.py -k test_a_window_that_is_about_to_close"
+  "old": "closing = {d.id for d in locked if d.revert_deadline is None or d.revert_deadline <= _now() + VERIFY_MARGIN}",
+  "new": "closing = set()",
+  "tests": "tests/test_rule_lifecycle_job.py -k test_a_window_that_closes_between_the_two_looks"
  },
  {
   "name": "guard: a block rule switched off is not exempt",

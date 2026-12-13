@@ -26,7 +26,7 @@ from app.models.resource_sample import HostResourceSample
 from app.models.rollout import RolloutRun
 from app.models.scheduled_maintenance import ScheduledMaintenance
 from app.routers.dashboard import collect_pending_actions
-from app.services import compliance_service, gateway_health_service, ha_service, notification_checks, notification_settings_service
+from app.services import compliance_service, gateway_health_service, ha_service, naming_sampler, notification_checks, notification_settings_service
 from app.version import APP_VERSION
 
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
@@ -74,6 +74,38 @@ async def _render_ha(out: "_Exposition", db: AsyncSession, now: datetime) -> Non
     if snap.last_sync_at is not None:
         out.family("opnexus_ha_sync_age_seconds", "Seconds since the last successful `opnexus ha sync`.")
         out.sample("opnexus_ha_sync_age_seconds", max(0, int((now - snap.last_sync_at).total_seconds())))
+
+
+async def _render_naming(out: "_Exposition", db: AsyncSession, hosts, now: datetime) -> None:
+    """DHCP pool use and Unbound sums of the name and address sampler (P2-08): the newest sample of each, only when it is younger than 15 minutes
+    (a stopped sampler or an unreachable firewall leaves no stale number behind). Database only, numbers only."""
+    names = {host.id: host for host in hosts}
+    out.family("opnexus_host_dhcp_pool_size", "Addresses in a DHCP pool (last sample, absent when the pool cannot be measured).")
+    out.family("opnexus_host_dhcp_pool_used", "Active leases inside a DHCP pool (last sample, absent when not counted).")
+    out.family("opnexus_host_dhcp_pool_used_ratio", "Share of a DHCP pool that is leased, 0 to 1 (last sample).")
+    out.family("opnexus_host_dhcp_leases_active", "Active leases of a DHCP service, inside a pool or not (last sample).")
+    out.family("opnexus_host_dns_queries", "Queries Unbound has answered since it started (last sample; a counter shown as a gauge).")
+    out.family("opnexus_host_dns_cache_hit_ratio", "Share of Unbound queries answered from the cache since it started, 0 to 1 (last sample).")
+    current = await naming_sampler.current_samples(db, now)
+    for (host_id, kind, key), sample in sorted(current.items(), key=lambda item: (str(names[item[0][0]].name) if item[0][0] in names else "", item[0][1], item[0][2])):
+        host = names.get(host_id)
+        if host is None:
+            continue
+        labels = {"host": host.name}
+        if kind == naming_sampler.KIND_POOL:
+            pool = {**labels, "service": key.split(":", 1)[0], "pool": key}
+            if sample.size is not None:
+                out.sample("opnexus_host_dhcp_pool_size", sample.size, **pool)
+            if sample.used is not None:
+                out.sample("opnexus_host_dhcp_pool_used", sample.used, **pool)
+            if sample.size and sample.used is not None:
+                out.sample("opnexus_host_dhcp_pool_used_ratio", round(sample.used / sample.size, 4), **pool)
+        elif kind == naming_sampler.KIND_SERVICE and sample.value1 is not None:
+            out.sample("opnexus_host_dhcp_leases_active", sample.value1, **labels, service=key)
+        elif kind == naming_sampler.KIND_DNS and sample.value1 is not None:
+            out.sample("opnexus_host_dns_queries", sample.value1, **labels)
+            if sample.value1 > 0 and sample.value2 is not None:
+                out.sample("opnexus_host_dns_cache_hit_ratio", round(min(1.0, sample.value2 / sample.value1), 4), **labels)
 
 
 async def render(db: AsyncSession) -> str:
@@ -188,6 +220,8 @@ async def render(db: AsyncSession) -> str:
         out.sample("opnexus_host_compliance_score", row.score, **labels)
         for severity, count in compliance_service.counts(row.findings).items():
             out.sample("opnexus_host_compliance_findings", count, severity=severity, **labels)
+
+    await _render_naming(out, db, hosts, now)
 
     out.family("opnexus_pending_actions", "Deployments and operations that need attention, by kind and status.")
     counts: dict[tuple[str, str], int] = {}

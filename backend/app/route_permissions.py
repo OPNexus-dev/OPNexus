@@ -13,6 +13,11 @@ Generated once from the routes and the rules that used to decide this (docs/DESI
 from app.permissions import INTERNAL, PUBLIC, SELF
 
 ROUTES: tuple[tuple[str, str, str, str], ...] = (
+    # ── addresses
+    ('GET', '/api/addresses', 'hosts.read', ''),   # search over the caches; MAC addresses and ISC assignments only for a caller with hosts.leases (audited) (P2-11)
+    ('GET', '/api/addresses/conflicts', 'hosts.read', ''),   # hints from the caches, no firewall call (P2-11)
+    ('GET', '/api/addresses/leases', 'hosts.leases', ''),   # personal data: live lease search over at most 10 firewalls, audited, never stored (P2-11)
+    ('GET', '/api/hosts/{host_id}/dhcp/free', 'hosts.read', ''),   # free addresses outside the pools; with hosts.leases also the live leases (audited) (P2-11)
     # ── adopt_routes
     ('POST', '/api/aliases/adopt', 'policy.write', ''),
     ('POST', '/api/aliases/adopt-all', 'policy.write', ''),
@@ -124,11 +129,45 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/config/import/plan', 'config.export', 'r'),
     # ── dashboard
     ('GET', '/api/dashboard', 'hosts.read', ''),
+    # ── dhcp
+    ('GET', '/api/hosts/{host_id}/dhcp', 'hosts.read', ''),
+    ('GET', '/api/hosts/{host_id}/dhcp/checks', 'hosts.read', ''),   # configuration only; leases are read only for a caller with hosts.leases
+    ('GET', '/api/hosts/{host_id}/dhcp/leases', 'hosts.leases', ''),   # personal data (MAC addresses, device names): live only, never stored; no token below scope admin
+    # P2-01
+    # P2-04
+    # P2-07
+    # P2-08
+    ('GET', '/api/hosts/{host_id}/dhcp/usage', 'hosts.read', ''),   # pool use as numbers from the sampler, read from the database; no lease, no firewall call
+    ('GET', '/api/hosts/{host_id}/dns/usage', 'hosts.read', ''),   # Unbound sums per 15 minutes from the sampler; numbers only (same package, listed here)
+    # P2-09
+    ('GET', '/api/hosts/{host_id}/dhcp/ha', 'hosts.read', ''),   # Kea HA settings of one node, configuration only, no secret
+    ('GET', '/api/clusters/{cluster_name}/dhcp/ha', 'hosts.read', ''),   # reads every node of the cluster, writes nothing
+    # P2-10
+    ('GET', '/api/hosts/{host_id}/dhcp/more', 'hosts.read', ''),   # radvd, relay, Kea v6, Kea DDNS: configuration only, no key
+    # P2-13
+    # ── dhcp-migration
+    # (1.44 phase 2: P2-13 and P2-20 add their routes here)
+    ('GET', '/api/hosts/{host_id}/dhcp/migration', 'hosts.read', ''),   # P2-13: the report; items with MAC addresses and names only for hosts.leases (audited), reads only
+    # P2-20: the rows of the batch change of ONE interface (option values: hosts.prepare; hosts.read in the handler; assignments only with hosts.leases). READS ONLY: the batch routes write.
+    ('POST', '/api/hosts/{host_id}/dhcp/migration/batch', 'hosts.prepare', ''),
     # ── diagnostics
     ('POST', '/api/hosts/{host_id}/diagnostics/dns', 'hosts.prepare', ''),
     ('POST', '/api/hosts/{host_id}/diagnostics/ping', 'hosts.prepare', ''),
     ('POST', '/api/hosts/{host_id}/diagnostics/portprobe', 'hosts.prepare', ''),
     ('POST', '/api/hosts/{host_id}/diagnostics/traceroute', 'hosts.prepare', ''),
+    # ── dns
+    ('GET', '/api/dns/consistency', 'hosts.read', ''),   # hints over the cached inventories, no firewall call, writes nothing (WP-19)
+    ('GET', '/api/dns/fleet', 'hosts.read', ''),
+    ('GET', '/api/dns/records', 'hosts.read', ''),
+    ('POST', '/api/dns/resolve', 'hosts.prepare', ''),   # makes up to 20 firewalls look one name up: audited per firewall, rate limited, writes nothing (WP-17)
+    ('GET', '/api/hosts/{host_id}/dns', 'hosts.read', ''),
+    ('POST', '/api/hosts/{host_id}/dns/blocklist-test', 'hosts.prepare', ''),   # makes the firewall match a name against its blocklist: reads, writes nothing (WP-17)
+    ('POST', '/api/hosts/{host_id}/dns/refresh', 'hosts.read', 'r'),   # a POST that only reads: OPNexus reads the firewall again (R30, B4)
+    ('GET', '/api/hosts/{host_id}/dns/stats', 'hosts.read', ''),   # sums of the Unbound counters, resets nothing (WP-17)
+    # P2-01
+    # P2-12
+    ('GET', '/api/hosts/{host_id}/dns/upstreams', 'hosts.read', ''),   # configured upstreams + the infra cache of Unbound, read only
+    ('GET', '/api/hosts/{host_id}/dns/localdata', 'hosts.leases', ''),   # effective local data can hold DHCP client names: audited, throttled, never stored, not for MCP
     # ── gateways
     ('GET', '/api/hosts/{host_id}/gateways', 'hosts.read', ''),
     ('GET', '/api/hosts/{host_id}/gateways/api-rights', 'hosts.read', ''),
@@ -229,6 +268,21 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('GET', '/api/hosts/{host_id}/network/item/{kind}/{item_uuid}', 'hosts.read', ''),
     ('GET', '/api/hosts/{host_id}/network/objects/{kind}', 'hosts.read', ''),
     ('GET', '/api/hosts/{host_id}/network/template/{kind}', 'hosts.read', ''),
+    # ── network-undo (P2-21): reads one history entry and the live object, writes nothing; the counter-change runs through the normal routes.
+    # The history entry is audit data (`audit.read` here); the handler asks for `hosts.read` as well (the live object is compared with it).
+    ('GET', '/api/hosts/{host_id}/network/undo/{event_id}', 'audit.read', ''),
+    # ── network-batch
+    # preview: `hosts.prepare` AND, in the handler, `hosts.read` (the rows carry current values); execute: deploy tier, register entry network.batch_execute
+    ('POST', '/api/hosts/{host_id}/network/batches', 'hosts.operate', ''),
+    ('POST', '/api/hosts/{host_id}/network/batches/preview', 'hosts.prepare', ''),
+    # ── network-csv
+    # P2-19: the Unbound export holds no personal data; the others hold MAC addresses and device names (hosts.leases: no token below admin; audited, not for MCP).
+    # The parse READS (the file and the firewall) and answers the rows of a batch change: it writes nothing, so it is no register route; the handler also needs hosts.read.
+    ('GET', '/api/hosts/{host_id}/csv/dns_host', 'hosts.read', ''),
+    ('GET', '/api/hosts/{host_id}/csv/kea_reservation', 'hosts.leases', ''),
+    ('GET', '/api/hosts/{host_id}/csv/dhcp_host', 'hosts.leases', ''),
+    ('GET', '/api/hosts/{host_id}/csv/isc_staticmap', 'hosts.leases', ''),
+    ('POST', '/api/hosts/{host_id}/csv/{kind}/parse', 'hosts.prepare', ''),
     # ── network_drift
     ('GET', '/api/network/drift', 'hosts.read', ''),
     # ── notifications

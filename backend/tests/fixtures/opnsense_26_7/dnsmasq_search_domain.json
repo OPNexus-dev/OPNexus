@@ -1,0 +1,24 @@
+{
+  "_fixture": {
+    "source": "live+derived",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "answer envelope live, the lab has no row; rows rebuilt from Dnsmasq.xml domainoverrides.domainoverride (code, not live)"
+  },
+  "rows": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000631",
+      "sequence": "1",
+      "domain": "corp.example.test",
+      "ipset": "",
+      "srcip": "",
+      "port": "",
+      "ip": "192.0.2.53",
+      "descr": "forward the zone to the corporate resolver"
+    }
+  ],
+  "rowCount": 1,
+  "total": 1,
+  "current": 1
+}

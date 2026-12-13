@@ -1,0 +1,23 @@
+[
+ {
+  "name": "consistency route ignores policy.read",
+  "file": "app/routers/dns.py",
+  "old": "central_aliases=permissions.has(request, \"policy.read\")",
+  "new": "central_aliases=True",
+  "tests": "tests/test_dns_consistency.py -k 'without_policy_read or with_policy_read'"
+ },
+ {
+  "name": "consistency reads central aliases without the right",
+  "file": "app/services/dns_consistency.py",
+  "old": "if central_aliases else []",
+  "new": "if True else []",
+  "tests": "tests/test_dns_consistency.py -k does_not_even_read"
+ },
+ {
+  "name": "consistency does not say the rule was skipped",
+  "file": "app/services/dns_consistency.py",
+  "old": "rules_not_checked=[] if central_aliases else [\"override_hits_central_alias\"]",
+  "new": "rules_not_checked=[]",
+  "tests": "tests/test_dns_consistency.py -k 'without_policy_read or does_not_even_read'"
+ }
+]

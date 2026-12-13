@@ -56,6 +56,8 @@ _LABELS = {
     "rule_review_due": "Regel-Prüfung fällig",
     "rule_expiring": "Regel läuft ab",
     "rule_expiry_problem": "Regel-Ablauf nicht ausgeführt",
+    "network_batch_partial": "Sammeländerung nicht sauber beendet",
+    "dhcp_pool_exhausted": "DHCP-Bereich fast voll",
     "test": "Testbenachrichtigung",
 }
 

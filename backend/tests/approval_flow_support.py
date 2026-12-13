@@ -26,8 +26,12 @@ PW = "approver-pass-12345"
 
 # ── People ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+MADE_USERS: set[str] = set()      # accounts this helper made: conftest's _clean_tables deletes them after the test (admin_users survives the session)
+
+
 async def make_user(client, username: str, role: str = "operator") -> uuid.UUID:
-    """A fresh account (admin_users survives the test session: one left by an earlier test is deleted first)."""
+    """A fresh account (admin_users survives the test session: one left by an earlier test is deleted first, and conftest deletes it after the test)."""
+    MADE_USERS.add(username)
     for u in (await client.get("/api/users")).json():
         if u["username"] == username:
             assert (await client.delete(f"/api/users/{u['id']}")).status_code == 204
@@ -163,9 +167,10 @@ def gate_rules(monkeypatch) -> None:
     monkeypatch.setattr(rules, "_refuse_unacknowledged_removal", removal)
 
 
-def gate_network(monkeypatch, calls: list | None = None) -> list:
+def gate_network(monkeypatch, calls: list | None = None, risks: tuple[str, ...] = ()) -> list:
     """A network change with the gate in front of it and a fake firewall behind it: ``preview`` answers a token made of what was sent
-    (secrets included), ``execute`` records what it was given. Returns the list of recorded executions."""
+    (secrets included) and the risks ``risks`` (codes), ``execute`` records what it was given (``acknowledged_risks`` as the endpoint got it:
+    None = the call carried no list). Returns the list of recorded executions."""
     import hashlib
     import json
 
@@ -176,13 +181,15 @@ def gate_network(monkeypatch, calls: list | None = None) -> list:
         token = hashlib.sha256(json.dumps([str(host.id), kind, action, uuid_, fields], sort_keys=True).encode()).hexdigest()
         return {"token": token, "kind": kind, "action": action, "uuid": uuid_, "host_id": str(host.id), "host_name": host.name,
                 "changes": [{"field": k, "before": None, "after": "(gesetzt)" if k in svc.SECRET_FIELDS.get(kind, set()) else v} for k, v in fields.items()],
-                "risks": [], "warnings": [], "blocks": [], "requires_acknowledgement": False, "management_device": None, "can_execute": True,
-                "_fields": fields}
+                "risks": [{"code": code, "params": {}} for code in risks], "warnings": [], "blocks": [], "requires_acknowledgement": bool(risks),
+                "management_device": None, "can_execute": True, "_fields": fields}
 
-    async def execute(db, host, kind, action, uuid_, fields, token, acknowledged):
+    async def execute(db, host, kind, action, uuid_, fields, token, acknowledged, *, acknowledged_risks=None, undo_of=None):
         await approval_gate.enforce("network.execute", db, host, payload=SimpleNamespace(
-            model_dump=lambda: {"kind": kind, "action": action, "uuid": uuid_, "fields": fields, "preview_token": token, "acknowledge": acknowledged}))
-        executed.append({"host": host.name, "kind": kind, "action": action, "fields": dict(fields), "token": token, "acknowledged": acknowledged})
+            model_dump=lambda: {"kind": kind, "action": action, "uuid": uuid_, "fields": fields, "preview_token": token, "acknowledge": acknowledged,
+                                "acknowledged_risks": acknowledged_risks}))
+        executed.append({"host": host.name, "kind": kind, "action": action, "fields": dict(fields), "token": token, "acknowledged": acknowledged,
+                         "acknowledged_risks": acknowledged_risks})
         return {"status": "ok", "uuid": "new-uuid", "verified": True, "mismatches": [], "backup_id": "b-1"}
 
     monkeypatch.setattr(svc, "preview", preview)

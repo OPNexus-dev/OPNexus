@@ -1,0 +1,100 @@
+[
+ {
+  "name": "xor becomes or",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "bool(merged.get(\"hw_address\")) == bool(merged.get(\"client_id\"))",
+  "new": "bool(merged.get(\"hw_address\")) and bool(merged.get(\"client_id\"))",
+  "tests": "tests/test_network_changes.py -k test_kea_reservation_with_neither_is_422"
+ },
+ {
+  "name": "both identifiers allowed",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "bool(merged.get(\"hw_address\")) == bool(merged.get(\"client_id\"))",
+  "new": "not (bool(merged.get(\"hw_address\")) or bool(merged.get(\"client_id\")))",
+  "tests": "tests/test_network_changes.py -k test_kea_reservation_with_mac_and_client_id_is_422_and_nothing_is_written"
+ },
+ {
+  "name": "ip check removed",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "(ip.version != subnet.version or ip not in subnet)",
+  "new": "False",
+  "tests": "tests/test_network_changes.py -k test_kea_reservation_outside_its_subnet_is_422"
+ },
+ {
+  "name": "address family ignored",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "(ip.version != subnet.version or ip not in subnet)",
+  "new": "(ip.version == subnet.version and ip not in subnet)",
+  "tests": "tests/test_network_changes.py -k test_kea_reservation_outside_its_subnet_is_422"
+ },
+ {
+  "name": "pool end is exclusive",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "int(last) <= int(network.broadcast_address)",
+  "new": "int(last) < int(network.broadcast_address)",
+  "tests": "tests/test_network_changes.py -k test_kea_pool_outside_subnet_is_422"
+ },
+ {
+  "name": "cidr pool end is exclusive",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "int(inner.broadcast_address) <= int(network.broadcast_address)",
+  "new": "int(inner.broadcast_address) < int(network.broadcast_address)",
+  "tests": "tests/test_network_changes.py -k test_kea_pool_outside_subnet_is_422"
+ },
+ {
+  "name": "pool start is exclusive",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "int(network.network_address) <= int(first)",
+  "new": "int(network.network_address) < int(first)",
+  "tests": "tests/test_network_changes.py -k test_kea_pool_outside_subnet_is_422"
+ },
+ {
+  "name": "pool end not checked",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "int(last) <= int(network.broadcast_address)",
+  "new": "True",
+  "tests": "tests/test_network_changes.py -k test_kea_pool_outside_subnet_is_422"
+ },
+ {
+  "name": "only the first pool is checked",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            for pool in re.split(r\"[,\\r\\n]+\", merged.get(\"pools\", \"\")):",
+  "new": "            for pool in re.split(r\"[,\\r\\n]+\", merged.get(\"pools\", \"\"))[:1]:",
+  "tests": "tests/test_network_changes.py -k test_kea_pool_outside_subnet_is_422"
+ },
+ {
+  "name": "comma does not separate pools",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "re.split(r\"[,\\r\\n]+\", merged.get(\"pools\", \"\"))",
+  "new": "re.split(r\"[\\r\\n]+\", merged.get(\"pools\", \"\"))",
+  "tests": "tests/test_network_changes.py -k test_kea_pool_error_names_the_pool_that_is_outside"
+ },
+ {
+  "name": "delete is validated",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    if action == \"del\" or kind not in (\"kea_reservation\", \"kea_subnet\", \"kea_settings\"):",
+  "new": "    if kind not in (\"kea_reservation\", \"kea_subnet\", \"kea_settings\"):",
+  "tests": "tests/test_network_changes.py -k test_kea_del_is_not_validated"
+ },
+ {
+  "name": "edit checks everything",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        return touched is None or bool(touched.intersection(fields))",
+  "new": "        return True",
+  "tests": "tests/test_network_changes.py -k test_kea_edit_checks_what_the_edit_touches_and_leaves_the_rest_alone"
+ },
+ {
+  "name": "validation not called",
+  "file": "app/services/network_change_service.py",
+  "old": "    validate_kea(kind, action, after, net, set(fields) if action == \"set\" else None)\n",
+  "new": "",
+  "tests": "tests/test_network_changes.py -k test_kea_pool_outside_subnet_is_422"
+ },
+ {
+  "name": "error code wrong",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "raise api_error(422, ErrorCode.KEA_IP_OUTSIDE_SUBNET, ip=str(ip), subnet=known.subnet)",
+  "new": "raise api_error(422, ErrorCode.KEA_POOL_OUTSIDE_SUBNET, ip=str(ip), subnet=known.subnet)",
+  "tests": "tests/test_network_changes.py -k test_kea_reservation_outside_its_subnet_is_422"
+ }
+]

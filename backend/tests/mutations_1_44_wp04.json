@@ -1,0 +1,86 @@
+[
+ {
+  "name": "txtdata not allowed",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"mxprio\", \"addptr\", \"ttl\", \"txtdata\", \"description\"}",
+  "new": "\"mxprio\", \"addptr\", \"ttl\", \"description\"}",
+  "tests": "tests/test_network_changes.py -k test_dns_host_txt_sends_txtdata"
+ },
+ {
+  "name": "ttl not allowed",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"mxprio\", \"addptr\", \"ttl\", \"txtdata\", \"description\"}",
+  "new": "\"mxprio\", \"addptr\", \"txtdata\", \"description\"}",
+  "tests": "tests/test_network_changes.py -k test_dns_host_txt_sends_txtdata"
+ },
+ {
+  "name": "ttl accepts anything",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "DIGITS_ONLY = {(\"dns_host\", \"ttl\"), ",
+  "new": "DIGITS_ONLY = {",
+  "tests": "tests/test_network_changes.py -k test_dns_host_ttl_must_be_digits"
+ },
+ {
+  "name": "ttl accepts non-ascii digits",
+  "file": "app/services/network_change_service.py",
+  "old": "text.isascii() and text.isdecimal()",
+  "new": "text.isdecimal()",
+  "tests": "tests/test_network_changes.py -k test_dns_host_ttl_must_be_digits"
+ },
+ {
+  "name": "empty ttl refused",
+  "file": "app/services/network_change_service.py",
+  "old": "if (kind, key) in DIGITS_ONLY and text and not",
+  "new": "if (kind, key) in DIGITS_ONLY and not",
+  "tests": "tests/test_network_changes.py -k test_dns_host_ttl_must_be_digits"
+ },
+ {
+  "name": "ttl allowed for forwards",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"dns_forward\": {\"enabled\", \"domain\",",
+  "new": "\"dns_forward\": {\"enabled\", \"ttl\", \"domain\",",
+  "tests": "tests/test_network_changes.py -k test_ttl_and_txtdata_belong_to_the_host_override_only"
+ },
+ {
+  "name": "alias warning dropped",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "warnings.append(risk(\"dns_host_aliases_deleted\", count=context[\"alias_count\"]))",
+  "new": "pass",
+  "tests": "tests/test_network_changes.py -k test_deleting_an_override_warns_about_its_aliases"
+ },
+ {
+  "name": "alias warning always",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "(context.get(\"alias_count\") or 0) > 0",
+  "new": "(context.get(\"alias_count\") or 0) >= 0",
+  "tests": "tests/test_network_changes.py -k test_deleting_an_override_without_aliases_has_no_alias_warning"
+ },
+ {
+  "name": "alias lookup for edits too",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if kind == \"dns_host\" and action == \"del\":\n        context[\"alias_count\"]",
+  "new": "    if kind == \"dns_host\":\n        context[\"alias_count\"]",
+  "tests": "tests/test_network_changes.py -k test_other_changes_do_not_read_the_override_list_for_aliases"
+ },
+ {
+  "name": "alias lookup for every change",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if kind == \"dns_host\" and action == \"del\":\n        context[\"alias_count\"]",
+  "new": "    if kind == \"dns_host\":\n        context[\"alias_count\"]",
+  "tests": "tests/test_network_changes.py -k test_other_changes_do_not_read_the_override_list_for_aliases"
+ },
+ {
+  "name": "wrong row counted",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if isinstance(row, dict) and str(row.get(\"uuid\")) == uuid:",
+  "new": "if isinstance(row, dict):",
+  "tests": "tests/test_network_changes.py -k 'test_deleting_an_override_without_aliases_has_no_alias_warning or test_the_alias_warning_needs_the_row'"
+ },
+ {
+  "name": "search failure fails the preview",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    except OpnsenseAPIError:\n        return None\n    for row in",
+  "new": "    except ZeroDivisionError:\n        return None\n    for row in",
+  "tests": "tests/test_network_changes.py -k test_the_alias_warning_needs_the_row_and_never_fails_the_preview"
+ }
+]

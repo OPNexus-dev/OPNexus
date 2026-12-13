@@ -1,0 +1,261 @@
+[
+ {
+  "name": "CRITICAL cluster partners are compared like separate sites",
+  "file": "app/services/dns_consistency.py",
+  "old": "sites[clusters.get(host_id) or f\"host:{host_id}\"].append(host_id)",
+  "new": "sites[f\"host:{host_id}\"].append(host_id)",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "a pair that disagrees with itself is still compared",
+  "file": "app/services/dns_consistency.py",
+  "old": "            if len(sets) == 1:",
+  "new": "            if len(sets) >= 1:",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "a name that one site does not hold counts as a different target",
+  "file": "app/services/dns_consistency.py",
+  "old": "                if only:",
+  "new": "                if True:",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "two sites with the same target are different (distinct-set test off by one)",
+  "file": "app/services/dns_consistency.py",
+  "old": "        if len({targets for targets, _ in compared}) > 1:",
+  "new": "        if len({targets for targets, _ in compared}) >= 1:",
+  "tests": "tests/test_dns_consistency.py -k prod_like"
+ },
+ {
+  "name": "different targets need only one site",
+  "file": "app/services/dns_consistency.py",
+  "old": "        if len({targets for targets, _ in compared}) > 1:",
+  "new": "        if len({targets for targets, _ in compared}) > 0:",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "disabled overrides are read",
+  "file": "app/services/dns_consistency.py",
+  "old": "        if not o.enabled:\n            continue\n        target",
+  "new": "        target",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "alias names are not read",
+  "file": "app/services/dns_consistency.py",
+  "old": "for a in o.aliases if a.enabled)",
+  "new": "for a in o.aliases if False)",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "disabled alias names are read",
+  "file": "app/services/dns_consistency.py",
+  "old": "for a in o.aliases if a.enabled)",
+  "new": "for a in o.aliases)",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "record types are compared across each other",
+  "file": "app/services/dns_consistency.py",
+  "old": "names[(name, rr)].add(target)",
+  "new": "names[(name, '')].add(target)",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "addresses are not put in canonical form",
+  "file": "app/services/dns_consistency.py",
+  "old": "        return str(ipaddress.ip_address(text.strip()))",
+  "new": "        return text.strip().lower()",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "a duplicate needs only one copy (prod-like silent)",
+  "file": "app/services/dns_consistency.py",
+  "old": "            if count > 1:",
+  "new": "            if count >= 1:",
+  "tests": "tests/test_dns_consistency.py -k prod_like"
+ },
+ {
+  "name": "a duplicate is read by name and type only",
+  "file": "app/services/dns_consistency.py",
+  "old": "seen: dict[tuple[str, str, str], int] = defaultdict(int)\n        for record in _records(data):\n            seen[record] += 1",
+  "new": "seen: dict[tuple[str, str, str], int] = defaultdict(int)\n        for record in _records(data):\n            seen[(record[0], record[1], '')] += 1",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "one name with PTR counts as ambiguous (prod-like silent)",
+  "file": "app/services/dns_consistency.py",
+  "old": "            if len(held) > 1:",
+  "new": "            if len(held) >= 1:",
+  "tests": "tests/test_dns_consistency.py -k prod_like"
+ },
+ {
+  "name": "a PTR is read from overrides without PTR",
+  "file": "app/services/dns_consistency.py",
+  "old": "if o.enabled and o.addptr and o.rr",
+  "new": "if o.enabled and o.rr",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "a disabled override counts for the PTR",
+  "file": "app/services/dns_consistency.py",
+  "old": "if o.enabled and o.addptr",
+  "new": "if o.addptr",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "under-forward compares by suffix without the dot",
+  "file": "app/services/dns_consistency.py",
+  "old": "    return name == domain or name.endswith(\".\" + domain)",
+  "new": "    return name == domain or name.endswith(domain)",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "a disabled forward counts",
+  "file": "app/services/dns_consistency.py",
+  "old": "for f in data.forwards if f.enabled and (d :=",
+  "new": "for f in data.forwards if (d :=",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "the least specific forward is named",
+  "file": "app/services/dns_consistency.py",
+  "old": "value=max(hits, key=len)",
+  "new": "value=min(hits, key=len)",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "under-forward ignores a forwards section that was not delivered",
+  "file": "app/services/dns_consistency.py",
+  "old": "        if \"forwards\" in data.unavailable:\n            continue\n        domains",
+  "new": "        domains",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "dnsmasq answers is read as enabled only",
+  "file": "app/services/dns_consistency.py",
+  "old": "answers = dnsmasq.enabled and (dnsmasq.port or 0) > 0",
+  "new": "answers = dnsmasq.enabled",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "a forward to dnsmasq is a hint although dnsmasq answers",
+  "file": "app/services/dns_consistency.py",
+  "old": "            if to_dnsmasq and not answers:",
+  "new": "            if to_dnsmasq:",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "a forward to a non-loopback address counts",
+  "file": "app/services/dns_consistency.py",
+  "old": "if not f.enabled or not _is_loopback(f.server) or port == 53:",
+  "new": "if not f.enabled or port == 53:",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "a disabled forward to dnsmasq counts",
+  "file": "app/services/dns_consistency.py",
+  "old": "if not f.enabled or not _is_loopback(f.server) or port == 53:",
+  "new": "if not _is_loopback(f.server) or port == 53:",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "port 53 can be dnsmasq",
+  "file": "app/services/dns_consistency.py",
+  "old": "if not f.enabled or not _is_loopback(f.server) or port == 53:",
+  "new": "if not f.enabled or not _is_loopback(f.server):",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "any local port is taken for dnsmasq",
+  "file": "app/services/dns_consistency.py",
+  "old": "to_dnsmasq = port == DEFAULT_DNSMASQ_PORT or (bool(dnsmasq.port) and port == dnsmasq.port)",
+  "new": "to_dnsmasq = True",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "the default dnsmasq port is wrong",
+  "file": "app/services/dns_consistency.py",
+  "old": "DEFAULT_DNSMASQ_PORT = 53053 ",
+  "new": "DEFAULT_DNSMASQ_PORT = 53054 ",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "a dnsmasq section that was not delivered is read anyway",
+  "file": "app/services/dns_consistency.py",
+  "old": " or \"dnsmasq\" in data.unavailable:",
+  "new": ":",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "a name without a dot is a FQDN",
+  "file": "app/services/dns_consistency.py",
+  "old": "if not entry or \"/\" in entry or \".\" not in entry:",
+  "new": "if not entry or \"/\" in entry:",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "central alias content is not lower-cased",
+  "file": "app/services/dns_consistency.py",
+  "old": "entry = line.strip().lower().rstrip(\".\")",
+  "new": "entry = line.strip().rstrip(\".\")",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "central alias with a trailing dot is not found",
+  "file": "app/services/dns_consistency.py",
+  "old": "entry = line.strip().lower().rstrip(\".\")",
+  "new": "entry = line.strip().lower()",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "no finding for a central alias hit",
+  "file": "app/services/dns_consistency.py",
+  "old": "            if name in held:",
+  "new": "            if name in held and False:",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ },
+ {
+  "name": "CRITICAL aliases are read of every type",
+  "file": "app/services/dns_consistency.py",
+  "old": ".where(FirewallAlias.type == \"host\", FirewallAlias.enabled.is_(True))",
+  "new": ".where(FirewallAlias.enabled.is_(True))",
+  "tests": "tests/test_dns_consistency.py"
+ },
+ {
+  "name": "CRITICAL disabled aliases are read",
+  "file": "app/services/dns_consistency.py",
+  "old": ".where(FirewallAlias.type == \"host\", FirewallAlias.enabled.is_(True))",
+  "new": ".where(FirewallAlias.type == \"host\")",
+  "tests": "tests/test_dns_consistency.py"
+ },
+ {
+  "name": "a firewall that was never read is checked",
+  "file": "app/services/dns_consistency.py",
+  "old": "read = [(host, dns) for host, dns in cached if dns.fetched_at is not None]",
+  "new": "read = [(host, dns) for host, dns in cached]",
+  "tests": "tests/test_dns_consistency.py"
+ },
+ {
+  "name": "a firewall that was never read is not listed",
+  "file": "app/services/dns_consistency.py",
+  "old": "for host, dns in cached if dns.fetched_at is None],",
+  "new": "for host, dns in cached if False],",
+  "tests": "tests/test_dns_consistency.py"
+ },
+ {
+  "name": "the cluster name of a node is not passed on",
+  "file": "app/services/dns_consistency.py",
+  "old": "{host.id: host.cluster_name for host, _ in read}",
+  "new": "{host.id: None for host, _ in read}",
+  "tests": "tests/test_dns_consistency.py"
+ },
+ {
+  "name": "the entries of a finding are not sorted",
+  "file": "app/services/dns_consistency.py",
+  "old": "        f.entries.sort(key=lambda e: (str(e.host_id), e.value))",
+  "new": "        pass",
+  "tests": "tests/test_dns_consistency.py -k \"not (the_route or a_role or only_central_enabled or switched_off)\""
+ }
+]

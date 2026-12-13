@@ -1,0 +1,156 @@
+[
+ {
+  "name": "dns category without its own gate",
+  "file": "app/routers/search.py",
+  "old": "    if not permissions.has(request, CATEGORY_PERMISSION[category]):\n        return []   # not even read: neither the hits nor their number may tell what the role may not read\n    found = [",
+  "new": "    if False:\n        return []   # not even read: neither the hits nor their number may tell what the role may not read\n    found = [",
+  "tests": "tests/test_search.py -k test_role_without_hosts_read_sees_no_dns_hits"
+ },
+ {
+  "name": "dns category needs another permission",
+  "file": "app/routers/search.py",
+  "old": "\"dns\": \"hosts.read\",",
+  "new": "\"dns\": \"policy.read\",",
+  "tests": "tests/test_search.py tests/test_r29c_gaps.py -k 'role_without_hosts_read or only_hosts_read or each_kind or search_categories'"
+ },
+ {
+  "name": "dns category not queried at all",
+  "file": "app/routers/search.py",
+  "old": "    hits += await _search_dns(\n        db,\n        q,\n        limit,\n        \"dns\",\n        request,\n    )\n",
+  "new": "",
+  "tests": "tests/test_search.py -k test_search_finds_an_override_on_both_nodes"
+ },
+ {
+  "name": "alias names are not searched",
+  "file": "app/routers/search.py",
+  "old": "    names = [(_match_score(own, q), own)] + [(_match_score(name, q), name) for name in\n                                              (dns_inventory.fqdn(a.hostname, a.domain) for a in override.aliases)]",
+  "new": "    names = [(_match_score(own, q), own)]",
+  "tests": "tests/test_search.py -k test_search_finds_an_alias_name"
+ },
+ {
+  "name": "an alias wins only on a tie too (title always the alias)",
+  "file": "app/routers/search.py",
+  "old": "best, title = max(names, key=lambda item: item[0])",
+  "new": "best, title = max(names[::-1], key=lambda item: item[0])",
+  "tests": "tests/test_search.py -k test_search_finds_an_alias_name"
+ },
+ {
+  "name": "alias hit hides its override",
+  "file": "app/routers/search.py",
+  "old": "    if title != own:\n        subtitle += f\" · {own}\"",
+  "new": "    if False:\n        subtitle += f\" · {own}\"",
+  "tests": "tests/test_search.py -k test_search_finds_an_alias_name"
+ },
+ {
+  "name": "target not searched",
+  "file": "app/routers/search.py",
+  "old": "for text in (override.server, override.mx, override.description))",
+  "new": "for text in (override.mx, override.description))",
+  "tests": "tests/test_search.py -k test_search_finds_by_target_and_description"
+ },
+ {
+  "name": "description not searched",
+  "file": "app/routers/search.py",
+  "old": "for text in (override.server, override.mx, override.description))",
+  "new": "for text in (override.server, override.mx))",
+  "tests": "tests/test_search.py -k test_search_finds_by_target_and_description"
+ },
+ {
+  "name": "mail server of an MX not searched",
+  "file": "app/routers/search.py",
+  "old": "for text in (override.server, override.mx, override.description))",
+  "new": "for text in (override.server, override.description))",
+  "tests": "tests/test_search.py -k test_search_finds_by_target_and_description"
+ },
+ {
+  "name": "text of a TXT record is searched",
+  "file": "app/routers/search.py",
+  "old": "for text in (override.server, override.mx, override.description))",
+  "new": "for text in (override.server, override.mx, override.description, override.txtdata))",
+  "tests": "tests/test_search.py -k test_search_finds_by_target_and_description"
+ },
+ {
+  "name": "MX shows its address field instead of the mail server",
+  "file": "app/routers/search.py",
+  "old": "target = override.mx if override.rr == \"MX\" else override.server",
+  "new": "target = override.server",
+  "tests": "tests/test_search.py -k test_search_finds_by_target_and_description"
+ },
+ {
+  "name": "TXT text shown in the subtitle",
+  "file": "app/routers/search.py",
+  "old": "    subtitle = f\"{host.name} · {override.rr} → {target}\" if target else f\"{host.name} · {override.rr}\"",
+  "new": "    subtitle = f\"{host.name} · {override.rr} → {target or override.txtdata}\" if (target or override.txtdata) else f\"{host.name} · {override.rr}\"",
+  "tests": "tests/test_search.py -k test_search_finds_by_target_and_description"
+ },
+ {
+  "name": "no match still gives a hit",
+  "file": "app/routers/search.py",
+  "old": "    if score == 0:\n        return None",
+  "new": "    if False:\n        return None",
+  "tests": "tests/test_search.py -k test_search_finds_an_override_on_both_nodes"
+ },
+ {
+  "name": "id without the firewall (HA pair collapses)",
+  "file": "app/routers/search.py",
+  "old": "id=f\"{host.id}:{override.uuid}\",",
+  "new": "id=override.uuid,",
+  "tests": "tests/test_search.py -k test_search_finds_an_override_on_both_nodes"
+ },
+ {
+  "name": "link without the firewall",
+  "file": "app/routers/search.py",
+  "old": "href=f\"/network/dns?host={host.id}&q=",
+  "new": "href=f\"/network/dns?q=",
+  "tests": "tests/test_search.py -k 'both_nodes or alias_name or names_and_a_link'"
+ },
+ {
+  "name": "link query not quoted",
+  "file": "app/routers/search.py",
+  "old": "q={quote(title, safe='')}",
+  "new": "q={title}",
+  "tests": "tests/test_search.py -k test_a_hit_carries_nothing"
+ },
+ {
+  "name": "limit not applied",
+  "file": "app/routers/search.py",
+  "old": "    return [hit for _, _, hit in found[:limit]]",
+  "new": "    return [hit for _, _, hit in found]",
+  "tests": "tests/test_search.py -k test_search_ranks_the_tighter_dns_match"
+ },
+ {
+  "name": "ranking by name only",
+  "file": "app/routers/search.py",
+  "old": "found.sort(key=lambda item: (-item[0], item[1]))",
+  "new": "found.sort(key=lambda item: item[1])",
+  "tests": "tests/test_search.py -k test_search_ranks_the_tighter_dns_match"
+ },
+ {
+  "name": "ranking reversed",
+  "file": "app/routers/search.py",
+  "old": "found.sort(key=lambda item: (-item[0], item[1]))",
+  "new": "found.sort(key=lambda item: (item[0], item[1]))",
+  "tests": "tests/test_search.py -k test_search_ranks_the_tighter_dns_match"
+ },
+ {
+  "name": "disabled firewalls are searched",
+  "file": "app/services/dns_inventory.py",
+  "old": "    hosts = (await db.scalars(select(OpnsenseHost).where(OpnsenseHost.enabled.is_(True)).order_by(OpnsenseHost.name))).all()\n    rows = {",
+  "new": "    hosts = (await db.scalars(select(OpnsenseHost).order_by(OpnsenseHost.name))).all()\n    rows = {",
+  "tests": "tests/test_search.py -k test_search_reads_only_the_cache"
+ },
+ {
+  "name": "other areas of the cache are searched",
+  "file": "app/services/dns_inventory.py",
+  "old": "select(NetworkInventory).where(NetworkInventory.area == AREA)",
+  "new": "select(NetworkInventory)",
+  "tests": "tests/test_search.py -k test_search_reads_only_the_cache"
+ },
+ {
+  "name": "search reads the firewall live",
+  "file": "app/services/dns_inventory.py",
+  "old": "return [(host, slim.overrides if (slim := _overrides_of(host, row)) else []) for host, row in entries if row is not None]",
+  "new": "return [(host, (await refresh_host(db, host, force=True)).overrides) for host, row in entries if row is not None]",
+  "tests": "tests/test_search.py -k test_search_reads_only_the_cache"
+ }
+]

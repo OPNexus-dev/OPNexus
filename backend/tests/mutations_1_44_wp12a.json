@@ -1,0 +1,247 @@
+[
+ {
+  "name": "throttle removed",
+  "file": "app/services/dns_inventory.py",
+  "old": "        if not force:\n            tried",
+  "new": "        if False:\n            tried",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "an attempt that failed is not throttled",
+  "file": "app/services/dns_inventory.py",
+  "old": "recent_try = tried is not None and time.monotonic() - tried < THROTTLE_SECONDS",
+  "new": "recent_try = False",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "throttle of zero seconds",
+  "file": "app/services/dns_inventory.py",
+  "old": "THROTTLE_SECONDS = 60 ",
+  "new": "THROTTLE_SECONDS = 0 ",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "the job obeys the throttle",
+  "file": "app/services/dns_inventory.py",
+  "old": "            await refresh_host(db, host, force=True)\n        except Exception:",
+  "new": "            await refresh_host(db, host, force=False)\n        except Exception:",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "the job reads disabled hosts too",
+  "file": "app/services/dns_inventory.py",
+  "old": "    found = (await db.execute(select(OpnsenseHost.id, OpnsenseHost.name).where(OpnsenseHost.enabled.is_(True)).order_by(OpnsenseHost.name))).all()\n    for host_id, name in [(row.id, row.name) for row in found]:\n        try:\n            host = await db.get(OpnsenseHost, host_id)\n            if host is None or not host.enabled:       # removed or switched off while the job ran\n                continue\n",
+  "new": "    found = (await db.execute(select(OpnsenseHost.id, OpnsenseHost.name).order_by(OpnsenseHost.name))).all()\n    for host_id, name in [(row.id, row.name) for row in found]:\n        try:\n            host = await db.get(OpnsenseHost, host_id)\n",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "fleet views include disabled hosts",
+  "file": "app/services/dns_inventory.py",
+  "old": "    hosts = (await db.scalars(select(OpnsenseHost).where(OpnsenseHost.enabled.is_(True)).order_by(OpnsenseHost.name))).all()\n    rows = {",
+  "new": "    hosts = (await db.scalars(select(OpnsenseHost).order_by(OpnsenseHost.name))).all()\n    rows = {",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "blocklist types take the URL list",
+  "file": "app/services/dns_inventory.py",
+  "old": "types=_selected(row.get(\"type\"))",
+  "new": "types=_items(row.get(\"lists\"))",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "aliases never attached",
+  "file": "app/services/dns_inventory.py",
+  "old": "_override(uuid, row, by_host.get(uuid, []))",
+  "new": "_override(uuid, row, [])",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "403 is no reason to fall back",
+  "file": "app/services/dns_inventory.py",
+  "old": "if _status(exc) in (403, 404) or _BROKEN_FRAMING in str(exc):",
+  "new": "if _status(exc) in (404,) or _BROKEN_FRAMING in str(exc):",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "a broken answer is no reason to fall back",
+  "file": "app/services/dns_inventory.py",
+  "old": " or _BROKEN_FRAMING in str(exc):",
+  "new": ":",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "every error falls back",
+  "file": "app/services/dns_inventory.py",
+  "old": "if _status(exc) in (403, 404) or _BROKEN_FRAMING in str(exc):",
+  "new": "if True:",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "fallback forgets the unavailable sections",
+  "file": "app/services/dns_inventory.py",
+  "old": "_unavailable(\"acls\", \"blocklists\", \"settings\")",
+  "new": "_unavailable(\"acls\")",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "a refused forward search fails the whole read",
+  "file": "app/services/dns_inventory.py",
+  "old": "            if _status(exc) not in (403, 404):\n                raise",
+  "new": "            if _status(exc) not in (404,):\n                raise",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "403 is not reported as forbidden",
+  "file": "app/services/dns_inventory.py",
+  "old": "        return \"forbidden\"",
+  "new": "        return \"unreachable\"",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "a failed read wipes the data",
+  "file": "app/services/dns_inventory.py",
+  "old": "        row.error = _error_code(exc)",
+  "new": "        row.error = _error_code(exc)\n        row.data = {}",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "a failed read sets the read time",
+  "file": "app/services/dns_inventory.py",
+  "old": "        row.error = _error_code(exc)",
+  "new": "        row.error = _error_code(exc)\n        row.fetched_at = datetime.now(timezone.utc)",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "dnsmasq failure fails the read",
+  "file": "app/services/dns_inventory.py",
+  "old": "    except (OpnsenseAPIError, ValueError):\n        data.unavailable",
+  "new": "    except ValueError:\n        data.unavailable",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "fallback says it read the settings",
+  "file": "app/services/dns_inventory.py",
+  "old": "HostDnsData(source=\"search_fallback\"",
+  "new": "HostDnsData(source=\"settings\"",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "the page reads live every time",
+  "file": "app/services/dns_inventory.py",
+  "old": "        if row is None:\n            row = await _read_and_store(db, host)\n        return _from_row(host, row)",
+  "new": "        if True:\n            row = await _read_and_store(db, host)\n        return _from_row(host, row)",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "rebind protection always on",
+  "file": "app/services/dns_inventory.py",
+  "old": "rebind_protection=bool(private)",
+  "new": "rebind_protection=True",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "records not cut",
+  "file": "app/services/dns_inventory.py",
+  "old": "    return out[:MAX_RECORDS]",
+  "new": "    return out",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "records not sorted",
+  "file": "app/services/dns_inventory.py",
+  "old": "    out.sort(key=lambda r: (fqdn(r.override.hostname, r.override.domain), r.host_name, r.override.rr, r.override.uuid))\n",
+  "new": "",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "search ignores alias names",
+  "file": "app/services/dns_inventory.py",
+  "old": "*(fqdn(alias.hostname, alias.domain) for alias in override.aliases)]",
+  "new": "]",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "settings read with POST",
+  "file": "app/services/opnsense_client.py",
+  "old": "return await _request(host, \"GET\", \"/unbound/settings/get\")",
+  "new": "return await _request(host, \"POST\", \"/unbound/settings/get\")",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "refresh is a write in the route table",
+  "file": "app/route_permissions.py",
+  "old": "('POST', '/api/hosts/{host_id}/dns/refresh', 'hosts.read', 'r')",
+  "new": "('POST', '/api/hosts/{host_id}/dns/refresh', 'hosts.operate', 'r')",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "refresh is not a read for a token",
+  "file": "app/route_permissions.py",
+  "old": "('POST', '/api/hosts/{host_id}/dns/refresh', 'hosts.read', 'r')",
+  "new": "('POST', '/api/hosts/{host_id}/dns/refresh', 'hosts.read', '')",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "fleet needs no right",
+  "file": "app/route_permissions.py",
+  "old": "('GET', '/api/dns/fleet', 'hosts.read', '')",
+  "new": "('GET', '/api/dns/fleet', PUBLIC, '')",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "records need no right",
+  "file": "app/route_permissions.py",
+  "old": "('GET', '/api/dns/records', 'hosts.read', '')",
+  "new": "('GET', '/api/dns/records', PUBLIC, '')",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "job not registered in the leader gate",
+  "file": "app/main.py",
+  "old": "        \"network-inventory\": _network_inventory_loop,\n",
+  "new": "",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "loop never asks the gate",
+  "file": "app/main.py",
+  "old": "    await asyncio.sleep(_NETWORK_INVENTORY_FIRST_RUN_SECONDS)\n    while True:\n        await leader.checkpoint()\n",
+  "new": "    await asyncio.sleep(_NETWORK_INVENTORY_FIRST_RUN_SECONDS)\n    while True:\n",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "a failed round stops the loop",
+  "file": "app/main.py",
+  "old": "        except Exception:\n            logger.exception(\"Network inventory refresh failed\")",
+  "new": "        except ZeroDivisionError:\n            logger.exception(\"Network inventory refresh failed\")",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "interval of 90 seconds",
+  "file": "app/main.py",
+  "old": "_NETWORK_INVENTORY_INTERVAL_SECONDS = 900 ",
+  "new": "_NETWORK_INVENTORY_INTERVAL_SECONDS = 90 ",
+  "tests": "tests/test_dns_inventory.py"
+ },
+ {
+  "name": "cache survives its host",
+  "file": "migrations/versions/0044_network_inventory.py",
+  "old": "REFERENCES opnsense_hosts(id) ON DELETE CASCADE",
+  "new": "REFERENCES opnsense_hosts(id)",
+  "tests": "tests/test_migrations.py -k 0044"
+ },
+ {
+  "name": "one row per host and area not enforced",
+  "file": "migrations/versions/0044_network_inventory.py",
+  "old": "            PRIMARY KEY (host_id, area)\n",
+  "new": "            PRIMARY KEY (host_id, area, fetched_at)\n",
+  "tests": "tests/test_migrations.py -k 0044"
+ },
+ {
+  "name": "a lost race crashes",
+  "file": "app/services/dns_inventory.py",
+  "old": "    except IntegrityError:",
+  "new": "    except ZeroDivisionError:",
+  "tests": "tests/test_dns_inventory.py"
+ }
+]

@@ -23,7 +23,8 @@ async def network_drift(db: AsyncSession = Depends(get_db)):
     for name, members in sorted(by_cluster.items()):
         if len(members) < 2:
             continue
-        differences, compared, unreachable = await network_drift_service.compute_cluster(members)
+        differences, compared, unreachable = await network_drift_service.compute_cluster(members, db)   # reads the state of the periodic check, writes nothing
         clusters.append({"name": name, "hosts": [h.name for h in members], "compared": compared,
-                         "unreachable": unreachable, "differences": differences})
+                         "unreachable": unreachable, "differences": differences,
+                         "grace_hours": int(network_drift_service.grace_period().total_seconds() // 3600)})
     return {"clusters": clusters}

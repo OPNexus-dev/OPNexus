@@ -1,0 +1,338 @@
+[
+ {
+  "name": "resolve limit raised to 1000 a minute",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "RESOLVE_PER_MINUTE = 10 ",
+  "new": "RESOLVE_PER_MINUTE = 1000 ",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "resolve limit is off by one",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "len(windows[key]) >= limit]",
+  "new": "len(windows[key]) > limit]",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "a call is not counted",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "    recent.append(now)\n",
+  "new": "    pass\n",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "resolve is not rate limited",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "wait = _claim_all((\"resolve\", RESOLVE_PER_MINUTE), (f\"resolve:{account}\", RESOLVE_PER_ACCOUNT))\n    if wait:",
+  "new": "wait = 0\n    if wait:",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "refused input uses up the budget",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "    name = diagnostics_service.clean_target(name, \"name\")\n    server = diagnostics_service.clean_source(server)\n    wait = _claim_all((\"resolve\", RESOLVE_PER_MINUTE), (f\"resolve:{account}\", RESOLVE_PER_ACCOUNT))\n    if wait:\n        raise _throttled(wait)\n",
+  "new": "    wait = _claim_all((\"resolve\", RESOLVE_PER_MINUTE), (f\"resolve:{account}\", RESOLVE_PER_ACCOUNT))\n    if wait:\n        raise _throttled(wait)\n    name = diagnostics_service.clean_target(name, \"name\")\n    server = diagnostics_service.clean_source(server)\n",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "rate window never expires",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "waits = [max(1, int(WINDOW_SECONDS - (now - windows[key][0]) + 0.999)) for key, limit in limits if len(windows[key]) >= limit]",
+  "new": "waits = [0 for key, limit in limits if len(windows[key]) >= limit]",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "server is not checked against the forwards",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "\"server_not_forward\" if server and not await _is_plain_forward(db, host, server) else None",
+  "new": "\"server_not_forward\" if False else None",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "a DNS over TLS entry counts as a forward",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "f.kind == \"forward\" and f.enabled and f.port in",
+  "new": "f.enabled and f.port in",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "a switched-off forward counts",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "f.kind == \"forward\" and f.enabled and f.port in",
+  "new": "f.kind == \"forward\" and f.port in",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "a forward on another port counts",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "f.enabled and f.port in (None, 53) and",
+  "new": "f.enabled and True and",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "addresses are compared as text",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "        return ipaddress.ip_address(a.strip()) == ipaddress.ip_address(b.strip())",
+  "new": "        return a.strip() == b.strip()",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "a switched-off firewall is asked",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "refusal = \"disabled\" if not host.enabled else \"server_not_forward\"",
+  "new": "refusal = None if not host.enabled else \"server_not_forward\"",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "answers not in the order asked",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "results=[rows[str(host.id)] for host in hosts])",
+  "new": "results=list(rows.values()))",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "a refusal of the firewall is reported as unreachable",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "row.error = \"rejected\" if exc.status_code == 422 else \"unreachable\"",
+  "new": "row.error = \"unreachable\"",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "a failed query is shown as an answer",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "    if result.get(\"error\"):\n        row.error, row.message = \"query_failed\", result[\"error\"]\n    else:\n        row.ok = True",
+  "new": "    row.ok = True",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "the error of a lookup is dropped",
+  "file": "app/services/diagnostics_service.py",
+  "old": "        if response.get(\"error_message\"):",
+  "new": "        if False:",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "a lookup without time shows None",
+  "file": "app/services/diagnostics_service.py",
+  "old": "\"query_time\": str(rec.get(\"query_time\") or \"\")",
+  "new": "\"query_time\": str(rec.get(\"query_time\", \"\"))",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "a failing firewall stops the rest",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "    except HTTPException as exc:\n        row.error",
+  "new": "    except ZeroDivisionError as exc:\n        row.error",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "stats answer taken as it is",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "        out = parse_stats(host, await client.unbound_stats(host))",
+  "new": "        out = await client.unbound_stats(host)",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "stats status is not looked at",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "data.get(\"status\") != \"ok\"",
+  "new": "data.get(\"status\") is None",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "negative counters accepted",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "    if number < 0:",
+  "new": "    if number < -10:",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "ratio is not capped",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "min(1.0, out.cache_hits / out.queries)",
+  "new": "out.cache_hits / out.queries",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "ratio is rounded to two places",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "), 4) if out.queries else None",
+  "new": "), 2) if out.queries else None",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "stats are read every time",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "STATS_TTL_SECONDS = 5 ",
+  "new": "STATS_TTL_SECONDS = 0 ",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "a refused statistics read is reported as unreachable",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "    except OpnsenseForbiddenError:\n        out = DnsStats(host_id=host.id, reason=\"forbidden\")",
+  "new": "    except OpnsenseForbiddenError:\n        out = DnsStats(host_id=host.id, reason=\"unreachable\")",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist test without an active policy goes through",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "    if not any(b.enabled for b in inventory.blocklists):",
+  "new": "    if False:",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "a switched-off blocklist policy counts as active",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "if not any(b.enabled for b in inventory.blocklists):",
+  "new": "if not any(True for b in inventory.blocklists):",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist domain: prefix match only",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "DOMAIN.fullmatch(value)",
+  "new": "DOMAIN.match(value)",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist domain: a label may start with a dash",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "_LABEL = r\"[A-Za-z0-9_](?:",
+  "new": "_LABEL = r\"[A-Za-z0-9_-](?:",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist domain: label length unlimited",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "{0,61}[A-Za-z0-9_])?\"",
+  "new": "{0,300}[A-Za-z0-9_])?\"",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist domain: total length not checked",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "    if len(value) > 253 or not DOMAIN",
+  "new": "    if not DOMAIN",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist domain: trailing dot kept",
+  "file": "app/services/dns_diagnostics.py",
+  "old": ".strip().rstrip(\".\").lower()",
+  "new": ".strip().lower()",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist domain: case kept",
+  "file": "app/services/dns_diagnostics.py",
+  "old": ".strip().rstrip(\".\").lower()",
+  "new": ".strip().rstrip(\".\")",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist test is rate limited for all firewalls together",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "(f\"blocklist:{host.id}\", BLOCKLIST_PER_MINUTE)",
+  "new": "(\"blocklist\", BLOCKLIST_PER_MINUTE)",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist limit raised",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "BLOCKLIST_PER_MINUTE = 10 ",
+  "new": "BLOCKLIST_PER_MINUTE = 1000 ",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist answer without a verdict is accepted",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "or data.get(\"action\") not in (\"Block\", \"Pass\"):",
+  "new": ":",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist answer with status error is accepted",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "str(data.get(\"status\", \"\")).lower() != \"ok\"",
+  "new": "False",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist verdict inverted",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "blocked=data[\"action\"] == \"Block\"",
+  "new": "blocked=data[\"action\"] != \"Block\"",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist test is not audited",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "    return await diagnostics_service._guarded(host, \"dns_blocklist\", domain, {\"domain\": domain}, call)",
+  "new": "    return await call()",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist test sends a source address",
+  "file": "app/services/opnsense_client.py",
+  "old": "json={\"domain\": domain}, timeout=DIAGNOSTIC_TIMEOUT)",
+  "new": "json={\"domain\": domain, \"src\": \"0.0.0.0\"}, timeout=DIAGNOSTIC_TIMEOUT)",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist test is a GET",
+  "file": "app/services/opnsense_client.py",
+  "old": "return await _request(host, \"POST\", \"/unbound/diagnostics/test_blocklist\"",
+  "new": "return await _request(host, \"GET\", \"/unbound/diagnostics/test_blocklist\"",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "more than 20 firewalls accepted",
+  "file": "app/schemas/dns.py",
+  "old": "MAX_RESOLVE_HOSTS = 20\n",
+  "new": "MAX_RESOLVE_HOSTS = 200\n",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "an empty firewall list accepted",
+  "file": "app/schemas/dns.py",
+  "old": "host_ids: list[UUID] = Field(min_length=1, max_length=MAX_RESOLVE_HOSTS)",
+  "new": "host_ids: list[UUID] = Field(min_length=0, max_length=MAX_RESOLVE_HOSTS)",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "the same firewall is asked twice",
+  "file": "app/routers/dns.py",
+  "old": "for host_id in dict.fromkeys(p.host_ids)]",
+  "new": "for host_id in p.host_ids]",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "resolve needs only the read right",
+  "file": "app/route_permissions.py",
+  "old": "('POST', '/api/dns/resolve', 'hosts.prepare', '')",
+  "new": "('POST', '/api/dns/resolve', 'hosts.read', '')",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "blocklist test needs only the read right",
+  "file": "app/route_permissions.py",
+  "old": "('POST', '/api/hosts/{host_id}/dns/blocklist-test', 'hosts.prepare', '')",
+  "new": "('POST', '/api/hosts/{host_id}/dns/blocklist-test', 'hosts.read', '')",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "statistics need the prepare right",
+  "file": "app/route_permissions.py",
+  "old": "('GET', '/api/hosts/{host_id}/dns/stats', 'hosts.read', '')",
+  "new": "('GET', '/api/hosts/{host_id}/dns/stats', 'hosts.prepare', '')",
+  "tests": "tests/test_diagnostics.py"
+ },
+ {
+  "name": "statistics route returns the raw firewall answer",
+  "file": "app/routers/dns.py",
+  "old": "return await dns_diagnostics.stats(await _live_host(db, host_id))",
+  "new": "return await __import__(\"app.services.opnsense_client\", fromlist=[\"x\"]).unbound_stats(await _live_host(db, host_id))",
+  "tests": "tests/test_diagnostics.py"
+ }
+]

@@ -24,32 +24,41 @@ never written to the audit log.
 """
 import asyncio
 import hashlib
-import ipaddress
 import json
 import re
-from urllib.parse import urlparse
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
-from app.services import audit_service, backup_store, network_service, opnsense_client
+from app.services import audit_service, backup_store, dns_e8_service, network_kinds_dhcp, network_kinds_dns, network_service, opnsense_client
+from app.services.deploy_lease import resource_lease
 from app.services.host_maintenance_service import ensure_no_maintenance
-from app.services.opnsense_client import OpnsenseAPIError
+from app.services.network_kinds_core import SECRET_FIELDS, SINGLETON_KINDS, explode_deep, flatten, memoized
+from app.services.network_kinds_core import explode as _explode
+from app.services.network_kinds_core import ip as _ip
+from app.services.network_kinds_core import network as _network
+from app.services.network_kinds_core import risk as _risk
+from app.services.opnsense_client import OpnsenseAPIError, OpnsenseForbiddenError
+# The kinds of DNS and DHCP live in their own modules (1.44 Phase 2, P2-00). The names below stay importable from here, as before the split.
+from app.services.network_kinds_dhcp import (  # noqa: F401
+    DHCP_KINDS, DHCP_SYNC_ITEMS, KEA_AUTOCOLLECT_FIELDS, RANGE_KINDS, RESERVATION_FIELDS, RESOLVE_SECONDS, _assess_dhcp_lockout, _ips, _macs, _own_macs,
+    assess_dhcp, change_labels, dhcp_context, release_guard_throttle, validate_kea,
+)
+from app.services.network_kinds_dns import (  # noqa: F401
+    COLUMN_SOURCE, DIGITS_ONLY, DNS_KINDS, FIELD_CHARS, FORWARD_TYPES, LIST_FIELDS, RUNNING_CHECK_KINDS, SENSITIVE_FIELDS, assess_dns, audit_view, base_url_hostname,
+    dns_change_labels, dns_context, ensure_forward_type, normalise_list, present, redact_message, require_fields, sensitive_values, unbound_running, validate_dns, wait_until_running,
+)
 
-# Only these fields can be sent; anything else is rejected, never forwarded.
-FIELDS: dict[str, set[str]] = {
+# Only these fields can be sent; anything else is rejected, never forwarded. The DNS and DHCP kinds bring their own tables
+# (network_kinds_dns / network_kinds_dhcp); the flow works on the merge of all three.
+CORE_FIELDS: dict[str, set[str]] = {
     "vlan": {"if", "tag", "pcp", "proto", "descr"},
     "vip": {"interface", "mode", "network", "vhid", "advbase", "advskew", "password", "descr", "nosync", "peer", "peer6"},
     "gateway": {"disabled", "name", "descr", "interface", "ipprotocol", "gateway", "defaultgw", "fargw",
                 "monitor_disable", "monitor", "priority", "weight"},
     "route": {"network", "gateway", "descr", "enabled"},
-    "dns_host": {"enabled", "hostname", "domain", "rr", "server", "mx", "mxprio", "addptr", "description"},
-    "dhcp_host": {"host", "domain", "local", "ip", "hwaddr", "client_id", "lease_time", "ignore", "descr"},
-    "kea_subnet": {"subnet", "pools", "valid_lifetime", "next_server", "description", "option_data.routers",
-                   "option_data.domain_name_servers", "option_data.domain_name", "option_data.ntp_servers"},
-    "kea_reservation": {"subnet", "ip_address", "hw_address", "client_id", "hostname", "description", "next_server"},
     "tunable": {"tunable", "value", "descr"},
     "cron_job": {"enabled", "minutes", "hours", "days", "months", "weekdays", "who", "command", "parameters", "description"},
     "syslog_destination": {"enabled", "transport", "program", "level", "facility", "hostname", "port", "rfc5424", "description"},
@@ -60,18 +69,19 @@ FIELDS: dict[str, set[str]] = {
     "gre": {"local-addr", "remote-addr", "tunnel-local-addr", "tunnel-remote-addr", "tunnel-remote-net", "descr"},
     "gif": {"local-addr", "remote-addr", "tunnel-local-addr", "tunnel-remote-addr", "tunnel-remote-net", "descr"},
     "vxlan": {"deviceId", "vxlanid", "vxlanlocal", "vxlanlocalport", "vxlanremote", "vxlanremoteport", "vxlangroup", "vxlandev"},
-    "dns_forward": {"enabled", "type", "domain", "server", "port", "verify", "forward_tcp_upstream", "forward_first", "description"},
-    "dhcp_range": {"interface", "start_addr", "end_addr", "subnet_mask", "lease_time", "domain_type", "domain", "description"},
     "interface": {"if", "descr", "enable", "type4", "ipaddr", "gateway", "type6", "ipaddrv6", "gatewayv6", "mtu",
                   "blockpriv", "blockbogons", "lock"},
 }
-SECRET_FIELDS: dict[str, set[str]] = {"vip": {"password"}}
+FIELDS: dict[str, set[str]] = {**CORE_FIELDS, **network_kinds_dns.FIELDS, **network_kinds_dhcp.FIELDS}
+# Secret fields: the shared object of network_kinds_core (``flatten`` reads it), extended by the kind modules.
+for _part in (network_kinds_dns, network_kinds_dhcp):
+    for _kind, _names in _part.SECRET_FIELDS.items():
+        SECRET_FIELDS.setdefault(_kind, set()).update(_names)
 # Section of HostNetwork that must be readable for the kind to be managed on this firewall.
 SECTION = {"vlan": "vlans", "vip": "vips", "gateway": "gateways", "route": "routes", "interface": "assignments",
-           "dns_host": "dns_hosts", "dhcp_host": "dhcp_hosts", "kea_subnet": "kea_subnets",
-           "kea_reservation": "kea_reservations"}
+           **network_kinds_dns.SECTION, **network_kinds_dhcp.SECTION}
 # Columns the generic object lists show (the firewall's own field names). Lists never carry fields outside FIELDS.
-OBJECT_COLUMNS: dict[str, list[str]] = {
+CORE_OBJECT_COLUMNS: dict[str, list[str]] = {
     "tunable": ["tunable", "value", "default_value", "descr"],
     "cron_job": ["enabled", "minutes", "hours", "days", "months", "weekdays", "command", "description"],
     "syslog_destination": ["enabled", "transport", "hostname", "port", "program", "level", "description"],
@@ -82,15 +92,19 @@ OBJECT_COLUMNS: dict[str, list[str]] = {
     "gre": ["greif", "local-addr", "remote-addr", "tunnel-local-addr", "tunnel-remote-addr", "descr"],
     "gif": ["gifif", "local-addr", "remote-addr", "tunnel-local-addr", "tunnel-remote-addr", "descr"],
     "vxlan": ["deviceId", "vxlanid", "vxlanlocal", "vxlanremote", "vxlangroup", "vxlandev"],
-    "dns_forward": ["enabled", "type", "domain", "server", "port", "description"],
-    "dhcp_range": ["interface", "start_addr", "end_addr", "subnet_mask", "lease_time", "description"],
 }
-# These change how the network is wired; the others (DNS/DHCP data) cannot cut the connection to the firewall.
+OBJECT_COLUMNS: dict[str, list[str]] = {**CORE_OBJECT_COLUMNS, **network_kinds_dns.OBJECT_COLUMNS, **network_kinds_dhcp.OBJECT_COLUMNS}
+# These change how the network is wired. The others (DNS/DHCP data) cannot cut the connection by themselves; where OPNexus's own address can
+# come from the firewall's DHCP (or Unbound resolves its name) they have their own checks: DNS_KINDS (hostname_dns) and DHCP_KINDS (WP-18).
+# The kinds whose apply is a download: a read-back of the configuration cannot say the lists are loaded (P2-18).
+LOADING_KINDS = frozenset({"dns_dnsbl"})
 WIRING_KINDS = {"vlan", "vip", "gateway", "route", "interface", "lagg", "bridge", "gre", "gif", "vxlan"}
-# Unbound's own data: the host overrides and the forwarding servers. OPNexus finds a firewall that is entered by NAME through DNS, and
-# on many networks that DNS is the Unbound of this very firewall (R12b-3, docs/DESIGN-MANAGEMENT-GUARD.md G11).
-DNS_KINDS = {"dns_host", "dns_forward"}
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# One field takes a line break on purpose: the pools of a Kea subnet are one per line (P2-20: the move from ISC merges several ranges into one subnet). Only the
+# line feed; every other control character, and a carriage return, stays refused. UNCHECKED against a live Kea that the firewall takes the lines as separate pools
+# (live step L-D2): until then a refusal of the firewall rolls the batch back, it never half-applies.
+MULTILINE_FIELDS = {("kea_subnet", "pools")}
+_CONTROL_LINES = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
 # Integer ranges of the firewall's own model (Interfaces/Vlan.xml, Interfaces/Vip.xml, read 2026-10-23). Checked before the
 # preview so a wrong number is a 422 with the field name, not a 502 after the firewall refused it (T6 of the 1.31.0 test
 # run). Only fields whose range is stated in the model; an empty value is left to the firewall (e.g. vhid of a non-CARP VIP).
@@ -98,6 +112,10 @@ RANGES: dict[tuple[str, str], tuple[int, int]] = {
     ("vlan", "tag"): (1, 4094), ("vlan", "pcp"): (0, 7),
     ("vip", "vhid"): (1, 255), ("vip", "advbase"): (1, 254), ("vip", "advskew"): (0, 254),
 }
+
+
+# The lists of the DNS kinds (networks, domains) are longer than one line of text: OPNsense's own default for the private ranges is 201 characters.
+LIST_FIELD_CHARS = 4000
 
 
 def validate_fields(kind: str, fields: dict) -> dict[str, str]:
@@ -113,73 +131,34 @@ def validate_fields(kind: str, fields: dict) -> dict[str, str]:
         if not isinstance(value, (str, int)) or isinstance(value, bool):
             raise api_error(422, ErrorCode.NETWORK_FIELD_INVALID, field=key)
         text = str(value).strip()
-        if len(text) > 255 or _CONTROL.search(text):
+        if len(text) > FIELD_CHARS.get((kind, key), LIST_FIELD_CHARS if (kind, key) in LIST_FIELDS else 255) or (_CONTROL_LINES if (kind, key) in MULTILINE_FIELDS else _CONTROL).search(text):
             raise api_error(422, ErrorCode.NETWORK_FIELD_INVALID, field=key)
         bounds = RANGES.get((kind, key))
         if bounds and text and not (text.isdecimal() and bounds[0] <= int(text) <= bounds[1]):
             raise api_error(422, ErrorCode.NETWORK_FIELD_INVALID, field=key)
-        clean[key] = text
+        if (kind, key) in DIGITS_ONLY and text and not (text.isascii() and text.isdecimal()):
+            raise api_error(422, ErrorCode.NETWORK_FIELD_INVALID, field=key)
+        clean[key] = normalise_list(kind, key, text)
+    network_kinds_dhcp.check_fields(kind, clean)
+    clean = network_kinds_dhcp.normalize(kind, clean)
+    if kind in SINGLETON_KINDS:
+        try:
+            opnsense_client._nest_deep(clean)      # two paths that cannot both be sent (one the parent of the other) are refused here, before any backup or audit
+        except ValueError as exc:
+            raise api_error(422, ErrorCode.NETWORK_FIELD_INVALID, field=str(exc)[:40]) from exc
     return clean
 
 
-def _explode(node: dict) -> dict:
-    """Kea nests its DHCP options one level deep; treat them as "option_data.<name>" like the whitelist does."""
-    out: dict = {}
-    for key, value in node.items():
-        if key == "option_data" and isinstance(value, dict):
-            for child, inner in value.items():
-                out[f"option_data.{child}"] = inner
-        else:
-            out[key] = value
-    return out
+def vault_fields(kind: str) -> set[str]:
+    """The fields of a kind that a stored approval request keeps out of the database (in its private file, like a CARP password): the secrets, and the values
+    that must not sit in the clear anywhere (the list URLs of a blocklist policy can carry a token)."""
+    return SECRET_FIELDS.get(kind, set()) | SENSITIVE_FIELDS.get(kind, set())
 
 
-def flatten(kind: str, node: dict) -> dict[str, str]:
-    """OPNsense answers select fields as {option: {selected: 0|1}}; reduce to the selected value(s)."""
-    out: dict[str, str] = {}
-    for key, value in _explode(node).items():
-        if key in SECRET_FIELDS.get(kind, set()):
-            continue
-        if isinstance(value, dict):
-            selected = [k for k, o in value.items() if isinstance(o, dict) and o.get("selected") and k != ""]
-            if value and all(isinstance(o, dict) and "selected" in o for o in value.values()):
-                out[key] = ",".join(selected)
-            continue
-        out[key] = "" if value is None else str(value)
-    return out
-
-
-def _ip(text: str):
-    try:
-        return ipaddress.ip_interface(text.strip()).ip
-    except ValueError:
-        return None
-
-
-def _network(text: str):
-    try:
-        return ipaddress.ip_network(text.strip(), strict=False)
-    except ValueError:
-        return None
-
-
-def _risk(code: str, **params) -> dict:
-    return {"code": code, "params": params}
-
-
-def base_url_hostname(host: OpnsenseHost) -> str | None:
-    """The name OPNexus reaches this firewall by, or None when the address in ``base_url`` is an IP address (or unreadable)."""
-    try:
-        name = urlparse(host.base_url or "").hostname
-    except ValueError:
-        return None
-    if not name:
-        return None
-    try:
-        ipaddress.ip_address(name)
-        return None
-    except ValueError:
-        return name
+def settings_kinds_without_a_service() -> list[str]:
+    """Settings kinds that have fields (a non-empty whitelist) but are in neither DHCP_KINDS nor DNS_KINDS: for those the HA-sync block of the
+    service (Kea on the receiver, Unbound) would not apply. A test keeps this empty, so filling a whitelist cannot bypass the block by forgetting the map."""
+    return sorted(k for k in SINGLETON_KINDS if FIELDS.get(k) and k not in DHCP_KINDS and k not in DNS_KINDS)
 
 
 def assess(kind: str, action: str, uuid: str | None, before: dict, after: dict,
@@ -200,6 +179,10 @@ def assess(kind: str, action: str, uuid: str | None, before: dict, after: dict,
             risks.append(_risk("management_unknown"))
 
     context = context or {}
+    # DNS and DHCP kinds: their own checks (network_kinds_dns / network_kinds_dhcp), in the order they always had.
+    assess_dns(kind, action, before, after, context, risks, warnings, blocks)
+    assess_dhcp(kind, action, before, after, context, risks, warnings, blocks)
+
     if kind == "interface":
         if not net.can_configure_interfaces:
             blocks.append(_risk("interface_api_unavailable"))
@@ -223,9 +206,6 @@ def assess(kind: str, action: str, uuid: str | None, before: dict, after: dict,
             risks.append(_risk("management_member", device=mgmt_device))
         elif mgmt_device is None and action in ("set", "del"):
             pass  # already covered by management_unknown above
-    if kind in DNS_KINDS and context.get("base_url_hostname"):
-        # The way OPNexus -> firewall starts with a name lookup; if this firewall answers it, a change here can break it.
-        risks.append(_risk("hostname_dns", host=context["base_url_hostname"]))
     if kind == "tunable":
         # sysctl values can change how the whole system behaves (and some only apply after a reboot).
         risks.append(_risk("tunable_change"))
@@ -299,6 +279,7 @@ def _public(kind: str, fields: dict) -> dict:
             if not (k in SECRET_FIELDS.get(kind, set()) and not v)}
 
 
+@memoized
 async def _peers(db: AsyncSession, host: OpnsenseHost) -> list[str]:
     if not host.cluster_name:
         return []
@@ -311,8 +292,13 @@ async def list_objects(host: OpnsenseHost, kind: str) -> dict:
     """Rows of one generic object kind, reduced to the columns above (plus uuid) — never whole rows,
     so nothing the list does not need (or must not show) leaves the server."""
     columns = OBJECT_COLUMNS[kind]
+    labelled = network_kinds_dhcp.LABEL_COLUMNS.get(kind, set())
     try:
         rows = await opnsense_client.search_network_objects(host, kind)
+    except OpnsenseForbiddenError:
+        # The API user lacks the OPNsense privilege for this list (e.g. "Services: Unbound" for forwards and DNS over TLS): say so instead of a
+        # 502 that the page shows as "request failed" (live 1.44 with a restricted user, issue #7/#8).
+        return {"available": False, "reason": "forbidden", "columns": columns, "rows": []}
     except OpnsenseAPIError as exc:
         if "404" in str(exc):
             return {"available": False, "columns": columns, "rows": []}   # this OPNsense version lacks the API
@@ -321,7 +307,9 @@ async def list_objects(host: OpnsenseHost, kind: str) -> dict:
     for row in rows:
         item = {"uuid": str(row.get("uuid", ""))}
         for col in columns:
-            value = row.get(col)
+            # A column that holds an id of another object (a tag, an interface) shows the firewall's own label of it when the row has one.
+            source = COLUMN_SOURCE.get((kind, col), col)
+            value = row.get(f"%{col}") if col in labelled and row.get(f"%{col}") else row.get(source)
             item[col] = "" if value is None or isinstance(value, (dict, list)) else str(value)
         out.append(item)
     return {"available": True, "columns": columns, "rows": out}
@@ -336,21 +324,45 @@ async def _rules_using(host: OpnsenseHost, identifier: str) -> list[str]:
             and identifier in str(r.get("interface") or "").split(",")]
 
 
-async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict) -> dict:
+async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict, *, fresh: bool = False,
+                  net=None) -> dict:
+    """``fresh`` (only the execute step): the reads that are throttled for a preview are made anyway, because this call decides a write.
+    ``net`` (only the batch preview, P2-06): the inventory the change is judged against, when it differs from the firewall's own (a row that
+    refers to an object an earlier row of the batch adds); None reads it."""
     fields = validate_fields(kind, fields)
-    if action in ("set", "del") and not uuid:
+    network_kinds_dhcp.check_required(kind, action, fields)
+    if kind in SINGLETON_KINDS:
+        # A settings object: there is one per firewall, so no uuid, and it can only be changed (never added or deleted).
+        if action != "set" or uuid:
+            raise api_error(422, ErrorCode.NETWORK_ACTION_INVALID, kind=kind, action=action)
+    elif action in ("set", "del") and not uuid:
         raise api_error(404, ErrorCode.NETWORK_ITEM_NOT_FOUND)
-    net = await network_service.get_host_network(host)
+    net = net if net is not None else await network_service.get_host_network(host)
     before: dict[str, str] = {}
-    if action in ("set", "del"):
+    if kind in SINGLETON_KINDS:
+        # Only the whitelisted paths are read, so nothing else (a secret next to a setting) reaches the token or the audit log.
+        before = network_kinds_dhcp.normalize(kind, {k: v for k, v in flatten(kind, await opnsense_client.get_settings_item(host, kind, FIELDS[kind])).items() if k in FIELDS[kind]})
+    elif action in ("set", "del"):
         node = await opnsense_client.get_network_item(host, kind, uuid)
         if not node or not any(v not in ("", None) for v in node.values() if not isinstance(v, dict)):
             raise api_error(404, ErrorCode.NETWORK_ITEM_NOT_FOUND)
+        ensure_forward_type(kind, node)
         # Only the fields that may be sent: the rest (e.g. Kea's DDNS key secret) never reaches the token or the audit log.
         before = {k: v for k, v in flatten(kind, node).items() if k in FIELDS[kind]}
     after = {} if action == "del" else ({**before, **fields} if action == "set" else dict(fields))
+    validate_kea(kind, action, after, net, set(fields) if action == "set" else None)
+    # The data of an own Kea option against its encoding, on the object as it will be (P2-14, C1): an edit of the data alone, of the encoding alone,
+    # or an add without an encoding (the firewall's default) is judged too.
+    network_kinds_dhcp.check_option_data(kind, action, {**await network_kinds_dhcp.option_defaults(host, kind, action, fields), **after},
+                                         set(fields) if action == "set" else None)
+    validate_dns(kind, fields)
+    require_fields(kind, action, after)
     mgmt_addresses = await network_service.management_addresses(host)
-    context: dict = {"base_url_hostname": base_url_hostname(host) if kind in DNS_KINDS else None}
+    context: dict = {"sent": fields}
+    # The reads of the DNS and DHCP kinds (nothing for any other kind): network_kinds_dns / network_kinds_dhcp.
+    context.update(await dns_context(db, host, kind, action, uuid, fields, net=net))
+    context.update(await dhcp_context(db, host, kind, action, uuid, fields, fresh=fresh, net=net))
+    ha_sync = context.get("ha_sync") or context.get("dhcp_ha_sync")      # the DNS kinds read the role of Unbound/dnsmasq, the Kea kinds that of Kea (LBC-11)
     if kind == "interface":
         if net.can_configure_interfaces:
             context["pending"] = await opnsense_client.interface_changes_pending(host)
@@ -363,33 +375,47 @@ async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
         old, new = before.get(key), fields.get(key) if action != "del" else None
         if action == "del":
             if old not in (None, "") and key in FIELDS[kind]:
-                changes.append({"field": key, "before": old, "after": None})
+                changes.append({"field": key, "before": present(kind, key, old, None)[0], "after": None})
         elif key in fields and (action == "add" or old != new):
             if key in secret:
                 changes.append({"field": key, "before": None, "after": "(gesetzt)" if new else None})
             else:
-                changes.append({"field": key, "before": old, "after": new})
+                shown_before, shown_after = present(kind, key, old, new)      # a long list or a list of URLs is summarised (P2-18)
+                changes.append({"field": key, "before": shown_before, "after": shown_after})
     token = _token(host, kind, action, uuid, fields, before, net.management_device)
     return {
         "token": token, "kind": kind, "action": action, "uuid": uuid, "host_id": str(host.id), "host_name": host.name,
-        "changes": changes, "risks": risks, "warnings": warnings, "blocks": blocks,
+        "changes": changes, "labels": {**change_labels(kind, changes, net, context), **dns_change_labels(kind, changes, context)}, "risks": risks, "warnings": warnings, "blocks": blocks,
         "requires_acknowledgement": bool(risks), "management_device": net.management_device,
         "can_execute": not blocks and (action == "del" or bool(changes)),
+        # Tells the dialog whether the firewall is the sync source of Unbound (then the sync spreads the change itself).
+        "ha_sync": {"role": ha_sync.role, "source_host": ha_sync.source_host} if ha_sync else None,
         "_fields": fields, "_before": before,
     }
 
 
-def _matches(expected: dict[str, str], actual: dict[str, str], secret: set[str]) -> list[str]:
-    return [k for k, v in expected.items() if k not in secret and actual.get(k, "") != v]
+def _same_value(kind: str, key: str, expected: str, actual: str) -> bool:
+    """A list field (networks, private ranges) is the same when it holds the same entries: the firewall may read it back in its own order."""
+    if (kind, key) in LIST_FIELDS:
+        return sorted(p.strip() for p in expected.split(",") if p.strip()) == sorted(p.strip() for p in actual.split(",") if p.strip())
+    return actual == expected
+
+
+def _matches(expected: dict[str, str], actual: dict[str, str], secret: set[str], kind: str = "") -> list[str]:
+    return [k for k, v in expected.items() if k not in secret and not _same_value(kind, k, v, actual.get(k, ""))]
 
 
 async def _verify(host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict) -> tuple[bool, list[str]]:
     try:
+        if kind in SINGLETON_KINDS:
+            actual = network_kinds_dhcp.normalize(kind, flatten(kind, await opnsense_client.get_settings_item(host, kind, FIELDS[kind])))
+            mismatches = _matches(fields, actual, SECRET_FIELDS.get(kind, set()), kind)
+            return (not mismatches), mismatches
         if action == "del":
             present = await opnsense_client.list_network_item_uuids(host, kind)
             return (uuid not in present), ([] if uuid not in present else ["still_present"])
         actual = flatten(kind, await opnsense_client.get_network_item(host, kind, uuid))
-        mismatches = _matches(fields, actual, SECRET_FIELDS.get(kind, set()))
+        mismatches = _matches(fields, actual, SECRET_FIELDS.get(kind, set()), kind)
         return (not mismatches), mismatches
     except OpnsenseAPIError:
         return False, ["unreadable"]
@@ -409,21 +435,53 @@ async def _carp_vip_active(host: OpnsenseHost, vhid: str, attempts: int = 5) -> 
     return False
 
 
+def network_lease(host: OpnsenseHost):
+    """One network change at a time per firewall, and never waiting: a second change of the same firewall is refused at once with a message of its own
+    (NETWORK_CHANGE_RUNNING). Ordinary changes are serialised by the policy lock anyway, so this costs them nothing; it matters for the kinds whose apply
+    runs OUTSIDE the policy lock (``LOADING_KINDS``: a blocklist download takes minutes and must not stop the changes of the other firewalls)."""
+    return resource_lease("network", host.id, ErrorCode.NETWORK_CHANGE_RUNNING)
+
+
 async def execute(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict,
-                  token: str, acknowledged: bool) -> dict:
+                  token: str, acknowledged: bool, *, acknowledged_risks: list[str] | None = None, undo_of: str | None = None) -> dict:
+    async with network_lease(host):
+        return await _execute(db, host, kind, action, uuid, fields, token, acknowledged, acknowledged_risks=acknowledged_risks, undo_of=undo_of)
+
+
+async def _execute(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict,
+                   token: str, acknowledged: bool, *, acknowledged_risks: list[str] | None = None, undo_of: str | None = None) -> dict:
+    """``acknowledged_risks`` (Q7-03): the risk codes the person was shown. Given, it must be exactly the risks of the plan computed now; absent, the
+    plain ``acknowledged`` flag decides as before. The preview token does not cover it (so a pending approval keeps its fingerprint)."""
     await ensure_no_maintenance(db, [host])
+    from app.services import network_undo_service      # here, not on top: that module reads this one
+    await network_undo_service.check_marker(db, host, undo_of, change={"kind": kind, "action": action, "uuid": uuid, "fields": fields})
     try:
-        plan = await preview(db, host, kind, action, uuid, fields)
+        plan = await preview(db, host, kind, action, uuid, fields, fresh=True)
     except OpnsenseAPIError as exc:
         raise api_error(502, ErrorCode.HOST_REQUEST_FAILED, host=host.name) from exc
+    address_lost = network_kinds_dhcp.own_address_lost(host)      # taken back at every execute
     if plan["token"] != token:
         raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
     if plan["blocks"]:
         raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=", ".join(b["code"] for b in plan["blocks"]))
     if not plan["can_execute"]:
         raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons="nothing_to_change")
+    if acknowledged_risks is not None:
+        seen, now = sorted(set(acknowledged_risks)), sorted({r["code"] for r in plan["risks"]})
+        if seen != now:
+            # What was confirmed is not what the firewall's state shows now (e.g. "own address unknown" confirmed, a concrete risk found at execute).
+            # The read that found it was forced and restarted the guard's throttle: give it back, or the next preview (and an approval, which does not
+            # force) is refused the read for 10 s, still shows only "unknown", and the person is sent round in circles. Only here: a refusal for another
+            # reason, and a write that did not go through, keep the throttle (it is the protection against a flood).
+            release_guard_throttle(host)
+            raise api_error(409, ErrorCode.NETWORK_ACK_STALE, seen=", ".join(seen), now=", ".join(now) or "none")
     if plan["requires_acknowledgement"] and not acknowledged:
-        raise api_error(409, ErrorCode.NETWORK_ACK_REQUIRED, reasons=", ".join(r["code"] for r in plan["risks"]))
+        codes = [r["code"] for r in plan["risks"]]
+        if address_lost and acknowledged_risks is None and "dhcp_opnexus_address_unknown" in codes:
+            # Live 1.44 (LD-2): the preview knew OPNexus's address and showed no risk, the read at execute failed (twice). Not a bare "confirmation required"
+            # for something that was never on screen: the same answer as for any risk that changed since the preview, so the dialog shows the new one.
+            raise api_error(409, ErrorCode.NETWORK_ACK_STALE, seen="none", now=", ".join(codes))
+        raise api_error(409, ErrorCode.NETWORK_ACK_REQUIRED, reasons=", ".join(codes))
 
     fields = plan["_fields"]
     send = dict(fields)
@@ -439,11 +497,18 @@ async def execute(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
             send.setdefault("interface", plan["_before"]["interface"])
     # What the object must look like afterwards: for an edit that is everything it had, plus the change.
     expected = {**plan["_before"], **send} if action == "set" else dict(send)
-    entity = fields.get("name") or fields.get("descr") or plan["_before"].get("name") or plan["_before"].get("descr") or kind
+    before_row = plan["_before"]
+    entity = (fields.get("name") or fields.get("descr") or fields.get("description") or before_row.get("name") or before_row.get("descr")
+              or before_row.get("description") or kind)
     audit = {"kind": "network", "action": f"{kind}.{action}"[:40], "entity_id": uuid, "entity_name": entity,
              "host_id": str(host.id), "host_name": host.name}
-    details = {"before": plan["_before"], "after": _public(kind, fields) if action != "del" else None,
-               "risks": [r["code"] for r in plan["risks"]], "acknowledged": acknowledged}
+    known = sensitive_values(kind, fields, plan["_before"])      # what must not stand in a message of the firewall (redact_message)
+    details = {"before": audit_view(kind, plan["_before"]), "after": audit_view(kind, _public(kind, fields)) if action != "del" else None,
+               "risks": [r["code"] for r in plan["risks"]], "warnings": [w["code"] for w in plan["warnings"]], "acknowledged": acknowledged}
+    if undo_of:
+        details["undo_of"] = undo_of
+    if acknowledged_risks is not None:
+        details["acknowledged_risks"] = sorted(set(acknowledged_risks))
 
     # Way back: a config backup taken right before the change. No backup, no change.
     try:
@@ -455,11 +520,19 @@ async def execute(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
     await audit_service.persist(**audit, status="started", message=None, details=details)
 
     try:
-        result = await opnsense_client.write_network_item(host, kind, action, uuid, send)
+        if kind in SINGLETON_KINDS:
+            result = await opnsense_client.write_settings_item(host, kind, send)
+        else:
+            result = await opnsense_client.write_network_item(host, kind, action, uuid, send)
     except OpnsenseAPIError as exc:
-        await audit_service.persist(**audit, status="rejected", message=str(exc)[:500], details=details)
-        raise api_error(502, ErrorCode.UPSTREAM_REJECTED, reason=str(exc)[:300]) from exc
+        await audit_service.persist(**audit, status="rejected", message=redact_message(kind, str(exc), known)[:500], details=details)
+        raise api_error(502, ErrorCode.UPSTREAM_REJECTED, reason=redact_message(kind, str(exc), known)[:300]) from exc
     new_uuid = uuid or (result.get("uuid") if isinstance(result, dict) else None)
+    if kind in LOADING_KINDS:
+        # The slow part (the apply downloads the lists: minutes) runs OUTSIDE the policy lock: the backup, the write and the audit entry are done and
+        # committed here, the lock that every management change of every firewall waits for is given back, and only the lease of THIS firewall is held
+        # until the end (a second change of it is refused, the other firewalls go on).
+        await db.commit()
     # A description is not wired into anything, so there is nothing to re-apply for it.
     cosmetic = kind == "vip" and action == "set" and {c["field"] for c in plan["changes"]} <= {"descr"}
     carp_live = kind == "vip" and action != "del" and expected.get("mode") == "carp" and not cosmetic
@@ -474,16 +547,34 @@ async def execute(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
                 live_ok = await _carp_vip_active(host, str(expected.get("vhid")))
     except OpnsenseAPIError as exc:
         # Written but not (provably) applied: say so instead of reporting success.
-        await audit_service.persist(**audit, status="apply_uncertain", message=str(exc)[:500], details=details)
+        await audit_service.persist(**audit, status="apply_uncertain", message=redact_message(kind, str(exc), known)[:500], details=details)
         raise api_error(502, ErrorCode.NETWORK_APPLY_UNCERTAIN, host=host.name, backup_id=backup_id) from exc
 
+    release_guard_throttle(host)      # H-2: a counter-change right after this one must be able to read the lease table again
     verified, mismatches = await _verify(host, kind, action, new_uuid, expected)
     if not live_ok:
         verified = False
         mismatches = [*mismatches, "carp_vip_inactive"]
+    await wait_until_running(host, kind)      # an apply that downloads can restart Unbound: it gets time to come back before it is called stopped (dns_dnsbl)
+    if kind in RUNNING_CHECK_KINDS and await unbound_running(host) is False:
+        # An access list or a setting can stop Unbound from starting with the new configuration: the read-back alone would call that a success.
+        verified = False
+        mismatches = [*mismatches, "unbound_not_running"]
+    # A blocklist policy is applied by a download: the lists load while Unbound already runs. "Verified" would claim more than was read back (only the
+    # configuration), so the result says "applied, lists loading" (P2-18).
+    stopped = None if cosmetic else await network_kinds_dhcp.service_down(host, kind)
+    if stopped:
+        verified = False
+        mismatches = [*mismatches, f"{stopped}_not_running"]      # P2-14 (M2/L7): the apply went through, the DHCP service did not come back
+    loading = verified and kind in LOADING_KINDS      # after the check above: "applied, lists loading" is never said of a service that is stopped
+    if action == "add" and new_uuid:
+        details = {**details, "result_uuid": new_uuid}      # P2-21: the history must know which object an add made, or it cannot be taken back
     await audit_service.persist(**audit, status="applied" if verified else "unverified",
-                                message=None if verified else ", ".join(mismatches)[:500], details=details)
-    return {"status": "applied", "uuid": new_uuid, "verified": verified, "mismatches": mismatches, "backup_id": backup_id}
+                                message="applied_loading" if loading else None if verified else ", ".join(mismatches)[:500], details=details)
+    # P2-12 (E8): one look at what Unbound answers now. Extra information about a change that is done: it never touches `verified`, never raises.
+    live_check = await dns_e8_service.live_check(host, kind, action, expected)
+    return {"status": "applied_loading" if loading else "applied", "uuid": new_uuid, "verified": verified, "mismatches": mismatches, "backup_id": backup_id,
+            "live_check": live_check.model_dump() if live_check else None}
 
 
 def _options(value: dict) -> list[dict]:
@@ -494,7 +585,10 @@ def _options(value: dict) -> list[dict]:
 async def template(host: OpnsenseHost, kind: str) -> dict:
     """The firewall's own blank form for this kind: field defaults and, for select fields, the choices it
     accepts right now (e.g. only the gateways it considers valid for a route)."""
-    node = _explode(await opnsense_client.get_network_item(host, kind, None))
+    if kind in SINGLETON_KINDS:
+        node = explode_deep(await opnsense_client.get_settings_item(host, kind, FIELDS[kind]))
+    else:
+        node = _explode(await opnsense_client.get_network_item(host, kind, None))
     out: dict[str, dict] = {}
     for key in sorted(FIELDS[kind]):
         if key not in node:
@@ -506,14 +600,20 @@ async def template(host: OpnsenseHost, kind: str) -> dict:
             out[key] = {"value": ",".join(o["value"] for o in options if o["selected"] and o["value"] != ""), "options": options}
         elif key in SECRET_FIELDS.get(kind, set()):
             out[key] = {"value": "", "options": None}
+        elif isinstance(value, list) and not value:
+            out[key] = {"value": "", "options": []}      # a select without any choice yet (no own Kea option, no dnsmasq tag, no subnet): empty, never "[]" (LBC-3)
         else:
             out[key] = {"value": "" if value is None or isinstance(value, dict) else str(value), "options": None}
     return out
 
 
 async def item(host: OpnsenseHost, kind: str, uuid: str) -> dict[str, str]:
-    """One object as the firewall holds it right now, reduced to the fields that may be sent (no secrets)."""
+    """One object as the firewall holds it right now, reduced to the fields that may be sent (no secrets). A settings object has no uuid: the
+    one the route names is ignored."""
+    if kind in SINGLETON_KINDS:
+        return {k: v for k, v in flatten(kind, await opnsense_client.get_settings_item(host, kind, FIELDS[kind])).items() if k in FIELDS[kind]}
     node = await opnsense_client.get_network_item(host, kind, uuid)
     if not node or not any(v not in ("", None) for v in node.values() if not isinstance(v, dict)):
         raise api_error(404, ErrorCode.NETWORK_ITEM_NOT_FOUND)
+    ensure_forward_type(kind, node)
     return {k: v for k, v in flatten(kind, node).items() if k in FIELDS[kind]}

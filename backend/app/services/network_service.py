@@ -19,6 +19,8 @@ from app.schemas.network import (
     NetAddress,
     NetGateway,
     NetDhcpHost,
+    NetDhcpRange,
+    NetDnsForward,
     NetDnsHost,
     NetInterface,
     NetKeaReservation,
@@ -28,6 +30,7 @@ from app.schemas.network import (
     NetVlan,
 )
 from app.services import opnsense_client
+from app.services.network_kinds_core import memoized
 from app.services.opnsense_client import OpnsenseAPIError
 
 
@@ -49,6 +52,7 @@ def _opt(value) -> str | None:
     return None if value in (None, "") else str(value)
 
 
+@memoized
 async def management_addresses(host: OpnsenseHost) -> set:
     """IP addresses OPNexus uses to reach this firewall (literal or resolved)."""
     hostname = urlparse(host.base_url).hostname
@@ -86,9 +90,23 @@ def _addresses(row: dict) -> list[NetAddress]:
 
 def _address_ip(address: str):
     try:
-        return ipaddress.ip_interface(address).ip
+        return ipaddress.ip_interface(address.split("%")[0]).ip   # an IPv6 scope ("fe80::1%vtnet0") is not part of the address
     except ValueError:
         return None
+
+
+async def interface_addresses(host: OpnsenseHost) -> set:
+    """Every own IP address on the firewall's interfaces (one read of the interface list), without loopback and without CARP virtual
+    addresses (entries with a vhid: both nodes carry them, so they say nothing about which node an address belongs to). Raises
+    OpnsenseAPIError when it cannot be read. Used to tell which node an address belongs to (HA sync target, P2-02); the addresses are
+    compared, never stored."""
+    found = set()
+    for row in _rows(await opnsense_client.get_interfaces_info(host)):
+        for address in _addresses(row):
+            ip = _address_ip(address.address)
+            if ip is not None and not ip.is_loopback and not address.vhid:
+                found.add(ip)
+    return found
 
 
 def _interface(row: dict, assignments: dict[str, dict], management: set) -> NetInterface:
@@ -186,12 +204,38 @@ def _dhcp_host(row: dict) -> NetDhcpHost:
     )
 
 
+def _dhcp_range(row: dict) -> NetDhcpRange:
+    return NetDhcpRange(
+        uuid=_text(row.get("uuid")), interface=_text(row.get("interface")), start_addr=_text(row.get("start_addr")),
+        end_addr=_text(row.get("end_addr")), subnet_mask=_text(row.get("subnet_mask")), lease_time=_text(row.get("lease_time")),
+        domain=_text(row.get("domain")), nosync=_flag(row.get("nosync")), description=_text(row.get("description")),
+    )
+
+
+def _dns_forward(row: dict, kind: str) -> NetDnsForward:
+    # `kind` comes from the list the row was read from (searchForward lists forwards only, searchDot DNS over TLS only).
+    return NetDnsForward(
+        uuid=_text(row.get("uuid")), kind=kind, enabled=_flag(row.get("enabled")), domain=_text(row.get("domain")),
+        server=_text(row.get("server")), port=_text(row.get("port")), verify=_text(row.get("verify")),
+        description=_text(row.get("description")),
+    )
+
+
+async def _dns_forward_rows(host: OpnsenseHost) -> dict:
+    """Forwards and DNS-over-TLS upstreams as one list: both are read, and when either cannot be read the whole
+    category is unavailable (a half list would show a difference that is none)."""
+    forwards, dots = await asyncio.gather(opnsense_client.unbound_search_forward(host), opnsense_client.unbound_search_dot(host))
+    return {"rows": [{**r, "_kind": "forward"} for r in _rows(forwards)] + [{**r, "_kind": "dot"} for r in _rows(dots)]}
+
+
 def _kea_subnet(row: dict) -> NetKeaSubnet:
     # Picked by name on purpose: the row also carries the DDNS key secret.
     return NetKeaSubnet(
         uuid=_text(row.get("uuid")), subnet=_text(row.get("subnet")), pools=_text(row.get("pools")),
         routers=_text(row.get("option_data.routers")), dns_servers=_text(row.get("option_data.domain_name_servers")),
         description=_text(row.get("description")),
+        option_data_autocollect=_flag(row.get("option_data_autocollect")) if "option_data_autocollect" in row else None,
+        interface=_text(row.get("interface")),
     )
 
 
@@ -211,13 +255,14 @@ async def _optional(name: str, call, unavailable: list[str]) -> list[dict]:
         return []
 
 
+@memoized
 async def get_host_network(host: OpnsenseHost) -> HostNetwork:
     """Raises OpnsenseAPIError when the interface list itself is unavailable
     (host down); every other section degrades to `unavailable` instead."""
     info_rows = _rows(await opnsense_client.get_interfaces_info(host))
     unavailable: list[str] = []
     (assignment_rows, vlan_rows, vip_rows, gateway_rows, route_rows,
-     dns_rows, dhcp_rows, kea_subnet_rows, kea_reservation_rows) = await asyncio.gather(
+     dns_rows, dhcp_rows, kea_subnet_rows, kea_reservation_rows, dhcp_range_rows, dns_forward_rows) = await asyncio.gather(
         _optional("assignments", opnsense_client.search_interface_assignments(host), unavailable),
         _optional("vlans", opnsense_client.search_vlans(host), unavailable),
         _optional("vips", opnsense_client.search_vips(host), unavailable),
@@ -227,6 +272,8 @@ async def get_host_network(host: OpnsenseHost) -> HostNetwork:
         _optional("dhcp_hosts", opnsense_client.search_dhcp_hosts(host), unavailable),
         _optional("kea_subnets", opnsense_client.search_kea_subnets(host), unavailable),
         _optional("kea_reservations", opnsense_client.search_kea_reservations(host), unavailable),
+        _optional("dhcp_ranges", opnsense_client.search_dhcp_ranges(host), unavailable),
+        _optional("dns_forwards", _dns_forward_rows(host), unavailable),
     )
     management = await management_addresses(host)
     assignments = {_text(r.get("identifier")): r for r in assignment_rows if r.get("identifier")}
@@ -244,6 +291,8 @@ async def get_host_network(host: OpnsenseHost) -> HostNetwork:
         dhcp_hosts=[_dhcp_host(r) for r in dhcp_rows],
         kea_subnets=[_kea_subnet(r) for r in kea_subnet_rows],
         kea_reservations=[_kea_reservation(r) for r in kea_reservation_rows],
+        dhcp_ranges=[_dhcp_range(r) for r in dhcp_range_rows],
+        dns_forwards=[_dns_forward(r, r["_kind"]) for r in dns_forward_rows],
         management_device=management_device,
         can_configure_interfaces=any("type4" in r for r in assignment_rows),
         unavailable=sorted(unavailable),

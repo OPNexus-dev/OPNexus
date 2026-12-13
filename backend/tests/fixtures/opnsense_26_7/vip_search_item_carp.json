@@ -1,0 +1,36 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "read-only GET, anonymised; the `password` field is kept but EMPTIED (the live answer carries the CARP password in the clear); only the CARP rows"
+  },
+  "rows": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000004",
+      "interface": "lan",
+      "%interface": "LAN",
+      "mode": "carp",
+      "%mode": "CARP",
+      "subnet": "192.0.2.1",
+      "subnet_bits": "24",
+      "gateway": "",
+      "noexpand": "0",
+      "nobind": "0",
+      "password": "",
+      "vhid": "10",
+      "advbase": "1",
+      "advskew": "0",
+      "peer": "",
+      "peer6": "",
+      "nosync": "0",
+      "address": "192.0.2.1/24",
+      "vhid_txt": "10 (freq. 1/0)",
+      "descr": "OPNexus-Test CARP LAN"
+    }
+  ],
+  "rowCount": 1,
+  "total": 1,
+  "current": 1
+}

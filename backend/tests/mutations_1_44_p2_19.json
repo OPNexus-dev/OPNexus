@@ -1,0 +1,703 @@
+[
+ {
+  "name": "export: a cell starting with = is no longer protected with an apostrophe",
+  "file": "app/services/network_csv.py",
+  "old": "DANGEROUS = \"=+-@\\t\\r\"",
+  "new": "DANGEROUS = \"+-@\\t\\r\"",
+  "tests": "tests/test_network_csv.py -k \"formula or tab_or_cr or round_trip\"",
+  "comment": "Not included, equivalent mutants: (1) app/routers/network_csv.py drops the Cache-Control no-store header of the export: app/security_middleware.py sets it for every /api answer, so the router header is defence in depth. (2) app/services/network_csv.py decode() drops the lstrip of a doubled byte order mark: _names() strips it from the first header name again. (3) tab and carriage return in the DANGEROUS list of the export: text_clean drops both before the apostrophe test, so those entries only matter for the import, which tests them separately. (4) the export cut (255) in export_cell: the three importable kinds are already cut by existing_rows (same limit), only the ISC list reaches it uncut. Measured as surviving and judged equivalent in review."
+ },
+ {
+  "name": "export: a cell starting with + is no longer protected with an apostrophe",
+  "file": "app/services/network_csv.py",
+  "old": "DANGEROUS = \"=+-@\\t\\r\"",
+  "new": "DANGEROUS = \"=-@\\t\\r\"",
+  "tests": "tests/test_network_csv.py -k \"formula or tab_or_cr or round_trip\""
+ },
+ {
+  "name": "export: a cell starting with - is no longer protected with an apostrophe",
+  "file": "app/services/network_csv.py",
+  "old": "DANGEROUS = \"=+-@\\t\\r\"",
+  "new": "DANGEROUS = \"=+@\\t\\r\"",
+  "tests": "tests/test_network_csv.py -k \"formula or tab_or_cr or round_trip\""
+ },
+ {
+  "name": "export: a cell starting with @ is no longer protected with an apostrophe",
+  "file": "app/services/network_csv.py",
+  "old": "DANGEROUS = \"=+-@\\t\\r\"",
+  "new": "DANGEROUS = \"=+-\\t\\r\"",
+  "tests": "tests/test_network_csv.py -k \"formula or tab_or_cr or round_trip\""
+ },
+ {
+  "name": "export: the apostrophe protection is gone",
+  "file": "app/services/network_csv.py",
+  "old": "return \"'\" + text if text and text[0] in DANGEROUS else text",
+  "new": "return text",
+  "tests": "tests/test_network_csv.py -k \"formula\""
+ },
+ {
+  "name": "export: control and invisible characters are no longer cleaned",
+  "file": "app/services/network_csv.py",
+  "old": "text = text_clean(value if isinstance(value, str) else (\"\" if value is None else str(value)), 255)",
+  "new": "text = value if isinstance(value, str) else (\"\" if value is None else str(value))",
+  "tests": "tests/test_network_csv.py -k \"control_and_invisible\""
+ },
+ {
+  "name": "export: no byte order mark",
+  "file": "app/services/network_csv.py",
+  "old": "return codecs.BOM_UTF8 + buffer.getvalue().encode(\"utf-8\")",
+  "new": "return buffer.getvalue().encode(\"utf-8\")",
+  "tests": "tests/test_network_csv.py -k \"byte_order_mark\""
+ },
+ {
+  "name": "export: line ends are no longer CRLF",
+  "file": "app/services/network_csv.py",
+  "old": "csv.writer(buffer, lineterminator=\"\\r\\n\")",
+  "new": "csv.writer(buffer, lineterminator=\"\\n\")",
+  "tests": "tests/test_network_csv.py -k \"byte_order_mark\""
+ },
+ {
+  "name": "export: the row limit is gone",
+  "file": "app/services/network_csv.py",
+  "old": "for row in rows[:EXPORT_MAX_ROWS]:",
+  "new": "for row in rows:",
+  "tests": "tests/test_network_csv.py -k \"holds_at_most\""
+ },
+ {
+  "name": "export: a cut list is not announced",
+  "file": "app/routers/network_csv.py",
+  "old": "headers[\"X-OPNexus-Truncated\"] = \"1\"",
+  "new": "pass",
+  "tests": "tests/test_network_csv.py -k \"cut_at_the_limit\""
+ },
+ {
+  "name": "export: the audit entry counts more than the exported rows",
+  "file": "app/routers/network_csv.py",
+  "old": "rows=min(len(rows), network_csv.EXPORT_MAX_ROWS)",
+  "new": "rows=len(rows) + 1",
+  "tests": "tests/test_network_csv.py -k \"audited_without_content or its_service\""
+ },
+ {
+  "name": "export: no audit entry for the view of devices",
+  "file": "app/routers/network_csv.py",
+  "old": "await dhcp_leases.audit_personal_view(\"csv.export\", host,",
+  "new": "(lambda *a, **k: None)(host,",
+  "tests": "tests/test_network_csv.py -k \"audited_without_content or its_service or isc_export\""
+ },
+ {
+  "name": "export: the audit entry names no service",
+  "file": "app/routers/network_csv.py",
+  "old": "services=[service] if service else None",
+  "new": "services=None",
+  "tests": "tests/test_network_csv.py -k \"its_service\""
+ },
+ {
+  "name": "export: no throttle",
+  "file": "app/routers/network_csv.py",
+  "old": "wait = dhcp_leases.claim(host.id, f\"csv_export_{kind}\", INTERVAL, account=account)",
+  "new": "wait = 0",
+  "tests": "tests/test_network_csv.py -k \"throttled\""
+ },
+ {
+  "name": "export: the ISC list without a readable source answers as if it were empty",
+  "file": "app/services/network_csv.py",
+  "old": "        if config is None:\n            raise api_error(409, ErrorCode.CSV_SOURCE_UNAVAILABLE, reason=status)",
+  "new": "        if False:\n            raise api_error(409, ErrorCode.CSV_SOURCE_UNAVAILABLE, reason=status)",
+  "tests": "tests/test_network_csv.py -k \"isc\""
+ },
+ {
+  "name": "permissions: the export of reservations needs only hosts.read",
+  "file": "app/route_permissions.py",
+  "old": "('GET', '/api/hosts/{host_id}/csv/kea_reservation', 'hosts.leases', '')",
+  "new": "('GET', '/api/hosts/{host_id}/csv/kea_reservation', 'hosts.read', '')",
+  "tests": "tests/test_network_csv.py tests/test_permissions_equivalence.py -k \"needs_hosts_leases\""
+ },
+ {
+  "name": "permissions: the export of dnsmasq hosts needs only hosts.read",
+  "file": "app/route_permissions.py",
+  "old": "('GET', '/api/hosts/{host_id}/csv/dhcp_host', 'hosts.leases', '')",
+  "new": "('GET', '/api/hosts/{host_id}/csv/dhcp_host', 'hosts.read', '')",
+  "tests": "tests/test_network_csv.py tests/test_permissions_equivalence.py -k \"needs_hosts_leases\""
+ },
+ {
+  "name": "permissions: the export of the ISC assignments needs only hosts.read",
+  "file": "app/route_permissions.py",
+  "old": "('GET', '/api/hosts/{host_id}/csv/isc_staticmap', 'hosts.leases', '')",
+  "new": "('GET', '/api/hosts/{host_id}/csv/isc_staticmap', 'hosts.read', '')",
+  "tests": "tests/test_network_csv.py tests/test_permissions_equivalence.py -k \"needs_hosts_leases or isc_export\""
+ },
+ {
+  "name": "permissions: the file is read with hosts.read only (no prepare right)",
+  "file": "app/route_permissions.py",
+  "old": "('POST', '/api/hosts/{host_id}/csv/{kind}/parse', 'hosts.prepare', '')",
+  "new": "('POST', '/api/hosts/{host_id}/csv/{kind}/parse', 'hosts.read', '')",
+  "tests": "tests/test_network_csv.py -k \"needs_hosts_prepare\""
+ },
+ {
+  "name": "permissions: the DNS export needs hosts.leases (a wrong row would shut out readers)",
+  "file": "app/route_permissions.py",
+  "old": "('GET', '/api/hosts/{host_id}/csv/dns_host', 'hosts.read', '')",
+  "new": "('GET', '/api/hosts/{host_id}/csv/dns_host', 'hosts.leases', '')",
+  "tests": "tests/test_network_csv.py -k \"needs_hosts_leases\""
+ },
+ {
+  "name": "permissions: parse no longer checks hosts.read",
+  "file": "app/routers/network_csv.py",
+  "old": "if not permissions.has(request, \"hosts.read\"):",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"needs_hosts_prepare\""
+ },
+ {
+  "name": "mcp: the assistant may read the CSV export",
+  "file": "app/routers/mcp.py",
+  "old": "r\"^/api/hosts/[^/]+/csv(?:/|$)\",",
+  "new": "",
+  "tests": "tests/test_network_csv.py -k \"mcp_tool_refuses\""
+ },
+ {
+  "name": "import: the byte order mark is not recognised",
+  "file": "app/services/network_csv.py",
+  "old": "if data.startswith(codecs.BOM_UTF8):",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"byte_order_mark_is_removed\""
+ },
+ {
+  "name": "import: UTF-16 is not recognised",
+  "file": "app/services/network_csv.py",
+  "old": "elif data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):",
+  "new": "elif False:",
+  "tests": "tests/test_network_csv.py -k \"utf_16\""
+ },
+ {
+  "name": "import: the Windows-1252 fallback is gone",
+  "file": "app/services/network_csv.py",
+  "old": "text, encoding = data.decode(\"cp1252\"), \"cp1252\"",
+  "new": "text, encoding = data.decode(\"ascii\"), \"cp1252\"",
+  "tests": "tests/test_network_csv.py -k \"windows_1252\""
+ },
+ {
+  "name": "import: the Windows-1252 file does not say so",
+  "file": "app/services/network_csv.py",
+  "old": "text, encoding = data.decode(\"cp1252\"), \"cp1252\"",
+  "new": "text, encoding = data.decode(\"cp1252\"), \"utf-8\"",
+  "tests": "tests/test_network_csv.py -k \"windows_1252\""
+ },
+ {
+  "name": "import: a file with NUL bytes is read",
+  "file": "app/services/network_csv.py",
+  "old": "if \"\\x00\" in text:",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"no_text\""
+ },
+ {
+  "name": "import: the size limit is doubled",
+  "file": "app/services/network_csv.py",
+  "old": "if len(data) > CSV_MAX_BYTES:",
+  "new": "if len(data) > CSV_MAX_BYTES * 2:",
+  "tests": "tests/test_network_csv.py -k \"256_kib\""
+ },
+ {
+  "name": "import: the row limit is 101 (schema)",
+  "file": "app/schemas/network_csv.py",
+  "old": "CSV_MAX_ROWS = 100",
+  "new": "CSV_MAX_ROWS = 101",
+  "tests": "tests/test_network_csv.py -k \"hundred_rows\""
+ },
+ {
+  "name": "import: the row limit is not checked before the firewall is read",
+  "file": "app/services/network_csv.py",
+  "old": "    text, _ = decode(data)\n    _, _, body = read_table(text, kind)\n    if len(body) > CSV_MAX_ROWS:",
+  "new": "    text, _ = decode(data)\n    _, _, body = read_table(text, kind)\n    if False:",
+  "tests": "tests/test_network_csv.py -k \"costs_the_firewall_nothing or hundred_rows\""
+ },
+ {
+  "name": "import: the row limit is not checked when the file is planned",
+  "file": "app/services/network_csv.py",
+  "old": "    if len(body) > CSV_MAX_ROWS:\n        raise CsvInvalid(\"too_many_rows\", limit=str(CSV_MAX_ROWS))\n    if not body:\n        raise CsvInvalid(\"no_rows\")\n    subnet_uuid_of",
+  "new": "    if False:\n        raise CsvInvalid(\"too_many_rows\", limit=str(CSV_MAX_ROWS))\n    if not body:\n        raise CsvInvalid(\"no_rows\")\n    subnet_uuid_of",
+  "tests": "tests/test_network_csv.py -k \"hundred_rows\""
+ },
+ {
+  "name": "import: a file is checked only after the firewall was read",
+  "file": "app/routers/network_csv.py",
+  "old": "await anyio.to_thread.run_sync(network_csv.check_file, data, kind)",
+  "new": "pass",
+  "tests": "tests/test_network_csv.py -k \"costs_the_firewall_nothing\""
+ },
+ {
+  "name": "import: the semicolon is no delimiter",
+  "file": "app/services/network_csv.py",
+  "old": "DELIMITERS = (\",\", \";\", \"\\t\")",
+  "new": "DELIMITERS = (\",\", \"\\t\")",
+  "tests": "tests/test_network_csv.py -k \"delimiter\""
+ },
+ {
+  "name": "import: the tab is no delimiter",
+  "file": "app/services/network_csv.py",
+  "old": "DELIMITERS = (\",\", \";\", \"\\t\")",
+  "new": "DELIMITERS = (\",\", \";\")",
+  "tests": "tests/test_network_csv.py -k \"delimiter\""
+ },
+ {
+  "name": "import: blank lines count as rows",
+  "file": "app/services/network_csv.py",
+  "old": "if not any(cell.strip() for cell in record):",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"blank_lines\""
+ },
+ {
+  "name": "import: a row after a multi-line cell is numbered by its end",
+  "file": "app/services/network_csv.py",
+  "old": "yield reader.line_num - inner, record",
+  "new": "yield reader.line_num, record",
+  "tests": "tests/test_network_csv.py -k \"spans_lines\""
+ },
+ {
+  "name": "import: the line of a row is its number in the table",
+  "file": "app/services/network_csv.py",
+  "old": "yield reader.line_num - inner, record",
+  "new": "yield reader.line_num - inner - 1, record",
+  "tests": "tests/test_network_csv.py -k \"verdict_and_their_line or spans_lines or lines_of_the_file\""
+ },
+ {
+  "name": "import: extra columns are allowed",
+  "file": "app/services/network_csv.py",
+  "old": "if sorted(names) == sorted(wanted) or",
+  "new": "if set(names) >= set(wanted) or",
+  "tests": "tests/test_network_csv.py -k \"header_names\""
+ },
+ {
+  "name": "import: header names are case sensitive",
+  "file": "app/services/network_csv.py",
+  "old": "return [cell.strip().lstrip(\"\ufeff\").lower() for cell in record]",
+  "new": "return [cell.strip().lstrip(\"\ufeff\") for cell in record]",
+  "tests": "tests/test_network_csv.py -k \"header_names\""
+ },
+ {
+  "name": "import: a file without data rows is accepted",
+  "file": "app/services/network_csv.py",
+  "old": "    if not body:\n        raise CsvInvalid(\"no_rows\")\n    subnet_uuid_of",
+  "new": "    if False:\n        raise CsvInvalid(\"no_rows\")\n    subnet_uuid_of",
+  "tests": "tests/test_network_csv.py -k \"hundred_rows or blank_lines or no_rows\""
+ },
+ {
+  "name": "import: a formula cell is accepted",
+  "file": "app/services/network_csv.py",
+  "old": "if unicodedata.normalize(\"NFKC\", value[:1])[:1] in DANGEROUS and value:",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"starts_like_a_formula or changed_value\""
+ },
+ {
+  "name": "import: a leading tab or CR may pass when it equals the object",
+  "file": "app/services/network_csv.py",
+  "old": "if cell.lstrip(\" \")[:1] in (\"\\t\", \"\\r\"):",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"tab_or_cr\""
+ },
+ {
+  "name": "import: blanks before a formula character hide it",
+  "file": "app/services/network_csv.py",
+  "old": "value = cell.strip()",
+  "new": "value = cell",
+  "tests": "tests/test_network_csv.py -k \"behind_blanks\""
+ },
+ {
+  "name": "import: the apostrophe of an exported cell is kept (round trip breaks)",
+  "file": "app/services/network_csv.py",
+  "old": "                cell = cell[1:]\n            if cell.lstrip",
+  "new": "                pass\n            if cell.lstrip",
+  "tests": "tests/test_network_csv.py -k \"round_trip\""
+ },
+ {
+  "name": "import: a formula is always accepted if the object exists",
+  "file": "app/services/network_csv.py",
+  "old": "if current is None or _norm(column, text) != _norm(column, current.get(column, \"\")):",
+  "new": "if current is None:",
+  "tests": "tests/test_network_csv.py -k \"changed_value\""
+ },
+ {
+  "name": "import: an exported file with a formula-like value no longer reads back",
+  "file": "app/services/network_csv.py",
+  "old": "if current is None or _norm(column, text) != _norm(column, current.get(column, \"\")):",
+  "new": "if True:",
+  "tests": "tests/test_network_csv.py -k \"round_trip\""
+ },
+ {
+  "name": "import: a changed formula value is accepted for an existing object",
+  "file": "app/services/network_csv.py",
+  "old": "if current is None or _norm(column, text) != _norm(column, current.get(column, \"\")):",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"changed_value\""
+ },
+ {
+  "name": "import: a Kea row with MAC address and client ID is accepted",
+  "file": "app/services/network_csv.py",
+  "old": "if values[\"hw_address\"] and values[\"client_id\"]:",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"row_problems\""
+ },
+ {
+  "name": "import: a wrong MAC address is accepted",
+  "file": "app/services/network_csv.py",
+  "old": "if values[\"hw_address\"] and not MAC.match(values[\"hw_address\"]):",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"row_problems\""
+ },
+ {
+  "name": "import: a Kea row without a known subnet is accepted",
+  "file": "app/services/network_csv.py",
+  "old": "            if not candidates:\n                raise RowError(\"subnet_unknown\", subnet=cidr)",
+  "new": "            if False:\n                raise RowError(\"subnet_unknown\", subnet=cidr)",
+  "tests": "tests/test_network_csv.py -k \"same_key_twice\""
+ },
+ {
+  "name": "import: a row without a key is accepted",
+  "file": "app/services/network_csv.py",
+  "old": "        if key is None:\n            raise RowError(\"key_missing\")",
+  "new": "        if False:\n            raise RowError(\"key_missing\")",
+  "tests": "tests/test_network_csv.py -k \"row_problems or key\""
+ },
+ {
+  "name": "import: a key twice in the file is accepted",
+  "file": "app/services/network_csv.py",
+  "old": "if key in seen:",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"same_key_twice\""
+ },
+ {
+  "name": "import: two objects with one key are guessed between",
+  "file": "app/services/network_csv.py",
+  "old": "if len(matches) > 1:",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"not_guessed\""
+ },
+ {
+  "name": "import: an invalid DNS record type is accepted",
+  "file": "app/services/network_csv.py",
+  "old": "if values[\"rr\"] and not RR.match(values[\"rr\"]):",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"other_kinds\""
+ },
+ {
+  "name": "import: an invalid check box cell is accepted",
+  "file": "app/services/network_csv.py",
+  "old": "raise RowError(\"bool_invalid\", column=column)",
+  "new": "pass",
+  "tests": "tests/test_network_csv.py -k \"other_kinds\""
+ },
+ {
+  "name": "import: the aliases of the search are objects of the file",
+  "file": "app/services/network_csv.py",
+  "old": "row.get(\"isAlias\") in (True, 1, \"1\")",
+  "new": "False",
+  "tests": "tests/test_network_csv.py -k \"aliases\""
+ },
+ {
+  "name": "key: a MAC address is compared in the case of the file",
+  "file": "app/services/network_csv.py",
+  "old": "return value.strip().lower().replace(\"-\", \":\")",
+  "new": "return value.strip().replace(\"-\", \":\")",
+  "tests": "tests/test_network_csv.py -k \"key or same or changed or dashes\""
+ },
+ {
+  "name": "key: a MAC address with dashes is another one",
+  "file": "app/services/network_csv.py",
+  "old": "return value.strip().lower().replace(\"-\", \":\")",
+  "new": "return value.strip().lower()",
+  "tests": "tests/test_network_csv.py -k \"key or same or changed or dashes\""
+ },
+ {
+  "name": "key: the Kea key ignores the subnet",
+  "file": "app/services/network_csv.py",
+  "old": "return (subnet_uuid, \"mac\", _mac(values[\"hw_address\"]))",
+  "new": "return (None, \"mac\", _mac(values[\"hw_address\"]))",
+  "tests": "tests/test_network_csv.py -k \"key_of_each_kind\""
+ },
+ {
+  "name": "key: the Kea key ignores the client ID",
+  "file": "app/services/network_csv.py",
+  "old": "return (subnet_uuid, \"cid\", values[\"client_id\"].lower()) if values[\"client_id\"] else None",
+  "new": "return None",
+  "tests": "tests/test_network_csv.py -k \"key_of_each_kind or client_id\""
+ },
+ {
+  "name": "key: the dnsmasq key ignores host and domain",
+  "file": "app/services/network_csv.py",
+  "old": "return (\"host\", values[\"host\"].lower(), values[\"domain\"].lower()) if values[\"host\"] else None",
+  "new": "return None",
+  "tests": "tests/test_network_csv.py -k \"key_of_each_kind\""
+ },
+ {
+  "name": "key: the DNS key ignores the record type",
+  "file": "app/services/network_csv.py",
+  "old": "return (values[\"hostname\"].lower(), values[\"domain\"].lower(), values[\"rr\"].upper())",
+  "new": "return (values[\"hostname\"].lower(), values[\"domain\"].lower())",
+  "tests": "tests/test_network_csv.py -k \"key_of_each_kind\""
+ },
+ {
+  "name": "key: the DNS key is case sensitive",
+  "file": "app/services/network_csv.py",
+  "old": "return (values[\"hostname\"].lower(), values[\"domain\"].lower(), values[\"rr\"].upper())",
+  "new": "return (values[\"hostname\"], values[\"domain\"], values[\"rr\"].upper())",
+  "tests": "tests/test_network_csv.py -k \"key_of_each_kind\""
+ },
+ {
+  "name": "key: a Kea key column is compared as a change",
+  "file": "app/services/network_csv.py",
+  "old": "                if column in own:\n                    continue",
+  "new": "                if False:\n                    continue",
+  "tests": "tests/test_network_csv.py -k \"key_of_each_kind or changed\""
+ },
+ {
+  "name": "import: the import deletes (set becomes delete)",
+  "file": "app/services/network_csv.py",
+  "old": "verdict, uuid, action = (\"change\" if fields else \"same\"), current[\"_uuid\"], \"set\"",
+  "new": "verdict, uuid, action = (\"change\" if fields else \"same\"), current[\"_uuid\"], \"del\"",
+  "tests": "tests/test_network_csv.py -k \"nothing_is_ever_deleted or batch_are_the_changed\""
+ },
+ {
+  "name": "import: every field is sent, not only the changed ones",
+  "file": "app/services/network_csv.py",
+  "old": "                if before != after:\n                    fields[column] = values[column]",
+  "new": "                if True:\n                    fields[column] = values[column]",
+  "tests": "tests/test_network_csv.py -k \"batch_are_the_changed\""
+ },
+ {
+  "name": "import: an empty check box cell switches the setting off",
+  "file": "app/services/network_csv.py",
+  "old": "if column in BOOL_COLUMNS and values[column] == \"\":",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"empty_check_box\""
+ },
+ {
+  "name": "import: empty cells of a new row are sent",
+  "file": "app/services/network_csv.py",
+  "old": "fields = {c: v for c, v in values.items() if v != \"\"}",
+  "new": "fields = dict(values)",
+  "tests": "tests/test_network_csv.py -k \"batch_are_the_changed or empty_cell or verdict\""
+ },
+ {
+  "name": "import: a file with an error row is offered as a batch",
+  "file": "app/services/network_csv.py",
+  "old": "if counts[\"error\"] == 0 and items:",
+  "new": "if items:",
+  "tests": "tests/test_network_csv.py -k \"offers_no_batch\""
+ },
+ {
+  "name": "import: the batch is not marked as coming from a CSV file",
+  "file": "app/services/network_csv.py",
+  "old": "source=\"csv\"",
+  "new": "source=\"api\"",
+  "tests": "tests/test_network_csv.py -k \"batch_are_the_changed or through_the_batch\""
+ },
+ {
+  "name": "import: the lines of the batch rows are not given",
+  "file": "app/services/network_csv.py",
+  "old": "lines = [p.row.line for p in planned if p.item is not None]",
+  "new": "lines = []",
+  "tests": "tests/test_network_csv.py -k \"batch_are_the_changed\""
+ },
+ {
+  "name": "import: a new Kea reservation names the subnet by its text",
+  "file": "app/services/network_csv.py",
+  "old": "fields[\"subnet\"] = subnet_uuid or \"\"",
+  "new": "fields[\"subnet\"] = shown[\"subnet\"]",
+  "tests": "tests/test_network_csv.py -k \"through_the_batch or batch_are_the_changed\""
+ },
+ {
+  "name": "import: the Kea subnet is not translated back to the text",
+  "file": "app/services/network_csv.py",
+  "old": "entry[\"subnet\"] = cidr_of.get(entry[\"_subnet\"]) or _s(row.get(\"%subnet\")) or entry[\"_subnet\"]",
+  "new": "entry[\"subnet\"] = entry[\"_subnet\"]",
+  "tests": "tests/test_network_csv.py -k \"round_trip or every_kind or through_the_batch\""
+ },
+ {
+  "name": "import: only the export kinds are importable (ISC accepted)",
+  "file": "app/services/network_csv.py",
+  "old": "IMPORT_KINDS = (\"kea_reservation\", \"dhcp_host\", \"dns_host\")",
+  "new": "IMPORT_KINDS = (\"kea_reservation\", \"dhcp_host\", \"dns_host\", \"isc_staticmap\")",
+  "tests": "tests/test_network_csv.py -k \"refuses_the_isc_list\""
+ },
+ {
+  "name": "import: the base64 text is not checked",
+  "file": "app/routers/network_csv.py",
+  "old": "validate=True)",
+  "new": "validate=False)",
+  "tests": "tests/test_network_csv.py -k \"cannot_be_read\""
+ },
+ {
+  "name": "import: no throttle for reading a file",
+  "file": "app/routers/network_csv.py",
+  "old": "wait = dhcp_leases.claim(host.id, \"csv_parse\", INTERVAL, account=dhcp_leases.account_key(request))",
+  "new": "wait = 0",
+  "tests": "tests/test_network_csv.py -k \"parse_is_throttled\""
+ },
+ {
+  "name": "import: invisible characters are looked for in the stripped cell only",
+  "file": "app/services/network_csv.py",
+  "old": "if has_hidden(cell) or cell[: len(cell) - len(cell.lstrip())].strip(\" \"):",
+  "new": "if has_hidden(cell.strip()) or cell[: len(cell) - len(cell.lstrip())].strip(\" \"):",
+  "tests": "tests/test_network_csv.py -k \"invisible_character_behind\""
+ },
+ {
+  "name": "import: white space other than a plain blank in front is accepted",
+  "file": "app/services/network_csv.py",
+  "old": "if has_hidden(cell) or cell[: len(cell) - len(cell.lstrip())].strip(\" \"):",
+  "new": "if has_hidden(cell):",
+  "tests": "tests/test_network_csv.py -k \"leading_blank_that_is_no_plain_space\""
+ },
+ {
+  "name": "import: no invisible character check on the raw cell",
+  "file": "app/services/network_csv.py",
+  "old": "if has_hidden(cell) or cell[: len(cell) - len(cell.lstrip())].strip(\" \"):",
+  "new": "if cell[: len(cell) - len(cell.lstrip())].strip(\" \"):",
+  "tests": "tests/test_network_csv.py -k \"invisible_character_behind or white_space_or_a_line_break\""
+ },
+ {
+  "name": "import: a full-width formula character is no formula character",
+  "file": "app/services/network_csv.py",
+  "old": "if unicodedata.normalize(\"NFKC\", value[:1])[:1] in DANGEROUS and value:",
+  "new": "if value[:1] in DANGEROUS and value:",
+  "tests": "tests/test_network_csv.py -k \"fullwidth\""
+ },
+ {
+  "name": "import: the formula test looks at the unstripped cell",
+  "file": "app/services/network_csv.py",
+  "old": "if unicodedata.normalize(\"NFKC\", value[:1])[:1] in DANGEROUS and value:",
+  "new": "if unicodedata.normalize(\"NFKC\", cell[:1])[:1] in DANGEROUS and value:",
+  "tests": "tests/test_network_csv.py -k \"starts_like_a_formula\""
+ },
+ {
+  "name": "round trip: the values of the firewall are compared raw, not in the form of the export",
+  "file": "app/services/network_csv.py",
+  "old": "entry = {column: text_clean(_s(row.get(column)), 255) for column in COLUMNS[kind]}",
+  "new": "entry = {column: _s(row.get(column)) for column in COLUMNS[kind]}",
+  "tests": "tests/test_network_csv.py -k \"untouched_export\""
+ },
+ {
+  "name": "collision: a MAC address added to a host without one makes a second host",
+  "file": "app/services/network_csv.py",
+  "old": "            if twins:\n                current, own_override = twins[0], {\"host\", \"domain\"}",
+  "new": "            if False:\n                current, own_override = twins[0], {\"host\", \"domain\"}",
+  "tests": "tests/test_network_csv.py -k \"mac_address_added\""
+ },
+ {
+  "name": "collision: two MAC-less hosts of one name are guessed between",
+  "file": "app/services/network_csv.py",
+  "old": "            twins = [e for e in names.get((values[\"host\"].lower(), values[\"domain\"].lower()), []) if not e[\"hwaddr\"]]\n            if len(twins) > 1:\n                raise RowError(\"ambiguous_target\")",
+  "new": "            twins = [e for e in names.get((values[\"host\"].lower(), values[\"domain\"].lower()), []) if not e[\"hwaddr\"]]\n            if False:\n                raise RowError(\"ambiguous_target\")",
+  "tests": "tests/test_network_csv.py -k \"mac_address_added\""
+ },
+ {
+  "name": "collision: the twin keeps the MAC column out of the change",
+  "file": "app/services/network_csv.py",
+  "old": "current, own_override = twins[0], {\"host\", \"domain\"}",
+  "new": "current, own_override = twins[0], {\"host\", \"domain\", \"hwaddr\"}",
+  "tests": "tests/test_network_csv.py -k \"mac_address_added\""
+ },
+ {
+  "name": "collision: a name another host holds is taken",
+  "file": "app/services/network_csv.py",
+  "old": "raise RowError(f\"{tag}_taken\")",
+  "new": "pass",
+  "tests": "tests/test_network_csv.py -k \"mac_address_added\""
+ },
+ {
+  "name": "collision: a name or address used twice in the file is taken",
+  "file": "app/services/network_csv.py",
+  "old": "if (tag, token) in seen:",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"mac_address_added\""
+ },
+ {
+  "name": "collision: a host that repeats what the firewall holds is refused too",
+  "file": "app/services/network_csv.py",
+  "old": "if token is None or token == held:",
+  "new": "if token is None:",
+  "tests": "tests/test_network_csv.py -k \"mac_address_added or share_a_name or key_of_each_kind\""
+ },
+ {
+  "name": "collision: the name is compared in the case of the file",
+  "file": "app/services/network_csv.py",
+  "old": "name = (values[\"host\"].lower(), values[\"domain\"].lower()) if values[\"host\"] else None",
+  "new": "name = (values[\"host\"], values[\"domain\"]) if values[\"host\"] else None",
+  "tests": "tests/test_network_csv.py -k \"mac_address_added or share_a_name\""
+ },
+ {
+  "name": "collision: two Kea subnets of one network are guessed between",
+  "file": "app/services/network_csv.py",
+  "old": "            if len(candidates) > 1:\n                raise RowError(\"subnet_ambiguous\", subnet=cidr)",
+  "new": "            if False:\n                raise RowError(\"subnet_ambiguous\", subnet=cidr)",
+  "tests": "tests/test_network_csv.py -k \"two_kea_subnets\""
+ },
+ {
+  "name": "uuid: an object with a uuid the batch cannot take crashes the parse",
+  "file": "app/services/network_csv.py",
+  "old": "if verdict == \"change\" and not UUID.match(uuid or \"\"):",
+  "new": "if False:",
+  "tests": "tests/test_network_csv.py -k \"uuid_the_batch_cannot_take\""
+ },
+ {
+  "name": "limit: the file is counted to its end",
+  "file": "app/services/network_csv.py",
+  "old": "list(itertools.islice(_records(text, delimiter), 1, CSV_MAX_ROWS + 2))",
+  "new": "list(_records(text, delimiter))[1:]",
+  "tests": "tests/test_network_csv.py -k \"not_counted_beyond\""
+ },
+ {
+  "name": "enabled: the column is no longer optional",
+  "file": "app/services/network_csv.py",
+  "old": "OPTIONAL = {\"dns_host\": (\"enabled\",)}",
+  "new": "OPTIONAL = {}",
+  "tests": "tests/test_network_csv.py -k \"enabled_column\""
+ },
+ {
+  "name": "enabled: an invalid value is accepted",
+  "file": "app/services/network_csv.py",
+  "old": "                elif values[column]:\n                    raise RowError(\"bool_invalid\", column=column)",
+  "new": "                elif values[column]:\n                    pass",
+  "tests": "tests/test_network_csv.py -k \"enabled_column\""
+ },
+ {
+  "name": "enabled: an empty cell switches the entry off or on",
+  "file": "app/services/network_csv.py",
+  "old": "if column in BOOL_COLUMNS and values[column] == \"\":",
+  "new": "if column == \"addptr\" and values[column] == \"\":",
+  "tests": "tests/test_network_csv.py -k \"enabled_column\""
+ },
+ {
+  "name": "enabled: the value is compared as text",
+  "file": "app/services/network_csv.py",
+  "old": "    if column in BOOL_COLUMNS:\n        low = value.lower()",
+  "new": "    if column == \"addptr\":\n        low = value.lower()",
+  "tests": "tests/test_network_csv.py -k \"enabled_column or another_spelling\""
+ },
+ {
+  "name": "export: a firewall name outside ASCII is put in the file name",
+  "file": "app/routers/network_csv.py",
+  "old": "ch if ch.isascii() and ch.isalnum() or ch in \"-_\" else \"-\"",
+  "new": "ch if ch.isalnum() or ch in \"-_\" else \"-\"",
+  "tests": "tests/test_network_csv.py -k \"outside_latin_1\""
+ },
+ {
+  "name": "export: the view is audited before the file is built",
+  "file": "app/routers/network_csv.py",
+  "old": "    body = network_csv.write_csv(kind, rows)\n",
+  "new": "    await dhcp_leases.audit_personal_view(\"csv.export\", host, rows=0)\n    body = network_csv.write_csv(kind, rows)\n",
+  "tests": "tests/test_network_csv.py -k \"only_when_the_file_was_built\""
+ },
+ {
+  "name": "export: one throttle slot for all four lists",
+  "file": "app/routers/network_csv.py",
+  "old": "f\"csv_export_{kind}\"",
+  "new": "\"csv_export\"",
+  "tests": "tests/test_network_csv.py -k \"own_throttle_slot\""
+ },
+ {
+  "name": "import: a file that cannot be read is checked before the throttle is taken",
+  "file": "app/routers/network_csv.py",
+  "old": "    host = await _live_host(db, host_id)\n    wait = dhcp_leases.claim(host.id, \"csv_parse\"",
+  "new": "    network_csv.check_file(data, kind)\n    host = await _live_host(db, host_id)\n    wait = dhcp_leases.claim(host.id, \"csv_parse\"",
+  "tests": "tests/test_network_csv.py -k \"own_throttle_slot\""
+ }
+]

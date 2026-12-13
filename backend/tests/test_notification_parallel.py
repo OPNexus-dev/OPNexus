@@ -156,6 +156,29 @@ async def test_event_like_resolved_problems_send_nothing(monkeypatch, fast_limit
 
 
 @pytest.mark.asyncio
+async def test_a_pool_alarm_closed_by_switching_the_sampler_off_sends_no_resolved_notice(monkeypatch, fast_limits):
+    """G4 fix (L-8): nothing was fixed, the measuring stopped. A pool that really drops below the threshold is still announced."""
+    from app import runtime_settings
+    calls = []
+
+    async def send(channel, problem, transition):
+        calls.append((problem.problem_type, transition))
+
+    monkeypatch.setattr(notification_channels, "send", send)
+    problem = NotificationProblem(problem_type="dhcp_pool_exhausted", dedup_key="h:k|", context={})
+    monkeypatch.setitem(runtime_settings._cache, "naming_sampler_enabled", False)
+    await notification_service._deliver(_settings(), problem, "resolved", [_channel("a")])
+    assert calls == [] and problem.resolved_notified_at is not None
+    other = NotificationProblem(problem_type="host_offline", dedup_key="h1", context={"host_name": "fw1"})
+    await notification_service._deliver(_settings(), other, "resolved", [_channel("a")])
+    assert calls == [("host_offline", "resolved")], "another problem type is announced as before"
+    monkeypatch.setitem(runtime_settings._cache, "naming_sampler_enabled", True)
+    fixed = NotificationProblem(problem_type="dhcp_pool_exhausted", dedup_key="h:k2|", context={"host_name": "fw1"})
+    await notification_service._deliver(_settings(), fixed, "resolved", [_channel("a")])
+    assert calls[-1] == ("dhcp_pool_exhausted", "resolved"), "the sampler runs: a pool that dropped is announced"
+
+
+@pytest.mark.asyncio
 async def test_check_cycle_with_a_hanging_webhook_still_finishes_and_records(client, respx_mock, monkeypatch):
     """End to end through run_notification_checks: a webhook that never answers is cut off by its timeout."""
     import httpx

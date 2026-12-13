@@ -13,7 +13,8 @@ what a ``read`` token sees, secret-bearing endpoints stay closed. Nothing here
 can change state.
 """
 import json
-from urllib.parse import urlencode
+import re
+from urllib.parse import unquote, urlencode
 
 import httpx
 from fastapi import APIRouter, Request, Response
@@ -25,8 +26,27 @@ router = APIRouter(tags=["mcp"])
 
 SUPPORTED_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MAX_RESULT_CHARS = 60_000
+# Result groups of the tool `search`. `dns` (WP-13) is left out on purpose: plan 1.44 U7 adds nothing for MCP.
+MCP_SEARCH_CATEGORIES = ("hosts", "rules", "aliases", "nat", "vpn", "certificates", "groups", "policy-hierarchy")
 # Not reachable through the generic reader (credentials management, the MCP endpoint itself).
 _BLOCKED_PREFIXES = ("/api/tokens", "/api/auth", "/api/mcp")
+# Not reachable either: personal data of the devices on a network (P2-04, Q7-09). What `api_get` returns goes to the AI provider of the person who
+# asked, and the lease table, an export with MAC addresses, the address search (it also finds MAC addresses) and the local data of a resolver say
+# which device sits where. A caller who may see them (`hosts.leases`) sees them in OPNexus, not through the assistant. Matched against the DECODED
+# path (a percent-encoded letter must not get around it). The routes of the CSV export and the address search arrive with later packages of 1.44;
+# the patterns are here already so they are never reachable through the tool, not even for a moment.
+_PERSONAL_PATTERNS = tuple(re.compile(pattern) for pattern in (
+    r"^/api/hosts/[^/]+/dhcp/leases(?:/|$)",
+    r"^/api/hosts/[^/]+/dhcp/migration(?:/|$)",       # P2-13: the report lists the static assignments (MAC addresses, names)
+    r"^/api/hosts/[^/]+/dhcp/?$",                      # G4 fix: the DHCP overview carries the ISC static assignments (MAC addresses, names) for a `hosts.leases` caller
+    r"^/api/hosts/[^/]+/csv(?:/|$)",
+    r"^/api/addresses",
+    r"^/api/hosts/[^/]+/dns/localdata",
+    r"^/api/hosts/[^/]+/network/undo(?:/|$)",          # P2-21: stored history values (MAC addresses, names) next to the live object
+    r"^/api/hosts/[^/]+/backup-diff(?:/|$)",       # P2-18: a diff of two stored configurations: the list addresses of a blocklist policy (they can carry a token) are in them
+    r"^/api/hosts/[^/]+/backups/[^/]+",           # P2-18: one stored configuration, whole (every secret of the firewall; the listing `/backups` stays readable)
+    r"^/api/hosts/[^/]+/network/item/dns_dnsbl(?:/|$)",       # P2-18: one blocklist policy as the firewall holds it, with the list URLs (they can carry a token)
+))
 
 TOOLS = [
     {
@@ -105,6 +125,8 @@ TOOLS = [
         },
         "path": "/api/search",
         "query": ("q",),
+        # Whitelist, not a block list: a category added to the browser search later stays out of MCP until it is listed here (1.44: no DNS in MCP).
+        "fixed_query": {"categories": ",".join(MCP_SEARCH_CATEGORIES)},
     },
     {
         "name": "rule_match",
@@ -173,8 +195,26 @@ def _text(text: str, is_error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 
+def _decoded(path: str) -> str:
+    """The path as the router will see it: percent-encoding resolved (repeatedly: a double-encoded letter is decoded by a proxy in front of us)."""
+    for _ in range(3):
+        plain = unquote(path)
+        if plain == path:
+            break
+        path = plain
+    return path
+
+
+def refused(path: str) -> bool:
+    """May `api_get` not read this path? Anything that is not a plain /api/ path, the credentials and MCP prefixes, the personal-data routes."""
+    plain = _decoded(path)
+    if not plain.startswith("/api/") or "?" in plain or "#" in plain or ".." in plain or "\\" in plain or "." in plain.split("/"):
+        return True
+    return plain.startswith(_BLOCKED_PREFIXES) or any(pattern.search(plain) for pattern in _PERSONAL_PATTERNS)
+
+
 async def _get(request: Request, path: str, query: dict, drop: tuple = ()) -> dict:
-    if not path.startswith("/api/") or ".." in path or "?" in path or "#" in path or path.startswith(_BLOCKED_PREFIXES):
+    if refused(path):
         return _text("This path cannot be read through MCP.", True)
     headers = {k: v for k in ("authorization", "cookie") if (v := request.headers.get(k))}
     url = path + (("?" + urlencode(query)) if query else "")
@@ -208,6 +248,7 @@ async def _call_tool(request: Request, name: str, arguments: dict) -> dict:
             return _text("host_id is required (see list_hosts).", True)
         path = path.format(host_id=host_id)
     query = {key: arguments[key] for key in tool.get("query", ()) if arguments.get(key) not in (None, "")}
+    query.update(tool.get("fixed_query", {}))
     return await _get(request, path, query, tool.get("drop", ()))
 
 

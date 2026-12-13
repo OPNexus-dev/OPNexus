@@ -1,0 +1,296 @@
+[
+ {
+  "name": "a settings object can be added or deleted",
+  "file": "app/services/network_change_service.py",
+  "old": "if action != \"set\" or uuid:",
+  "new": "if False:",
+  "tests": "tests/test_network_settings_kind.py -k \"test_singleton_kind_allows_only_set\""
+ },
+ {
+  "name": "a settings object may carry a uuid",
+  "file": "app/services/network_change_service.py",
+  "old": "if action != \"set\" or uuid:",
+  "new": "if action != \"set\":",
+  "tests": "tests/test_network_settings_kind.py -k \"test_singleton_kind_allows_only_set\""
+ },
+ {
+  "name": "a settings object may be added",
+  "file": "app/services/network_change_service.py",
+  "old": "if action != \"set\" or uuid:",
+  "new": "if action not in (\"set\", \"add\") or uuid:",
+  "tests": "tests/test_network_settings_kind.py -k \"test_singleton_kind_allows_only_set\""
+ },
+ {
+  "name": "the wrong error for a refused action",
+  "file": "app/services/network_change_service.py",
+  "old": "raise api_error(422, ErrorCode.NETWORK_ACTION_INVALID,",
+  "new": "raise api_error(422, ErrorCode.NETWORK_FIELD_INVALID,",
+  "tests": "tests/test_network_settings_kind.py -k \"test_singleton_kind_allows_only_set\""
+ },
+ {
+  "name": "Kea on the receiver only warns",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "blocks.append(_risk(\"kea_ha_sync_target\"",
+  "new": "warnings.append(_risk(\"kea_ha_sync_target\"",
+  "tests": "tests/test_network_settings_kind.py -k \"test_kea_change_on_the_sync_receiver_is_blocked\""
+ },
+ {
+  "name": "dnsmasq on the receiver is blocked too",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if DHCP_KINDS[kind] == \"kea\":",
+  "new": "if True:",
+  "tests": "tests/test_network_settings_kind.py -k \"test_dnsmasq_change_on_the_receiver_still_only_warns\""
+ },
+ {
+  "name": "the rule looks at the kind names instead of the service",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if DHCP_KINDS[kind] == \"kea\":",
+  "new": "if kind in (\"kea_subnet\", \"kea_reservation\"):",
+  "tests": "tests/test_network_settings_kind.py -k \"test_a_kea_settings_kind_is_blocked_on_the_receiver_too\""
+ },
+ {
+  "name": "the Kea source is blocked too",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            if dhcp_sync is not None and dhcp_sync.role == \"receiver\":\n                blocks.append",
+  "new": "            if dhcp_sync is not None and dhcp_sync.role in (\"receiver\", \"source\"):\n                blocks.append",
+  "tests": "tests/test_network_changes.py -k \"test_dhcp_change_on_the_sync_source_carries_no_sync_notice\""
+ },
+ {
+  "name": "an unreadable partner blocks Kea",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "warnings.append(_risk(\"kea_ha_sync_unknown\"",
+  "new": "blocks.append(_risk(\"kea_ha_sync_unknown\"",
+  "tests": "tests/test_network_settings_kind.py -k \"test_an_unreadable_partner_warns_for_kea_and_does_not_block\""
+ },
+ {
+  "name": "an unreadable partner says nothing for Kea",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "elif dhcp_sync is not None and dhcp_sync.role == \"unknown\":",
+  "new": "elif False:",
+  "tests": "tests/test_network_settings_kind.py -k \"test_an_unreadable_partner_warns_for_kea_and_does_not_block\""
+ },
+ {
+  "name": "the block does not name the source",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "blocks.append(_risk(\"kea_ha_sync_target\", source=dhcp_sync.source_host))",
+  "new": "blocks.append(_risk(\"kea_ha_sync_target\", source=None))",
+  "tests": "tests/test_network_settings_kind.py -k \"test_kea_change_on_the_sync_receiver_is_blocked\""
+ },
+ {
+  "name": "the unknown warning does not name the nodes",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "hosts=\", \".join(dhcp_sync.unreadable)",
+  "new": "hosts=\"\"",
+  "tests": "tests/test_network_settings_kind.py -k \"test_an_unreadable_partner_warns_for_kea_and_does_not_block\""
+ },
+ {
+  "name": "the dnsmasq notice is gone",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "warnings.append(_risk(\"dhcp_ha_sync_target\", service=DHCP_KINDS[kind], source=dhcp_sync.source_host))",
+  "new": "pass",
+  "tests": "tests/test_network_settings_kind.py -k \"test_dnsmasq_change_on_the_receiver_still_only_warns\""
+ },
+ {
+  "name": "the nesting goes down one level only",
+  "file": "app/services/opnsense_client.py",
+  "old": "*parents, leaf = key.split(\".\")",
+  "new": "parents, leaf = key.split(\".\")[:1], \".\".join(key.split(\".\")[1:])",
+  "tests": "tests/test_network_settings_kind.py -k \"test_nest_deep_goes_down_any_number_of_levels_and_keeps_siblings\""
+ },
+ {
+  "name": "the settings are posted flat",
+  "file": "app/services/opnsense_client.py",
+  "old": "json={api[\"root\"]: _nest_deep(fields)}",
+  "new": "json={api[\"root\"]: fields}",
+  "tests": "tests/test_network_settings_kind.py -k \"test_singleton_partial_subtree_is_posted_nested\""
+ },
+ {
+  "name": "the settings are posted under the wrong root",
+  "file": "app/services/opnsense_client.py",
+  "old": "json={api[\"root\"]: _nest_deep(fields)}",
+  "new": "json={\"settings\": _nest_deep(fields)}",
+  "tests": "tests/test_network_settings_kind.py -k \"test_singleton_partial_subtree_is_posted_nested\""
+ },
+ {
+  "name": "a failed set counts as saved",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"Einstellungen ändern\", {\"saved\"})",
+  "new": "\"Einstellungen ändern\", {\"saved\", \"failed\"})",
+  "tests": "tests/test_network_settings_kind.py -k \"test_a_refused_set_is_a_502_with_the_audit_entry\""
+ },
+ {
+  "name": "the whole answer is returned, not the whitelisted paths",
+  "file": "app/services/opnsense_client.py",
+  "old": "return _subtree(node, paths) if isinstance(node, dict) else {}",
+  "new": "return node if isinstance(node, dict) else {}",
+  "tests": "tests/test_network_settings_kind.py -k \"test_the_client_returns_only_the_whitelisted_paths_of_the_answer\""
+ },
+ {
+  "name": "a path the answer lacks breaks the read",
+  "file": "app/services/opnsense_client.py",
+  "old": "            if leaf in src:",
+  "new": "            if True:",
+  "tests": "tests/test_network_settings_kind.py -k \"test_subtree_and_explode_deep\""
+ },
+ {
+  "name": "the client adds a settings object through the generic call",
+  "file": "app/services/opnsense_client.py",
+  "old": "raise ValueError(f\"{kind} is a settings object: use write_settings_item\")",
+  "new": "pass",
+  "tests": "tests/test_network_settings_kind.py -k \"test_the_client_has_no_add_or_delete_for_a_settings_object\""
+ },
+ {
+  "name": "the settings are applied through the wrong service",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"reconfigure\": \"/kea/service/reconfigure\"},\n    \"unbound_settings\"",
+  "new": "\"reconfigure\": \"/unbound/service/reconfigure\"},\n    \"unbound_settings\"",
+  "tests": "tests/test_network_settings_kind.py -k \"test_singleton_partial_subtree_is_posted_nested\""
+ },
+ {
+  "name": "the check after the write compares nothing",
+  "file": "app/services/network_change_service.py",
+  "old": "            mismatches = _matches(fields, actual, SECRET_FIELDS.get(kind, set()), kind)\n            return (not mismatches), mismatches\n        if action",
+  "new": "            mismatches = []\n            return (not mismatches), mismatches\n        if action",
+  "tests": "tests/test_network_settings_kind.py -k \"test_singleton_verify_reads_the_settings_again\""
+ },
+ {
+  "name": "the state before is not read",
+  "file": "app/services/network_change_service.py",
+  "old": "        before = network_kinds_dhcp.normalize(kind, {k: v for k, v in flatten(kind, await opnsense_client.get_settings_item(host, kind, FIELDS[kind])).items() if k in FIELDS[kind]})\n    elif action in (\"set\", \"del\"):",
+  "new": "        before = {}\n    elif action in (\"set\", \"del\"):",
+  "tests": "tests/test_network_settings_kind.py -k \"test_singleton_partial_subtree_is_posted_nested\""
+ },
+ {
+  "name": "paths are not read as paths",
+  "file": "app/services/network_kinds_core.py",
+  "old": "(explode_deep(node) if kind in SINGLETON_KINDS else explode(node))",
+  "new": "explode(node)",
+  "tests": "tests/test_network_settings_kind.py -k \"test_singleton_partial_subtree_is_posted_nested or test_subtree_and_explode_deep\""
+ },
+ {
+  "name": "a select field is walked like a section",
+  "file": "app/services/network_kinds_core.py",
+  "old": "if isinstance(value, dict) and not is_select(value) and value:",
+  "new": "if isinstance(value, dict) and value:",
+  "tests": "tests/test_network_settings_kind.py -k \"test_subtree_and_explode_deep\""
+ },
+ {
+  "name": "one of the settings kinds is not a settings kind",
+  "file": "app/services/network_kinds_core.py",
+  "old": "frozenset({\"kea_settings\", \"unbound_settings\", \"dnsmasq_settings\"})",
+  "new": "frozenset({\"kea_settings\", \"unbound_settings\"})",
+  "tests": "tests/test_network_settings_kind.py -k \"test_the_settings_kinds_are_registered_as_singletons\""
+ },
+ {
+  "name": "the Kea settings kind has no fields",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"kea_settings\": set(kea_settings_guard.WHITELIST),",
+  "new": "\"kea_settings\": set(),",
+  "tests": "tests/test_network_settings_kind.py -k \"test_the_settings_kinds_are_registered_as_singletons\""
+ },
+ {
+  "name": "the Unbound settings kind has no fields",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"acls.default_action\", \"forwarding.enabled\",\n    },",
+  "new": "\"acls.default_action\", \"forwarding.enabled\",\n    } & set(),",
+  "tests": "tests/test_network_settings_kind.py -k \"test_the_settings_kinds_are_registered_as_singletons\""
+ },
+ {
+  "name": "the request schema does not know the Unbound and dnsmasq settings kinds",
+  "file": "app/schemas/network.py",
+  "old": "\"kea_settings\", \"unbound_settings\", \"dnsmasq_settings\",",
+  "new": "\"kea_settings\",",
+  "tests": "tests/test_network_settings_kind.py -k \"test_a_path_that_is_not_in_the_whitelist_is_refused_for_every_settings_kind\""
+ },
+ {
+  "name": "a settings kind with fields needs no service map",
+  "file": "app/services/network_change_service.py",
+  "old": "return sorted(k for k in SINGLETON_KINDS if FIELDS.get(k) and k not in DHCP_KINDS and k not in DNS_KINDS)",
+  "new": "return []",
+  "tests": "tests/test_network_settings_kind.py -k \"test_a_settings_kind_with_fields_is_always_in_a_service_map\""
+ },
+ {
+  "name": "the DHCP map is not looked at",
+  "file": "app/services/network_change_service.py",
+  "old": "if FIELDS.get(k) and k not in DHCP_KINDS and k not in DNS_KINDS)",
+  "new": "if FIELDS.get(k) and k not in DNS_KINDS)",
+  "tests": "tests/test_network_settings_kind.py -k \"test_a_settings_kind_with_fields_is_always_in_a_service_map\""
+ },
+ {
+  "name": "the DNS map is not looked at",
+  "file": "app/services/network_change_service.py",
+  "old": "if FIELDS.get(k) and k not in DHCP_KINDS and k not in DNS_KINDS)",
+  "new": "if FIELDS.get(k) and k not in DHCP_KINDS)",
+  "tests": "tests/test_network_settings_kind.py -k \"test_a_settings_kind_with_fields_is_always_in_a_service_map\""
+ },
+ {
+  "name": "a DNS settings kind in the service map is not exempt from the check",
+  "file": "app/services/network_change_service.py",
+  "old": "if FIELDS.get(k) and k not in DHCP_KINDS and k not in DNS_KINDS",
+  "new": "if FIELDS.get(k) and k not in DHCP_KINDS",
+  "tests": "tests/test_network_settings_kind.py -k \"test_a_settings_kind_with_fields_is_always_in_a_service_map\""
+ },
+ {
+  "name": "a parent of another entry is allowed",
+  "file": "app/services/network_kinds_core.py",
+  "old": "for q in entries if q.startswith(p + \".\")]",
+  "new": "for q in entries if False]",
+  "tests": "tests/test_network_settings_kind.py -k \"test_leaf_path_problems_finds\""
+ },
+ {
+  "name": "a name that merely starts the same counts as a parent",
+  "file": "app/services/network_kinds_core.py",
+  "old": "for q in entries if q.startswith(p + \".\")]",
+  "new": "for q in entries if q.startswith(p) and q != p]",
+  "tests": "tests/test_network_settings_kind.py -k \"test_leaf_path_problems_finds\""
+ },
+ {
+  "name": "a bare section is a leaf",
+  "file": "app/services/network_kinds_core.py",
+  "old": "[A-Za-z0-9_-]*)+\")",
+  "new": "[A-Za-z0-9_-]*)*\")",
+  "tests": "tests/test_network_settings_kind.py -k \"test_leaf_path_problems_finds\""
+ },
+ {
+  "name": "a path may end in a line break",
+  "file": "app/services/network_kinds_core.py",
+  "old": "_LEAF_PATH.fullmatch(p)",
+  "new": "_LEAF_PATH.match(p)",
+  "tests": "tests/test_network_settings_kind.py -k \"test_leaf_path_problems_finds\""
+ },
+ {
+  "name": "a part of a path may start with a digit",
+  "file": "app/services/network_kinds_core.py",
+  "old": "re.compile(r\"[A-Za-z_][A-Za-z0-9_-]*(?:",
+  "new": "re.compile(r\"[A-Za-z0-9_][A-Za-z0-9_-]*(?:",
+  "tests": "tests/test_network_settings_kind.py -k \"test_leaf_path_problems_finds\""
+ },
+ {
+  "name": "a path under a value is not refused (TypeError instead of a clear error)",
+  "file": "app/services/opnsense_client.py",
+  "old": "            if not isinstance(node, dict):\n                raise ValueError(key)       # a value was already set where this path needs a section",
+  "new": "            pass",
+  "tests": "tests/test_network_settings_kind.py -k \"test_nest_deep_refuses_paths\""
+ },
+ {
+  "name": "a path above a section is not refused (the section is overwritten)",
+  "file": "app/services/opnsense_client.py",
+  "old": "            raise ValueError(key)           # this path is the section of paths set before",
+  "new": "            pass",
+  "tests": "tests/test_network_settings_kind.py -k \"test_nest_deep_refuses_paths\""
+ },
+ {
+  "name": "the conflict is only found when the write is made (after backup and audit)",
+  "file": "app/services/network_change_service.py",
+  "old": "            opnsense_client._nest_deep(clean)",
+  "new": "            pass",
+  "tests": "tests/test_network_settings_kind.py -k \"test_two_conflicting_paths_are_refused_before_any_backup_or_audit\""
+ },
+ {
+  "name": "the conflicting path is not named",
+  "file": "app/services/network_change_service.py",
+  "old": "field=str(exc)[:40])",
+  "new": "field=\"?\")",
+  "tests": "tests/test_network_settings_kind.py -k \"test_two_conflicting_paths_are_refused_before_any_backup_or_audit\""
+ }
+]

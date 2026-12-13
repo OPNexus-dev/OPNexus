@@ -1,0 +1,66 @@
+{
+  "_fixture": {
+    "source": "live+derived",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "answer envelope live (no host override in the lab); rows rebuilt from SettingsController::searchHostOverrideAction and Unbound.xml 26.7.10 (code, not live); the alias name format of `aliases` is unchecked"
+  },
+  "rows": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000701",
+      "enabled": "1",
+      "hostname": "host-a",
+      "domain": "example.test",
+      "rr": "A",
+      "%rr": "A (IPv4 address)",
+      "mxprio": "",
+      "mx": "",
+      "ttl": "",
+      "server": "192.0.2.10",
+      "txtdata": "",
+      "addptr": "1",
+      "aliases": "host-b.example.test",
+      "description": "web server",
+      "isAlias": false,
+      "_children": [
+        {
+          "uuid": "00000000-0000-4000-8000-000000000702",
+          "enabled": "1",
+          "hostname": "host-b",
+          "domain": "example.test",
+          "rr": "A",
+          "%rr": "A (IPv4 address)",
+          "mxprio": "",
+          "mx": "",
+          "ttl": "",
+          "server": "192.0.2.10",
+          "txtdata": "",
+          "addptr": "1",
+          "description": "",
+          "isAlias": true
+        }
+      ]
+    },
+    {
+      "uuid": "00000000-0000-4000-8000-000000000703",
+      "enabled": "1",
+      "hostname": "host-c",
+      "domain": "example.test",
+      "rr": "TXT",
+      "%rr": "TXT (text)",
+      "mxprio": "",
+      "mx": "",
+      "ttl": "300",
+      "server": "",
+      "txtdata": "v=spf1 -all",
+      "addptr": "0",
+      "aliases": "",
+      "description": "",
+      "isAlias": false
+    }
+  ],
+  "rowCount": 2,
+  "total": 2,
+  "current": 1
+}

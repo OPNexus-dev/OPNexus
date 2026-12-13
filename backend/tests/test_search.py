@@ -1,7 +1,18 @@
+import uuid
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
 import httpx
 import pytest
-
 from httpx import AsyncClient
+from sqlalchemy import update
+
+from app.database import SessionLocal
+from app.models.host import OpnsenseHost
+from app.models.network_inventory import NetworkInventory
+from app.routers import search as search_router
+from app.schemas.dns import DnsHostAlias, DnsOverride, HostDnsData
+from tests.test_api_tokens import _login
 
 
 async def _create_host(client: AsyncClient, name: str, base_url: str) -> dict:
@@ -356,3 +367,172 @@ async def test_search_finds_nothing_for_unrelated_query(client, respx_mock):
     resp = await client.get("/api/search", params={"q": "zzz-nomatch"})
     assert resp.status_code == 200, resp.text
     assert resp.json() == []
+
+
+# ── Category "dns" (1.44, WP-13): host overrides and alias names from the cache of the DNS page ─────────────────────────────
+
+async def _store_dns(host_id: str, *overrides: DnsOverride, area: str = "dns") -> None:
+    """What the leader job would have cached for this firewall (no firewall is asked by the search)."""
+    async with SessionLocal() as db:
+        db.add(NetworkInventory(host_id=uuid.UUID(host_id), area=area, data=HostDnsData(overrides=list(overrides)).model_dump(mode="json"),
+                                fetched_at=datetime.now(timezone.utc)))
+        await db.commit()
+
+
+def _override(hostname: str, server: str = "192.0.2.10", *, domain: str = "example.test", rr: str = "A", description: str = "", aliases=(),
+              uid: str | None = None, **more) -> DnsOverride:
+    return DnsOverride(uuid=uid or str(uuid.uuid4()), hostname=hostname, domain=domain, rr=rr, server=server, description=description,
+                       aliases=[DnsHostAlias(uuid=str(uuid.uuid4()), hostname=name, domain=domain) for name in aliases], **more)
+
+
+async def _dns_hits(client, q: str, **params) -> list[dict]:
+    resp = await client.get("/api/search", params={"q": q, **params})
+    assert resp.status_code == 200, resp.text
+    return [h for h in resp.json() if h["category"] == "dns"]
+
+
+@pytest.mark.asyncio
+async def test_search_finds_an_override_on_both_nodes(client, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    one = (await _create_host(client, "fw-a", "https://fw-a.test"))["id"]
+    two = (await _create_host(client, "fw-b", "https://fw-b.test"))["id"]
+    same = str(uuid.uuid4())                       # an HA pair syncs the override with the same UUID: both nodes still show up
+    await _store_dns(one, _override("host-a", uid=same), _override("other"))
+    await _store_dns(two, _override("host-a", uid=same))
+    hits = await _dns_hits(client, "host-a")
+    assert sorted(h["id"] for h in hits) == sorted([f"{one}:{same}", f"{two}:{same}"])
+    by_host = {h["id"].split(":")[0]: h for h in hits}
+    assert by_host[one]["title"] == "host-a.example.test"
+    assert by_host[one]["subtitle"] == "fw-a · A → 192.0.2.10" and by_host[two]["subtitle"] == "fw-b · A → 192.0.2.10"
+    assert by_host[one]["href"] == f"/network/dns?host={one}&q=host-a.example.test"
+    assert not [h for h in hits if "other" in h["title"]]
+
+
+@pytest.mark.asyncio
+async def test_search_finds_an_alias_name(client, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = (await _create_host(client, "fw-a", "https://fw-a.test"))["id"]
+    ov = _override("host-a", aliases=("web-front",))
+    tie = _override("shop", "192.0.2.20", aliases=("shop-old",))
+    await _store_dns(host, ov, tie)
+    hits = await _dns_hits(client, "web-front")
+    assert [(h["id"], h["title"]) for h in hits] == [(f"{host}:{ov.uuid}", "web-front.example.test")]
+    # the subtitle names the override the alias belongs to, the link filters for the alias name
+    assert hits[0]["subtitle"] == "fw-a · A → 192.0.2.10 · host-a.example.test"
+    assert hits[0]["href"] == f"/network/dns?host={host}&q=web-front.example.test"
+    # the override itself is found by its own name and shows its own name, not the alias
+    assert [h["title"] for h in await _dns_hits(client, "host-a")] == ["host-a.example.test"]
+    # a name and an alias that match equally well: the override's own name is the title
+    assert [(h["title"], h["subtitle"]) for h in await _dns_hits(client, "shop")] == [("shop.example.test", "fw-a · A → 192.0.2.20")]
+
+
+@pytest.mark.asyncio
+async def test_search_finds_by_target_and_description_but_not_by_text_record_content(client, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = (await _create_host(client, "fw-a", "https://fw-a.test"))["id"]
+    await _store_dns(
+        host,
+        _override("web", "198.51.100.7", description="customer portal"),
+        _override("mail", "", rr="MX", mx="smtp.example.test", mxprio=10),
+        _override("spf", "", rr="TXT", txtdata="v=spf1 secret-marker -all"),
+    )
+    assert [h["title"] for h in await _dns_hits(client, "198.51.100.7")] == ["web.example.test"]
+    assert [h["title"] for h in await _dns_hits(client, "customer portal")] == ["web.example.test"]
+    mx = await _dns_hits(client, "smtp.example")
+    assert [(h["title"], h["subtitle"]) for h in mx] == [("mail.example.test", "fw-a · MX → smtp.example.test")]
+    assert await _dns_hits(client, "secret-marker") == []                      # the text of a TXT record is not searched ...
+    txt = await _dns_hits(client, "spf.example")
+    assert [h["subtitle"] for h in txt] == ["fw-a · TXT"] and "secret-marker" not in str(txt)    # ... and not shown
+
+
+@pytest.mark.asyncio
+async def test_search_ranks_the_tighter_dns_match_first_and_obeys_the_limit(client, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = (await _create_host(client, "fw-a", "https://fw-a.test"))["id"]
+    await _store_dns(host, _override("my-printer", domain="lan.test"), _override("printer", domain="lan.test"),
+                     _override("printer2", domain="lan.test"), _override("zzz", domain="lan.test", description="the printer upstairs"))
+    titles = [h["title"] for h in await _dns_hits(client, "printer")]
+    assert titles[0] == "printer.lan.test"                                     # exact on the host name beats a prefix, a word start and a description
+    assert titles[1] == "printer2.lan.test" and set(titles) == {"printer.lan.test", "printer2.lan.test", "my-printer.lan.test", "zzz.lan.test"}
+    assert [h["title"] for h in await _dns_hits(client, "printer", limit=2)] == titles[:2]
+
+
+@pytest.mark.asyncio
+async def test_search_reads_only_the_cache_and_only_dns_rows_of_active_firewalls(client, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    on = (await _create_host(client, "fw-on", "https://fw-on.test"))["id"]
+    off = (await _create_host(client, "fw-off", "https://fw-off.test"))["id"]
+    never = (await _create_host(client, "fw-never", "https://fw-never.test"))["id"]       # no cache row: nothing, and no live read
+    await _store_dns(on, _override("only-on"))
+    await _store_dns(off, _override("only-off"))
+    await _store_dns(on, _override("another-area"), area="dhcp")               # other areas of the table are not DNS
+    async with SessionLocal() as db:
+        await db.execute(update(OpnsenseHost).where(OpnsenseHost.id == uuid.UUID(off)).values(enabled=False))
+        await db.commit()
+    before = len(respx_mock.calls)                                             # the calls that creating the firewalls made
+    assert [h["title"] for h in await _dns_hits(client, "only-")] == ["only-on.example.test"]
+    assert await _dns_hits(client, "another-area") == []
+    assert never and len(respx_mock.calls) == before                                # the search asked no firewall
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_host_leaves_no_dns_hits(client, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = (await _create_host(client, "fw-a", "https://fw-a.test"))["id"]
+    await _store_dns(host, _override("gone-soon"))
+    assert len(await _dns_hits(client, "gone-soon")) == 1
+    assert (await client.delete(f"/api/hosts/{host}", params={"confirm_name": "fw-a"})).status_code == 204
+    assert await _dns_hits(client, "gone-soon") == []
+
+
+@pytest.mark.asyncio
+async def test_a_hit_carries_nothing_but_names_and_a_link(client, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = (await _create_host(client, "fw-a", "https://fw-a.test"))["id"]
+    await _store_dns(host, _override("*", "192.0.2.10", domain="wild.test"))
+    (hit,) = await _dns_hits(client, "wild.test")
+    assert set(hit) == {"category", "id", "title", "subtitle", "source", "href"} and hit["source"] is None       # `source` is set by the addresses category only (P2-11)
+    # a wildcard name stays one value of the query string in the link
+    assert hit["title"] == "*.wild.test" and hit["href"] == f"/network/dns?host={host}&q=%2A.wild.test"
+
+
+@pytest.mark.asyncio
+async def test_role_without_hosts_read_sees_no_dns_hits(client, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = (await _create_host(client, "fw-a", "https://fw-a.test"))["id"]
+    await _store_dns(host, _override("host-a"))
+    resp = await client.post("/api/roles", json={"name": "nohosts", "permissions": ["audit.read"]})
+    assert resp.status_code == 201, resp.text
+    resp = await client.post("/api/users", json={"username": "user-nohosts", "password": "wp13-role-password-1", "role": "nohosts"})
+    assert resp.status_code == 201, resp.text
+    other = await _login("user-nohosts", "wp13-role-password-1")
+    try:
+        denied = await other.get("/api/search", params={"q": "host-a"})
+        assert denied.status_code == 403 and "host-a" not in denied.text      # the route needs hosts.read, and says nothing of the hits
+    finally:
+        await other.aclose()
+    # the category has its own gate as well: without hosts.read it is not even read (for a route that would let the account in)
+    request = lambda *perms: SimpleNamespace(state=SimpleNamespace(permissions=frozenset(perms)))   # noqa: E731
+    async with SessionLocal() as db:
+        assert await search_router._search_dns(db, "host-a", 5, "dns", request("audit.read", "policy.read")) == []
+        assert [h.title for h in await search_router._search_dns(db, "host-a", 5, "dns", request("hosts.read"))] == ["host-a.example.test"]
+    assert search_router.CATEGORY_PERMISSION["dns"] == "hosts.read"
+
+
+@pytest.mark.asyncio
+async def test_search_categories_param_is_a_whitelist(client, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = (await _create_host(client, "host-a-fw", "https://fw-a.test"))["id"]
+    await _store_dns(host, _override("host-a"))
+
+    async def groups(**params):
+        resp = await client.get("/api/search", params={"q": "host-a", **params})
+        assert resp.status_code == 200, resp.text
+        return {h["category"] for h in resp.json()}
+
+    assert await groups() == {"hosts", "dns", "addresses"}          # the browser asks for no whitelist: every group (the DNS name is also an address)
+    assert await groups(categories="hosts") == {"hosts"}
+    assert await groups(categories="dns") == {"dns"}
+    assert await groups(categories=" hosts , dns,unknown") == {"hosts", "dns"}
+    assert await groups(categories="addresses") == {"addresses"}
+    assert await groups(categories="unknown") == set()

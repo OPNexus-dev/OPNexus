@@ -1,0 +1,44 @@
+[
+ {
+  "name": "resolve without a server asks the random resolver list again (live 1.44, F-1)",
+  "file": "app/services/dns_diagnostics.py",
+  "old": "_lookup(host, name, server or LOCAL_RESOLVER)",
+  "new": "_lookup(host, name, server)",
+  "tests": "tests/test_diagnostics.py -k resolve"
+ },
+ {
+  "name": "a 403 of an object list is a 502 again (live 1.44, F-3)",
+  "file": "app/services/network_change_service.py",
+  "old": "    except OpnsenseForbiddenError:\n        # The API user lacks the OPNsense privilege for this list",
+  "new": "    except ZeroDivisionError:\n        # The API user lacks the OPNsense privilege for this list",
+  "tests": "tests/test_network_changes.py -k forbidden_instead_of_502"
+ },
+ {
+  "name": "a new Kea subnet without the switch is judged as if it were off again (live 1.44, F-5)",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "        context.get(\"kea_autocollect_default\") if action == \"add\" else None)",
+  "new": "        None)",
+  "tests": "tests/test_network_changes.py -k autocollect"
+ },
+ {
+  "name": "the domain name is blocked again with autocollect (live 1.44, F-5)",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "KEA_AUTOCOLLECT_FIELDS = (\"option_data.routers\", \"option_data.domain_name_servers\", \"option_data.ntp_servers\")",
+  "new": "KEA_AUTOCOLLECT_FIELDS = (\"option_data.routers\", \"option_data.domain_name_servers\", \"option_data.ntp_servers\", \"option_data.domain_name\")",
+  "tests": "tests/test_network_changes.py -k autocollect"
+ },
+ {
+  "name": "Kea service row looked up by the old guessed ids again (live 1.44, F-4)",
+  "file": "app/services/dhcp_service.py",
+  "old": "KEA_SERVICES = (\"kea-dhcp/v4\",)",
+  "new": "KEA_SERVICES = (\"kea-dhcp4\", \"kea_dhcp4\", \"keadhcp4\")",
+  "tests": "tests/test_dhcp_service.py"
+ },
+ {
+  "name": "Kea matched by the shared name kea-dhcp (v6/ctrl-agent count as v4) (live 1.44, F-4)",
+  "file": "app/services/dhcp_service.py",
+  "old": "KEA_SERVICES = (\"kea-dhcp/v4\",)",
+  "new": "KEA_SERVICES = (\"kea-dhcp/v4\", \"kea-dhcp\")",
+  "tests": "tests/test_dhcp_service.py"
+ }
+]

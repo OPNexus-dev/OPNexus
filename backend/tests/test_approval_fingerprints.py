@@ -339,6 +339,16 @@ async def test_a_network_change_binds_the_body_and_the_live_state(client, respx_
 
 
 @pytest.mark.asyncio
+async def test_network_fingerprint_ignores_acknowledged_risks(client, respx_mock):
+    """Q7-03: the list of confirmed risks is an acknowledgement, not content: a pending approval keeps its fingerprint."""
+    from tests.test_network_changes import VLAN_ADD, _setup
+    host_id = await _setup(client, respx_mock, "fw-net-ack")
+    first = await _fingerprint("network.execute", host_id, payload=VLAN_ADD)
+    for listed in ([], ["management_interface"], ["a", "b", "c"], None):
+        assert first == await _fingerprint("network.execute", host_id, payload={**VLAN_ADD, "acknowledge": True, "acknowledged_risks": listed})
+
+
+@pytest.mark.asyncio
 async def test_a_network_change_binds_the_firewall_record(client, respx_mock):
     from tests.test_network_changes import VLAN_ADD, _setup
     host_id = await _setup(client, respx_mock, "fw-net")

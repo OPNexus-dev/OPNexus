@@ -1,0 +1,58 @@
+[
+ {
+  "name": "block downgraded to warning",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            blocks.append(_risk(\"kea_autocollect_overrides\", fields=\", \".join(sent)))",
+  "new": "            warnings.append(_risk(\"kea_autocollect_overrides\", fields=\", \".join(sent)))",
+  "tests": "tests/test_network_changes.py -k test_autocollect_with_option_values_is_blocked"
+ },
+ {
+  "name": "warning dropped",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "            warnings.append(_risk(\"kea_autocollect\"))",
+  "new": "            pass",
+  "tests": "tests/test_network_changes.py -k test_autocollect_without_option_values_only_warns"
+ },
+ {
+  "name": "autocollect read from before instead of the result",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "    autocollect = after[\"option_data_autocollect\"] if \"option_data_autocollect\" in after else (",
+  "new": "    autocollect = before[\"option_data_autocollect\"] if \"option_data_autocollect\" in before else (",
+  "tests": "tests/test_network_changes.py -k 'test_switching_autocollect_off_and_setting_routers_in_one_change_is_allowed or test_autocollect_with_option_values_is_blocked'"
+ },
+ {
+  "name": "inherited values count as sent",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "(context.get(\"sent\") or {}).get(f)",
+  "new": "after.get(f)",
+  "tests": "tests/test_network_changes.py -k test_a_subnet_that_already_collects_blocks_new_values_but_only_warns_for_other_edits"
+ },
+ {
+  "name": "empty values count as sent",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "(context.get(\"sent\") or {}).get(f)]",
+  "new": "(context.get(\"sent\") or {}).get(f) is not None]",
+  "tests": "tests/test_network_changes.py -k test_autocollect_with_option_values_is_blocked"
+ },
+ {
+  "name": "NTP servers left out of the list",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"option_data.domain_name_servers\", \"option_data.ntp_servers\")",
+  "new": "\"option_data.domain_name_servers\")",
+  "tests": "tests/test_network_changes.py -k test_every_option_field_the_firewall_overwrites_blocks"
+ },
+ {
+  "name": "delete also checked",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "action in (\"add\", \"set\") and autocollect == \"1\":",
+  "new": "action in (\"add\", \"set\", \"del\") and (autocollect or before.get(\"option_data_autocollect\")) == \"1\":",
+  "tests": "tests/test_network_changes.py -k test_other_kinds_and_deletes_are_not_checked_for_autocollect"
+ },
+ {
+  "name": "field not sendable",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"option_data.ntp_servers\",\n                   \"option_data_autocollect\",\n",
+  "new": "\"option_data.ntp_servers\",\n",
+  "tests": "tests/test_network_changes.py -k test_autocollect_is_sent_and_read_back_like_any_other_field"
+ }
+]

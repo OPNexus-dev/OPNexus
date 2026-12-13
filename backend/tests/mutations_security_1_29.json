@@ -23,8 +23,8 @@
  {
   "name": "S1 open sessions of other browser ignored",
   "file": "app/services/gui_ticket_service.py",
-  "old": "((GuiSession.ended_at.is_(None)) & (GuiSession.started_at > now - absolute))\n            | ",
-  "new": "(GuiSession.ended_at.is_(None) & (GuiSession.started_at > now))\n            | ",
+  "old": "((GuiSession.ended_at.is_(None)) & ((GuiSession.started_at > now - absolute) | (GuiSession.last_checked_at > now - SLOT_COOLDOWN)))",
+  "new": "(GuiSession.ended_at.is_(None) & (GuiSession.started_at > now))",
   "tests": "tests/test_gui_access.py tests/test_gui_gateway.py"
  },
  {
@@ -170,8 +170,8 @@
  {
   "name": "S5 webhook without guarded client",
   "file": "app/services/notification_delivery.py",
-  "old": "async with url_guard.guarded_client(timeout=settings.opnsense_timeout, follow_redirects=False) as client:\n            with url_guard.muted():",
-  "new": "async with httpx.AsyncClient(timeout=settings.opnsense_timeout, follow_redirects=False) as client:\n            with url_guard.muted():",
+  "old": "async with url_guard.guarded_client(timeout=runtime_settings.value(\"opnsense_timeout\"), follow_redirects=False) as client:",
+  "new": "async with httpx.AsyncClient(timeout=runtime_settings.value(\"opnsense_timeout\"), follow_redirects=False) as client:",
   "tests": "tests/test_url_guard.py"
  },
  {
@@ -295,9 +295,9 @@
  },
  {
   "name": "UI channel test open to operators",
-  "file": "app/services/api_token_service.py",
-  "old": "r\"^/api/(users|settings|system|notifications|overlay)(/|$)\"",
-  "new": "r\"^/api/(users|settings|system|overlay)(/|$)\"",
+  "file": "app/route_permissions.py",
+  "old": "('POST', '/api/notifications/channels/{channel_id}/test', 'settings.write', '')",
+  "new": "('POST', '/api/notifications/channels/{channel_id}/test', 'notifications.read', '')",
   "tests": "tests/test_operator_role.py"
  }
 ]

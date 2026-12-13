@@ -1,0 +1,26 @@
+{
+  "_fixture": {
+    "source": "live+derived",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "answer envelope live, the lab has no row; rows rebuilt from DHCRelay.xml relays.relay (code, not live)"
+  },
+  "rows": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000611",
+      "enabled": "1",
+      "interface": "lan",
+      "%interface": "LAN",
+      "destination": "00000000-0000-4000-8000-000000000612",
+      "%destination": "central-dhcp",
+      "agent_info": "0",
+      "circuit_id": "",
+      "remote_id": "",
+      "carp_depend_on": ""
+    }
+  ],
+  "rowCount": 1,
+  "total": 1,
+  "current": 1
+}

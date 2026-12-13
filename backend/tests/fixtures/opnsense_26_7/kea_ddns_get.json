@@ -1,0 +1,17 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-3",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "read-only GET, anonymised"
+  },
+  "ddns": {
+    "general": {
+      "enabled": "0",
+      "manual_config": "0",
+      "server_ip": "127.0.0.1",
+      "server_port": "53001"
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "_fixture": {
+    "source": "live+derived",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-09",
+    "note": "answer envelope live, the lab has no row; rows rebuilt from Dnsmasq.xml dhcp_options.option; `%` labels are unchecked (code, not live)"
+  },
+  "rows": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000601",
+      "type": "set",
+      "%type": "Set",
+      "option": "6",
+      "option6": "",
+      "interface": "lan",
+      "%interface": "LAN",
+      "tag": "",
+      "set_tag": "",
+      "value": "192.0.2.53",
+      "force": "0",
+      "description": "DNS server of the LAN"
+    },
+    {
+      "uuid": "00000000-0000-4000-8000-000000000602",
+      "type": "match",
+      "%type": "Match",
+      "option": "60",
+      "option6": "",
+      "interface": "",
+      "tag": "",
+      "set_tag": "00000000-0000-4000-8000-000000000611",
+      "%set_tag": "pxe",
+      "value": "PXEClient",
+      "force": "",
+      "description": "tag PXE clients"
+    }
+  ],
+  "rowCount": 2,
+  "total": 2,
+  "current": 1
+}

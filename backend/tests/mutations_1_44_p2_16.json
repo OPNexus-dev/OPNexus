@@ -1,0 +1,751 @@
+[
+ {
+  "name": "the bigger network wins over the more specific one",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if not best or rule.network.prefixlen > best[0].network.prefixlen:",
+  "new": "if not best or rule.network.prefixlen < best[0].network.prefixlen:",
+  "tests": "tests/test_dns_write.py -k \"test_most_specific_acl_wins\""
+ },
+ {
+  "name": "rules of the same size are not collected",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "elif rule.network.prefixlen == best[0].network.prefixlen:",
+  "new": "elif False:",
+  "tests": "tests/test_dns_write.py -k \"test_most_specific_acl_wins\""
+ },
+ {
+  "name": "the first of two disagreeing rules counts, not the blocking one",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return (blocking or best)[0].action",
+  "new": "return best[0].action",
+  "tests": "tests/test_dns_write.py -k \"test_most_specific_acl_wins\""
+ },
+ {
+  "name": "a rule of the other family counts",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if rule.network.version == network.version and network.subnet_of(rule.network):",
+  "new": "if rule.network.version == network.version or network.subnet_of(rule.network):",
+  "tests": "tests/test_dns_write.py -k \"test_most_specific_acl_wins\""
+ },
+ {
+  "name": "allow_snoop does not allow",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "ALLOWING = frozenset({\"allow\", \"allow_snoop\"})",
+  "new": "ALLOWING = frozenset({\"allow\"})",
+  "tests": "tests/test_dns_write.py -k \"test_a_network_is_cut_unless_all_of_it_may_still_ask\""
+ },
+ {
+  "name": "a smaller blocking rule inside a network is ignored",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "r.network.prefixlen > network.prefixlen and r.network.subnet_of(network)}",
+  "new": "r.network.prefixlen > network.prefixlen and r.network.subnet_of(network) and False}",
+  "tests": "tests/test_dns_write.py -k \"test_a_network_is_cut_when_it_goes_from or test_a_network_is_cut_when_the_blocked_parts or test_a_network_that_did_not_answer or test_a_network_with_one_blocked_device or test_an_allow_island or test_acl_that_is_already_cut or test_a_cell_that_smaller or test_an_acl_list_with_very_many\""
+ },
+ {
+  "name": "a cell that smaller rules cover completely still decides",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        if _own_addresses(cell, smaller):\n            return True",
+  "new": "        if True:\n            return True",
+  "tests": "tests/test_dns_write.py -k \"test_a_network_is_cut_when_it_goes_from or test_a_network_is_cut_when_the_blocked_parts or test_a_network_that_did_not_answer or test_a_network_with_one_blocked_device or test_an_allow_island or test_acl_that_is_already_cut or test_a_cell_that_smaller or test_an_acl_list_with_very_many\""
+ },
+ {
+  "name": "switched-off ACL rows count",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if str(row.get(\"enabled\", \"1\")) != \"1\":\n            continue",
+  "new": "if False:\n            continue",
+  "tests": "tests/test_dns_write.py -k \"test_only_enabled_rules\""
+ },
+ {
+  "name": "an unreadable network aborts the rules",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "            if network is not None:\n                out.append",
+  "new": "            if True:\n                out.append",
+  "tests": "tests/test_dns_write.py -k \"test_only_enabled_rules\""
+ },
+ {
+  "name": "an address without a fixed type is judged",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "            if fixed is False:\n",
+  "new": "            if False:\n",
+  "tests": "tests/test_dns_write.py -k \"test_connected_networks_skip\""
+ },
+ {
+  "name": "a link-local address is judged",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if interface.ip.is_loopback or interface.ip.is_link_local:",
+  "new": "if interface.ip.is_loopback:",
+  "tests": "tests/test_dns_write.py -k \"test_connected_networks_skip\""
+ },
+ {
+  "name": "the list of active interfaces is ignored",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if active and iface.identifier not in active:",
+  "new": "if False:",
+  "tests": "tests/test_dns_write.py -k \"test_connected_networks_skip\""
+ },
+ {
+  "name": "a loopback device is judged",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "or iface.device.startswith(\"lo\"):",
+  "new": "or False:",
+  "tests": "tests/test_dns_write.py -k \"test_connected_networks_skip\""
+ },
+ {
+  "name": "an unreadable ACL state asks for nothing",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        risks.append(risk(\"dns_acl_state_unknown\"))\n        return",
+  "new": "        return",
+  "tests": "tests/test_dns_write.py -k \"test_acl_state_that_cannot_be_read\""
+ },
+ {
+  "name": "a cut network is not reported",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if cut:\n        risks.append",
+  "new": "    if False:\n        risks.append",
+  "tests": "tests/test_dns_write.py -k \"test_acl_deny_default_without_allow or test_acl_changes_that_cut\""
+ },
+ {
+  "name": "a network that was blocked as a whole before is reported again",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        if effective_action(cell, default_before, rules_before) not in ALLOWING or effective_action(",
+  "new": "        if False or effective_action(",
+  "tests": "tests/test_dns_write.py -k \"test_a_network_is_cut_when_it_goes_from or test_a_network_is_cut_when_the_blocked_parts or test_a_network_that_did_not_answer or test_a_network_with_one_blocked_device or test_an_allow_island or test_acl_that_is_already_cut or test_a_cell_that_smaller or test_an_acl_list_with_very_many\""
+ },
+ {
+  "name": "an unchanged network with a blocked device is reported",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "or effective_action(cell, default_after, rules_after) in ALLOWING:",
+  "new": "or False:",
+  "tests": "tests/test_dns_write.py -k \"test_a_network_is_cut_when_it_goes_from or test_a_network_is_cut_when_the_blocked_parts or test_a_network_that_did_not_answer or test_a_network_with_one_blocked_device\""
+ },
+ {
+  "name": "OPNexus is judged on a firewall entered by address",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if own is not None and context.get(\"base_url_hostname\"):",
+  "new": "if own is not None:",
+  "tests": "tests/test_dns_write.py -k \"test_the_own_address_is_judged_only\""
+ },
+ {
+  "name": "OPNexus is never judged",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if own is not None and context.get(\"base_url_hostname\"):",
+  "new": "if False:",
+  "tests": "tests/test_dns_write.py -k \"test_acl_that_blocks_opnexus\""
+ },
+ {
+  "name": "an already blocked OPNexus is reported",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if now in BLOCKING and was not in BLOCKING:",
+  "new": "if now in BLOCKING:",
+  "tests": "tests/test_dns_write.py -k \"test_the_own_address_is_judged_only\""
+ },
+ {
+  "name": "interfaces without a fixed address are not named",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if dynamic:\n        warnings.append",
+  "new": "    if False:\n        warnings.append",
+  "tests": "tests/test_dns_write.py -k \"test_acl_interfaces_without_a_fixed_address\""
+ },
+ {
+  "name": "overlapping rules never warn",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if kind == \"dns_acl\" and action != \"del\" and own_row[\"enabled\"] == \"1\":",
+  "new": "if False:",
+  "tests": "tests/test_dns_write.py -k \"test_acl_with_overlapping_rules\""
+ },
+ {
+  "name": "only a smaller rule counts as overlapping",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "(o.network.subnet_of(m.network) or m.network.subnet_of(o.network))",
+  "new": "o.network.subnet_of(m.network)",
+  "tests": "tests/test_dns_write.py -k \"test_acl_with_overlapping_rules\""
+ },
+ {
+  "name": "agreeing rules warn",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "and (o.action in BLOCKING) != (m.action in BLOCKING)}",
+  "new": "and True}",
+  "tests": "tests/test_dns_write.py -k \"test_acl_with_overlapping_rules or test_acl_changes_that_cut or test_acl_deny_default_with_every_net\""
+ },
+ {
+  "name": "an edit keeps the old row of the ACL in the new state",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "rows_after = [r for r in rows if str(r.get(\"uuid\")) != uuid]",
+  "new": "rows_after = list(rows)",
+  "tests": "tests/test_dns_write.py -k \"test_acl_changes_that_cut or test_acl_delete_of_the_only_allow\""
+ },
+ {
+  "name": "the new default action is ignored",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "default_after = after.get(\"acls.default_action\", default_before) if kind == \"unbound_settings\" else default_before",
+  "new": "default_after = default_before",
+  "tests": "tests/test_dns_write.py -k \"test_acl_deny_default_without_allow or test_a_change_to_a_default_action_runs_the_acl_guard\""
+ },
+ {
+  "name": "a default action change is not judged",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if kind == \"dns_acl\" or (kind == \"unbound_settings\" and \"acls.default_action\" in fields):",
+  "new": "if kind == \"dns_acl\":",
+  "tests": "tests/test_dns_write.py -k \"test_acl_deny_default_without_allow\""
+ },
+ {
+  "name": "the strictness bound of the lists is 201",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "MAX_LIST_ENTRIES = 200",
+  "new": "MAX_LIST_ENTRIES = 201",
+  "tests": "tests/test_dns_write.py -k \"test_what_is_sent_is_checked\""
+ },
+ {
+  "name": "switches are not checked",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if name in _BOOL_FIELDS.get(kind, ()) and sent[name] not in (\"0\", \"1\"):",
+  "new": "if False:",
+  "tests": "tests/test_dns_write.py -k \"test_what_is_sent_is_checked\""
+ },
+ {
+  "name": "domains are not checked",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if name in _DOMAIN_FIELDS.get(kind, ()) and sent[name] and not _plain_domain(sent[name]):",
+  "new": "if False:",
+  "tests": "tests/test_dns_write.py -k \"test_what_is_sent_is_checked or test_domain_fields_take_proper\""
+ },
+ {
+  "name": "networks are not checked",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "or any(_net(i) is None for i in items):",
+  "new": "or False:",
+  "tests": "tests/test_dns_write.py -k \"test_what_is_sent_is_checked\""
+ },
+ {
+  "name": "ACL actions are not checked",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if kind == \"dns_acl\" and \"action\" in sent and sent[\"action\"] not in ACL_ACTIONS:",
+  "new": "if False:",
+  "tests": "tests/test_dns_write.py -k \"test_what_is_sent_is_checked\""
+ },
+ {
+  "name": "the alias host is not checked",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "_UUID_LIKE = re.compile(r\"[A-Za-z0-9_.:-]{1,64}\")",
+  "new": "_UUID_LIKE = re.compile(r\".*\")",
+  "tests": "tests/test_dns_write.py -k \"test_what_is_sent_is_checked\""
+ },
+ {
+  "name": "an empty domain no longer means every name",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return not zone or name == zone or name.endswith",
+  "new": "return name == zone or name.endswith",
+  "tests": "tests/test_dns_write.py -k \"test_hostname_dns_only_when_the_name_is_hit\""
+ },
+ {
+  "name": "a zone matches by suffix, not by label",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "or name.endswith(\".\" + zone)",
+  "new": "or name.endswith(zone)",
+  "tests": "tests/test_dns_write.py -k \"test_hostname_dns_only_when_the_name_is_hit\""
+ },
+ {
+  "name": "a switched-off override counts",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if side.get(\"enabled\", \"1\") == \"0\" or (side.get(\"rr\") or \"A\").upper() not in (\"A\", \"AAAA\"):",
+  "new": "if (side.get(\"rr\") or \"A\").upper() not in (\"A\", \"AAAA\"):",
+  "tests": "tests/test_dns_write.py -k \"test_hostname_dns_only_when_the_name_is_hit\""
+ },
+ {
+  "name": "an MX or TXT record counts",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if side.get(\"enabled\", \"1\") == \"0\" or (side.get(\"rr\") or \"A\").upper() not in (\"A\", \"AAAA\"):",
+  "new": "if side.get(\"enabled\", \"1\") == \"0\":",
+  "tests": "tests/test_dns_write.py -k \"test_hostname_dns_only_when_the_name_is_hit\""
+ },
+ {
+  "name": "a wildcard host is read as a plain name",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if hostname.startswith(\"*\"):",
+  "new": "if False:",
+  "tests": "tests/test_dns_write.py -k \"test_hostname_dns_only_when_the_name_is_hit\""
+ },
+ {
+  "name": "a switched-off forward counts",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return side.get(\"enabled\", \"1\") != \"0\" and _covers(side.get(\"domain\", \"\"), name)",
+  "new": "return _covers(side.get(\"domain\", \"\"), name)",
+  "tests": "tests/test_dns_write.py -k \"test_hostname_dns_only_when_the_name_is_hit\""
+ },
+ {
+  "name": "a dnsmasq host with another domain counts",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return hostname == first and (not domain or domain == rest)",
+  "new": "return hostname == first",
+  "tests": "tests/test_dns_write.py -k \"test_hostname_dns_only_when_the_name_is_hit\""
+ },
+ {
+  "name": "a dnsmasq host without a domain is judged as another name",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return hostname == first and (not domain or domain == rest)",
+  "new": "return hostname == first and domain == rest",
+  "tests": "tests/test_dns_write.py -k \"test_hostname_dns_only_when_the_name_is_hit\""
+ },
+ {
+  "name": "an access list never asks about the name",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if kind in _UNCLEAR_KINDS:\n        risks.append",
+  "new": "    if False:\n        risks.append",
+  "tests": "tests/test_dns_write.py -k \"test_assess_asks_for_the_name_only_where_it_matters\""
+ },
+ {
+  "name": "every DNS change asks about the name",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    elif name_hit(kind, before, after, name) or (",
+  "new": "    elif True or (",
+  "tests": "tests/test_dns_write.py -k \"test_hostname_dns_only_when_the_name_is_hit_end_to_end or test_assess_asks_for_the_name_only_where_it_matters\""
+ },
+ {
+  "name": "dnsmasq names count while dnsmasq is not on port 53",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if context.get(\"dnsmasq_dns\") is False:\n            return",
+  "new": "if False:\n            return",
+  "tests": "tests/test_dns_write.py -k \"test_assess_asks_for_the_name_only_where_it_matters or test_dnsmasq_settings_on_a_firewall_entered_by_name\""
+ },
+ {
+  "name": "dnsmasq domain kinds ignore the port 53 rule",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if kind in NAME_ONLY_KINDS or kind in DNSMASQ_DNS_KINDS:",
+  "new": "if kind in NAME_ONLY_KINDS:",
+  "tests": "tests/test_dns_write.py -k \"test_hostname_dns_for_dnsmasq_on_port_53 or test_dnsmasq_settings_on_a_firewall_entered_by_name\""
+ },
+ {
+  "name": "dnsmasq on another port counts as answering DNS",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return dnsmasq.enabled and dnsmasq.port in (None, DEFAULT_DNS_PORT)",
+  "new": "return dnsmasq.enabled",
+  "tests": "tests/test_dns_write.py -k \"test_dnsmasq_settings_on_a_firewall_entered_by_name or test_hostname_dns_for_dnsmasq_on_port_53 or test_dnsmasq_answers_dns_on_the_default_port\""
+ },
+ {
+  "name": "a switched-off dnsmasq counts as answering DNS",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return dnsmasq.enabled and dnsmasq.port in (None, DEFAULT_DNS_PORT)",
+  "new": "return dnsmasq.port in (None, DEFAULT_DNS_PORT)",
+  "tests": "tests/test_dns_write.py -k \"test_dnsmasq_settings_on_a_firewall_entered_by_name or test_hostname_dns_for_dnsmasq_on_port_53 or test_dnsmasq_answers_dns_on_the_default_port\""
+ },
+ {
+  "name": "an unreadable dnsmasq counts as not answering",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    except (OpnsenseAPIError, ValueError):\n        return None\n    return dnsmasq.enabled",
+  "new": "    except (OpnsenseAPIError, ValueError):\n        return False\n    return dnsmasq.enabled",
+  "tests": "tests/test_dns_write.py -k \"test_a_dnsmasq_that_cannot_be_read\""
+ },
+ {
+  "name": "dnsmasq is read for a firewall entered by address too",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        if context[\"base_url_hostname\"]:\n            context[\"dnsmasq_dns\"]",
+  "new": "        if True:\n            context[\"dnsmasq_dns\"]",
+  "tests": "tests/test_dns_write.py -k \"test_dnsmasq_domain_write_and_back\""
+ },
+ {
+  "name": "the loop warning ignores the port",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "(after.get(\"port\") or \"53\") == \"53\"",
+  "new": "True",
+  "tests": "tests/test_dns_write.py -k \"test_dnsmasq_domain_to_its_own_address\""
+ },
+ {
+  "name": "a loop to another address warns",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if target is not None and target in own and",
+  "new": "if target is not None and",
+  "tests": "tests/test_dns_write.py -k \"test_dnsmasq_domain_to_its_own_address\""
+ },
+ {
+  "name": "a domain forward never names the Unbound names under it",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if shadowed:\n        warnings.append",
+  "new": "    if False:\n        warnings.append",
+  "tests": "tests/test_dns_write.py -k \"test_dnsmasq_domain_over_unbound_overrides\""
+ },
+ {
+  "name": "every Unbound name is named as under the domain",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "shadowed = sorted({n for n in context.get(\"unbound_names\") or [] if domain and _covers(domain, n)})",
+  "new": "shadowed = sorted({n for n in context.get(\"unbound_names\") or [] if domain})",
+  "tests": "tests/test_dns_write.py -k \"test_dnsmasq_domain_over_unbound_overrides\""
+ },
+ {
+  "name": "dnsmasq is not announced as restarting",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if not unbound:\n        warnings.append",
+  "new": "    if False:\n        warnings.append",
+  "tests": "tests/test_dns_write.py -k \"test_dnsmasq_domain_write_and_back or test_dnsmasq_settings_partial_subtree\""
+ },
+ {
+  "name": "the dnsmasq receiver is blocked",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "            if unbound:\n                # OPNsense syncs Unbound as a whole section",
+  "new": "            if True:\n                # OPNsense syncs Unbound as a whole section",
+  "tests": "tests/test_dns_write.py -k \"test_dnsmasq_change_on_the_sync_receiver_only_warns\""
+ },
+ {
+  "name": "the Unbound receiver is not blocked",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "            if unbound:\n                # OPNsense syncs Unbound as a whole section",
+  "new": "            if False:\n                # OPNsense syncs Unbound as a whole section",
+  "tests": "tests/test_dns_write.py -k \"test_alias_on_the_unbound_sync_receiver_is_blocked\""
+ },
+ {
+  "name": "an alias of a missing override is accepted",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if parent is not None and parent not in parents:\n        raise _invalid(\"host\")",
+  "new": "    if False:\n        raise _invalid(\"host\")",
+  "tests": "tests/test_dns_write.py -k \"test_alias_of_an_override_that_does_not_exist\""
+ },
+ {
+  "name": "an alias of an alias is accepted",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "for r in rows if isinstance(r, dict) and not r.get(\"isAlias\") and r.get(\"uuid\")}",
+  "new": "for r in rows if isinstance(r, dict) and r.get(\"uuid\")}",
+  "tests": "tests/test_dns_write.py -k \"test_alias_of_an_override_that_does_not_exist\""
+ },
+ {
+  "name": "the parent of an alias is not read in the preview",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if kind == \"dns_host_alias\" and action != \"del\":\n        context[\"dns_labels\"]",
+  "new": "    if False:\n        context[\"dns_labels\"]",
+  "tests": "tests/test_dns_write.py -k \"test_alias_of_an_override_that_does_not_exist\""
+ },
+ {
+  "name": "the dnsmasq domain override carries an ipset",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"dnsmasq_domain\": {\"domain\", \"ip\", \"port\", \"srcip\", \"descr\"},",
+  "new": "\"dnsmasq_domain\": {\"domain\", \"ip\", \"port\", \"srcip\", \"descr\", \"ipset\"},",
+  "tests": "tests/test_dns_write.py -k \"test_the_whitelists_never_hold\""
+ },
+ {
+  "name": "a core switch of dnsmasq is writable",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"domain_needed\", \"no_private_reverse\", \"strict_order\", \"dnssec\", \"regdhcp\", \"regdhcpstatic\", \"regdhcpdomain\",\n        \"dhcp.domain\", \"dhcp.authoritative\", \"dhcp.fqdn\",",
+  "new": "\"domain_needed\", \"no_private_reverse\", \"strict_order\", \"dnssec\", \"regdhcp\", \"regdhcpstatic\", \"regdhcpdomain\", \"port\",\n        \"dhcp.domain\", \"dhcp.authoritative\", \"dhcp.fqdn\",",
+  "tests": "tests/test_dns_write.py -k \"test_the_whitelists_never_hold or test_dnsmasq_settings_partial_subtree\""
+ },
+ {
+  "name": "list fields are verified in the firewall's order",
+  "file": "app/services/network_change_service.py",
+  "old": "    if (kind, key) in LIST_FIELDS:",
+  "new": "    if False:",
+  "tests": "tests/test_dns_write.py -k \"test_a_list_field_is_verified or test_acl_execute_writes_the_acl\""
+ },
+ {
+  "name": "lists compare only by length",
+  "file": "app/services/network_change_service.py",
+  "old": "return sorted(p.strip() for p in expected.split(\",\") if p.strip()) == sorted(p.strip() for p in actual.split(\",\") if p.strip())",
+  "new": "return len(expected.split(\",\")) == len(actual.split(\",\"))",
+  "tests": "tests/test_dns_write.py -k \"test_a_list_field_is_verified\""
+ },
+ {
+  "name": "the alias list shows the uuid of the override, not its name",
+  "file": "app/services/network_change_service.py",
+  "old": "else row.get(source)",
+  "new": "else row.get(col)",
+  "tests": "tests/test_dns_write.py -k \"test_alias_add_uses_the_snake_path\""
+ },
+ {
+  "name": "the alias is not in the live check table",
+  "file": "app/services/dns_e8_service.py",
+  "old": "LIVE_CHECK_KINDS = {\"dns_host\": _host_override_target, \"dns_host_alias\": _host_alias_target, \"dns_dnsbl\": _dnsbl_target}",
+  "new": "LIVE_CHECK_KINDS = {\"dns_host\": _host_override_target, \"dns_dnsbl\": _dnsbl_target}",
+  "tests": "tests/test_dns_write.py -k \"test_alias_add_uses_the_snake_path or test_the_alias_live_check\""
+ },
+ {
+  "name": "the alias is checked without its parent",
+  "file": "app/services/dns_e8_service.py",
+  "old": "return target(expected, parent) if kind in PARENT_KINDS else target(expected)",
+  "new": "return target(expected, None) if kind in PARENT_KINDS else target(expected)",
+  "tests": "tests/test_dns_write.py -k \"test_the_alias_live_check\""
+ },
+ {
+  "name": "an alias without a parent is looked up",
+  "file": "app/services/dns_e8_service.py",
+  "old": "if parent is None or str(expected.get(\"enabled\", \"1\")) != \"1\":",
+  "new": "if str(expected.get(\"enabled\", \"1\")) != \"1\":",
+  "tests": "tests/test_dns_write.py -k \"test_the_alias_live_check or test_alias_live_check_is_skipped_for_a_parent_that_is_no_address\""
+ },
+ {
+  "name": "a switched-off alias is looked up",
+  "file": "app/services/dns_e8_service.py",
+  "old": "if parent is None or str(expected.get(\"enabled\", \"1\")) != \"1\":",
+  "new": "if parent is None:",
+  "tests": "tests/test_dns_write.py -k \"test_the_alias_live_check\""
+ },
+ {
+  "name": "the alias takes the type of its own record",
+  "file": "app/services/dns_e8_service.py",
+  "old": "return dns_inventory.fqdn(hostname, domain), target[1], target[2]",
+  "new": "return dns_inventory.fqdn(hostname, domain), \"A\", target[2]",
+  "tests": "tests/test_dns_write.py -k \"test_the_alias_live_check\""
+ },
+ {
+  "name": "a parent that is no address record is looked up",
+  "file": "app/services/dns_e8_service.py",
+  "old": "    if target is None or not hostname or \"*\" in hostname:\n        return None\n    return dns_inventory.fqdn(hostname, domain), target[1]",
+  "new": "    if not hostname or \"*\" in hostname:\n        return None\n    return dns_inventory.fqdn(hostname, domain), target[1]",
+  "tests": "tests/test_dns_write.py -k \"test_alias_live_check_is_skipped_for_a_parent_that_is_no_address or test_the_alias_live_check\""
+ },
+ {
+  "name": "the lookup gets the whole budget again",
+  "file": "app/services/dns_e8_service.py",
+  "old": "await asyncio.wait_for(diagnostics_service.dns_lookup(host, name, LOCAL_RESOLVER), left)",
+  "new": "await asyncio.wait_for(diagnostics_service.dns_lookup(host, name, LOCAL_RESOLVER), LIVE_CHECK_SECONDS)",
+  "tests": "tests/test_dns_e8.py -k \"test_the_alias_lookup_gets_what_is_left_of_the_budget\""
+ },
+ {
+  "name": "the parent is read for a delete",
+  "file": "app/services/dns_e8_service.py",
+  "old": "if kind in PARENT_KINDS and action in (\"add\", \"set\") else None",
+  "new": "if kind in PARENT_KINDS else None",
+  "tests": "tests/test_dns_e8.py -k \"test_the_parent_of_an_alias_is_not_read_for_a_delete\""
+ },
+ {
+  "name": "the narrow spelling of the alias calls is not offered",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"acl_names\": {\"add\": \"add_host_alias\"",
+  "new": "\"acl_nam\": {\"add\": \"add_host_alias\"",
+  "tests": "tests/test_dns_write.py -k \"test_alias_add_uses_the_snake_path\""
+ },
+ {
+  "name": "the alias search has no slash",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"get\": \"get_host_alias\", \"search\": \"search_host_alias\"}},",
+  "new": "\"get\": \"get_host_alias\"}},",
+  "tests": "tests/test_dns_write.py -k \"test_alias_add_uses_the_snake_path\""
+ },
+ {
+  "name": "the ACL body key is wrong",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"dns_acl\": {\"body_key\": \"acl\"",
+  "new": "\"dns_acl\": {\"body_key\": \"aclx\"",
+  "tests": "tests/test_dns_write.py -k \"test_acl_execute_writes_the_acl\""
+ },
+ {
+  "name": "the domain override body key is wrong",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"body_key\": \"domainoverride\"",
+  "new": "\"body_key\": \"domainoverrides\"",
+  "tests": "tests/test_dns_write.py -k \"test_dnsmasq_domain_write_and_back\""
+ },
+ {
+  "name": "a network is not cut when it goes from answered to blocked with a blocked device inside",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        if _own_addresses(cell, smaller):\n            return True",
+  "new": "        if _own_addresses(cell, smaller) and not smaller:\n            return True",
+  "tests": "tests/test_dns_write.py -k \"test_a_network_is_cut_when_it_goes_from or test_a_network_is_cut_when_the_blocked_parts or test_a_network_that_did_not_answer or test_a_network_with_one_blocked_device\""
+ },
+ {
+  "name": "a growth of the blocked parts is not reported",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "for r in (*rules_before, *rules_after)\n              if r.network.version",
+  "new": "for r in rules_before\n              if r.network.version",
+  "tests": "tests/test_dns_write.py -k \"test_a_network_is_cut_when_it_goes_from or test_a_network_is_cut_when_the_blocked_parts or test_a_network_that_did_not_answer or test_a_network_with_one_blocked_device\""
+ },
+ {
+  "name": "loopback is judged with the default action",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if newly_cut(n, \"allow\", rules_before, \"allow\", rules_after)]",
+  "new": "if newly_cut(n, default_before, rules_before, default_after, rules_after)]",
+  "tests": "tests/test_dns_write.py -k \"test_an_explicit_block_of_loopback\""
+ },
+ {
+  "name": "loopback is not judged",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "for n in LOOPBACK_NETWORKS if",
+  "new": "for n in () if",
+  "tests": "tests/test_dns_write.py -k \"test_an_explicit_block_of_loopback\""
+ },
+ {
+  "name": "the IPv6 loopback is not judged",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "LOOPBACK_NETWORKS = (ipaddress.ip_network(\"127.0.0.0/8\"), ipaddress.ip_network(\"::1/128\"))",
+  "new": "LOOPBACK_NETWORKS = (ipaddress.ip_network(\"127.0.0.0/8\"),)",
+  "tests": "tests/test_dns_write.py -k \"test_an_explicit_block_of_loopback\""
+ },
+ {
+  "name": "the aliases of an override are not looked at",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "or (kind == \"dns_host\" and \"aliases\" in context and _alias_hit(context[\"aliases\"], before, after, name))",
+  "new": "or False",
+  "tests": "tests/test_dns_write.py -k \"test_an_override_whose_alias_is_the_name\""
+ },
+ {
+  "name": "aliases that cannot be read are no hit",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    if aliases is None:\n        return True",
+  "new": "    if aliases is None:\n        return False",
+  "tests": "tests/test_dns_write.py -k \"test_aliases_that_cannot_be_read or test_a_list_of_overrides_that_cannot_be_read\""
+ },
+ {
+  "name": "only the new side of the override counts for its aliases",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        for parent in (before, after):\n            if parent:",
+  "new": "        for parent in (after,):\n            if parent:",
+  "tests": "tests/test_dns_write.py -k \"test_the_alias_names_of_an_override_count\""
+ },
+ {
+  "name": "only the old side of the override counts for its aliases",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        for parent in (before, after):\n            if parent:",
+  "new": "        for parent in (before,):\n            if parent:",
+  "tests": "tests/test_dns_write.py -k \"test_the_alias_names_of_an_override_count\""
+ },
+ {
+  "name": "a switched-off alias counts",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"enabled\": \"0\" if \"0\" in (alias[\"enabled\"], str(parent.get(\"enabled\", \"1\"))) else \"1\"",
+  "new": "\"enabled\": str(parent.get(\"enabled\", \"1\"))",
+  "tests": "tests/test_dns_write.py -k \"test_the_alias_names_of_an_override_count\""
+ },
+ {
+  "name": "the aliases of a switched-off override count",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"enabled\": \"0\" if \"0\" in (alias[\"enabled\"], str(parent.get(\"enabled\", \"1\"))) else \"1\"",
+  "new": "\"enabled\": alias[\"enabled\"]",
+  "tests": "tests/test_dns_write.py -k \"test_the_alias_names_of_an_override_count\""
+ },
+ {
+  "name": "the record type of the override is ignored for its aliases",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "\"rr\": parent.get(\"rr\") or \"A\"",
+  "new": "\"rr\": \"A\"",
+  "tests": "tests/test_dns_write.py -k \"test_the_alias_names_of_an_override_count\""
+ },
+ {
+  "name": "the aliases are read for a firewall entered by address too",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "if kind == \"dns_host\" and action in (\"set\", \"del\") and context[\"base_url_hostname\"]:",
+  "new": "if kind == \"dns_host\" and action in (\"set\", \"del\"):",
+  "tests": "tests/test_dns_write.py -k \"test_the_aliases_are_not_read_for_a_firewall_entered_by_address\""
+ },
+ {
+  "name": "an alias of another override counts",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "        if override.uuid == uuid:",
+  "new": "        if True:",
+  "tests": "tests/test_dns_write.py -k \"test_an_override_whose_alias_is_the_name_of_the_firewall_asks\""
+ },
+ {
+  "name": "a name without a dot needs its domain",
+  "file": "app/services/network_kinds_dns.py",
+  "old": " or (\".\" not in name and hostname == name)",
+  "new": "",
+  "tests": "tests/test_dns_write.py -k \"test_a_name_without_a_dot_matches_on_the_host_label\""
+ },
+ {
+  "name": "an empty dnsmasq port counts as not answering",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return dnsmasq.enabled and dnsmasq.port in (None, DEFAULT_DNS_PORT)",
+  "new": "return dnsmasq.enabled and dnsmasq.port == DEFAULT_DNS_PORT",
+  "tests": "tests/test_dns_write.py -k \"test_dnsmasq_answers_dns_on_the_default_port\""
+ },
+ {
+  "name": "dnsmasq port 0 counts as answering",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "dnsmasq.port in (None, DEFAULT_DNS_PORT)",
+  "new": "dnsmasq.port in (None, 0, DEFAULT_DNS_PORT)",
+  "tests": "tests/test_dns_write.py -k \"test_dnsmasq_answers_dns_on_the_default_port\""
+ },
+ {
+  "name": "the alias lookup starts although the read of the parent used the budget",
+  "file": "app/services/dns_e8_service.py",
+  "old": "    if left <= 0:           # the read of the parent used the whole budget",
+  "new": "    if False:           # the read of the parent used the whole budget",
+  "tests": "tests/test_dns_e8.py -k \"test_the_alias_check_never_runs_longer\""
+ },
+ {
+  "name": "Unbound is not asked whether it runs",
+  "file": "app/services/network_change_service.py",
+  "old": "    if kind in RUNNING_CHECK_KINDS and await unbound_running(host) is False:",
+  "new": "    if False:",
+  "tests": "tests/test_dns_write.py -k \"test_after_an_access_list_change_unbound_must_still_run\""
+ },
+ {
+  "name": "a stopped Unbound does not unverify the change",
+  "file": "app/services/network_change_service.py",
+  "old": "        verified = False\n        mismatches = [*mismatches, \"unbound_not_running\"]",
+  "new": "        mismatches = [*mismatches, \"unbound_not_running\"]",
+  "tests": "tests/test_dns_write.py -k \"test_after_an_access_list_change_unbound_must_still_run\""
+ },
+ {
+  "name": "every DNS kind is asked whether Unbound runs",
+  "file": "app/services/network_change_service.py",
+  "old": "    if kind in RUNNING_CHECK_KINDS and await",
+  "new": "    if kind in DNS_KINDS and await",
+  "tests": "tests/test_dns_write.py -k \"test_other_dns_kinds_are_not_asked_whether_unbound_runs\""
+ },
+ {
+  "name": "an unreadable status counts as stopped",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return status == \"running\" if status else None",
+  "new": "return status == \"running\"",
+  "tests": "tests/test_dns_write.py -k \"test_unbound_running_reads_the_status_word\""
+ },
+ {
+  "name": "a failing status call counts as stopped",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "    except OpnsenseAPIError:\n        return None\n    status = str(data.get",
+  "new": "    except OpnsenseAPIError:\n        return False\n    status = str(data.get",
+  "tests": "tests/test_dns_write.py -k \"test_unbound_running_is_none_when_the_call_fails\""
+ },
+ {
+  "name": "a label may start with a hyphen",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "_LABEL = r\"[A-Za-z0-9_](?:",
+  "new": "_LABEL = r\"[A-Za-z0-9_-](?:",
+  "tests": "tests/test_dns_write.py -k \"test_domain_fields_take_proper_dns_labels_only\""
+ },
+ {
+  "name": "a label may be longer than 63 characters",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "{0,61}",
+  "new": "{0,200}",
+  "tests": "tests/test_dns_write.py -k \"test_domain_fields_take_proper_dns_labels_only\""
+ },
+ {
+  "name": "a wildcard may stand anywhere",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "rf\"(?:\\*\\.)?{_LABEL}",
+  "new": "rf\"(?:\\*\\.)*{_LABEL}",
+  "tests": "tests/test_dns_write.py -k \"test_domain_fields_take_proper_dns_labels_only\""
+ },
+ {
+  "name": "an empty label is allowed",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "_DOMAIN = re.compile(rf\"(?:\\*\\.)?{_LABEL}(?:\\.{_LABEL})*\")",
+  "new": "_DOMAIN = re.compile(rf\"(?:\\*\\.)?{_LABEL}(?:\\.(?:{_LABEL})?)*\")",
+  "tests": "tests/test_dns_write.py -k \"test_domain_fields_take_proper_dns_labels_only\""
+ },
+ {
+  "name": "the length of a name is not bounded",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "return len(text) <= MAX_DOMAIN and _DOMAIN.fullmatch(text) is not None",
+  "new": "return _DOMAIN.fullmatch(text) is not None",
+  "tests": "tests/test_dns_write.py -k \"test_domain_fields_take_proper_dns_labels_only\""
+ },
+ {
+  "name": "a domain list takes any text",
+  "file": "app/services/network_kinds_dns.py",
+  "old": "not all(_plain_domain(i) for i in items)",
+  "new": "False",
+  "tests": "tests/test_dns_write.py -k \"test_domain_lists_use_the_same_rule\""
+ },
+ {
+  "name": "a list field has the cap of one line",
+  "file": "app/services/network_change_service.py",
+  "old": "LIST_FIELD_CHARS = 4000",
+  "new": "LIST_FIELD_CHARS = 255",
+  "tests": "tests/test_dns_write.py -k \"test_a_list_field_may_be_longer_than_one_line or test_a_long_list_of_private_ranges\""
+ },
+ {
+  "name": "every field has the long cap",
+  "file": "app/services/network_change_service.py",
+  "old": "LIST_FIELD_CHARS if (kind, key) in LIST_FIELDS else 255",
+  "new": "LIST_FIELD_CHARS",
+  "tests": "tests/test_dns_write.py -k \"test_a_list_field_may_be_longer_than_one_line\""
+ }
+]

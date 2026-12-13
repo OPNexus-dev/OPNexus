@@ -53,6 +53,24 @@ INTENDED.update({("PUT", "/api/settings/approvals", "admin", "admin", True): "th
 INTENDED.update({("POST", f"/api/approvals/{{approval_id}}/{what}", role, scope, may_deploy): "approve and reject: approvals.decide, session only"
                  for what in ("approve", "reject") for role in SCOPES for scope in SCOPES[role] for may_deploy in (True, False)})
 
+# R30 (1.44, WP-12a): "Update now" on the DNS page is a POST that only reads (OPNexus reads the firewall again, throttled to once a minute, and
+# changes nothing on it): whoever may read hosts may ask it, and so may a read token. The old rules know the path as an ordinary write.
+INTENDED.update({("POST", "/api/hosts/{host_id}/dns/refresh", role, scope, may_deploy): "a POST that only reads (R30-1 refresh)"
+                 for role, scopes in (("admin", ("read",)), ("operator", ("read",)), ("read_only", (None, "read"))) for scope in scopes for may_deploy in (True, False)})
+
+# R31 (1.44, WP-14): the lease table is personal data (MAC addresses, device names). The permission hosts.leases is "secret": every built-in role
+# holds it in a browser session (read_only included, as it already sees the reservations with their MAC), but no token below scope admin does,
+# so a script with a read or deploy token (Grafana, an MCP client) never gets the device list. The old rules let any token read any GET.
+INTENDED.update({("GET", path, role, scope, may_deploy): "leases are personal data: tokens below admin never hold them (F2)"
+                 for path in ("/api/hosts/{host_id}/dhcp/leases", "/api/hosts/{host_id}/dns/localdata", "/api/addresses/leases",
+                         "/api/hosts/{host_id}/csv/kea_reservation", "/api/hosts/{host_id}/csv/dhcp_host", "/api/hosts/{host_id}/csv/isc_staticmap")      # P2-19: the CSV exports of devices; P2-12: the effective local data holds DHCP client names too; /api/addresses/leases is the live lease search of the address overview (P2-11)
+                 for role in SCOPES for scope in ("read", "deploy") if scope in SCOPES[role] for may_deploy in (True, False)})
+
+# P2-06 (1.44): the bulk change writes like a single network change (policy.deploy, an approval-register route), so with "operators may deploy"
+# off only an administrator makes it. The old rules do not know the path (they list network/changes) and let an operator write below /api.
+INTENDED.update({("POST", "/api/hosts/{host_id}/network/batches", "operator", scope, False): "a batch writes like a network change: needs policy.deploy"
+                 for scope in (None, "deploy")})
+
 
 def _flatten(routes, prefix=""):
     for route in routes:
