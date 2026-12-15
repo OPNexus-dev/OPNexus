@@ -116,6 +116,7 @@ OPERATOR_ALLOWED_WRITES = {
     ("POST", "/api/hosts/x/csv/x/parse"),   # reads a CSV file and the firewall, writes nothing (P2-19)
     ("POST", "/api/hosts/x/dhcp/migration/batch"),   # reads the ISC configuration and the Kea objects, writes nothing; the rows go to the batch routes (P2-20)
     ("POST", "/api/hosts/x/network/batches/preview"),   # plans up to 100 DNS/DHCP changes against the firewall; reads only (P2-06)
+    ("POST", "/api/hosts/x/ha-sync/restart/preview"),   # reads the HA settings and the partner list, writes nothing (1.45 K3)
     ("POST", "/api/hosts/x/restore/preview"),
     ("POST", "/api/hosts/x/rule-cleanup/preview"),
     ("POST", "/api/mcp"),

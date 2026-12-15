@@ -1,0 +1,23 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-14",
+    "note": "getPeer answer of the primary; body key of add/set is `peer`"
+  },
+  "peer": {
+    "name": "host-a",
+    "role": {
+      "primary": {
+        "value": "Primary",
+        "selected": 1
+      },
+      "standby": {
+        "value": "Standby",
+        "selected": 0
+      }
+    },
+    "url": "http://198.18.30.2:8001/"
+  }
+}

@@ -17,6 +17,8 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('GET', '/api/addresses', 'hosts.read', ''),   # search over the caches; MAC addresses and ISC assignments only for a caller with hosts.leases (audited) (P2-11)
     ('GET', '/api/addresses/conflicts', 'hosts.read', ''),   # hints from the caches, no firewall call (P2-11)
     ('GET', '/api/addresses/leases', 'hosts.leases', ''),   # personal data: live lease search over at most 10 firewalls, audited, never stored (P2-11)
+    ('GET', '/api/addresses/networks', 'hosts.read', ''),   # the IPv4 networks the firewalls have interfaces in, for the free-address search (no firewall call)
+    ('GET', '/api/addresses/free', 'hosts.read', ''),   # network-wide free addresses over every firewall's configuration; with hosts.leases also the live leases (audited)
     ('GET', '/api/hosts/{host_id}/dhcp/free', 'hosts.read', ''),   # free addresses outside the pools; with hosts.leases also the live leases (audited) (P2-11)
     # ── adopt_routes
     ('POST', '/api/aliases/adopt', 'policy.write', ''),
@@ -142,6 +144,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     # P2-09
     ('GET', '/api/hosts/{host_id}/dhcp/ha', 'hosts.read', ''),   # Kea HA settings of one node, configuration only, no secret
     ('GET', '/api/clusters/{cluster_name}/dhcp/ha', 'hosts.read', ''),   # reads every node of the cluster, writes nothing
+    ('GET', '/api/hosts/{host_id}/dhcp/ha/state', 'hosts.read', ''),   # 1.45 K4: normalised Kea HA state from one read of the Kea log; no log line, MAC address or client id leaves
     # P2-10
     ('GET', '/api/hosts/{host_id}/dhcp/more', 'hosts.read', ''),   # radvd, relay, Kea v6, Kea DDNS: configuration only, no key
     # P2-13
@@ -150,6 +153,8 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('GET', '/api/hosts/{host_id}/dhcp/migration', 'hosts.read', ''),   # P2-13: the report; items with MAC addresses and names only for hosts.leases (audited), reads only
     # P2-20: the rows of the batch change of ONE interface (option values: hosts.prepare; hosts.read in the handler; assignments only with hosts.leases). READS ONLY: the batch routes write.
     ('POST', '/api/hosts/{host_id}/dhcp/migration/batch', 'hosts.prepare', ''),
+    # H5 (e): "ISC is off, go on": reads the services fresh and the ISC configuration (interface names only), writes nothing, no approval entry
+    ('GET', '/api/hosts/{host_id}/dhcp/migration/isc-state', 'hosts.read', ''),
     # ── diagnostics
     ('POST', '/api/hosts/{host_id}/diagnostics/dns', 'hosts.prepare', ''),
     ('POST', '/api/hosts/{host_id}/diagnostics/ping', 'hosts.prepare', ''),
@@ -275,6 +280,11 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     # preview: `hosts.prepare` AND, in the handler, `hosts.read` (the rows carry current values); execute: deploy tier, register entry network.batch_execute
     ('POST', '/api/hosts/{host_id}/network/batches', 'hosts.operate', ''),
     ('POST', '/api/hosts/{host_id}/network/batches/preview', 'hosts.prepare', ''),
+    # 1.45 K2: puts a batch live that was saved with `defer_apply` (no content of its own: the rows were approved at the save; listed as an operation, not a register route)
+    ('POST', '/api/hosts/{host_id}/network/batches/{batch_id}/apply', 'hosts.operate', ''),
+    # ── ha-sync (1.45 K3): trigger OPNsense's own config sync (`core/hasync_status/restart/...` on the source). preview: reads only; execute: register entry ha_sync.restart
+    ('POST', '/api/hosts/{host_id}/ha-sync/restart', 'hosts.operate', ''),
+    ('POST', '/api/hosts/{host_id}/ha-sync/restart/preview', 'hosts.prepare', ''),
     # ── network-csv
     # P2-19: the Unbound export holds no personal data; the others hold MAC addresses and device names (hosts.leases: no token below admin; audited, not for MCP).
     # The parse READS (the file and the firewall) and answers the rows of a batch change: it writes nothing, so it is no register route; the handler also needs hosts.read.

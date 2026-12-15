@@ -58,6 +58,7 @@ _LABELS = {
     "rule_expiry_problem": "Regel-Ablauf nicht ausgeführt",
     "network_batch_partial": "Sammeländerung nicht sauber beendet",
     "dhcp_pool_exhausted": "DHCP-Bereich fast voll",
+    "kea_ha_partner": "Kea-HA: Partner nicht erreichbar",
     "test": "Testbenachrichtigung",
 }
 

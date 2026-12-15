@@ -207,13 +207,15 @@ def read_services(services: DhcpServices, listed: LeaseList) -> list[str]:
             if getattr(services, name).installed and getattr(services, name).enabled is not False and name not in listed.unavailable]
 
 
-async def audit_personal_view(action: str, host: OpnsenseHost, *, rows: int, services: list[str] | None = None) -> None:
+async def audit_personal_view(action: str, host: OpnsenseHost, *, rows: int, services: list[str] | None = None, listing: str | None = None) -> None:
     """Record that personal data (the lease table, an export, a search over leases) was shown: kind `dhcp`, the `action` (e.g. `leases.view`), the
-    firewall, the number of rows and the services. The actor is the account of the request (audit context). NEVER the rows, a name, a MAC address
+    firewall, the number of rows, the services and, for an export, which list it was (`listing`, e.g. `dns_host`: a fixed name, not content). The actor is the account of the request (audit context). NEVER the rows, a name, a MAC address
     or the text of a filter or search: the entry answers "who looked at the devices of which firewall, when", not "what did they see" (Q7-10)."""
     details: dict = {"rows": int(rows)}
     if services is not None:
         details["services"] = [name for name in BACKENDS if name in services]
+    if listing:
+        details["list"] = listing
     await audit_service.persist(kind="dhcp", action=action, host_id=str(host.id), host_name=host.name, status="ok", details=details)
 
 

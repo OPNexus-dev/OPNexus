@@ -263,6 +263,65 @@ def free_addresses(copy: HostDhcpCopy, network: ipaddress.IPv4Network, count: in
     return out
 
 
+def is_wan(iface) -> bool:
+    """An interface that is the firewall's uplink: assigned as `wan`, or described as WAN."""
+    return (iface.identifier or "").lower() == "wan" or (iface.description or "").strip().lower() == "wan"
+
+
+def known_networks(copies: Iterable[HostDhcpCopy]) -> list[tuple[ipaddress.IPv4Network, list[str], bool]]:
+    """The IPv4 networks some firewall has an interface in (enabled interfaces, from their CIDR addresses), each with the names of those firewalls and
+    whether the network is WAN-only (every interface in it is a WAN interface), sorted: LAN-side networks first, then WAN-only ones, each by address.
+    Host routes and networks larger than a free-address search accepts are left out."""
+    found: dict[ipaddress.IPv4Network, tuple[set[str], list[bool]]] = {}
+    for copy in copies:
+        for iface in copy.data.interfaces:
+            if not iface.enabled:
+                continue
+            for text in iface.addresses:
+                try:
+                    net = ipaddress.ip_interface(text.strip().split("%")[0]).network
+                except ValueError:
+                    continue
+                if net.version == 4 and MIN_PREFIX <= net.prefixlen <= 30 and not net.is_link_local:
+                    names, wans = found.setdefault(net, (set(), []))
+                    names.add(copy.host_name)
+                    wans.append(is_wan(iface))
+    rows = [(net, sorted(names), all(wans)) for net, (names, wans) in found.items()]
+    return sorted(rows, key=lambda r: (r[2], int(r[0].network_address), r[0].prefixlen))
+
+
+def hosts_in_network(copies: Iterable[HostDhcpCopy], network: ipaddress.IPv4Network) -> list[HostDhcpCopy]:
+    """The firewalls that have an enabled interface inside `network`."""
+    out = []
+    for copy in copies:
+        for iface in copy.data.interfaces:
+            if iface.enabled and any((ip := ip_of(a)) is not None and ip.version == 4 and ip in network for a in iface.addresses):
+                out.append(copy)
+                break
+    return out
+
+
+def free_in_network(copies: Iterable[HostDhcpCopy], entries: Iterable[AddressHit], network: ipaddress.IPv4Network, count: int, *,
+                    extra_used: Iterable[int] = ()) -> list[str]:
+    """Network-wide: the first `count` addresses of `network` that no firewall knows as taken. Taken = an address in ANY entry (interfaces, virtual IPs,
+    reservations, DNS overrides, NAT targets, the management address of every firewall) or in a pool of ANY firewall, or one of `extra_used` (live
+    leases). One firewall alone does not know the interface address of its neighbour, so the old per-firewall answer offered it as free."""
+    used = {int(ip) for hit in entries if (ip := ip_of(hit.address)) is not None and ip.version == 4} | set(extra_used)
+    ranges = [r for copy in copies for r in pool_ranges(copy)]
+    pools = merged(ranges)
+    starts = [low for low, _ in pools]
+    out: list[str] = []
+    for ip in network.hosts():
+        n = int(ip)
+        at = bisect.bisect_right(starts, n) - 1
+        if n in used or (at >= 0 and n <= pools[at][1]):
+            continue
+        out.append(str(ip))
+        if len(out) >= min(count, MAX_FREE):
+            break
+    return out
+
+
 # ── loading (reads the database only) ───────────────────────────────────────────────────────────────────────────
 
 def source_info(copies: Iterable[HostDhcpCopy]) -> list[AddressSourceInfo]:

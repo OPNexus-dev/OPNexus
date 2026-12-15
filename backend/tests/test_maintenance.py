@@ -9,6 +9,13 @@ from app.services import backup_store
 from tests.test_rules import _create_host
 
 
+@pytest.fixture(autouse=True)
+def _no_carp_wait(monkeypatch):
+    """The CARP self-confirmation (1.45) waits out the 5 s minimum time of the hand confirmation: not in tests."""
+    from app.routers import maintenance as router
+    async def no_sleep(seconds): return None
+    monkeypatch.setattr(router,"_sleep",no_sleep)
+
 def mock_reads(mock,base='https://fw1.test',carp=None,status='none',running='ready',version='26.7.3'):
     mock.get(f'{base}/api/diagnostics/interface/get_vip_status').respond(200,json={'rows':[{'status':carp}] if carp else []})
     mock.get(f'{base}/api/core/firmware/info').respond(200,json={'product_version':version})
@@ -176,11 +183,8 @@ async def test_carp_handover_and_return_are_preview_bound_and_verified(client,re
     wrong=await client.post(f"/api/hosts/{primary['id']}/maintenance/carp-execute",json={'preview_id':plan['preview_id'],'confirm_name':'wrong','acknowledge_downtime':True})
     assert wrong.status_code==409 and switch.call_count==0
     entered=await client.post(f"/api/hosts/{primary['id']}/maintenance/carp-execute",json={'preview_id':plan['preview_id'],'confirm_name':'fw-primary','acknowledge_downtime':True})
-    assert entered.status_code==200 and entered.json()['status']=='submitted' and switch.call_count==1
-    async with SessionLocal() as db:
-        op=await db.get(HostOperation,uuid.UUID(entered.json()['id']));op.started_at=datetime.now(timezone.utc)-timedelta(seconds=6);await db.commit()
-    acknowledged=await client.post(f"/api/hosts/{primary['id']}/maintenance/{entered.json()['id']}/acknowledge",json={'confirm_name':'fw-primary'})
-    assert acknowledged.status_code==200,acknowledged.text
+    # 1.45: the roles read back right away prove the handover, so it closes itself (details: test_maintenance_h4.py)
+    assert entered.status_code==200 and entered.json()['status']=='acknowledged' and switch.call_count==1
 
     # fw-secondary is now a legitimate MASTER, so the plain role checks alone
     # would let its own "enter maintenance" through — but fw-primary is still
@@ -192,11 +196,7 @@ async def test_carp_handover_and_return_are_preview_bound_and_verified(client,re
     leave=(await client.post(f"/api/hosts/{primary['id']}/maintenance/carp-preview")).json()
     assert leave['action']=='carp_leave' and leave['state']['carp_maintenance_mode'] is True
     restored=await client.post(f"/api/hosts/{primary['id']}/maintenance/carp-execute",json={'preview_id':leave['preview_id'],'confirm_name':'fw-primary','acknowledge_downtime':True})
-    assert restored.status_code==200 and restored.json()['status']=='submitted' and switch.call_count==2
-    async with SessionLocal() as db:
-        op=await db.get(HostOperation,uuid.UUID(restored.json()['id']));op.started_at=datetime.now(timezone.utc)-timedelta(seconds=6);await db.commit()
-    acknowledged=await client.post(f"/api/hosts/{primary['id']}/maintenance/{restored.json()['id']}/acknowledge",json={'confirm_name':'fw-primary'})
-    assert acknowledged.status_code==200,acknowledged.text
+    assert restored.status_code==200 and restored.json()['status']=='acknowledged' and switch.call_count==2
 
 
 @pytest.mark.asyncio

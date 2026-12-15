@@ -1,0 +1,817 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-14",
+    "note": "Kea log, state lines only (per-client lines carry MAC and client id and are dropped)"
+  },
+  "filters": "HA_",
+  "origin": "kea",
+  "current": 1,
+  "rows": [
+    {
+      "timestamp": "2026-12-14T22:44:01",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "11712",
+      "rnum": 12,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4967b6ab1010] HA_LOCAL_DHCP_ENABLE local DHCP service is enabled while the host-a is in the HOT-STANDBY state"
+    },
+    {
+      "timestamp": "2026-12-14T22:44:01",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "11712",
+      "rnum": 14,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4967b6ab1010] HA_STATE_TRANSITION host-a: server transitions from READY to HOT-STANDBY state, partner state is READY"
+    },
+    {
+      "timestamp": "2026-12-14T22:43:41",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "11712",
+      "rnum": 21,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4967b6a84810] HA_STATE_TRANSITION host-a: server transitions from SYNCING to READY state, partner state is WAITING"
+    },
+    {
+      "timestamp": "2026-12-14T22:43:41",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "11712",
+      "rnum": 27,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4967b6a84810] HA_STATE_TRANSITION host-a: server transitions from WAITING to SYNCING state, partner state is WAITING"
+    },
+    {
+      "timestamp": "2026-12-14T22:43:27",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "11712",
+      "rnum": 32,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4967b6a69010] HA_SERVICE_STARTED host-a: started high availability service in hot-standby mode as primary server"
+    },
+    {
+      "timestamp": "2026-12-14T22:43:27",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "11712",
+      "rnum": 33,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4967b6a69010] HA_LOCAL_DHCP_DISABLE local DHCP service is disabled while the host-a is in the WAITING state"
+    },
+    {
+      "timestamp": "2026-12-14T22:43:27",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "11712",
+      "rnum": 44,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4967b6a69010] HA_INIT_OK loading High Availability hooks library successful"
+    },
+    {
+      "timestamp": "2026-12-14T22:43:27",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "11712",
+      "rnum": 45,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4967b6a69010] HA_CONFIGURATION_SUCCESSFUL HA hook library has been successfully configured"
+    },
+    {
+      "timestamp": "2026-12-14T22:43:26",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "30276",
+      "rnum": 72,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x1e8fb8469010] HA_DEINIT_OK unloading High Availability hooks library successful"
+    },
+    {
+      "timestamp": "2026-12-14T22:42:37",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "30276",
+      "rnum": 81,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x1e8fb84b4010] HA_LOCAL_DHCP_ENABLE local DHCP service is enabled while the host-a is in the HOT-STANDBY state"
+    },
+    {
+      "timestamp": "2026-12-14T22:42:37",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "30276",
+      "rnum": 83,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x1e8fb84b4010] HA_STATE_TRANSITION host-a: server transitions from READY to HOT-STANDBY state, partner state is READY"
+    },
+    {
+      "timestamp": "2026-12-14T22:42:26",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "30276",
+      "rnum": 89,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x1e8fb84b3810] HA_STATE_TRANSITION host-a: server transitions from SYNCING to READY state, partner state is WAITING"
+    },
+    {
+      "timestamp": "2026-12-14T22:42:26",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "30276",
+      "rnum": 95,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x1e8fb84b3810] HA_STATE_TRANSITION host-a: server transitions from WAITING to SYNCING state, partner state is WAITING"
+    },
+    {
+      "timestamp": "2026-12-14T22:42:16",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Warning",
+      "process_name": "kea-dhcp4",
+      "pid": "30276",
+      "rnum": 97,
+      "line": " WARN  [kea-dhcp4.ha-hooks.0x1e8fb84b3810] HA_HEARTBEAT_COMMUNICATIONS_FAILED host-a: failed to send heartbeat to host-b (http://198.18.30.3:8000/): Operation timed out"
+    },
+    {
+      "timestamp": "2026-12-14T22:41:55",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "30276",
+      "rnum": 102,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x1e8fb8469010] HA_SERVICE_STARTED host-a: started high availability service in hot-standby mode as primary server"
+    },
+    {
+      "timestamp": "2026-12-14T22:41:55",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "30276",
+      "rnum": 103,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x1e8fb8469010] HA_LOCAL_DHCP_DISABLE local DHCP service is disabled while the host-a is in the WAITING state"
+    },
+    {
+      "timestamp": "2026-12-14T22:41:55",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "30276",
+      "rnum": 114,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x1e8fb8469010] HA_INIT_OK loading High Availability hooks library successful"
+    },
+    {
+      "timestamp": "2026-12-14T22:41:55",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "30276",
+      "rnum": 115,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x1e8fb8469010] HA_CONFIGURATION_SUCCESSFUL HA hook library has been successfully configured"
+    },
+    {
+      "timestamp": "2026-12-14T22:41:54",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "80300",
+      "rnum": 145,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4993e4e69010] HA_DEINIT_OK unloading High Availability hooks library successful"
+    },
+    {
+      "timestamp": "2026-12-14T22:38:56",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "80300",
+      "rnum": 164,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4993e4e89810] HA_LOCAL_DHCP_ENABLE local DHCP service is enabled while the host-a is in the HOT-STANDBY state"
+    },
+    {
+      "timestamp": "2026-12-14T22:38:56",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "80300",
+      "rnum": 166,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4993e4e89810] HA_STATE_TRANSITION host-a: server transitions from READY to HOT-STANDBY state, partner state is READY"
+    },
+    {
+      "timestamp": "2026-12-14T22:38:45",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "80300",
+      "rnum": 172,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4993e4e89010] HA_STATE_TRANSITION host-a: server transitions from SYNCING to READY state, partner state is WAITING"
+    },
+    {
+      "timestamp": "2026-12-14T22:38:45",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "80300",
+      "rnum": 178,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4993e4e89010] HA_STATE_TRANSITION host-a: server transitions from WAITING to SYNCING state, partner state is WAITING"
+    },
+    {
+      "timestamp": "2026-12-14T22:38:27",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "80300",
+      "rnum": 183,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4993e4e69010] HA_SERVICE_STARTED host-a: started high availability service in hot-standby mode as primary server"
+    },
+    {
+      "timestamp": "2026-12-14T22:38:27",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "80300",
+      "rnum": 184,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4993e4e69010] HA_LOCAL_DHCP_DISABLE local DHCP service is disabled while the host-a is in the WAITING state"
+    },
+    {
+      "timestamp": "2026-12-14T22:38:27",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "80300",
+      "rnum": 195,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4993e4e69010] HA_INIT_OK loading High Availability hooks library successful"
+    },
+    {
+      "timestamp": "2026-12-14T22:38:27",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "80300",
+      "rnum": 196,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4993e4e69010] HA_CONFIGURATION_SUCCESSFUL HA hook library has been successfully configured"
+    },
+    {
+      "timestamp": "2026-12-14T22:38:27",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "87082",
+      "rnum": 222,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x308049869010] HA_DEINIT_OK unloading High Availability hooks library successful"
+    },
+    {
+      "timestamp": "2026-12-14T22:38:23",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "87082",
+      "rnum": 226,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x3080498af010] HA_STATE_TRANSITION host-a: server transitions from HOT-STANDBY to PARTNER-DOWN state, partner state is UNDEFINED"
+    },
+    {
+      "timestamp": "2026-12-14T22:38:23",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Warning",
+      "process_name": "kea-dhcp4",
+      "pid": "87082",
+      "rnum": 227,
+      "line": " WARN  [kea-dhcp4.ha-hooks.0x3080498af010] HA_COMMUNICATION_INTERRUPTED host-a: communication with host-b is interrupted"
+    },
+    {
+      "timestamp": "2026-12-14T22:38:23",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Warning",
+      "process_name": "kea-dhcp4",
+      "pid": "87082",
+      "rnum": 228,
+      "line": " WARN  [kea-dhcp4.ha-hooks.0x3080498af010] HA_HEARTBEAT_COMMUNICATIONS_FAILED host-a: failed to send heartbeat to host-b (http://198.18.30.3:8001/): Operation timed out"
+    },
+    {
+      "timestamp": "2026-12-14T22:38:03",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Warning",
+      "process_name": "kea-dhcp4",
+      "pid": "87082",
+      "rnum": 229,
+      "line": " WARN  [kea-dhcp4.ha-hooks.0x308049889010] HA_HEARTBEAT_COMMUNICATIONS_FAILED host-a: failed to send heartbeat to host-b (http://198.18.30.3:8001/): Operation timed out"
+    },
+    {
+      "timestamp": "2026-12-14T22:37:42",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Warning",
+      "process_name": "kea-dhcp4",
+      "pid": "87082",
+      "rnum": 232,
+      "line": " WARN  [kea-dhcp4.ha-hooks.0x3080498af810] HA_HEARTBEAT_COMMUNICATIONS_FAILED host-a: failed to send heartbeat to host-b (http://198.18.30.3:8001/): Operation timed out"
+    },
+    {
+      "timestamp": "2026-12-14T22:36:50",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "87082",
+      "rnum": 235,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x3080498af010] HA_LOCAL_DHCP_ENABLE local DHCP service is enabled while the host-a is in the HOT-STANDBY state"
+    },
+    {
+      "timestamp": "2026-12-14T22:36:50",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "87082",
+      "rnum": 237,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x3080498af010] HA_STATE_TRANSITION host-a: server transitions from READY to HOT-STANDBY state, partner state is HOT-STANDBY"
+    },
+    {
+      "timestamp": "2026-12-14T22:36:50",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "87082",
+      "rnum": 239,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x3080498af010] HA_STATE_TRANSITION host-a: server transitions from SYNCING to READY state, partner state is HOT-STANDBY"
+    },
+    {
+      "timestamp": "2026-12-14T22:36:50",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "87082",
+      "rnum": 245,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x3080498af010] HA_STATE_TRANSITION host-a: server transitions from WAITING to SYNCING state, partner state is HOT-STANDBY"
+    },
+    {
+      "timestamp": "2026-12-14T22:36:40",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "87082",
+      "rnum": 251,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x308049869010] HA_SERVICE_STARTED host-a: started high availability service in hot-standby mode as primary server"
+    },
+    {
+      "timestamp": "2026-12-14T22:36:40",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "87082",
+      "rnum": 252,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x308049869010] HA_LOCAL_DHCP_DISABLE local DHCP service is disabled while the host-a is in the WAITING state"
+    },
+    {
+      "timestamp": "2026-12-14T22:36:40",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "87082",
+      "rnum": 263,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x308049869010] HA_INIT_OK loading High Availability hooks library successful"
+    },
+    {
+      "timestamp": "2026-12-14T22:36:40",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "87082",
+      "rnum": 264,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x308049869010] HA_CONFIGURATION_SUCCESSFUL HA hook library has been successfully configured"
+    },
+    {
+      "timestamp": "2026-12-14T22:36:39",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 290,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x196a9f869010] HA_DEINIT_OK unloading High Availability hooks library successful"
+    },
+    {
+      "timestamp": "2026-12-14T22:35:14",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 393,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x196a9f8af010] HA_LOCAL_DHCP_ENABLE local DHCP service is enabled while the host-a is in the HOT-STANDBY state"
+    },
+    {
+      "timestamp": "2026-12-14T22:35:14",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 395,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x196a9f8af010] HA_STATE_TRANSITION host-a: server transitions from PARTNER-DOWN to HOT-STANDBY state, partner state is READY"
+    },
+    {
+      "timestamp": "2026-12-14T22:34:52",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Warning",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 452,
+      "line": " WARN  [kea-dhcp4.ha-hooks.0x196a9f884810] HA_COMMUNICATION_INTERRUPTED host-a: communication with host-b is interrupted"
+    },
+    {
+      "timestamp": "2026-12-14T22:34:52",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Warning",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 453,
+      "line": " WARN  [kea-dhcp4.ha-hooks.0x196a9f884810] HA_HEARTBEAT_COMMUNICATIONS_FAILED host-a: failed to send heartbeat to host-b (http://198.18.30.3:8001/): Operation timed out"
+    },
+    {
+      "timestamp": "2026-12-14T22:34:31",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Warning",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 538,
+      "line": " WARN  [kea-dhcp4.ha-hooks.0x196a9f8b6010] HA_COMMUNICATION_INTERRUPTED host-a: communication with host-b is interrupted"
+    },
+    {
+      "timestamp": "2026-12-14T22:34:31",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Warning",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 539,
+      "line": " WARN  [kea-dhcp4.ha-hooks.0x196a9f8b6010] HA_HEARTBEAT_COMMUNICATIONS_FAILED host-a: failed to send heartbeat to host-b (http://198.18.30.3:8001/): Operation timed out"
+    },
+    {
+      "timestamp": "2026-12-14T22:34:10",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 627,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x196a9f889810] HA_STATE_TRANSITION host-a: server transitions from HOT-STANDBY to PARTNER-DOWN state, partner state is UNDEFINED"
+    },
+    {
+      "timestamp": "2026-12-14T22:34:10",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Warning",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 629,
+      "line": " WARN  [kea-dhcp4.ha-hooks.0x196a9f889810] HA_COMMUNICATION_INTERRUPTED host-a: communication with host-b is interrupted"
+    },
+    {
+      "timestamp": "2026-12-14T22:32:14",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 890,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x196a9f889010] HA_LOCAL_DHCP_ENABLE local DHCP service is enabled while the host-a is in the HOT-STANDBY state"
+    },
+    {
+      "timestamp": "2026-12-14T22:32:14",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 892,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x196a9f889010] HA_STATE_TRANSITION host-a: server transitions from READY to HOT-STANDBY state, partner state is HOT-STANDBY"
+    },
+    {
+      "timestamp": "2026-12-14T22:32:04",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 895,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x196a9f889010] HA_STATE_TRANSITION host-a: server transitions from SYNCING to READY state, partner state is PARTNER-DOWN"
+    },
+    {
+      "timestamp": "2026-12-14T22:32:04",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 901,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x196a9f889010] HA_STATE_TRANSITION host-a: server transitions from WAITING to SYNCING state, partner state is PARTNER-DOWN"
+    },
+    {
+      "timestamp": "2026-12-14T22:31:53",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 907,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x196a9f869010] HA_SERVICE_STARTED host-a: started high availability service in hot-standby mode as primary server"
+    },
+    {
+      "timestamp": "2026-12-14T22:31:53",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 908,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x196a9f869010] HA_LOCAL_DHCP_DISABLE local DHCP service is disabled while the host-a is in the WAITING state"
+    },
+    {
+      "timestamp": "2026-12-14T22:31:53",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 919,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x196a9f869010] HA_INIT_OK loading High Availability hooks library successful"
+    },
+    {
+      "timestamp": "2026-12-14T22:31:53",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "18451",
+      "rnum": 920,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x196a9f869010] HA_CONFIGURATION_SUCCESSFUL HA hook library has been successfully configured"
+    },
+    {
+      "timestamp": "2026-12-14T22:29:45",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "2047",
+      "rnum": 946,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x135d54669010] HA_DEINIT_OK unloading High Availability hooks library successful"
+    },
+    {
+      "timestamp": "2026-12-14T22:28:22",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "2047",
+      "rnum": 1103,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x135d546b6010] HA_STATE_TRANSITION host-a: server transitions from READY to HOT-STANDBY state, partner state is HOT-STANDBY"
+    },
+    {
+      "timestamp": "2026-12-14T22:28:11",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "2047",
+      "rnum": 1106,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x135d54682810] HA_STATE_TRANSITION host-a: server transitions from SYNCING to READY state, partner state is PARTNER-DOWN"
+    },
+    {
+      "timestamp": "2026-12-14T22:28:11",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "2047",
+      "rnum": 1112,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x135d54682810] HA_STATE_TRANSITION host-a: server transitions from WAITING to SYNCING state, partner state is PARTNER-DOWN"
+    },
+    {
+      "timestamp": "2026-12-14T22:28:00",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "2047",
+      "rnum": 1118,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x135d54669010] HA_SERVICE_STARTED host-a: started high availability service in hot-standby mode as primary server"
+    },
+    {
+      "timestamp": "2026-12-14T22:28:00",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "2047",
+      "rnum": 1119,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x135d54669010] HA_LOCAL_DHCP_DISABLE local DHCP service is disabled while the host-a is in the WAITING state"
+    },
+    {
+      "timestamp": "2026-12-14T22:28:00",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "2047",
+      "rnum": 1130,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x135d54669010] HA_INIT_OK loading High Availability hooks library successful"
+    },
+    {
+      "timestamp": "2026-12-14T22:28:00",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "2047",
+      "rnum": 1131,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x135d54669010] HA_CONFIGURATION_SUCCESSFUL HA hook library has been successfully configured"
+    },
+    {
+      "timestamp": "2026-12-14T22:26:35",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "43556",
+      "rnum": 1157,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4a99a0e69010] HA_DEINIT_OK unloading High Availability hooks library successful"
+    },
+    {
+      "timestamp": "2026-12-14T22:23:12",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "43556",
+      "rnum": 1843,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4a99a0e89810] HA_STATE_TRANSITION host-a: server transitions from READY to HOT-STANDBY state, partner state is READY"
+    },
+    {
+      "timestamp": "2026-12-14T22:23:01",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "43556",
+      "rnum": 1849,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4a99a0eb3810] HA_STATE_TRANSITION host-a: server transitions from SYNCING to READY state, partner state is WAITING"
+    },
+    {
+      "timestamp": "2026-12-14T22:23:01",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "43556",
+      "rnum": 1855,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4a99a0eb3810] HA_STATE_TRANSITION host-a: server transitions from WAITING to SYNCING state, partner state is WAITING"
+    },
+    {
+      "timestamp": "2026-12-14T22:18:33",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "79611",
+      "rnum": 2982,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4694a8084810] HA_STATE_TRANSITION host-a: server transitions from READY to HOT-STANDBY state, partner state is READY"
+    },
+    {
+      "timestamp": "2026-12-14T22:18:22",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "79611",
+      "rnum": 2988,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4694a8084810] HA_STATE_TRANSITION host-a: server transitions from SYNCING to READY state, partner state is WAITING"
+    },
+    {
+      "timestamp": "2026-12-14T22:18:22",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "79611",
+      "rnum": 2994,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x4694a8084810] HA_STATE_TRANSITION host-a: server transitions from WAITING to SYNCING state, partner state is WAITING"
+    },
+    {
+      "timestamp": "2026-12-14T22:14:00",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "61616",
+      "rnum": 3169,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x21f1b62af810] HA_STATE_TRANSITION host-a: server transitions from READY to HOT-STANDBY state, partner state is READY"
+    },
+    {
+      "timestamp": "2026-12-14T22:13:50",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "61616",
+      "rnum": 3175,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x21f1b6289010] HA_STATE_TRANSITION host-a: server transitions from SYNCING to READY state, partner state is WAITING"
+    },
+    {
+      "timestamp": "2026-12-14T22:13:50",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "61616",
+      "rnum": 3181,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x21f1b6289010] HA_STATE_TRANSITION host-a: server transitions from WAITING to SYNCING state, partner state is WAITING"
+    },
+    {
+      "timestamp": "2026-12-14T22:09:11",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "41674",
+      "rnum": 3289,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x382311e89810] HA_STATE_TRANSITION host-a: server transitions from READY to HOT-STANDBY state, partner state is READY"
+    },
+    {
+      "timestamp": "2026-12-14T22:09:01",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "41674",
+      "rnum": 3295,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x382311eb3010] HA_STATE_TRANSITION host-a: server transitions from SYNCING to READY state, partner state is WAITING"
+    },
+    {
+      "timestamp": "2026-12-14T22:09:01",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Informational",
+      "process_name": "kea-dhcp4",
+      "pid": "41674",
+      "rnum": 3301,
+      "line": " INFO  [kea-dhcp4.ha-hooks.0x382311eb3010] HA_STATE_TRANSITION host-a: server transitions from WAITING to SYNCING state, partner state is WAITING"
+    },
+    {
+      "timestamp": "2026-12-14T22:06:24",
+      "parser": "SysLogFormatRFC5424",
+      "facility": 16,
+      "severity": "Error",
+      "process_name": "kea-dhcp4",
+      "pid": "32781",
+      "rnum": 3396,
+      "line": " ERROR [kea-dhcp4.ha-hooks.0x35f090869010] HA_CONFIGURATION_FAILED failed to configure High Availability hooks library: no peer configuration specified for the 'host-a'"
+    }
+  ],
+  "total_rows": 80,
+  "rowCount": 80,
+  "total": 80
+}

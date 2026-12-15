@@ -21,7 +21,7 @@ export interface FieldDef {
 
 /** The kinds of Unbound (dns.ts) and of the DHCP services (dhcp.ts); every other kind is a "core" kind. Keep in step with NetworkKind (lib/api.ts). */
 export type DnsKind = "dns_host" | "dns_forward" | "dns_dot" | "dns_host_alias" | "dns_acl" | "dnsmasq_domain" | "unbound_settings" | "dnsmasq_settings" | "dns_dnsbl";
-export type DhcpKind = "dhcp_host" | "kea_subnet" | "kea_reservation" | "dhcp_range" | "kea_option" | "dnsmasq_option" | "dnsmasq_boot" | "dnsmasq_tag" | "kea_settings";
+export type DhcpKind = "dhcp_host" | "kea_subnet" | "kea_reservation" | "dhcp_range" | "kea_option" | "dnsmasq_option" | "dnsmasq_boot" | "dnsmasq_tag" | "kea_settings" | "kea_peer";
 /** The settings objects (one per firewall, only "set", no uuid; the fields are dotted paths such as "general.dnssec"). Same set as SINGLETON_KINDS in the backend. */
 export const SETTINGS_KINDS: ReadonlySet<string> = new Set(["unbound_settings", "dnsmasq_settings", "kea_settings"]);
 export type CoreKind = Exclude<NetworkKind, DnsKind | DhcpKind>;

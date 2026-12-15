@@ -141,7 +141,14 @@ export function translate(language: Language, key: string, params: TranslationPa
     value = (value as Record<string, unknown>)[part];
   }
   if (typeof value !== "string") return key;
-  return value.replace(/\{([^}]+)\}/g, (match, name: string) =>
+  // A count in the text: `{n, plural, one {# row} other {# rows}}` (a light form of ICU; `#` is the number, exactly 1 is "one", everything else "other").
+  // The catalog texts that use it are the ones that show a number a person reads ("1 row", not "1 rows").
+  const text = value.replace(/\{(\w+), plural, one \{([^{}]*)\} other \{([^{}]*)\}\}/g, (match, name: string, one: string, other: string) => {
+    if (!Object.prototype.hasOwnProperty.call(params, name)) return match;
+    const n = Number(params[name]);
+    return (n === 1 ? one : other).replace(/#/g, String(params[name]));
+  });
+  return text.replace(/\{([^}]+)\}/g, (match, name: string) =>
     Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match
   );
 }

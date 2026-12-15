@@ -3,6 +3,7 @@
 
 Run from the repository root:  python3 scripts/check_i18n.py
 Exits non-zero if
+  * a catalog holds the same key twice in one object (Python's json and JSON.parse keep the LAST one and drop the other without a word),
   * the two catalogs differ in keys or in {placeholders},
   * a backend ErrorCode has no `errors.<CODE>` entry,
   * the frontend references a static key (`t("a.b")`, `errorMessage(e, "a.b")`)
@@ -27,14 +28,33 @@ def flatten(node, prefix=""):
     return out
 
 
-de = flatten(json.loads((FRONTEND / "lib/i18n/de.json").read_text(encoding="utf-8")))
-en = flatten(json.loads((FRONTEND / "lib/i18n/en.json").read_text(encoding="utf-8")))
 problems = []
+
+
+def load_catalog(lang):
+    """The catalog as a dict; a key twice in the same object is a problem (the later text would silently win)."""
+    def no_duplicates(pairs):
+        seen = set()
+        for key, _ in pairs:
+            if key in seen:
+                problems.append(f"duplicate key in {lang}.json: {key} (twice in the same object, first key of it: {pairs[0][0]})")
+            seen.add(key)
+        return dict(pairs)
+    return json.loads((FRONTEND / f"lib/i18n/{lang}.json").read_text(encoding="utf-8"), object_pairs_hook=no_duplicates)
+
+
+def placeholders(text):
+    """The {names} of a text; a plural `{n, plural, one {# row} other {# rows}}` counts as the placeholder `n` (its branches are text)."""
+    return re.findall(r"\{(\w+)\}", re.sub(r"\{(\w+), plural, one \{[^{}]*\} other \{[^{}]*\}\}", r"{\1}", text))
+
+
+de = flatten(load_catalog("de"))
+en = flatten(load_catalog("en"))
 
 for key in sorted(set(de) ^ set(en)):
     problems.append(f"key only in {'de' if key in de else 'en'}: {key}")
 for key in sorted(set(de) & set(en)):
-    if sorted(re.findall(r"\{(\w+)\}", de[key])) != sorted(re.findall(r"\{(\w+)\}", en[key])):
+    if sorted(placeholders(de[key])) != sorted(placeholders(en[key])):
         problems.append(f"placeholder mismatch: {key}")
     if not de[key].strip() or not en[key].strip():
         problems.append(f"empty text: {key}")

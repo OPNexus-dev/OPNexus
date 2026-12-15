@@ -29,7 +29,7 @@ const plan = (over: Partial<BatchPreview> = {}): BatchPreview => ({
 describe("batch limits", () => {
   it("knows the same limit and the same eight kinds as the server", () => {
     expect(BATCH_MAX_ITEMS).toBe(100);
-    expect([...BATCH_KINDS].sort()).toEqual(["dhcp_host", "dhcp_range", "dns_dot", "dns_forward", "dns_host", "kea_option", "kea_reservation", "kea_subnet"]);
+    expect([...BATCH_KINDS].sort()).toEqual(["dhcp_host", "dhcp_range", "dns_dot", "dns_forward", "dns_host", "dnsmasq_settings", "kea_option", "kea_peer", "kea_reservation", "kea_settings", "kea_subnet", "unbound_settings"]);
     expect(BATCH_KINDS).not.toContain("vlan");
   });
 
@@ -62,8 +62,8 @@ describe("what a batch shows", () => {
 
   it("says where a finding applies: rows counted from 1, a cut list, or the whole batch", () => {
     expect(groupWhere(t, { rows: [] })).toBe("network.batch.noRows");
-    expect(groupWhere(t, { rows: [1, 4] })).toBe("network.batch.rows 2, 5");
-    expect(groupWhere(t, { rows: Array.from({ length: 12 }, (_, i) => i) })).toBe("network.batch.rows 1, 2, 3, 4, 5, 6, 7, 8 …");
+    expect(groupWhere(t, { rows: [1, 4] })).toBe("network.batch.rows 2, 5|2");   // the count goes along: the text says "row" or "rows"
+    expect(groupWhere(t, { rows: Array.from({ length: 12 }, (_, i) => i) })).toBe("network.batch.rows 1, 2, 3, 4, 5, 6, 7, 8 …|12");
   });
 
   it("explains a row's error with the single change's own text, or its own for a dependent row, or says it does not know the code", () => {
@@ -125,6 +125,7 @@ describe("the approver's picture of a batch", () => {
   it("is a network request that needs the typed firewall name for a risk", () => {
     expect(isNetwork("network.execute")).toBe(true);
     expect(isNetwork("network.batch_execute")).toBe(true);
+    expect(isNetwork("ha_sync.restart")).toBe(true);
     expect(isNetwork("rules.deploy")).toBe(false);
   });
 

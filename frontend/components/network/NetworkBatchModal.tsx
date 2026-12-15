@@ -39,6 +39,8 @@ interface Props {
   lines?: number[];
   /** Called after a batch was applied (written and applied; it may still be "unverified"), so the page reloads its inventory. */
   onDone: () => void;
+  /** 1.45 K2: a batch asked with `defer_apply` is written but NOT applied: the caller (the HA setup) takes it from here (`api.applyNetworkBatch`). Called after `onDone`. */
+  onSaved?: (result: BatchResult) => void;
 }
 
 type Step = "checking" | "review" | "done";
@@ -71,7 +73,7 @@ const TONE = { new: "success", change: "info", same: "neutral", error: "danger" 
  * (P2-19 CSV import, P2-20) mount it. It never builds a row itself and never writes anything on its own: the preview is read-only, the apply goes
  * through the approval duty like a single change, and a risk needs the same acknowledgement (the firewall's name typed).
  */
-function BatchDialog({ hostId, hostName, request, lines, banner, onClose, onDone, onUndo }: Props & { onUndo?: (request: BatchRequest) => void }) {
+function BatchDialog({ hostId, hostName, request, lines, banner, onClose, onDone, onSaved, onUndo }: Props & { onUndo?: (request: BatchRequest) => void }) {
   const { t, errorMessage } = useLanguage();
   const toast = useToast();
   const approval = useApproval();
@@ -127,8 +129,9 @@ function BatchDialog({ hostId, hostName, request, lines, banner, onClose, onDone
       if (out.pending) return;
       setResult(out.value);
       setStep("done");
-      toast.show(t("network.batch.applied"), out.value.verified ? "success" : "info");
+      toast.show(t(out.value.status === "saved" ? "network.batch.savedToast" : "network.batch.applied"), out.value.verified && out.value.status !== "saved" ? "success" : "info");
       onDone();
+      if (out.value.status === "saved") onSaved?.(out.value);
     } catch (e) {
       setError(errorMessage(e, "network.batch.applyFailed"));
     } finally {
@@ -141,7 +144,8 @@ function BatchDialog({ hostId, hostName, request, lines, banner, onClose, onDone
   const needsAck = !!plan?.requires_acknowledgement;
   const canApply = canApplyBatch(plan, { busy, acknowledged, typedHost, hostName });
   // The way back of the whole batch: a new batch (nothing is sent from here), held to the same preview, confirmation and approval.
-  const undo = onUndo && plan && result ? inverseBatch(plan, result, t("network.batch.undoLabel", { label: request.label ?? "" })) : null;
+  const saved = result?.status === "saved";
+  const undo = onUndo && plan && result && !saved ? inverseBatch(plan, result, t("network.batch.undoLabel", { label: request.label ?? "" })) : null;
 
   return (
     <Modal wide title={t("network.batch.title")} onClose={() => { if (!asking && !busy) onClose(); }}>
@@ -219,10 +223,11 @@ function BatchDialog({ hostId, hostName, request, lines, banner, onClose, onDone
         {step === "done" && result && (
           <div className="space-y-3" data-testid="batch-done">
             <p className="flex items-center gap-2 text-sm">
-              <Badge tone={result.verified ? "success" : "warning"}>
-                {result.verified ? t("network.batch.doneOk") : t("network.batch.doneUnverified", { count: String(result.unverified_rows.length) })}
+              <Badge tone={saved ? "info" : result.verified ? "success" : "warning"}>
+                {saved ? t("network.batch.doneSaved") : result.verified ? t("network.batch.doneOk") : t("network.batch.doneUnverified", { count: String(result.unverified_rows.length) })}
               </Badge>
             </p>
+            {saved && <p className="text-sm text-slate-600" data-testid="batch-saved-hint">{t("network.batch.savedHint")}</p>}
             {!result.verified && <p className="text-sm text-amber-700">{t("network.batch.unverifiedRows", { rows: result.unverified_rows.map((i) => lines?.[i] ?? rowNumber(i)).join(", ") })}</p>}
             <p className="text-xs text-slate-500">{t("network.batch.doneRows", { count: String(result.rows.length), id: result.backup_id })}</p>
             <table className="w-full text-left text-sm" data-testid="batch-result-rows">

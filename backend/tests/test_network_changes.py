@@ -1502,8 +1502,8 @@ DHCP_CHANGES = [
 
 def test_the_dhcp_kinds_are_the_ones_that_restart_a_service():
     from app.services import network_change_service as svc
-    # kea_settings (P2-15) has no add, so it is not in the table of adds
-    assert dict(svc.DHCP_KINDS) == {**{kind: service for kind, service, _ in DHCP_CHANGES}, "kea_settings": "kea"}
+    # kea_settings (P2-15) has no add, so it is not in the table of adds; kea_peer (1.45 K1) is tested in test_kea_ha_guard.py
+    assert dict(svc.DHCP_KINDS) == {**{kind: service for kind, service, _ in DHCP_CHANGES}, "kea_settings": "kea", "kea_peer": "kea"}
 
 
 @pytest.mark.asyncio
@@ -1615,6 +1615,35 @@ async def test_the_real_isc_idle_read_asks_the_configuration_only_for_an_install
                   DhcpServiceState(installed=None, enabled=None, running=None)):
         states["isc"] = state
         assert await REAL_ISC_IDLE(host) == [] and asked == [], "not installed, running or unknown: the configuration is not asked"
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_isc_whose_only_checkbox_sits_on_a_switched_off_interface_is_no_risk_but_a_switched_on_one_still_is(monkeypatch):
+    """H5 (c): ISC has no global switch, only the checkbox per interface, and the checkbox of an interface that is itself switched off does nothing (dhcpd.inc
+    serves the interfaces the firewall lists as configured). So "stopped and set up nowhere" must not name that interface; one that is on still counts."""
+    from types import SimpleNamespace
+    from app.schemas.dhcp import DhcpServices, DhcpServiceState
+    from app.services import dhcp_service, isc_dhcp_config, isc_source
+    host = SimpleNamespace(id="h-idle-off", name="fw-idle-off")
+    off = DhcpServiceState(installed=True, enabled=False, running=False)
+
+    async def detect(host, *, fresh=False):
+        return DhcpServices(backend="none", dnsmasq=off, kea=off, isc=off)
+
+    def xml(*, opt1_on: bool):
+        nets = f"<lan><enable>1</enable><ipaddr>192.0.2.1</ipaddr><subnet>24</subnet></lan><opt1>{'<enable>1</enable>' if opt1_on else ''}<ipaddr>198.51.100.1</ipaddr><subnet>24</subnet></opt1>"
+        return isc_dhcp_config.parse(f"<opnsense><interfaces>{nets}</interfaces><dhcpd><opt1><enable>1</enable></opt1></dhcpd></opnsense>".encode())
+
+    config = {"value": (xml(opt1_on=False), "ok")}
+
+    async def live(host, **kw):
+        return config["value"]
+
+    monkeypatch.setattr(dhcp_service, "detect", detect)
+    monkeypatch.setattr(isc_source, "live", live)
+    assert await REAL_ISC_IDLE(host) == [], "the checkbox is on, the interface is off: dhcpd would serve nothing there"
+    config["value"] = (xml(opt1_on=True), "ok")
+    assert await REAL_ISC_IDLE(host) == ["opt1"], "interface and checkbox on: a start of dhcpd binds *:67"
 
 
 @pytest.mark.asyncio

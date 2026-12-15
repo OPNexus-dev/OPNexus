@@ -1,6 +1,7 @@
 """The protection of Kea's settings (1.44 Phase 2, P2-15; plan section 6.4).
 
-Changing the general settings of Kea (on or off, the interfaces it serves, the lease time, the firewall rules) can switch DHCP off for a network, put
+Changing the general settings of Kea (on or off, the interfaces it serves, the lease time, the firewall rules; since 1.45 also the three fields of the
+high availability, whose rules are in ``kea_ha_guard``) can switch DHCP off for a network, put
 a second DHCP server on a network, or - with ANY save, a side effect of the firewall (live L-B1, F-5) - reset gateway, DNS and NTP servers of the
 subnets that collect their options automatically. The change flow asks here what the change does to the subnets, the leases and the other DHCP
 services, then ``assess`` turns the answer into the verdicts of 6.4:
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 
 from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
@@ -40,7 +42,13 @@ from app.services.network_kinds_core import risk as _risk
 from app.services.opnsense_client import OpnsenseAPIError
 
 ENABLED, INTERFACES, LIFETIME, FWRULES = "general.enabled", "general.interfaces", "general.valid_lifetime", "general.fwrules"
-WHITELIST = {ENABLED, INTERFACES, LIFETIME, FWRULES}
+# 1.45 K1: the high availability fields of the same object (`ha` section of KeaDhcpv4.xml, 26.7.10). The rules for them are in ``kea_ha_guard``; the
+# peers are a table of their own (kind kea_peer).
+HA_ENABLED, HA_NAME, HA_UNACKED = "ha.enabled", "ha.this_server_name", "ha.max_unacked_clients"
+HA_FIELDS = (HA_ENABLED, HA_NAME, HA_UNACKED)
+WHITELIST = {ENABLED, INTERFACES, LIFETIME, FWRULES, *HA_FIELDS}
+HA_NAME_PATTERN = re.compile(r"[0-9a-zA-Z.:\-,_]{0,1024}")      # the Mask of `this_server_name` in the model
+MAX_UNACKED = 65535                         # the model: IntegerField 0..65535
 MANUAL = "general.manual_config"             # read to refuse, never written
 AUTOCOLLECT = (("routers", "option_data.routers"), ("DNS", "option_data.domain_name_servers"), ("NTP", "option_data.ntp_servers"))
 MAX_SECONDS = 4294967295                     # Kea's lease times are 32-bit numbers
@@ -112,9 +120,14 @@ def validate(merged: dict, net, touched: set[str] | None) -> None:
     def concerns(name: str) -> bool:
         return touched is None or name in touched
 
-    for name in (ENABLED, FWRULES):
+    for name in (ENABLED, FWRULES, HA_ENABLED):
         if concerns(name) and merged.get(name, "") not in ("0", "1"):
             wrong(name)
+    unacked = merged.get(HA_UNACKED, "")
+    if concerns(HA_UNACKED) and not (unacked.isascii() and unacked.isdecimal() and int(unacked) <= MAX_UNACKED):
+        wrong(HA_UNACKED)
+    if concerns(HA_NAME) and not HA_NAME_PATTERN.fullmatch(merged.get(HA_NAME, "")):
+        wrong(HA_NAME)
     seconds = merged.get(LIFETIME, "")
     if concerns(LIFETIME) and not (seconds.isascii() and seconds.isdecimal() and 1 <= int(seconds) <= MAX_SECONDS):
         wrong(LIFETIME)
@@ -279,7 +292,11 @@ async def isc_idle_interfaces(host: OpnsenseHost) -> list[str] | None:
 
 
 def _idle_of(config) -> list[str]:
-    return sorted({i.if_ for i in config.interfaces if i.enabled and i.if_})
+    """The interfaces where a started dhcpd would serve: its checkbox is on there AND the interface itself is switched on. There is no global switch for ISC
+    (the plugin's `dhcpd_dhcpv4_enabled()` is "some interface has the checkbox"; UNCHECKED live), so "ISC is set up nowhere" is exactly this list being empty:
+    the checkbox of an interface that is switched off does nothing (`dhcpd_dhcp4_configure()` skips what `get_configured_interface_with_descr()` does not list),
+    and a stopped ISC with only such checkboxes is no risk for Kea or dnsmasq (H5 c)."""
+    return sorted({i.if_ for i in config.interfaces if i.enabled and i.if_ and not i.iface_off})
 
 
 def _names(items: list[str], more: int = 0) -> str:

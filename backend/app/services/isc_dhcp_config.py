@@ -122,6 +122,17 @@ def _network_of(interfaces_node, key: str) -> tuple[str, int | None, str]:
     return (address, prefix, label) if prefix is not None and 0 <= prefix <= 32 else ("", None, label)
 
 
+def _interface_off(interfaces_node, key: str) -> bool:
+    """H5 (c): the interface exists in `<interfaces>` but is switched off there (no `<enable>`, or an "off" word). The ISC checkbox of such an interface does
+    nothing: dhcpd.inc serves only the interfaces `get_configured_interface_with_descr()` lists, and these are the enabled ones (UNCHECKED live: that a disabled
+    interface really has no `<enable>` element in config.xml; the interface list of the firewall tests `isset($config['interfaces'][$if]['enable'])` everywhere).
+    An interface that is not in `<interfaces>` at all (or a file without the section) is NOT judged off: a partial file says nothing."""
+    if interfaces_node is None:
+        return False
+    node = next((c for c in list(interfaces_node) if c.tag == key), None)
+    return node is not None and not _enabled(node)
+
+
 def _interface(key: str, node, interfaces_node=None, budget: list[int] | None = None) -> IscInterface:
     """`budget`: a one-element list with the number of assignments the whole file may still add (None = no total limit; `parse` passes one)."""
     maps = []
@@ -141,7 +152,7 @@ def _interface(key: str, node, interfaces_node=None, budget: list[int] | None = 
     servers = [s for s in (_clean(e.text, 64) for e in node.findall("dnsserver")) if s][:MAX_DNS_SERVERS]
     first = node.find("range")
     return IscInterface(
-        if_=_clean(key, 32), enabled=_enabled(node),
+        if_=_clean(key, 32), enabled=_enabled(node), iface_off=_interface_off(interfaces_node, key),
         range_from=_text(first, "from", 64) if first is not None else "", range_to=_text(first, "to", 64) if first is not None else "",
         default_lease=_seconds(node, "defaultleasetime"), max_lease=_seconds(node, "maxleasetime"),
         domain=_text(node, "domain", 253), dns_servers=servers, gateway=_text(node, "gateway", 64), staticmaps=maps,

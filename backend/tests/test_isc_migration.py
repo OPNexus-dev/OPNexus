@@ -4,7 +4,7 @@ Everything is synthetic: documentation addresses only (192.0.2.x, 198.51.100.x, 
 behaviour against a REAL ISC configuration is UNCHECKED (the capture of live step L-A0 does not exist yet)."""
 import pytest
 
-from app.schemas.network import HostNetwork, NetDhcpHost, NetDhcpRange, NetKeaReservation, NetKeaSubnet
+from app.schemas.network import HostNetwork, NetDhcpHost, NetDhcpRange, NetInterface, NetKeaReservation, NetKeaSubnet, NetVip
 from app.services import isc_migration
 from app.services.isc_dhcp_config import parse
 from tests.opnsense_fixtures import load_text
@@ -66,7 +66,7 @@ def test_an_odd_interface_address_gives_the_network_not_the_address():
 @pytest.mark.parametrize("ipaddr", ["dhcp", "pppoe", "", "192.0.2.300"])
 def test_an_interface_without_a_static_ipv4_address_is_manual_with_everything_on_it(ipaddr):
     body = "<range><from>192.0.2.10</from><to>192.0.2.20</to></range><gateway>192.0.2.1</gateway>" + _map()
-    report = _plan(body, nets=f"<lan><ipaddr>{ipaddr}</ipaddr><subnet>24</subnet></lan>")
+    report = _plan(body, nets=f"<lan><enable>1</enable><ipaddr>{ipaddr}</ipaddr><subnet>24</subnet></lan>")
     items = _items(report)
     assert (items["lan/network/interface_network"].verdict, items["lan/network/interface_network"].reason) == ("manual", "interface_without_ipv4")
     assert {i.verdict for i in items.values()} == {"manual"} and not any(i.targets for i in items.values())
@@ -79,11 +79,42 @@ def test_an_interface_that_is_not_in_the_interfaces_section_has_no_network():
     assert isc_migration.plan(report, "kea").interfaces[0].network == ""
 
 
-def test_a_switched_off_interface_needs_nothing():
+def test_a_switched_off_isc_section_with_data_is_named_as_no_dhcp_after_the_move_not_hidden():
+    """H5 (b): ISC off on an interface that holds a range and assignments: nothing moves, and the report says the network has NO DHCP afterwards (manual, a note)."""
     report = _plan("<range><from>192.0.2.10</from><to>192.0.2.20</to></range>" + _map(), enable="")
     (item,) = _items(report).values()
-    assert (item.category, item.verdict, item.reason) == ("interface", "not_needed", "interface_disabled")
+    assert (item.category, item.verdict, item.reason) == ("interface", "manual", "interface_disabled") and not item.targets
+    assert report.interfaces[0].no_dhcp == "interface_disabled" and report.stats.interfaces_no_dhcp == 1 and "no_dhcp_after" in report.notes
     assert report.interfaces[0].staticmaps.total == 1 and report.stats.enabled_interfaces == 0
+
+
+def test_a_switched_off_isc_section_without_any_data_stays_not_needed():
+    report = _plan("", enable="")
+    (item,) = _items(report).values()
+    assert (item.verdict, item.reason) == ("not_needed", "interface_disabled") and report.interfaces[0].no_dhcp == "" and "no_dhcp_after" not in report.notes
+
+
+def _nic(identifier="lan", status="up", enabled=True) -> NetInterface:
+    return NetInterface(device="vtnet1", identifier=identifier, description="", status=status, enabled=enabled, is_physical=True, mtu=None, mac=None, media=None,
+                        vlan_tag=None, vlan_parent=None, ipv4_type="Static IPv4", ipv6_type=None, addresses=[])
+
+
+@pytest.mark.parametrize("nic,reason", [(_nic(enabled=False), "interface_off"), (_nic(status="no carrier"), "interface_down"), (_nic(status="down"), "interface_down")])
+def test_an_interface_that_is_off_or_has_no_link_has_no_dhcp_after_the_move_and_nothing_of_it_is_planned(nic, reason):
+    body = "<range><from>192.0.2.10</from><to>192.0.2.20</to></range>" + _map()
+    report = _plan(body, existing=_existing(interfaces=[nic]))
+    items = _items(report)
+    assert [(i.verdict, i.reason) for i in items.values()] == [("manual", reason)], "the item says it, the rest of the section is not planned"
+    assert report.interfaces[0].no_dhcp == reason and "no_dhcp_after" in report.notes and not any(i.targets for i in items.values())
+    up = _plan(body, existing=_existing(interfaces=[_nic()]))
+    assert up.interfaces[0].no_dhcp == "" and "no_dhcp_after" not in up.notes and "lan/network/subnet" in _items(up), "link up: planned as before"
+    assert _plan(body, existing=_existing(interfaces=[_nic("opt9", status="no carrier")])).interfaces[0].no_dhcp == "", "another interface says nothing about this one"
+
+
+def test_an_interface_that_config_xml_switches_off_has_no_dhcp_after_the_move():
+    nets = "<lan><ipaddr>192.0.2.1</ipaddr><subnet>24</subnet></lan>"           # no <enable>: the interface is off
+    report = _plan("<range><from>192.0.2.10</from><to>192.0.2.20</to></range>", nets=nets)
+    assert report.interfaces[0].no_dhcp == "interface_off" and [i.reason for i in _items(report).values()] == ["interface_off"]
 
 
 def test_the_range_becomes_one_pool_a_to_b():
@@ -490,7 +521,7 @@ def test_the_second_assignment_of_an_address_or_a_mac_on_the_same_interface_is_m
 
 
 def test_the_same_mac_on_two_interfaces_is_two_reservations():
-    nets = NET + "<opt1><ipaddr>198.51.100.1</ipaddr><subnet>24</subnet></opt1>"
+    nets = NET + "<opt1><enable>1</enable><ipaddr>198.51.100.1</ipaddr><subnet>24</subnet></opt1>"
     cfg = parse(("<opnsense><interfaces>" + nets + "</interfaces><dhcpd><lan><enable>1</enable>" + _map(MAC_A, "192.0.2.50") + "</lan><opt1><enable>1</enable>"
                  + _map(MAC_A, "198.51.100.50") + "</opt1></dhcpd></opnsense>").encode())
     report = isc_migration.plan(cfg, "kea")
@@ -500,7 +531,7 @@ def test_the_same_mac_on_two_interfaces_is_two_reservations():
 
 
 def test_the_same_address_on_two_interfaces_is_refused_by_kea():
-    nets = NET + "<opt1><ipaddr>192.0.2.1</ipaddr><subnet>24</subnet></opt1>"
+    nets = NET + "<opt1><enable>1</enable><ipaddr>192.0.2.1</ipaddr><subnet>24</subnet></opt1>"
     cfg = parse(("<opnsense><interfaces>" + nets + "</interfaces><dhcpd><lan><enable>1</enable>" + _map(MAC_A, "192.0.2.50") + "</lan><opt1><enable>1</enable>"
                  + _map(MAC_B, "192.0.2.50") + "</opt1></dhcpd></opnsense>").encode())
     items = [i for iface in isc_migration.plan(cfg, "kea").interfaces for i in iface.items if i.category == "staticmap"]
@@ -1072,3 +1103,39 @@ def test_the_real_configuration_moves_to_dnsmasq_with_the_verdicts_of_the_live_r
     assert v["opt1/boot/tftp"] == ("manual", "boot_file_two_values") and v["opt1/boot/nextserver"] == ("manual", "boot_file_two_values")
     assert "boot_filename_missing" not in report.reasons
     assert "dnsmasq_no_lease_sync" in report.notes
+
+
+# ── H5 (d): the list of what needs a person ───────────────────────────────────────────────────────────────────────────────────────
+
+NUMBERS = "<numberoptions><item><number></number><type>string</type><value>x</value></item></numberoptions>"
+
+
+def test_the_todo_list_names_assignments_without_address_and_options_without_code_by_host_name_never_by_mac():
+    report = _plan(_map(ip="", host="printer-a") + _map(mac=MAC_B, ip="", host="") + _map(mac="00:00:5e:00:53:03", ip="", host=MAC_A.replace(":", "-")) + NUMBERS)
+    assert [(t.interface, t.category, t.reason, t.name, t.named) for t in report.todo] == [
+        ("lan", "option", "invalid_option_code", "numberoptions #1", False),
+        ("lan", "staticmap", "reservation_without_ip", "printer-a", True),
+        ("lan", "staticmap", "reservation_without_ip", "staticmap #2", False),
+        ("lan", "staticmap", "reservation_without_ip", "staticmap #3", False),
+    ]
+    assert report.todo_total == 4
+    dump = report.model_dump_json(include={"todo"})
+    assert not [m for m in (MAC_A, MAC_B, MAC_A.replace(":", "-"), "00:00:5e:00:53:03") if m in dump.lower()]
+    assert all(t.item_id for t in report.todo)
+
+
+def test_the_todo_list_keeps_its_entries_but_not_the_host_names_for_a_caller_without_hosts_leases():
+    full = _plan(_map(ip="", host="printer-a") + _map(mac=MAC_B, ip="", host="") + NUMBERS)
+    shown = isc_migration.redact(full)
+    assert shown.details_hidden is True and not any(i.category == "staticmap" for i in shown.interfaces[0].items)
+    # the host name is personal like the MAC address (P-1): source and number instead, the entry itself (and every number) stays
+    assert [(t.category, t.reason, t.name, t.named, t.item_id) for t in shown.todo] == [(t.category, t.reason, t.name if not t.named else "staticmap #1", False, t.item_id) for t in full.todo]
+    assert {t.name for t in full.todo} == {"printer-a", "staticmap #2", "numberoptions #1"} and {t.name for t in shown.todo} == {"staticmap #1", "staticmap #2", "numberoptions #1"}
+    assert shown.todo_total == full.todo_total
+    dump = shown.model_dump_json().lower()
+    assert "printer-a" not in dump and MAC_A not in dump and MAC_B not in dump
+    assert "printer-a" in full.model_dump_json()                  # the caller with the right still sees it
+
+
+def test_an_assignment_without_address_is_no_todo_for_dnsmasq_where_it_is_valid():
+    assert _plan(_map(ip="", host="printer-a"), target="dnsmasq").todo == []

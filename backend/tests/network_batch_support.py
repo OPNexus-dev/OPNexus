@@ -1,4 +1,5 @@
-"""A small stateful firewall for the tests of the batch change (1.44 Phase 2, P2-06): the eight batch kinds, the backup, the three services.
+"""A small stateful firewall for the tests of the batch change (1.44 Phase 2, P2-06): the table kinds of a batch, the backup, the three services
+(1.45 K2: with ``settings=True`` also the three settings objects, kept as dotted paths).
 
 The tests of the single change mock one answer per call; a batch writes up to a hundred rows and reads them back, so the answers must follow
 what was written. Everything here is a mock answer in the shapes the firewall gives (see tests/fixtures/opnsense_26_7); no real address appears.
@@ -9,7 +10,7 @@ import re
 
 import httpx
 
-from app.services.network_batch_service import BATCH_KINDS
+from app.services.network_batch_service import BATCH_SETTINGS_KINDS, BATCH_TABLE_KINDS
 from app.services.opnsense_client import NETWORK_ITEM_APIS
 
 SERVICES = {"unbound": "/unbound/service", "dnsmasq": "/dnsmasq/service", "kea": "/kea/service"}
@@ -26,10 +27,15 @@ def _explode(node: dict) -> dict:
 
 
 class FakeFirewall:
-    def __init__(self, respx_mock, base: str, extra_kinds=()):
-        """``extra_kinds``: more object kinds (not settings objects) that the fake keeps, for the tests of single changes of P2-14/P2-16 kinds."""
+    def __init__(self, respx_mock, base: str, extra_kinds=(), settings: bool = False):
+        """``extra_kinds``: more object kinds (not settings objects) that the fake keeps, for the tests of single changes of P2-14/P2-16 kinds.
+        ``settings``: also answer `get` and `set` of the three settings objects (``self.settings[kind]``: dotted path -> text; ``self.settings_writes``). Opt-in: the
+        routes would win over the answers of the tests that mock those two calls themselves."""
         self.base = base
-        self.kinds = sorted(set(BATCH_KINDS) | set(extra_kinds))
+        self.kinds = sorted(set(BATCH_TABLE_KINDS) | set(extra_kinds))
+        self.settings: dict[str, dict[str, str]] = {kind: {} for kind in sorted(BATCH_SETTINGS_KINDS)}
+        self.settings_writes: list[tuple[str, dict]] = []
+        self.settings_hooks: list = []
         self.state: dict[str, dict[str, dict]] = {kind: {} for kind in self.kinds}
         self.row_extra: dict[str, dict] = {}            # uuid -> extra keys of its search row (e.g. "_children")
         self.log: list[tuple[str, str, str | None, dict]] = []     # every table call: (action, kind, uuid, payload)
@@ -54,6 +60,11 @@ class FakeFirewall:
             pattern = rf"^{re.escape(base)}/api{re.escape(api['base'])}/(?P<name>{alternatives})(?:/(?P<uuid>[^/?]+))?/?(?:\?.*)?$"
             self.regex[kind] = re.compile(pattern)
             respx_mock.route(url__regex=pattern).mock(side_effect=lambda request, kind=kind, **_groups: self._table(kind, request))
+        if settings:
+            for kind in sorted(BATCH_SETTINGS_KINDS):
+                api = NETWORK_ITEM_APIS[kind]
+                respx_mock.get(f"{base}/api{api['get_path']}").mock(side_effect=lambda request, kind=kind: self._settings_get(kind))
+                respx_mock.post(f"{base}/api{api['set_path']}").mock(side_effect=lambda request, kind=kind: self._settings_set(kind, request))
         respx_mock.get(f"{base}/api/core/backup/download/this").mock(side_effect=self._backup)
         for name, prefix in SERVICES.items():
             respx_mock.post(f"{base}/api{prefix}/reconfigure").mock(side_effect=lambda request, name=name: self._reconfigure(name))
@@ -74,6 +85,32 @@ class FakeFirewall:
     def _backup(self, request):
         self.backups += 1
         return httpx.Response(200, content=b"<opnsense/>")
+
+    def _settings_get(self, kind: str):
+        out: dict = {}
+        for path, value in self.settings[kind].items():
+            *parents, leaf = path.split(".")
+            node = out
+            for part in parents:
+                node = node.setdefault(part, {})
+            node[leaf] = value
+        return httpx.Response(200, json={NETWORK_ITEM_APIS[kind]["root"]: out})
+
+    def _settings_set(self, kind: str, request):
+        body = json.loads(request.content)[NETWORK_ITEM_APIS[kind]["root"]]
+        flat: dict[str, str] = {}
+
+        def walk(node: dict, prefix: str) -> None:
+            for key, value in node.items():
+                walk(value, f"{prefix}{key}.") if isinstance(value, dict) else flat.__setitem__(f"{prefix}{key}", str(value))
+        walk(body, "")
+        self.settings_writes.append((kind, flat))
+        for hook in self.settings_hooks:
+            answer = hook(self, kind, flat)
+            if answer is not None:
+                return answer
+        self.settings[kind].update(flat)
+        return httpx.Response(200, json={"result": "saved"})
 
     def _reconfigure(self, name: str):
         self.reconfigured.append(name)

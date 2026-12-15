@@ -67,7 +67,7 @@ export const DNS_KIND_FIELDS: Record<DnsKind, FieldDef[]> = {
     { name: "blocklists", type: "text", hint: "network.hint.dnsList" },
     { name: "wildcards", type: "text", hint: "network.hint.dnsList" },
     { name: "source_nets", type: "text", hint: "network.hint.dnsblSourceNets" },
-    { name: "address", type: "text", hint: "network.hint.dnsblAddress" },
+    { name: "address", type: "text", label: "network.field.dnsblAddress", hint: "network.hint.dnsblAddress" },
     { name: "nxdomain", type: "check" },
     { name: "cache_ttl", type: "text", hint: "network.hint.dnsDigits", pattern: /^[0-9]{1,9}$/ },
   ],

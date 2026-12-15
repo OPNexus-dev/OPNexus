@@ -173,7 +173,7 @@ class NetworkChangeRequest(BaseModel):
     kind: Literal["vlan", "vip", "gateway", "route", "interface", "dns_host", "dhcp_host", "kea_subnet", "kea_reservation",
                   "tunable", "cron_job", "syslog_destination", "gateway_group", "lagg", "bridge", "loopback", "gre", "gif", "vxlan", "dns_forward", "dns_dot", "dhcp_range",
                   "kea_settings", "unbound_settings", "dnsmasq_settings",
-                  "dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "dns_dnsbl"]
+                  "dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "dns_dnsbl", "kea_peer"]
     action: Literal["add", "set", "del"]
     # Goes into a URL path, so only plain identifiers.
     uuid: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.:-]{1,64}$")

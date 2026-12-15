@@ -28,7 +28,7 @@ from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
 from app.models.network_inventory import NetworkInventory
 from app.schemas.addresses import (
-    AddressConflicts, AddressLeaseHit, AddressLeaseSearch, AddressSearch, FreeAddresses,
+    AddressConflicts, AddressLeaseHit, AddressLeaseSearch, AddressSearch, FreeAddresses, KnownNetwork, KnownNetworks,
 )
 from app.services import address_conflicts, address_index, dhcp_inventory, dhcp_leases, dhcp_service, dns_inventory
 from app.services.address_index import MAX_HITS
@@ -144,6 +144,59 @@ async def address_lease_search(request: Request, q: str = Query(min_length=addre
     if results and len(throttled) == len(results):
         raise api_error(429, ErrorCode.DHCP_LEASES_THROTTLED, wait=min(waits))
     return AddressLeaseSearch(hits=hits[:MAX_HITS], truncated=len(hits) > MAX_HITS, unavailable=sorted(set(unavailable)), throttled=sorted(throttled))
+
+
+@router.get("/addresses/networks", response_model=KnownNetworks)
+async def address_networks(request: Request, db: AsyncSession = Depends(get_db)):
+    """The IPv4 networks the firewalls have an interface in (from the stored DHCP copies, no firewall call): what the free-address search offers."""
+    _, copies = await address_index.load(db, await _visible_host_ids(db, request))
+    return KnownNetworks(networks=[KnownNetwork(network=str(net), hosts=names, wan=wan) for net, names, wan in address_index.known_networks(copies)])
+
+
+@router.get("/addresses/free", response_model=FreeAddresses)
+async def free_addresses_network(request: Request, network: str = Query(max_length=64), count: int = Query(default=10, ge=1, le=address_index.MAX_FREE),
+                                 db: AsyncSession = Depends(get_db)):
+    """The first free IPv4 addresses of a network, judged over ALL firewalls together: an address any firewall uses (interface, virtual IP, management
+    address, reservation, DNS override, NAT target) or hands out from a pool is not free. With `hosts.leases` the live leases of the firewalls that have
+    an interface in this network are read too (at most 10, throttled per firewall, audited like a lease view); `basis` says how far that worked."""
+    try:
+        net = ipaddress.ip_network(network.strip(), strict=False)
+    except ValueError:
+        raise api_error(400, ErrorCode.ADDRESSES_SUBNET_INVALID) from None
+    if net.version != 4:
+        raise api_error(400, ErrorCode.ADDRESSES_SUBNET_INVALID)
+    if net.prefixlen < address_index.MIN_PREFIX:
+        raise api_error(400, ErrorCode.ADDRESSES_SUBNET_TOO_LARGE, min_prefix=address_index.MIN_PREFIX)
+    ids = await _visible_host_ids(db, request)
+    entries, copies = await address_index.load(db, ids, include_nat=permissions.has(request, "policy.read"))
+    if not any(c.fetched_at for c in copies):
+        raise api_error(409, ErrorCode.ADDRESSES_NO_DATA)
+    basis, extra = "config_only", []
+    members = address_index.hosts_in_network(copies, net)
+    if permissions.has(request, "hosts.leases") and members:
+        hosts = {h.id: h for h in (await db.scalars(select(OpnsenseHost).where(OpnsenseHost.id.in_([uuid.UUID(c.host_id) for c in members])))).all()}
+        readable = [hosts[uuid.UUID(c.host_id)] for c in members if uuid.UUID(c.host_id) in hosts and hosts[uuid.UUID(c.host_id)].enabled][:MAX_LEASE_HOSTS]
+        account, gate = dhcp_leases.account_key(request), asyncio.Semaphore(LEASE_CONCURRENCY)
+
+        async def one(host: OpnsenseHost):
+            if dhcp_leases.claim(host.id, "leases", dhcp_leases.THROTTLE_SECONDS, account=account):
+                return "leases_throttled", []
+            async with gate:
+                services = await dhcp_service.detect(host)
+                listed = await dhcp_leases.leases(host, services)
+            await dhcp_leases.audit_personal_view("addresses.free", host, rows=len(listed.rows), services=dhcp_leases.read_services(services, listed))
+            ints = [int(ip) for lease in listed.rows if (ip := address_index.ip_of(lease.address)) is not None and ip.version == 4]
+            return ("leases_unavailable" if listed.unavailable else "with_leases"), ints
+
+        results = await asyncio.gather(*(one(h) for h in readable))
+        for _, ints in results:
+            extra += ints
+        states = {state for state, _ in results}
+        if states:
+            basis = next((s for s in ("leases_unavailable", "leases_throttled") if s in states), "with_leases")
+    newest = [c.fetched_at for c in copies if c.fetched_at]
+    return FreeAddresses(subnet=str(net), addresses=address_index.free_in_network(copies, entries, net, count, extra_used=extra), basis=basis,
+                         fetched_at=min(newest).isoformat() if newest else None, hosts=sorted(c.host_name for c in members))
 
 
 @router.get("/hosts/{host_id}/dhcp/free", response_model=FreeAddresses)

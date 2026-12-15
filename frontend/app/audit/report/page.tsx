@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Download, Printer, ScrollText } from "lucide-react";
 import { api, AuditChangeReport, AuditOperation, Host } from "@/lib/api";
-import { AUDIT_KINDS, auditTone, dateInputValue, dayBoundary } from "@/lib/audit";
+import { AUDIT_KINDS, auditEntityLabel, auditLabel, auditTone, dateInputValue, dayBoundary } from "@/lib/audit";
 import { APP_VERSION } from "@/lib/version";
 import { AuditOperationDetail } from "@/components/AuditOperationDetail";
 import { Badge } from "@/components/ui/Badge";
@@ -19,7 +19,7 @@ const DEFAULT_DAYS = 30;
 /** Change report (R13): every change since a date, one row per operation, with CSV download and a print view. Read only. */
 export default function ChangeReportPage() {
   const { t, ts, locale, errorMessage } = useLanguage();
-  const lbl = (ns: string, key: string) => { const k = `audit.${ns}.${key}`; const v = t(k); return v === k ? key : v; };
+  const lbl = (ns: "kind" | "action" | "status", key: string, kind?: string) => auditLabel(t, ns, key, kind);
   const [from, setFrom] = useState(() => dateInputValue(new Date(Date.now() - DEFAULT_DAYS * 86_400_000)));
   const [until, setUntil] = useState("");
   const [hostId, setHostId] = useState("");
@@ -84,14 +84,14 @@ export default function ChangeReportPage() {
       key: "operation", header: t("audit.col.operation"), priority: "primary",
       cell: (op) => (
         <div className="min-w-0">
-          <span className="font-medium text-slate-900">{lbl("action", op.action)} · {op.entity_name || lbl("kind", op.kind)}{op.entities > 1 && <span className="font-normal text-slate-500"> {t("audit.moreEntities", { count: op.entities - 1 })}</span>}</span>
+          <span className="font-medium text-slate-900">{lbl("action", op.action)} · {auditEntityLabel(t, op.entity_name) || lbl("kind", op.kind)}{op.entities > 1 && <span className="font-normal text-slate-500"> {t("audit.moreEntities", { count: op.entities - 1 })}</span>}</span>
           {(op.comment || op.message) && <span className="block break-words text-xs font-normal text-slate-500">{op.comment ? `“${op.comment}”` : ts(op.message!)}</span>}
         </div>
       ),
     },
     { key: "actor", header: t("audit.col.user"), priority: "high", cell: (op) => op.actor },
     { key: "host", header: t("audit.col.host"), priority: "high", cell: (op) => hostsText(op) },
-    { key: "result", header: t("audit.col.result"), priority: "primary", cell: (op) => <Badge tone={auditTone(op.result)}>{lbl("status", op.result)}</Badge> },
+    { key: "result", header: t("audit.col.result"), priority: "primary", cell: (op) => <Badge tone={auditTone(op.result)}>{lbl("status", op.result, op.kind)}</Badge> },
   ];
 
   return (

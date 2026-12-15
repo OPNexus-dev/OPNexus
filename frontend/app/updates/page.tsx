@@ -24,6 +24,7 @@ import {
 import { RolloutStatusBanner } from "@/components/RolloutStatusBanner";
 import { useReadOnly } from "@/lib/useReadOnly";
 import { useLanguage } from "@/components/LanguageProvider";
+import { isUpstreamFailure, noticeText, pendingBlockerText } from "@/lib/maintenanceNotices";
 import type { TranslationParams } from "@/lib/i18n";
 import {
   AlertTriangle,
@@ -82,8 +83,10 @@ function blockerExplanation(blocker: string, host: Host, t: Translate, ts: (text
   if (blocker.includes("Kein Major-Upgrade")) {
     return { title: t("updates.blocker.noMajor.title"), text: t("updates.blocker.noMajor.text") };
   }
-  if (blocker.includes("frühere Wartungsaktion")) {
-    return { title: t("updates.blocker.pending.title"), text: t("updates.blocker.pending.text") };
+  // The text names the open action and its host; the helper reads it apart (lib/maintenanceNotices.ts).
+  const pending = pendingBlockerText(blocker, t);
+  if (pending) {
+    return { title: t("updates.blocker.pending.title"), text: pending };
   }
   if (blocker.includes("Offene Bestätigung") || blocker.includes("Rollback")) {
     return { title: t("updates.blocker.change.title"), text: t("updates.blocker.change.text") };
@@ -137,6 +140,9 @@ export default function UpdatesPage() {
   const [submitting, setSubmitting] = useState(false);
   const [log, setLog] = useState<{ host: Host; text: string } | null>(null);
   const [rollout, setRollout] = useState<RolloutStatus | null>(null);
+  // A single failed read (502) of the preview or of the confirmation can be repeated, with one click. Never the run itself.
+  const [previewRetry, setPreviewRetry] = useState<{ host: Host; action: "update" | "major_update" } | null>(null);
+  const [finishError, setFinishError] = useState<{ message: string; retry: boolean } | null>(null);
 
   useEffect(() => {
     mounted.current = true;
@@ -245,6 +251,7 @@ export default function UpdatesPage() {
   async function openPreview(host: Host, action: "update" | "major_update") {
     setSubmitting(true);
     setPageError(null);
+    setPreviewRetry(null);
     try {
       const plan = await api.previewMaintenance(host.id, action);
       setPreview({ host, plan });
@@ -252,6 +259,7 @@ export default function UpdatesPage() {
       setAck(false);
     } catch (error) {
       setPageError(errorMessage(error, "updates.previewFailed"));
+      if (isUpstreamFailure(error)) setPreviewRetry({ host, action });
     } finally {
       setSubmitting(false);
     }
@@ -280,6 +288,7 @@ export default function UpdatesPage() {
   async function acknowledgeOperation() {
     if (!finish) return;
     setSubmitting(true);
+    setFinishError(null);
     try {
       await api.acknowledgeMaintenance(finish.host.id, finish.operation.id, confirmName);
       const host = finish.host;
@@ -287,7 +296,7 @@ export default function UpdatesPage() {
       setNotice(t("updates.finishDocumented", { host: host.name }));
       await loadOne(host);
     } catch (error) {
-      setPageError(errorMessage(error, "updates.finishFailed"));
+      setFinishError({ message: errorMessage(error, "updates.finishFailed"), retry: isUpstreamFailure(error) });
     } finally {
       setSubmitting(false);
     }
@@ -348,7 +357,7 @@ export default function UpdatesPage() {
       />
 
       <RolloutStatusBanner onStatus={setRollout} />
-      {pageError && <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{pageError}</p>}
+      {pageError && <p role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{pageError}{previewRetry && <><Button variant="secondary" disabled={readOnly || submitting} onClick={() => void openPreview(previewRetry.host, previewRetry.action)}>{t("maint.retry")}</Button><InfoTip text={t("maint.retryHint")} size={13} /></>}</p>}
 
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <SummaryCard label={t("updates.sumHosts")} value={summary.total} icon={Server} tone="bg-slate-100 text-slate-600" />
@@ -412,7 +421,7 @@ export default function UpdatesPage() {
                         precisely because a maintenance action is stuck — the operator
                         must still be able to confirm or cancel it from here. */}
                     {activeOperation && <>
-                      <Tooltip content={t("updates.tipFinish")}><Button variant="secondary" disabled={readOnly || submitting} onClick={() => { setFinish({ host, operation: activeOperation }); setConfirmName(""); setAck(false); }}><Clock3 size={14} />{t("updates.reviewFinish")}</Button></Tooltip>
+                      <Tooltip content={t("updates.tipFinish")}><Button variant="secondary" disabled={readOnly || submitting} onClick={() => { setFinish({ host, operation: activeOperation }); setConfirmName(""); setAck(false); setFinishError(null); }}><Clock3 size={14} />{t("updates.reviewFinish")}</Button></Tooltip>
                       <Tooltip content={t("updates.tipCancel")}><Button variant="danger" disabled={readOnly || submitting} onClick={() => { setCancelTarget({ host, operation: activeOperation }); setConfirmName(""); setCancelReason(""); }}><CircleOff size={14} />{t("updates.cancelOperation")}</Button></Tooltip>
                     </>}
                     <Tooltip content={t("updates.tipView")} className="ml-auto"><Button variant="ghost" disabled={detail?.loading || detail?.checking || submitting} onClick={() => void loadOne(host)} aria-label={t("updates.view")}><RefreshCw size={14} className={detail?.loading ? "animate-spin" : ""} />{t("updates.view")}</Button></Tooltip>
@@ -479,6 +488,7 @@ export default function UpdatesPage() {
           <div className="space-y-4 text-sm">
             {preview.plan.action === "major_update" && <p className="flex items-center gap-2 font-medium text-red-700"><AlertTriangle size={16} />{t("updates.majorWarnShort")}<InfoTip text={t("updates.majorWarnTip")} /></p>}
             <p className="flex items-center gap-2 font-medium text-flame-800"><Clock3 size={16} />{t("updates.downtimeShort")}<InfoTip text={t("updates.downtimeTip")} /></p>
+            {preview.plan.state.notices?.map((notice) => <p key={notice.code} className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900"><AlertTriangle size={16} className="mt-0.5 shrink-0" />{noticeText(notice, t)}</p>)}
             <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 p-3"><span className="text-slate-500">{t("updates.installed")}</span><strong>{preview.plan.state.version}</strong><span className="text-slate-500">{t("updates.carpRole")}</span><strong>{preview.host.carp_status || t("updates.standalone")}</strong><span className="text-slate-500">{t("updates.previewValidUntil")}</span><strong>{new Date(preview.plan.expires_at).toLocaleTimeString(locale)}</strong></div>
             <label className="block"><span className="flex items-center gap-1">{t("maint.confirmHostname")}<InfoTip text={t("updates.tipConfirmName")} size={13} /></span><Input className="mt-1" autoFocus autoComplete="off" spellCheck={false} aria-label={t("maint.confirmHostnameAria")} value={confirmName} onChange={(event) => setConfirmName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !submitting && confirmName === preview.host.name && ack) void executeUpdate(); }} placeholder={preview.host.name} /></label>
             <label className="flex items-start gap-2"><input className="mt-0.5" type="checkbox" checked={ack} onChange={(event) => setAck(event.target.checked)} /><span>{t("maint.windowReady")}</span></label>
@@ -493,6 +503,7 @@ export default function UpdatesPage() {
             <p className="flex items-start gap-1">{finish.operation.action.startsWith("carp_") ? t("updates.finishCheckCarp") : t("updates.finishCheck")}<InfoTip text={t("updates.finishNoteTip")} size={13} className="mt-0.5" /></p>
             <Input autoFocus autoComplete="off" spellCheck={false} aria-label={t("maint.finishHostnameAria")} value={confirmName} onChange={(event) => setConfirmName(event.target.value)} placeholder={finish.host.name} />
             <label className="flex items-start gap-2"><input className="mt-0.5" type="checkbox" checked={ack} onChange={(event) => setAck(event.target.checked)} /><span>{t("maint.finishChecked")}</span></label>
+            {finishError && <p role="alert" className="flex flex-wrap items-center gap-2 text-red-600">{finishError.message}{finishError.retry && <><Button variant="secondary" disabled={submitting || confirmName !== finish.host.name || !ack} onClick={() => void acknowledgeOperation()}>{t("maint.retry")}</Button><InfoTip text={t("maint.retryHint")} size={13} /></>}</p>}
             <Button disabled={submitting || confirmName !== finish.host.name || !ack} onClick={() => void acknowledgeOperation()}>{submitting ? <Spinner size={14} /> : <CheckCircle2 size={14} />}{t("maint.saveFinish")}</Button>
           </div>
         </Modal>

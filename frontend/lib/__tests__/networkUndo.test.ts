@@ -57,7 +57,7 @@ describe("inverseChange (plan 1.44 WP-18)", () => {
   });
 
   it("every kind of the DNS and DHCP strand has an inverse, and no other kind has one", () => {
-    const strand: NetworkKind[] = ["dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "dns_host_alias", "dns_acl", "dnsmasq_domain"];
+    const strand: NetworkKind[] = ["dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_peer"];
     const settings: NetworkKind[] = ["unbound_settings", "dnsmasq_settings", "kea_settings"];
     expect([...UNDO_KINDS].sort()).toEqual([...strand, ...settings].sort());
     for (const kind of settings) {

@@ -9,13 +9,14 @@ import asyncio
 import ipaddress
 import re
 import time
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
-from app.services import dhcp_leases, dhcp_option_checks, dhcp_option_refs, dhcp_service, ha_sync_service, kea_settings_guard, network_service, opnsense_client
+from app.services import dhcp_leases, dhcp_option_checks, dhcp_option_refs, dhcp_service, ha_sync_service, kea_ha_guard, kea_ha_service, kea_settings_guard, network_service, opnsense_client
 from app.services.network_kinds_core import flatten, memoized
 from app.services.network_kinds_core import ip as _ip
 from app.services.network_kinds_core import network as _network
@@ -28,7 +29,9 @@ DHCP_KINDS = {"dhcp_host": "dnsmasq", "dhcp_range": "dnsmasq", "kea_subnet": "ke
               # P2-14: own options and network boot. Registering them here is what brings the HA block of Kea (receiver) and the restart notes.
               "kea_option": "kea", "dnsmasq_option": "dnsmasq", "dnsmasq_boot": "dnsmasq", "dnsmasq_tag": "dnsmasq",
               # P2-15: the general settings of Kea (a settings object, see network_kinds_core.SINGLETON_KINDS); the HA block and the restart notice follow from here.
-              "kea_settings": "kea"}
+              "kea_settings": "kea",
+              # 1.45 K1: the HA peers of Kea (a table: name, role, url). The sync block of a receiver and the restart notice follow from here.
+              "kea_peer": "kea"}
 # The HA config-sync item (id in `syncitems` of core/hasync/get) that carries each DHCP service; both ids are in the fixtures.
 DHCP_SYNC_ITEMS = {"dnsmasq": ha_sync_service.DNSMASQ, "kea": ha_sync_service.KEA}
 
@@ -56,6 +59,8 @@ FIELDS: dict[str, set[str]] = {
     # Settings object (P2-05, see network_kinds_core.SINGLETON_KINDS), P2-15: four paths, nothing else. NOT `general.manual_config` (read to refuse, never
     # written), `dhcp_socket_type`, `compatibility`, `lexpire.*`, `ha.*`: a wrong value there stops Kea or breaks its HA.
     "kea_settings": set(kea_settings_guard.WHITELIST),
+    # 1.45 K1: `ha_peers.peer` of KeaDhcpv4.xml (26.7.10): name, role (primary | standby), url. The peers of the pair are the same two on both nodes.
+    "kea_peer": {"name", "role", "url"},
 }
 SECRET_FIELDS: dict[str, set[str]] = {}
 # Section of HostNetwork that must be readable for the kind to be managed on this firewall.
@@ -64,6 +69,7 @@ SECTION = {"dhcp_host": "dhcp_hosts", "kea_subnet": "kea_subnets", "kea_reservat
 OBJECT_COLUMNS: dict[str, list[str]] = {
     "dhcp_range": ["interface", "start_addr", "end_addr", "subnet_mask", "lease_time", "description"],
     "kea_option": ["code", "encoding", "data", "force", "description"],
+    "kea_peer": ["name", "role", "url"],
     "dnsmasq_option": ["type", "option", "interface", "tag", "set_tag", "value", "description"],
     "dnsmasq_boot": ["interface", "tag", "filename", "servername", "address", "description"],
     "dnsmasq_tag": ["tag"],
@@ -76,9 +82,11 @@ REFERENCE_FIELDS: dict[str, tuple[str, ...]] = {"kea_subnet": ("option",), "kea_
                                                 "dnsmasq_boot": ("tag",)}
 # What must be given (an add) or must not be emptied (an edit): the firewall's model says "required" for these (plan P2-14; the description of a
 # Kea option is also its key: it must be unique).
-REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {"kea_option": ("code", "description"), "dnsmasq_boot": ("filename",), "dnsmasq_tag": ("tag",)}
-# The one field that is unique among the objects of the kind (the firewall refuses a second one with a bare error: the preview says it first).
-UNIQUE_FIELDS: dict[str, str] = {"kea_option": "description", "dnsmasq_tag": "tag"}
+REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {"kea_option": ("code", "description"), "dnsmasq_boot": ("filename",), "dnsmasq_tag": ("tag",),
+                                               "kea_peer": ("name", "role", "url")}
+# The fields that are unique among the objects of the kind, each on its own (the firewall refuses a second one with a bare error: the preview says it first).
+# A peer needs its name AND its url to be unique (UniqueConstraint on both in the model).
+UNIQUE_FIELDS: dict[str, tuple[str, ...]] = {"kea_option": ("description",), "dnsmasq_tag": ("tag",), "kea_peer": ("name", "url")}
 # Text that ends up inside a quoted string of the generated Kea configuration: a quote or backslash would break the JSON and Kea would not start.
 # The model says "no quote" for the option block; the stricter rule (also backslash, also the option data) costs no real value. UNCHECKED: the model's
 # own pattern; this is the safe side.
@@ -86,6 +94,7 @@ KEA_TEXT_FIELDS: dict[str, set[str]] = {
     "kea_subnet": {"option_data.domain_search", "option_data.tftp_server_name", "option_data.boot_file_name", "option_data.domain_name"},
     "kea_reservation": {"option_data.domain_search", "option_data.tftp_server_name", "option_data.boot_file_name", "option_data.domain_name"},
     "kea_option": {"data", "match_data"},
+    "kea_peer": {"name", "url"},
 }
 # The fields of network boot: changing one takes effect at the next boot or lease renewal of every client of the network.
 PXE_FIELDS = ("option_data.tftp_server_name", "option_data.boot_file_name", "next_server")
@@ -272,6 +281,31 @@ def check_fields(kind: str, fields: dict[str, str]) -> None:
     for name in IPV4_FIELDS.get(kind, ()):
         if fields.get(name, "").strip() and not _ipv4_text(fields[name]):
             raise api_error(422, ErrorCode.NETWORK_FIELD_INVALID, field=name)
+    if kind == "kea_peer":
+        check_peer(fields)
+
+
+PEER_ROLES = kea_ha_guard.ROLES
+
+
+def check_peer(fields: dict[str, str]) -> None:
+    """A Kea HA peer (1.45 K1): the role is one of the two the firewall knows; the URL is an http or https URL with a host and, when it names a port, a
+    port that fits (the model's UrlField takes more, Kea's HA needs exactly this; no user info: it would end up in the generated configuration and in the
+    peer list of the other node). The name is judged by the quote rule of ``KEA_TEXT_FIELDS`` and by being required. An empty value is left to
+    ``check_required`` (an edit that does not send the field never gets here)."""
+    role = fields.get("role", "")
+    if "role" in fields and role and role not in PEER_ROLES:
+        raise api_error(422, ErrorCode.NETWORK_FIELD_INVALID, field="role")
+    url = fields.get("url", "")
+    if "url" in fields and url:
+        host, _port = kea_ha_service.split_url(url)
+        lowered = url.lower()
+        if not (lowered.startswith("http://") or lowered.startswith("https://")) or not host or "@" in url or any(c.isspace() for c in url):
+            raise api_error(422, ErrorCode.NETWORK_FIELD_INVALID, field="url")
+        try:
+            urlsplit(url).port       # a port that is no number or not 0-65535 raises here
+        except ValueError:
+            raise api_error(422, ErrorCode.NETWORK_FIELD_INVALID, field="url") from None
 
 
 def check_option_data(kind: str, action: str, merged: dict[str, str], touched: set[str] | None = None) -> None:
@@ -416,7 +450,7 @@ async def _kea_autocollect_default(host: OpnsenseHost) -> str | None:
     return str(value) if value not in (None, "") else None
 
 
-KEA_OBJECT_KINDS = ("kea_subnet", "kea_reservation", "kea_option")
+KEA_OBJECT_KINDS = ("kea_subnet", "kea_reservation", "kea_option", "kea_peer")
 
 
 @memoized
@@ -524,7 +558,7 @@ async def _own_macs(host: OpnsenseHost, own, *, fresh: bool = False) -> set[str]
 # The kinds after whose apply the service must still run (the firewall answers an apply with success even when the service refused its new
 # configuration and stopped): kind -> service. Live 1.44 (LBC-1): a dnsmasq range added while Kea held UDP port 67 left dnsmasq down ("failed to bind
 # DHCP server socket") and the change was reported as verified, so ranges and hosts are in the list too.
-RUNNING_AFTER_APPLY = {"kea_subnet": "kea", "kea_reservation": "kea", "kea_option": "kea", "kea_settings": "kea",
+RUNNING_AFTER_APPLY = {"kea_subnet": "kea", "kea_reservation": "kea", "kea_option": "kea", "kea_settings": "kea", "kea_peer": "kea",
                        "dnsmasq_option": "dnsmasq", "dnsmasq_boot": "dnsmasq", "dnsmasq_tag": "dnsmasq", "dhcp_range": "dnsmasq", "dhcp_host": "dnsmasq"}
 RECHECK_SECONDS = 2        # between two looks: a restart takes a moment
 RECHECK_LOOKS = 4          # the first look at once, then three more: up to 6 s after the apply
@@ -644,19 +678,19 @@ async def _reference_labels(host: OpnsenseHost, kind: str) -> dict[str, dict[str
     return out
 
 
-async def _duplicate(host: OpnsenseHost, kind: str, uuid: str | None, fields: dict) -> tuple[str, str] | None:
-    """(field, value) when another object of the kind already holds the value of its unique field (P2-14), else None (also when the list cannot be read)."""
-    name = UNIQUE_FIELDS.get(kind)
-    value = (fields.get(name) or "").strip() if name else ""
-    if not value:
-        return None
+async def _duplicate(host: OpnsenseHost, kind: str, uuid: str | None, fields: dict) -> list[tuple[str, str]]:
+    """[(field, value)] of every unique field of the kind whose value another object already holds (P2-14; a Kea peer has two: name and url), else [] (also
+    when the list cannot be read)."""
+    wanted = [(name, (fields.get(name) or "").strip()) for name in UNIQUE_FIELDS.get(kind, ())]
+    wanted = [(name, value) for name, value in wanted if value]
+    if not wanted:
+        return []
     try:
         rows = await opnsense_client.search_network_objects(host, kind)
     except OpnsenseAPIError:
-        return None
-    if any(str(r.get(name, "")).strip() == value and str(r.get("uuid", "")) != (uuid or "") for r in rows):
-        return name, value[:80]
-    return None
+        return []
+    return [(name, value[:80]) for name, value in wanted
+            if any(str(r.get(name, "")).strip() == value and str(r.get("uuid", "")) != (uuid or "") for r in rows)]
 
 
 async def _dhcp_guard(db: AsyncSession, host: OpnsenseHost, kind: str, fresh: bool = False) -> dict:
@@ -668,11 +702,12 @@ async def _dhcp_guard(db: AsyncSession, host: OpnsenseHost, kind: str, fresh: bo
 
 
 async def dhcp_context(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict, *, fresh: bool = False,
-                       net=None) -> dict:
+                       net=None, ahead: dict | None = None) -> dict:
     """The reads ``assess_dhcp`` needs, for a kind of this module (an empty dict for any other kind). Keys: ``kea_autocollect_default`` (a new
     Kea subnet that does not name the switch), ``dhcp_ha_sync`` (the firewall's role in the config sync of the DHCP service), ``dhcp_guard``
     (what the lock-out guard needs), ``kea_settings`` (P2-15: what the protection of the Kea settings needs, see ``kea_settings_guard``). ``net`` = the
-    inventory the preview already has. ``fresh`` (only the execute step): the reads that are throttled for a preview are made anyway."""
+    inventory the preview already has. ``fresh`` (only the execute step): the reads that are throttled for a preview are made anyway. ``ahead``: what the rows
+    of a batch before and after this one do to the Kea high availability (1.45 K2, see ``kea_ha_guard.read``), instead of the state the firewall holds now."""
     if kind not in DHCP_KINDS:
         return {}
     context: dict = {}
@@ -684,6 +719,8 @@ async def dhcp_context(db: AsyncSession, host: OpnsenseHost, kind: str, action: 
     if kind == "kea_settings":
         context["kea_settings"] = await kea_settings_guard.read(
             host, fields, net=net, fresh=fresh, own_address=lambda h: _own_address(h, retry=fresh), lease_read=lambda h, backend, fresh: _lease_read(h, backend, fresh=fresh))
+    if kea_ha_guard.concerns(kind, fields):
+        context["kea_ha"] = await kea_ha_guard.read(db, host, kind, action, uuid, fields, ahead=ahead)
     if kind in KEA_OBJECT_KINDS:
         context["kea_manual"] = await _kea_manual(host)
     if kind == "dhcp_range" and action == "add":
@@ -730,9 +767,8 @@ def _assess_dhcp_options(kind: str, action: str, before: dict, after: dict, cont
             blocks.append(_risk("dhcp_option_in_use", count=len(names), names=", ".join(names[:5])))
         elif not complete:
             risks.append(_risk("dhcp_option_refs_unknown"))
-    duplicate = context.get("dhcp_duplicate")
-    if duplicate:
-        blocks.append(_risk("dhcp_option_duplicate", field=duplicate[0], value=duplicate[1]))
+    for field, value in context.get("dhcp_duplicate") or ():
+        blocks.append(_risk("dhcp_option_duplicate", field=field, value=value))
     clients = context.get("dhcp_boot_clients", False)
     if clients is not False:
         touched = kind == "dnsmasq_boot" or any((before.get(f) or "") != (after.get(f) or "") for f in PXE_FIELDS)
@@ -791,6 +827,7 @@ def assess_dhcp(kind: str, action: str, before: dict, after: dict, context: dict
         _assess_dhcp_options(kind, action, before, after, context, risks, warnings, blocks)
         if kind == "kea_settings":
             kea_settings_guard.assess(before, after, context.get("kea_settings"), risks, warnings, blocks)
+        kea_ha_guard.assess(kind, action, before, after, context.get("kea_ha"), risks, warnings, blocks)
     # A new subnet whose change does not name the switch gets the firewall's default, which is ON in 26.7.10 (KeaDhcpv4.xml <Default>1</Default>;
     # the design assumed 0): preview reads it from the firewall's blank form (context "kea_autocollect_default").
     autocollect = after["option_data_autocollect"] if "option_data_autocollect" in after else (

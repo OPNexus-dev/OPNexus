@@ -372,6 +372,14 @@
           "label": "Grace period for a pending sync",
           "hint": "A difference that only lies on the receiving side of the HA sync is shown as \"sync pending\" and stays silent. If it is still there after this many hours, the alarm \"Network deviation in the cluster\" is raised: the sync probably does not run."
         },
+        "kea_ha_alarm_enabled": {
+          "label": "Alarm: Kea HA partner not reachable",
+          "hint": "When a firewall of a Kea HA pair has lost contact with its partner, OPNexus raises the alarm \"Kea HA: partner not reachable\". Needs the OPNsense right to read the Kea log. Off: the alarm stays quiet; the state on the DHCP page is still shown."
+        },
+        "kea_ha_alarm_minutes": {
+          "label": "Kea HA alarm: after",
+          "hint": "How long a firewall may be cut off from its Kea HA partner before the alarm is raised. Failover itself takes about a minute, so very small values only report the switch-over."
+        },
         "update_check_interval_hours": {
           "label": "Version check interval",
           "hint": "How often OPNexus asks for a new version (only while the version check is on)."
@@ -652,8 +660,10 @@
       "service_down": "Service",
       "api_rights_missing": "API rights",
       "server_disk": "OPNexus disk",
-      "ha": "HA"
+      "ha": "HA",
+      "kea_ha": "Kea HA"
     },
+    "keaHaLine": "{name}: Kea HA runs without its partner (since {minutes} min)",
     "moreGateways": "+ {count} more gateways (on the firewall page)",
     "unmonitoredGateways": "{count} gateways without monitoring →",
     "apiRightsLine": "{name}: API right missing ({read})",
@@ -1700,8 +1710,11 @@
         "delete": "Delete certificate request “{name}”"
       },
       "network": {
-        "batch_execute": "Batch change on {name} ({count} rows, {risks} risks to confirm)",
+        "batch_execute": "Batch change on {name} ({count, plural, one {# row} other {# rows}}, {risks, plural, one {# risk} other {# risks}} to confirm)",
         "execute": "Network change on {name} ({object}, {change})"
+      },
+      "ha_sync": {
+        "restart": "Copy the configuration of {name} to its partner now (restarts Kea there)"
       },
       "generic": "Change ({route})"
     },
@@ -2255,9 +2268,12 @@
     "NETWORK_ACTION_INVALID": "The settings \"{kind}\" exist once per firewall and can only be changed, not created or deleted (action \"{action}\").",
     "NETWORK_ACK_STALE": "The risks of this change have changed since the preview. They are now: {now}. Check them again. Nothing was changed.",
     "NETWORK_APPLY_UNCERTAIN": "The change was written, but applying it on “{host}” failed or is unclear. Check the firewall; backup: {backup_id}",
+    "NETWORK_BATCH_APPLY_REFUSED": "The saved batch cannot be applied ({reason}).",
     "NETWORK_CHANGE_RUNNING": "Another change of this firewall is still being applied (a blocklist download can take several minutes). Wait until it has finished, then try again.",
     "NETWORK_BATCH_INVALID": "The batch is not valid: {reason}. Nothing was changed.",
     "NETWORK_BATCH_THROTTLED": "A batch check for this firewall was made a moment ago. Wait {wait} seconds and try again.",
+    "MIGRATION_OVERRIDE_INVALID": "The address chosen as DNS server or router for {interface} is not an address of that network (interface address or virtual IP), or ISC sends something else there that the choice would overwrite. Read the report again and choose again.",
+    "MIGRATION_THROTTLED": "The state of ISC on this firewall was checked a moment ago. Wait {wait} seconds and try again.",
     "NETWORK_UNDO_ENTRY_NOT_FOUND": "This history entry does not exist for this firewall.",
     "NETWORK_UNDO_REFUSED": "This entry cannot be taken back ({reason}). Nothing was changed.",
     "NETWORK_BATCH_ROLLED_BACK": "Row {row} could not be written ({reason}). Everything written before it was taken back and nothing was applied. Backup: {backup_id}",
@@ -2675,6 +2691,9 @@
     "placement": "Position"
   },
   "carp": {
+    "autoConfirmedEnter": "Handover confirmed: {host} is BACKUP, the partner is MASTER (checked automatically).",
+    "autoConfirmedLeave": "Normal operation confirmed: maintenance mode off, MASTER and BACKUP present (checked automatically).",
+    "stillOpen": "The roles are not as expected yet. The operation stays open: check the roles and confirm completion.",
     "peerInMaintenance": "{peer} is already in CARP maintenance mode. Click “Restore CARP normal operation” there first instead of switching again here.",
     "previewFailed": "CARP preview failed",
     "outcomeUnclear": "CARP outcome unclear. Check the roles and do not click again.",
@@ -2706,6 +2725,9 @@
     "ackLeaveShort": "Both nodes are updated and tested; console access and a brief interruption are planned for."
   },
   "maint": {
+    "retry": "Try again",
+    "retryHint": "The firewall did not answer in time, for example right after the partner restarted. Reading again is safe.",
+    "notice": { "partner_without_dhcp": "DHCP will be down: this firewall runs {service} and the partner {partners} has no DHCP service. While it restarts or is in maintenance mode, nobody hands out addresses." },
     "action": {
       "reboot": "Reboot",
       "update": "Firmware update",
@@ -4058,6 +4080,7 @@
     "stepOne": "1 step",
     "moreHosts": "+{count}",
     "moreEntities": "and {count} more",
+    "entity": {"kea-dhcp": "Kea"},
     "loadingSteps": "Loading steps …",
     "detail": {
       "comment": "Comment",
@@ -4093,7 +4116,25 @@
       "rule_order": "Rule order",
       "blueprint": "Blueprints",
       "blueprint_run": "Blueprint set-up",
-      "dhcp": "DHCP leases"
+      "dhcp": "DHCP / address data",
+      "network": "Network",
+      "network_batch": "Network batch change",
+      "dns": "DNS",
+      "approval": "Approvals",
+      "approval_settings": "Approval settings",
+      "rollout": "Rollouts",
+      "settings": "Settings",
+      "config": "Configuration as code",
+      "ha": "OPNexus high availability",
+      "diagnostic": "Diagnostics",
+      "restore": "Restore",
+      "snapshot": "Snapshots",
+      "host_operation": "Host operation",
+      "carp_auto_revert": "CARP maintenance mode",
+      "policy_hierarchy": "Policy hierarchy",
+      "maintenance_window": "Maintenance windows",
+      "group": "Groups",
+      "api_token": "API tokens"
     },
     "action": {
       "start": "Start",
@@ -4159,8 +4200,54 @@
       "move": "Move",
       "reassert-ordering": "Reassert order",
       "leases": { "view": "Lease table viewed" },
-      "migration": { "view": "ISC move report viewed", "batch": "ISC move change prepared" }
+      "migration": { "view": "ISC move report viewed", "batch": "ISC move change prepared" },
+      "activate": "Plan activated",
+      "deactivate": "Plan deactivated",
+      "approve": "Approved",
+      "reject": "Rejected",
+      "required": "Approval required",
+      "withdraw": "Withdrawn",
+      "auto_start": "Automatic start",
+      "pause": "Paused",
+      "resume": "Resumed",
+      "skip_host": "Host skipped",
+      "finish": "Finished",
+      "wave": "Wave",
+      "host": "Host",
+      "cluster_gate": "Cluster check",
+      "resume_gate": "Check before resuming",
+      "preflight": "Pre-flight check",
+      "waiting_window": "Waiting for the maintenance window",
+      "window_open": "Maintenance window open",
+      "promote": "Promoted to active",
+      "import": "Import",
+      "expire": "Expired",
+      "new": "New",
+      "disabled": "Switched off",
+      "stale": "Stale",
+      "unchanged": "Unchanged",
+      "state_change": "State change",
+      "system_settings": "System settings changed",
+      "gateway_alert_on": "Gateway alert switched on",
+      "gateway_alert_off": "Gateway alert switched off",
+      "carp_auto_revert": "CARP mode ended automatically",
+      "exception_skip": "Occurrence skipped",
+      "exception_move": "Occurrence moved",
+      "apply": "Saved batch applied",
+      "batches": "Batch change",
+      "stop": "Stop",
+      "restart": "Restart",
+      "batch": { "execute": "Batch change executed" },
+      "csv": { "export": "CSV export" },
+      "isc": { "view": "ISC leases viewed" },
+      "addresses": { "search": "Address search", "lease_search": "Lease search", "free": "Free addresses viewed" },
+      "localdata": { "view": "Local DNS data viewed" },
+      "snapshot": { "del": "Snapshot deleted" },
+      "diag": { "dns": "Diagnostics: DNS lookup", "ping": "Diagnostics: ping", "portprobe": "Diagnostics: port check", "traceroute": "Diagnostics: traceroute" },
+      "ha_sync": { "restart": "Config sync triggered" }
     },
+    "networkAction": { "add": "{kind} created", "set": "{kind} changed", "del": "{kind} deleted" },
+    "statusByKind": { "network_batch": { "saved": "Saved, not applied yet" } },
     "status": {
       "requested": "Requested",
       "accepted": "Request processed",
@@ -4176,7 +4263,49 @@
       "acknowledged": "Completed manually",
       "starting": "Handover started",
       "unknown": "Outcome unclear",
-      "denied": "Denied"
+      "denied": "Denied",
+      "applied": "Applied",
+      "started": "Started",
+      "unverified": "Applied, not confirmed",
+      "apply_uncertain": "Outcome unclear · check",
+      "apply_failed": "Apply failed",
+      "aborted": "Aborted",
+      "rolled_back": "Rolled back",
+      "partial": "Partly",
+      "ok": "OK",
+      "completed": "Completed",
+      "failed": "Failed",
+      "succeeded": "Succeeded",
+      "done": "Done",
+      "confirmed": "Confirmed",
+      "verified": "Verified",
+      "cancelled": "Cancelled",
+      "cancelled_manual": "Cancelled manually",
+      "saved": "Saved",
+      "written": "Written",
+      "skipped": "Skipped",
+      "refused": "Refused",
+      "expired": "Expired",
+      "active": "Active",
+      "open": "Open",
+      "draft": "Draft",
+      "deployed": "Deployed",
+      "preview": "Preview",
+      "handed_off": "Handed off",
+      "reverting": "Rolling back",
+      "running": "Running",
+      "queued": "Queued",
+      "paused": "Paused",
+      "preflight": "Pre-flight check",
+      "resuming": "Resuming",
+      "soaking": "Soaking",
+      "gate": "Check point",
+      "waiting": "Waiting",
+      "waiting_window": "Waiting for the maintenance window",
+      "wave_running": "Wave running",
+      "awaiting_approval": "Awaiting approval",
+      "awaiting_confirm": "Awaiting confirmation",
+      "unavailable": "Unavailable"
     },
     "exportFailed": "Export failed",
     "title": "Deploy audit history",
@@ -4262,6 +4391,7 @@
         "text": "The last check reports no available major upgrade. Run a new check if needed."
       },
       "pending": {
+        "named": "An earlier maintenance must be completed first: {operations}. Check its result and finish it on the host page.",
         "title": "Maintenance still open",
         "text": "An earlier maintenance must be completed first: check its result and finish it on the host page."
       },
@@ -4464,7 +4594,7 @@
       "needsLeases": "The export holds MAC addresses and names of devices: it needs the permission for device data (hosts.leases).",
       "exportFailed": "The file could not be downloaded.",
       "parseFailed": "The file could not be read.",
-      "summary": "{rows} lines: {new} new, {change} changes, {same} unchanged, {error} with errors",
+      "summary": "{rows, plural, one {# line} other {# lines}}: {new} new, {change, plural, one {# change} other {# changes}}, {same} unchanged, {error, plural, one {# with an error} other {# with errors}}",
       "encodingNote": "The file is not UTF-8: it was read as Windows-1252. Check the umlauts below before you apply it.",
       "fixFirst": "Fix the lines with errors first (lines {lines}) and read the file in again. Nothing can be applied while one line is wrong.",
       "nothingToDo": "The file does not change anything on the firewall.",
@@ -4520,7 +4650,7 @@
       "checking": "Checking the batch against the firewall…",
       "previewFailed": "The batch could not be checked.",
       "applyFailed": "The batch could not be applied.",
-      "summary": "{rows} rows: {new} new, {change} changes, {same} unchanged, {error} with errors",
+      "summary": "{rows, plural, one {# row} other {# rows}}: {new} new, {change, plural, one {# change} other {# changes}}, {same} unchanged, {error, plural, one {# with an error} other {# with errors}}",
       "row": "Row",
       "col": { "row": "Row", "line": "Line", "object": "Object", "what": "What changes", "state": "State", "result": "Result" },
       "cleared": "(cleared)",
@@ -4532,8 +4662,8 @@
       "blocksTitle": "This batch cannot be applied",
       "risksTitle": "Please check before you apply",
       "warningsTitle": "Notes",
-      "rows": "rows {rows}",
-      "lines": "lines {rows}",
+      "rows": "{n, plural, one {row} other {rows}} {rows}",
+      "lines": "{n, plural, one {line} other {lines}} {rows}",
       "noRows": "whole batch",
       "nothing": "The batch contains nothing that changes the firewall.",
       "errorsFirst": "Fix the rows with errors first. Nothing can be applied while one row is wrong.",
@@ -4543,6 +4673,9 @@
       "retryLater": "Wait {wait} seconds and check again.",
       "applied": "Batch applied.",
       "doneOk": "Applied and checked",
+      "doneSaved": "Saved, not applied yet",
+      "savedHint": "The rows are written and read back. Kea has not been told yet: nothing changes for the clients until the change is applied.",
+      "savedToast": "Batch saved, not applied yet.",
       "doneUnverified": "Applied, {count} row(s) read back differently",
       "doneRows": "{count} row(s) written. Backup before the change: {id}",
       "unverifiedRows": "Rows that read back differently: {rows}",
@@ -4576,7 +4709,13 @@
         "bad_characters": "Row {index}: “{field}” contains an invisible or control character.",
         "plan_time_missing": "The plan of a migration carries no time. Prepare the change again.",
         "plan_time_future": "The time of the plan is in the future. Check the clock of your computer and prepare the change again.",
-        "plan_stale": "The plan is {age} seconds old (the limit is {limit}): the ISC configuration may have changed since. Prepare the change again."
+        "plan_stale": "The plan is {age} seconds old (the limit is {limit}): the ISC configuration may have changed since. Prepare the change again.",
+        "settings_action": "Row {index}: a settings row can only change (set) the settings, not add or delete.",
+        "settings_uuid": "Row {index}: a settings row has no UUID (there is one settings object per firewall).",
+        "settings_twice": "Row {index}: “{kind}” is already changed in row {other}; a batch holds one row per settings object.",
+        "settings_not_last": "Row {index}: a settings row comes after row {other}, which is not a settings row. Settings rows are always the last rows of a batch.",
+        "settings_ref": "Row {index}: a settings row cannot point to another row (“{field}”).",
+        "defer_kea_only": "Row {index}: “{kind}” cannot be saved without applying; only Kea rows can."
       }
     },
     "host": "Firewall",
@@ -4650,6 +4789,7 @@
       "unbound_settings": "Unbound settings",
       "dnsmasq_settings": "dnsmasq settings",
       "kea_option": "DHCP option (Kea)",
+      "kea_peer": "Kea HA peer",
       "dnsmasq_option": "DHCP option (dnsmasq)",
       "dnsmasq_boot": "Network boot (dnsmasq)",
       "dnsmasq_tag": "DHCP tag (dnsmasq)",
@@ -4830,7 +4970,7 @@
       "blocklists": "Blocked domains",
       "wildcards": "Blocked domains with all subdomains",
       "source_nets": "Client networks",
-      "address": "Answer address",
+      "dnsblAddress": "Answer address",
       "nxdomainHint": "Answer blocked names with NXDOMAIN",
       "cache_ttl": "Cache time (seconds)",
       "dhcp": {
@@ -4855,6 +4995,14 @@
         "enabledHint": "Kea hands out addresses",
         "fwrulesHint": "OPNsense creates the rules for DHCP traffic"
       },
+      "ha": {
+        "enabled": "High availability on",
+        "this_server_name": "Name of this node",
+        "enabledHint": "Run Kea as a pair with a partner",
+        "max_unacked_clients": "Unanswered clients before the takeover"
+      },
+      "role": "Role",
+      "url": "URL of the peer (address and port)",
       "advanced": {
         "hideidentity": "Identity",
         "hideidentityHint": "Hide the name of the resolver",
@@ -4941,6 +5089,16 @@
       "kea_disable": "Kea stops handing out addresses in {count} network(s) that have reservations or leases: {subnets}. Devices keep their address until the lease ends, then they have none.",
       "kea_interface_removed": "Kea stops serving {count} network(s) that have reservations or leases: {subnets}. Devices keep their address until the lease ends, then they have none.",
       "kea_fwrules_off": "Without the automatic firewall rules, DHCP traffic only gets through with rules of your own. If there are none, clients get no address.",
+      "kea_ha_partner_not_ready": "Kea is not running yet, is not installed or is not part of the OPNsense sync on: {partners}. Until the partner has joined, the primary answers no DHCP at all (seen live: several minutes). Make sure the partner has Kea and the same peers.",
+      "kea_ha_partner_unknown": "OPNexus knows no partner of this firewall (no cluster is set up), so it cannot check that the partner runs Kea. Until the partner has joined, the primary answers no DHCP at all (seen live: several minutes).",
+      "kea_ha_peer_not_a_node": "The address {address} of the peer “{name}” belongs to none of the firewalls of this cluster. The pair then never finds its partner.",
+      "kea_ha_firmware_differs": "The firewalls of the pair run different OPNsense versions ({versions}). Kea can differ between them too, and the pair may not work together. Update both to the same version first.",
+      "kea_ha_peer_port_ctrl_agent": "The port {port} of the peer “{name}” is the port of the Kea Control Agent on this firewall. It worked in the lab while the agent listens on 127.0.0.1 only, but a clash of the two listeners is possible: give the peer URL a port of its own (for example 8001) if you can.",
+      "kea_ha_dhcp_gap": "Switching HA on restarts Kea and the pair has to synchronise first: DHCP is unavailable for about 25 seconds, even in the best order (save, sync to the partner, apply). Clients that renew within that time keep their lease.",
+      "kea_ha_partner_daemon_may_keep_running": "On the partner ({partners}) the Kea service can keep running after you switch this off, even when its state says \"disabled\". The two Kea servers would then both answer DHCP and conflict. Check the service on the partner afterwards and restart that firewall if needed (OPNexus cannot stop the process; seen live: only a restart helped).",
+      "kea_ha_dnsmasq_dhcp_active": "dnsmasq hands out addresses on this firewall. Kea then gets no socket on port 67 and answers nothing, although its service shows “running”. Switch off the dnsmasq DHCP ranges first.",
+      "hasync_partner_restarts": "Syncing restarts {service} on {receivers}. Devices that ask for an address while it restarts wait about ten seconds.",
+      "hasync_kea_ha_on": "Kea high availability is on: while {receivers} restarts Kea, this node and its partner change state for a moment and the pair may answer DHCP late.",
       "kea_inventory_unknown": "OPNexus could not read the subnets or reservations of Kea, so it cannot tell which networks lose their DHCP service. Check them before you confirm.",
       "dhcp_isc_state_unknown": "OPNexus could not tell whether ISC DHCP is running. If it is, dnsmasq cannot start next to it (ISC holds UDP port 67 on every address): the range would take dnsmasq and, where it answers DNS, DNS down with it.",
       "dhcp_kea_state_unknown": "OPNexus could not tell whether Kea is switched on. If it is, dnsmasq cannot start next to it (both need UDP port 67) and the range would take dnsmasq, and where it answers DNS also DNS, down.",
@@ -4957,6 +5115,8 @@
       "carp_change": "CARP changes can trigger a switch between master and backup.",
       "cluster_peers": "This firewall is part of a cluster. The same change may be needed on {hosts} as well. VIPs and gateways are not synchronised automatically.",
       "dhcp_service_restart": "Applying restarts {service}. Devices without a valid lease wait a few seconds.",
+      "hasync_copies_all": "The sync copies every ticked item to the partner, not only Kea: {items}. Anything that differs there is overwritten.",
+      "hasync_carrier": "The partner does not list {service} yet. A first sync call via {carrier} copies the configuration (and restarts {carrier} there); then {service} is started.",
       "dhcp_dnsmasq_reloads_dns_and_filter": "DNS (dnsmasq) and the packet filter are reloaded as well.",
       "dhcp_opnexus_address_unknown": "Which address OPNexus has at this firewall cannot be determined. So it cannot be checked whether this reservation concerns it.",
       "dhcp_opnexus_mac_unknown": "It could not be checked just now whether the address OPNexus reaches this firewall by comes from a lease (the lease table is read at most every 10 seconds, did not answer or is too long). So it cannot be checked whether this reservation concerns that lease's hardware address. Open the preview again in a few seconds; the final check is made when you apply.",
@@ -5012,6 +5172,15 @@
       "kea_autocollect_overrides": "This subnet collects its options automatically. Each time the Kea settings are saved, the firewall resets gateway, DNS servers and NTP servers to its own address in this network, so your values ({fields}) would be lost. New subnets have the option switched on unless you say otherwise. Switch off “Collect options automatically” in the same change or leave these fields out.",
       "dhcp_option_in_use": "This is still used by {count} object(s): {names}. Remove it there first, then delete it.",
       "dhcp_option_duplicate": "Another entry already uses “{value}”. The value must be unique.",
+      "kea_ha_peers_invalid": "High availability needs exactly two peers, one primary and one standby. The list would hold {count} peers ({primary} primary, {standby} standby).",
+      "kea_ha_delete_peer_while_on": "High availability is on. Deleting the peer “{name}” would leave Kea without its partner, and it could not start. Switch HA off first.",
+      "kea_ha_name_explicit_synced": "The name “{name}” is entered explicitly while Kea is in the OPNsense sync. The sync copies it to the partner, whose Kea then binds the address of this node and does not start (seen live). Leave the field empty: each node then uses its own host name.",
+      "kea_ha_name_not_in_peers": "The name {names} is none of the peer names ({peers}). Kea uses the host name of a node while the server name is empty, and it does not start when no peer has that name (the apply still reports success). Name the peers exactly like the host names of the two firewalls.",
+      "batch_duplicate_peer": "Two rows add a peer with the same {field} “{value}”. A peer's name and address must each be unique.",
+      "hasync_not_source": "This firewall is not the source of the Kea sync: it does not sync Kea to any partner. Trigger the sync on the firewall that syncs Kea to its partner.",
+      "hasync_not_source_receiver": "This firewall is not the source of the Kea sync, it receives it from {source}. Trigger the sync on {source}.",
+      "hasync_not_source_unknown": "OPNexus could not read whether this firewall syncs Kea to its partner, so it does not trigger the sync. Check High Availability in OPNsense (System > High Availability > Settings).",
+      "hasync_no_receiver": "No firewall of this cluster receives the Kea sync from here, so there is nothing to copy.",
       "kea_manual_config": "Kea is configured by hand on this firewall (manual configuration). OPNexus does not change that.",
       "dhcp_service_conflict": "{service} already hands out addresses on {interfaces}. Two DHCP servers on one network give clients conflicting answers. Switch {service} off for it first.",
       "kea_blocked_by_dnsmasq": "dnsmasq hands out addresses on this firewall. Kea and dnsmasq both need UDP port 67, so Kea would start without a socket and answer nothing. Switch dnsmasq DHCP off first (remove or disable its DHCP ranges).",
@@ -5135,6 +5304,11 @@
       "keaOptionData": "The value as text; with the type Hex a hex string. No quotation marks or backslashes.",
       "keaInterfaces": "The interfaces on which Kea hands out addresses. A network that dnsmasq or ISC already serves is refused.",
       "keaFwrules": "OPNsense creates the rules that let DHCP traffic through. Off: you need rules of your own, otherwise clients get no address.",
+      "keaHaEnabled": "Kea then runs as a hot-standby pair with the peers listed under DHCP options. Both nodes need Kea and the same peers; the primary answers no DHCP until its partner is there.",
+      "keaHaName": "Leave empty while Kea is in the OPNsense sync: each node then uses its own host name, which must be a peer name. Allowed: letters, digits and . : - , _",
+      "keaHaUnacked": "How many clients may wait unanswered before the standby takes over (0 to 65535, default 2).",
+      "keaPeerName": "The host name of the node, as it uses it (System ▸ Settings ▸ General). No quotation marks or backslashes.",
+      "keaPeerUrl": "Address and port the peer's HA listener answers on, for example http://192.0.2.2:8001/. The port must not be the port of the Control Agent (usually 8000).",
       "dnsblType": "Types of the lists the firewall offers, separated by commas (the ids the firewall shows). Leave empty to use only your own lists.",
       "dnsblLists": "Addresses of lists to download, starting with https:// or http://, separated by commas. At most 200 entries. They are never shown in the preview, the log or the approval, because an address can carry a token.",
       "dnsblSourceNets": "Client networks in CIDR notation, separated by commas. Empty means all clients.",
@@ -5203,9 +5377,13 @@
       },
       "keaHa": {
         "title": "Kea high availability",
-        "hint": "Configuration only: OPNsense offers no way to read the running state of a Kea pair. OPNexus shows what is configured and checks that the settings of the two nodes fit together.",
+        "hint": "Configuration and state are two different things. This card shows what is configured (HA on or off, the name of this node, the peers) and checks that the settings of the two nodes fit together. The state of the pair is on the card below: OPNexus reads it from the Kea log of the firewall. It is the state at the last change and can be out of date.",
         "on": "HA on",
         "offBadge": "HA off",
+        "pendingBadge": "Saved, not applied",
+        "pendingTitle": "HA is saved, but not applied yet",
+        "pendingText": "The Kea HA setup is saved on this firewall, but Kea has not been told: it still runs without HA. The values below are what is saved, not what runs. If anyone applies Kea on this firewall next (for example with another DHCP change), HA goes on, whether the partner is ready or not.",
+        "pendingDrop": "To drop the saved setup instead: switch HA off and delete the two peers in the list of Kea HA peers further down on this page (that is allowed while HA is off).",
         "off": "Kea HA is switched off on this firewall.",
         "unavailable": "The Kea HA settings could not be read.",
         "loadFailed": "The Kea HA settings could not be loaded.",
@@ -5239,7 +5417,7 @@
           },
           "same_name": {
             "title": "Both nodes use the same name",
-            "text": "Two nodes use the same name in the pair, so both act as the same peer. An empty name falls back to the host name; with the config sync both nodes easily end up with the same one."
+            "text": "Two nodes use the same name in the pair, so both act as the same peer. The usual cause: a server name was entered explicitly while Kea is in the config sync, so it is copied to the partner. Leave the field empty and each node uses its own host name."
           },
           "peers_differ": {
             "title": "Peer lists differ",
@@ -5260,6 +5438,18 @@
           "not_in_config_sync": {
             "title": "Kea is not in the config sync",
             "text": "The peer lists differ and Kea is not part of the OPNsense HA config sync, so nothing evens it out."
+          },
+          "peer_port_is_ctrl_agent": {
+            "title": "A peer URL uses the Control Agent port",
+            "text": "The port of a peer URL is the port the Kea Control Agent listens on. In the lab HA ran with the agent on 127.0.0.1 only; a peer URL with a port of its own avoids any clash."
+          },
+          "ctrl_agent_not_loopback": {
+            "title": "Control Agent not on loopback",
+            "text": "Kea is in the OPNsense config sync and the Control Agent does not listen on 127.0.0.1. The address is copied to the partner, where it does not belong to the firewall. The HA traffic does not use the Control Agent, so loopback is enough."
+          },
+          "partner_not_running": {
+            "title": "Kea is not running on a node",
+            "text": "HA is switched on, but Kea does not run on a node or is switched off there. The primary then stays in the waiting state and answers no DHCP until the partner is there."
           }
         },
         "reason": {
@@ -5270,6 +5460,9 @@
           "peer_url_is_name": "A peer URL uses a host name; it cannot be compared with the node addresses.",
           "no_samples": "No lease counts of both nodes yet (the sampler has not recorded them).",
           "sync_unknown": "The HA sync settings of a node could not be read.",
+          "ctrl_agent_unknown": "The Control Agent settings of a node could not be read.",
+          "peer_url_unknown": "A peer URL could not be read, so its port is not known.",
+          "kea_service_unknown": "Whether Kea runs on a node could not be read.",
           "unknown": "Could not be decided."
         },
         "detail": {
@@ -5280,7 +5473,11 @@
           "peers_differ": "Peers per node: {nodes}.",
           "enabled_on_one_node": "HA on: {on}. HA off: {off}.",
           "url_not_a_node": "Peer {peer} points to {host}.",
-          "lease_skew": "Active leases: {leases}."
+          "lease_skew": "Active leases: {leases}.",
+          "peer_port_is_ctrl_agent": "Port {port} is used by the peer {peers}.",
+          "ctrl_agent_not_loopback": "{node}: Control Agent on {host}.",
+          "partner_not_running_stopped": "{node}: Kea is stopped.",
+          "partner_not_running_disabled": "{node}: Kea is switched off."
         }
       },
       "checks": {
@@ -7393,19 +7590,45 @@
     },
     "free": {
       "title": "Free addresses",
-      "info": "The first free addresses of a network: not in a pool, not used by an interface, virtual IP, reservation or assignment.",
-      "host": "Firewall",
-      "pickHost": "Choose a firewall",
-      "subnet": "Network (IPv4)",
-      "find": "Find",
+      "info": "The first free addresses of a network that one of your firewalls is in. All firewalls are checked together: an address is not free when any firewall uses it (interface, virtual IP, management address, reservation, DNS entry, NAT target) or hands it out from a pool.",
+      "find": "Search",
       "none": "No free address found.",
       "failed": "The free addresses could not be determined.",
       "basis": {
-        "config_only": "Only the configuration is considered, not active leases (that needs the permission hosts.leases).",
-        "with_leases": "The configuration and the active leases of the firewall (read just now) are considered.",
-        "leases_throttled": "The leases were read a moment ago: this time only the configuration is considered.",
-        "leases_unavailable": "The leases could not be read: only the configuration is considered."
-      }
+        "config_only": "Only the configuration of all firewalls is considered, not active leases (that needs the permission hosts.leases).",
+        "with_leases": "The configuration of all firewalls in this network and their active leases (read just now) are considered.",
+        "leases_throttled": "The leases were read a moment ago: this time only the configuration of all firewalls is considered.",
+        "leases_unavailable": "The leases could not be read: only the configuration of all firewalls is considered."
+      },
+      "network": "Network",
+      "noNetworks": "No firewall has reported a network yet.",
+      "wanTag": "WAN",
+      "wanNote": "This network is a WAN network on the firewalls: they know only their own addresses here, not the devices in it. The free addresses below are therefore only a hint."
+    }
+  },
+  "hasync": {
+    "title": "Copy configuration to partner",
+    "button": "Copy configuration to partner now",
+    "buttonHint": "Starts OPNsense's own config sync from this firewall: the whole Kea section (and every other ticked sync item) is copied and Kea is restarted on the partner.",
+    "intro": "{host} copies its configuration to {partners} now and restarts Kea there.",
+    "cannot": "Nothing can be copied to the partner from {host}.",
+    "backupNote": "A configuration backup of each partner is taken first. The sync takes about ten seconds.",
+    "ack": "I know that the configuration of {partners} is overwritten and Kea is restarted there. I copy from {host}.",
+    "riskTitle": "Please check before you copy",
+    "apply": "Copy now",
+    "done": "Configuration copied",
+    "previewFailed": "The sync could not be prepared.",
+    "applyFailed": "The sync failed.",
+    "verified": "Kea runs on the partner",
+    "notVerified": "Copied, but Kea is not running on the partner",
+    "partnerState": "{host}: Kea {state}",
+    "mismatch": "OPNsense reported success, but the Kea service of the partner is not running. Check the Kea log on the partner.",
+    "state": {
+      "running": "is running",
+      "stopped": "is stopped",
+      "disabled": "is switched off",
+      "not_installed": "is not installed",
+      "unknown": "state unknown"
     }
   },
   "dhcp": {
@@ -7445,6 +7668,44 @@
       "detailsHidden": "The static assignments are shown as numbers only. Names and MAC addresses need the permission to see leases.",
       "printFilter": "Only the elements that need attention are listed.",
       "valuesHidden": "This page never shows option values: take them from the ISC configuration. Your account also gets no proposed objects from the API; they need the permission to prepare changes.",
+      "noDhcp": {
+        "title": "{n} network(s) will have no DHCP after the move",
+        "text": "These interfaces have ISC settings, but ISC is not serving them (switched off, interface off, or no link), so nothing of them is moved. When you switch ISC off and Kea on, the clients of these networks get no addresses. Decide for each one: bring it up and move it, or leave it without DHCP on purpose.",
+        "badge": "no DHCP after the move"
+      },
+      "todo": {
+        "title": "To do by hand ({n})",
+        "text": "The assistant cannot move these cases. Go through the list, and print it if you like. Names are the host names from the ISC configuration; without a name you see the kind of entry and its number.",
+        "print": "Print the list",
+        "more": "{n} more entries are counted but not listed.",
+        "category": {
+          "staticmap": "Assignment",
+          "option": "Option"
+        }
+      },
+      "vip": {
+        "dns": "DNS server for the clients",
+        "gateway": "Router for the clients",
+        "interfaceAddress": "Interface address ({address})",
+        "option": "Virtual IP {address} ({mode}, VHID {vhid})",
+        "hint": "ISC sends the interface address today. For a firewall pair a virtual IP is the better choice: the clients keep their DNS server and router when the other node takes over. The choice writes the values out and switches the automatic collection of the subnet off.",
+        "mode": {
+          "carp": "CARP",
+          "ipalias": "IP alias"
+        }
+      },
+      "iscState": {
+        "title": "Switch ISC off, then check",
+        "info": "Switch ISC off on all interfaces in OPNsense. This button reads the firewall right now and tells you whether ISC is really off, so that {service} can start. It changes nothing.",
+        "button": "ISC is off, go on",
+        "checking": "Checking ...",
+        "failed": "The state of ISC could not be read.",
+        "clear": "ISC is off. Go on with the checklist: {service} can be switched on.",
+        "configured": "ISC does not run, but it is still switched on for: {interfaces}. When ISC starts again (a reboot, a click in the service list) it holds UDP port 67 on every address and {service} cannot answer. Switch it off there as well. OPNexus will ask you to confirm when you switch {service} on.",
+        "running": "ISC still runs, switched on for: {interfaces}. While it runs, {service} cannot get a socket and OPNexus blocks switching it on. Switch ISC off on all interfaces, then check again.",
+        "running_where_unknown": "ISC still runs. While it runs, {service} cannot get a socket and OPNexus blocks switching it on. Switch ISC off on all interfaces, then check again.",
+        "unknown": "OPNexus could not tell whether ISC is off (the service list or the configuration could not be read). Look at the service list on the firewall, then check again."
+      },
       "batch": {
         "title": "Create the Kea objects",
         "info": "Prepares the Kea objects of one interface as one change: own options, the subnet with its ranges and options, and the reservations. You see every value in the preview, and the change is only made after you approve it. Nothing is switched on: Kea stays off for the interface and ISC keeps serving until you do the steps of the checklist. Taking it back is done with ordinary changes (see the note after the change).",
@@ -7473,10 +7734,17 @@
           "kea_subnet": "subnets",
           "kea_reservation": "reservations"
         },
+        "enableKea": "Switch Kea on in the same change",
+        "enableKeaHint": "Adds a last row that switches Kea on for this interface, so the subnets and Kea start in one approved change. Do not tick it while ISC still runs on another interface.",
         "note": {
           "subnet_exists_items_left_out": "The subnet of this interface exists already (made by hand, or by an earlier run that was taken back half-way): its ranges and options are not changed here. Add what is missing by hand (Network > DHCP), or delete the subnet and prepare it again.",
           "subnet_without_pools": "A subnet has no range: Kea would not hand out addresses from it until you add one.",
-          "autocollect_filled_on_save": "The routers, DNS and time servers of the subnet are taken from the interface: they stay empty until you save the Kea settings once (see the checklist)."
+          "autocollect_filled_on_save": "The routers, DNS and time servers of the subnet are taken from the interface: they stay empty until you save the Kea settings once (see the checklist).",
+          "dns_override_applied": "The clients of this network get the virtual IP you chose as DNS server. The subnet no longer collects its values from the interface by itself; router and time server are written out as ISC sent them.",
+          "gateway_override_applied": "The clients of this network get the virtual IP you chose as router. The subnet no longer collects its values from the interface by itself; DNS and time server are written out as ISC sent them.",
+          "override_not_used": "Your choice of a virtual IP was not used: the subnet of this interface is not part of this change.",
+          "kea_switched_on_by_batch": "The last row also switches Kea on for this interface: the subnets and Kea start in one approved change.",
+          "kea_switch_on_later": "Kea is not switched on yet: the last batch of this interface carries that row."
         }
       },
       "block": {
@@ -7531,14 +7799,17 @@
         "assignments_truncated": "The report looked at the first 2000 assignments only; the rest is counted but not assessed.",
         "isc_other_interfaces": "ISC serves more than one interface. While it runs on any of them, Kea or dnsmasq cannot get a socket, so move all interfaces first, then switch ISC off everywhere and the new service on. An interface that is not moved loses its DHCP when the new service starts.",
         "kea_options_unrequested": "Own Kea options reach every client of the subnet, also those that did not ask for them. ISC sent an option only when the client asked. After the move clients can receive more than before.",
-        "source_truncated": "A list of the ISC configuration was cut at its limit (64 pools or 64 options per interface); the cut part is not in the report."
+        "source_truncated": "A list of the ISC configuration was cut at its limit (64 pools or 64 options per interface); the cut part is not in the report.",
+        "no_dhcp_after": "Some interfaces have ISC settings but are not moved: they will have NO DHCP after the move. See the warning above the list."
       },
       "dnsmasqHint": "Kea is the recommended target, above all for an HA pair. dnsmasq is a second choice: it has no lease synchronisation and takes fewer options.",
       "reasonsTitle": "Why elements need a person",
       "reason": {
         "interface_without_ipv4": "The interface has no static IPv4 address, so there is no network to build a subnet from.",
         "subnet_unknown": "Depends on the interface network, which is unknown.",
-        "interface_disabled": "ISC is switched off on this interface; nothing to move.",
+        "interface_disabled": "ISC is switched off on this interface, so nothing of it is moved. After the move there is no DHCP on this network.",
+        "interface_off": "The interface itself is switched off on the firewall, so ISC serves nothing there and nothing is moved. After the move there is no DHCP on this network.",
+        "interface_down": "The interface has no link (cable unplugged or switch port down). Nothing is moved, and after the move there is no DHCP on this network: create it by hand once the link is back.",
         "range_incomplete": "The range has only one end.",
         "range_invalid": "The range is not valid (not an address, or the end is before the start).",
         "range_outside_interface_net": "The range is not inside the network of the interface; Kea refuses it.",
@@ -7637,6 +7908,150 @@
         "check_pair_dnsmasq": "Check on both nodes: the leases of dnsmasq show up and the DHCP checks show no error.",
         "way_back": "The way back: switch {service} off, switch ISC on again, and restore the backup if needed.",
         "remove_isc": "Only after some days: remove the ISC configuration and uninstall the plugin."
+      }
+    },
+    "kea": {
+      "setup": {
+        "button": "Set up HA",
+        "buttonHint": "Guides you through the Kea high availability of this firewall and its partner: check, save, copy to the partner, apply.",
+        "title": "Set up Kea high availability",
+        "loading": "Reading both firewalls...",
+        "loadFailed": "The firewalls could not be read.",
+        "noCluster": "This firewall is not in a cluster. Put it into a cluster together with its partner first (Hosts).",
+        "partnerCount": "The cluster of this firewall must have exactly one other enabled firewall, the partner. Check the cluster in Hosts.",
+        "intro": "{host} and {partner} become a Kea pair: {host} is the primary, {partner} the standby. OPNexus saves the two peers and the switch \"HA on\" on {host} first, copies them to {partner} and applies them last.",
+        "gapHint": "DHCP is unavailable for about 25 seconds while HA is applied. Clients that renew within that time keep their lease.",
+        "unknownText": "Could not be read, so nothing is decided here. The server judges it again when you save.",
+        "state": {"ok": "OK", "fail": "Not met", "unknown": "Unknown"},
+        "check": {
+          "firmware": {
+            "title": "Same firmware version on both firewalls",
+            "fail": "The firmware differs: {a} and {b}. Update the older firewall first."
+          },
+          "interfaces": {
+            "title": "Same interface names on both firewalls",
+            "fail": "These interfaces exist on one firewall only: {names}. Both nodes need the same interface names, because the Kea configuration is copied as it is."
+          },
+          "kea": {"title": "Kea is installed on both firewalls", "fail": "Kea is not installed on: {hosts}."},
+          "sync": {
+            "title": "Kea is part of the configuration sync, this firewall is the source",
+            "fail": {
+            "partners": "The configuration sync cannot copy Kea to the partner ({partners}). Start the assistant on the firewall that syncs to its partner, and tick Kea in System > High Availability > Settings.",
+            "none": "The configuration sync does not copy Kea from this firewall to any partner. Start the assistant on the firewall that syncs to its partner, and tick Kea in System > High Availability > Settings."
+          }
+          },
+          "names": {
+            "title": "Peer names are the host names, the server name stays empty",
+            "fail": {
+            "explicit": "An own server name is set on: {hosts}. Empty it: with the sync an own name breaks Kea on the partner.",
+            "same": "Both firewalls have the same host name ({name}). Kea cannot tell the two partners apart then. Give one firewall another host name in OPNsense (System > Settings > General).",
+            "mismatch": "The peer names do not fit the host names of the firewalls ({names}). Kea does not start when no peer is named like the host name."
+          },
+          "unknown": "The host name of {hosts} could not be read. The peers are therefore named as in OPNexus for now; whether that fits the real host names is not checked. The server checks it again when you save and refuses if the names do not fit.",
+          "differs": "The peers are named like the host names of the firewalls, not like in OPNexus: {differs}."
+          },
+          "addresses": {
+            "title": "The peer addresses are own addresses of the nodes on the Kea network",
+            "unknown": "The address of {hosts} on the network Kea serves could not be determined (Kea is not set up on any interface yet, or the interface has no own address). OPNexus proposes none and never uses the address it manages the firewall by. Enter the fixed address of each node on that network yourself."
+          },
+          "port": {
+            "title": "Peer port differs from the Control Agent port",
+            "fail": "A peer uses port {port}, the port of the Kea Control Agent. Choose another port for the peers."
+          },
+          "dnsmasq": {
+            "title": "DHCP of dnsmasq is off",
+            "fail": "DHCP of dnsmasq is switched on at: {hosts}. Kea does not start on the same interface while dnsmasq answers DHCP."
+          },
+          "existing": {
+            "title": "HA is not set up yet",
+            "fail": {
+              "on": "Kea HA is already on. Change peers and settings on the Kea HA card.",
+              "peers": "Peers are already saved on {host}: {peers}. Peers with another name than the two proposed ones must be deleted first (in the list of Kea HA peers further down on this page; that is allowed while HA is off), or set up by hand. Peers with a matching name are changed, not added a second time."
+            },
+            "reuse": "Peers already saved on {host} are changed (their role or address differs) instead of added again: {reuse}.",
+            "kept": "Peers already saved on {host} that are right as they are (no change needed): {kept}."
+          }
+        },
+        "peers": {
+          "title": "The two peers",
+          "hint": "Name = host name of the node. The address is a fixed address of the node on the network Kea serves (not a virtual IP). Port {port} is proposed.",
+          "urlInvalid": "Each peer needs an http(s) address with a port, for example http://192.0.2.1:8001/, and the two addresses must differ."
+        },
+        "step": {"check": "Check", "save": "Save", "copy": "Copy to partner", "apply": "Apply", "done": "Result"},
+        "toSave": "Next: preview and save",
+        "resume": "Continue the setup",
+        "resumeHint": "Opens the assistant at the step \"Copy to partner\" with the saved change; then apply.",
+        "batchLabel": "Set up Kea HA",
+        "saved": "Saved on this firewall, not applied yet: Kea runs unchanged.",
+        "copyText": "Now copy the configuration to {partner}. That restarts Kea there (about ten seconds).",
+        "copied": "Copied to the partner",
+        "later": "Finish later",
+        "toApply": "Next: apply",
+        "applyText": "Applying switches HA on in {host}: Kea restarts and the pair synchronises. If you close this window now, the saved change stays unapplied.",
+        "applyButton": "Apply now",
+        "applied": "Kea HA applied.",
+        "applyFailed": "Applying failed.",
+        "doneOk": "HA applied",
+        "doneUnverified": "Applied, but Kea did not come up as expected. Check the state below.",
+        "checksTitle": "Kea HA checks",
+        "checksUnavailable": "The checks could not be read."
+      },
+      "ha": {
+        "title": "High availability",
+        "on": "On",
+        "off": "Off",
+        "nameEmpty": "empty: each node uses its own host name"
+      },
+      "peer": {
+        "hint": "A pair has exactly two peers: one primary and one standby, each with its own address and port. Change peers on the firewall that syncs Kea to its partner, and only while HA is off."
+      },
+      "state": {
+        "title": "State of the Kea pair",
+        "loadFailed": "The state of the Kea pair could not be loaded.",
+        "forbidden": "OPNexus may not read the Kea log of this firewall. The API user needs the OPNsense right \"Services: DHCP: Kea Log File\" (page-diagnostics-logs-kea). Without it the state stays unknown.",
+        "unavailable": "The Kea log could not be read, so the state is unknown.",
+        "node": "This node",
+        "partner": "Partner at the last change of this node",
+        "partnerLive": "Partner now, by the log of {name}",
+        "changedAt": "Last change",
+        "dhcp": "Answers DHCP",
+        "dhcp_on": "yes",
+        "dhcp_off": "no",
+        "dhcp_unknown": "unknown",
+        "interrupted": "Partner cut off since",
+        "interruptedFor": "({minutes} min according to the log)",
+        "serviceOff": "Kea is stopped or switched off on this firewall, so it has no pair state at the moment.",
+        "noLine": "The Kea log holds no state line for this node, so the state is unknown. A pair that has run quietly for a long time can have none left.",
+        "truncated": "The answer filled the whole window; older lines may exist.",
+        "configFailed": "The HA configuration failed: Kea did not start its high availability. The state stays unknown until the log says it came up. Check the HA settings of this node (its name and the peer list).",
+        "clock": "Times are the clock of the firewall. The log records changes only; what it does not show (for example a short pause when the partner comes back) is not shown here.",
+        "recent": "Last changes ({n})",
+        "restarted": "Kea HA started (waiting for the partner)",
+        "changed": "{from} to {to}, partner: {partner}",
+        "word": {
+          "waiting": "waiting",
+          "syncing": "syncing",
+          "ready": "ready",
+          "hot-standby": "hot standby",
+          "partner-down": "partner down",
+          "unknown": "unknown",
+          "undefined": "not known"
+        },
+        "single_node": {
+          "title": "Only this node serves DHCP",
+          "text": "HA is switched on, but the partner is cut off or has not come up. This firewall answers alone; if it fails too, there is no DHCP any more. Check the partner, its Kea service and the connection on the peer address and port.",
+          "detail": "State: {state}, partner cut off since {since}.",
+          "dhcpOff": "This node does not answer DHCP at the moment: it is waiting for its partner.",
+          "notRegistered": "The partner firewall is not registered in OPNexus."
+        },
+        "reason": {
+          "log_forbidden": "The check could not be made: the right to read the Kea log is missing.",
+          "log_unavailable": "The check could not be made: the Kea log could not be read.",
+          "kea_off": "The check could not be made: Kea is not running on this node.",
+          "no_state_line": "The check could not be made: the Kea log holds no state line.",
+          "starting": "The node is starting; the check is made when it has found its partner.",
+          "unknown": "Could not be decided."
+        }
       }
     }
   }

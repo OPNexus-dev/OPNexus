@@ -30,7 +30,7 @@ from app import permissions
 from app.database import get_db
 from app.errors import ErrorCode, api_error
 from app.routers.dhcp import _isc_parsed, _live_host
-from app.schemas.dhcp_migration import MigrationAnswer, MigrationBatchAnswer, MigrationBatchRequest, MigrationBlock
+from app.schemas.dhcp_migration import MigrationAnswer, MigrationBatchAnswer, MigrationBatchRequest, MigrationBlock, MigrationIscState
 from app.services import dhcp_leases, dhcp_service, ha_sync_service, isc_migration, kea_settings_guard, network_service, opnsense_client
 from app.services.network_kinds_core import flatten
 from app.services.opnsense_client import OpnsenseAPIError
@@ -70,6 +70,34 @@ async def migration_report(host_id: uuid.UUID, request: Request, target: Literal
     if not permissions.has(request, "hosts.prepare"):
         report = isc_migration.strip_values(report)
     return MigrationAnswer(host_id=str(host.id), target=target, isc_status="ok", report=report)
+
+
+# ── H5 (e): "ISC is off, go on" ──────────────────────────────────────────────────────────────────────────────────────────────────
+ISC_STATE_INTERVAL = 3        # seconds between two checks of one firewall per account: every check reads the services of the firewall again (fresh)
+
+
+@router.get("/hosts/{host_id}/dhcp/migration/isc-state", response_model=MigrationIscState)
+async def migration_isc_state(host_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db)):
+    """The check behind the button "ISC is off, go on" of the assistant: reads the services of the firewall FRESH (not the 5-minute cache: a service switched off a
+    moment ago must show as off, LE-2) and, where it matters, the ISC configuration, and says whether ISC still runs and on which interfaces it is switched on.
+    Reads only; nothing is stored (the step of the assistant has no state), and there is no approval entry: it changes nothing."""
+    host = await _live_host(db, host_id)
+    wait = dhcp_leases.claim(host.id, "migration_isc_state", ISC_STATE_INTERVAL, account=dhcp_leases.account_key(request))
+    if wait:
+        raise api_error(429, ErrorCode.MIGRATION_THROTTLED, wait=wait)
+    isc = (await dhcp_service.detect(host, fresh=True)).isc
+    answer = {"host_id": str(host.id), "installed": isc.installed, "running": isc.enabled}
+    if isc.installed is False:
+        return MigrationIscState(**answer, state="clear", interfaces_known=True)
+    if isc.installed is None or isc.enabled is None:
+        return MigrationIscState(**answer, state="unknown")
+    config, _status = await _isc_parsed(host, request)
+    interfaces = kea_settings_guard._idle_of(config) if config is not None else []
+    if isc.enabled is True:
+        return MigrationIscState(**answer, state="running", interfaces=interfaces, interfaces_known=config is not None)
+    if config is None:
+        return MigrationIscState(**answer, state="unknown")       # stopped, but whether it is set up somewhere cannot be told
+    return MigrationIscState(**answer, state="configured" if interfaces else "clear", interfaces=interfaces, interfaces_known=True)
 
 
 # ── P2-20: stage 2, the rows of the batch change ──────────────────────────────────────────────────────────────────────────────────
@@ -134,8 +162,18 @@ async def _plan_batch(db: AsyncSession, request: Request, host, payload: Migrati
     if payload.selected is not None and payload.report_fingerprint != isc_migration.fingerprint(report):
         # the ids of the items count the assignments of the file: they are valid for the report they were taken from only
         return MigrationBatchAnswer(**answer, isc_status="ok", blocks=[MigrationBlock(code="report_changed")])
+    serving: list[str] | None = None
+    if payload.enable_kea:
+        try:       # the interfaces Kea serves now: the switch row names them all (the field is a list that is replaced, not added to)
+            node = flatten("kea_settings", await opnsense_client.get_settings_item(host, "kea_settings", [kea_settings_guard.ENABLED, kea_settings_guard.INTERFACES]))
+            serving = sorted(kea_settings_guard._ids(node.get(kea_settings_guard.INTERFACES, ""))) if node.get(kea_settings_guard.ENABLED) == "1" else []
+        except OpnsenseAPIError:
+            return MigrationBatchAnswer(**answer, isc_status="ok", blocks=[MigrationBlock(code="kea_state_unreadable")])
     try:
-        plan = await asyncio.to_thread(isc_migration.to_batch, report, payload.interface, payload.selected)
+        plan = await asyncio.to_thread(isc_migration.to_batch, report, payload.interface, payload.selected,
+                                       dns_override=payload.dns_override, gateway_override=payload.gateway_override, enable_kea=serving)
+    except isc_migration.OverrideError as exc:
+        raise api_error(422, ErrorCode.MIGRATION_OVERRIDE_INVALID, interface=exc.interface, which=exc.which, reason=exc.reason) from None
     except KeyError:
         return MigrationBatchAnswer(**answer, isc_status="ok", blocks=[MigrationBlock(code="interface_unknown", params={"interface": payload.interface})])
     except Exception as exc:        # the same: a plan that cannot be built says "unavailable", nothing about the content

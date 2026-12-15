@@ -24,17 +24,27 @@ export interface MigrationItem {
   subject: MigrationSubject | null;
 }
 export interface MigrationStaticStats { total: number; in_pool: number; without_ip: number; with_own_options: number; with_client_id: number; mac_on_other_interface: number }
+/** A virtual IP of the firewall inside the network of an interface: a choice for the DNS server or router of the subnet (1.45 H5 a). */
+export interface MigrationVip { address: string; mode: string; vhid: string }
+/** Why an interface has no DHCP after the move (1.45 H5 b); "" = it keeps its DHCP. */
+export type NoDhcpReason = "" | "interface_disabled" | "interface_off" | "interface_down";
 export interface MigrationInterface {
   key: string;
   label: string;
   enabled: boolean;
   network: string;
+  /** The interface's own static IPv4 address ("" = none). */
+  address: string;
+  vips: MigrationVip[];
+  no_dhcp: NoDhcpReason;
   items: MigrationItem[];
   counts: Record<string, number>;
   staticmaps: MigrationStaticStats;
 }
+/** One special case that needs a person (1.45 H5 d): the name is the host name of the configuration (never a MAC address), else "<source> #<n>". */
+export interface MigrationTodo { interface: string; category: "staticmap" | "option"; reason: string; name: string; named: boolean; item_id: string }
 export interface MigrationStats {
-  interfaces: number; enabled_interfaces: number; interfaces_without_ipv4: number; ranges: number; pools: number; staticmaps: number; staticmaps_skipped: number;
+  interfaces: number; interfaces_no_dhcp: number; enabled_interfaces: number; interfaces_without_ipv4: number; ranges: number; pools: number; staticmaps: number; staticmaps_skipped: number;
   staticmaps_in_pool: number; staticmaps_without_ip: number; staticmaps_with_own_options: number; staticmaps_with_client_id: number;
   macs_on_several_interfaces: number; failover_interfaces: number; ddns_interfaces: number;
 }
@@ -45,6 +55,8 @@ export interface MigrationReport {
   categories: Record<string, Record<string, number>>;
   reasons: Record<string, number>;
   stats: MigrationStats;
+  todo: MigrationTodo[];
+  todo_total: number;
   notes: string[];
   details_hidden: boolean;
   // True when the proposed target objects (they hold option values) were left out: the caller may not prepare changes (`hosts.prepare`).
@@ -64,6 +76,11 @@ export const VERDICT_TONE: Record<MigrationVerdict, BadgeTone> = { direct: "succ
 /** What needs a person: everything that does not move by itself or collides with something. A switched-off, not-needed item is only listed on request. */
 export function needsAttention(item: MigrationItem): boolean {
   return item.verdict === "adapted" || item.verdict === "manual" || item.verdict === "conflict";
+}
+
+/** The interfaces that have ISC data and will have NO DHCP after the move (1.45 H5 b): shown as a warning, never hidden by the filter. */
+export function noDhcpInterfaces(report: MigrationReport): MigrationInterface[] {
+  return report.interfaces.filter((i) => i.no_dhcp !== "");
 }
 
 /** The items of an interface for the table: all, or only those that need attention; the order of the server (network, range, pools, options, behaviour, assignments). */
@@ -92,7 +109,7 @@ export function percentSettled(report: MigrationReport): number {
 
 /** A note code that is a warning (shown in a stronger tone) and not just information. */
 export function isWarningNote(code: string): boolean {
-  return code === "conflicts_not_checked" || code === "assignments_truncated" || code === "source_truncated" || code === "isc_other_interfaces";
+  return code === "conflicts_not_checked" || code === "assignments_truncated" || code === "source_truncated" || code === "isc_other_interfaces" || code === "no_dhcp_after";
 }
 
 /**
@@ -129,6 +146,8 @@ export interface MigrationBatchPlan {
   unknown_selected: number;
   notes: string[];
   reservations_hidden: boolean;
+  /** 1.45 K2: the last row of the batch switches Kea on (only when asked with `enable_kea`). */
+  enables_kea?: boolean;
 }
 export interface MigrationBatchAnswer {
   host_id: string;
@@ -180,5 +199,39 @@ export function skippedByReason(plan: Pick<MigrationBatchPlan, "skipped">): [str
   return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
-/** Whether the interface has something this wizard can create: it is switched on and has a network. */
-export const canPlan = (iface: MigrationInterface): boolean => iface.enabled && iface.network !== "";
+/** Whether the interface has something this wizard can create: it is switched on, has a network and keeps its DHCP (not off, not without link). */
+export const canPlan = (iface: MigrationInterface): boolean => iface.enabled && iface.network !== "" && iface.no_dhcp === "";
+
+/** What the virtual IP choice is for: the DNS server and the router the clients of a network get. */
+export type OverrideKind = "dns" | "gateway";
+
+/**
+ * Whether the choice of a virtual IP makes sense for this interface and value: only where ISC sends the interface address today (an empty list, or the address
+ * itself) and the subnet is created (not an existing one). The server decides again and refuses the rest (422).
+ */
+export function overrideApplies(iface: MigrationInterface, kind: OverrideKind): boolean {
+  if (iface.vips.length === 0) return false;
+  const subnet = iface.items.find((i) => i.id === `${iface.key}/network/subnet`);
+  if (!subnet || subnet.verdict !== "direct") return false;
+  if (subnet.hints.includes("autocollect_filled_on_save")) return true;
+  const source = kind === "dns" ? "dnsserver" : "gateway";
+  return iface.items.some((i) => i.category === "option" && i.source === source && i.reason === `${kind === "dns" ? "dns" : "gateway"}_default_interface`);
+}
+
+/** The choices of the card as the request fields: only an address that is not the interface address is sent ("" = the interface address). */
+export function overrideFields(iface: MigrationInterface, dns: string, gateway: string): { dns_override?: Record<string, string>; gateway_override?: Record<string, string> } {
+  return {
+    ...(dns && overrideApplies(iface, "dns") ? { dns_override: { [iface.key]: dns } } : {}),
+    ...(gateway && overrideApplies(iface, "gateway") ? { gateway_override: { [iface.key]: gateway } } : {}),
+  };
+}
+
+/** What ISC does right now (1.45 H5 e): the answer of `GET .../dhcp/migration/isc-state`. */
+export interface MigrationIscState {
+  host_id: string;
+  state: "clear" | "configured" | "running" | "unknown";
+  installed: boolean | null;
+  running: boolean | null;
+  interfaces: string[];
+  interfaces_known: boolean;
+}

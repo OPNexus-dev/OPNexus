@@ -261,10 +261,17 @@ def _clean_call(route: registry.Route, query: dict | None, body: dict | None, co
         from app.schemas.network_batch import NetworkBatchRequest
         from app.services import network_batch_service
         try:
-            parsed = NetworkBatchRequest(**{k: clean[k] for k in ("items", "source", "label", "planned_at") if k in clean})
+            parsed = NetworkBatchRequest(**{k: clean[k] for k in ("items", "source", "label", "planned_at", "defer_apply") if k in clean})
         except (ValidationError, TypeError):
             raise _bad("body") from None
         network_batch_service.validate_request(parsed)
+    elif route.kind == "ha_sync":
+        from app.schemas.ha_sync import HaSyncRestartRequest
+        try:
+            HaSyncRestartRequest(**{k: clean[k] for k in ("item",) if k in clean})
+        except (ValidationError, TypeError):
+            raise _bad("body") from None
+        clean.setdefault("item", "kea")
     elif route.kind == "rule_order":
         from app.schemas.rule_order import MoveRequest
         try:
@@ -307,7 +314,7 @@ async def _preflight(db: AsyncSession, t: Target, body: dict | None) -> dict:
     given = (body or {}).get("preview_token") if not route.bulk else None
     if given is not None and plan.get("token") not in (None, given):
         raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
-    if route.kind in ("network", "network_batch"):
+    if route.kind in ("network", "network_batch", "ha_sync"):
         if plan.get("blocks"):
             raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=", ".join(sorted({b["code"] for b in plan["blocks"]})))
         if route.kind == "network_batch" and plan.get("token") is None:

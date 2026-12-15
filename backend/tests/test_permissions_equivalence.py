@@ -71,6 +71,16 @@ INTENDED.update({("GET", path, role, scope, may_deploy): "leases are personal da
 INTENDED.update({("POST", "/api/hosts/{host_id}/network/batches", "operator", scope, False): "a batch writes like a network change: needs policy.deploy"
                  for scope in (None, "deploy")})
 
+# 1.45 K2: applying a saved batch (the second step of "save without applying") is the deploy of that batch: with "operators may deploy" off only an
+# administrator does it, like the batch itself. The old rules do not know the path.
+INTENDED.update({("POST", "/api/hosts/{host_id}/network/batches/{batch_id}/apply", "operator", scope, False): "applying a saved batch deploys it like the batch: needs policy.deploy"
+                 for scope in (None, "deploy")})
+
+# 1.45 K3: triggering the sync writes to the partner like a network change (an approval-register route), so with "operators may deploy" off only an
+# administrator does it. The old rules do not know the path and let an operator write below /api.
+INTENDED.update({("POST", "/api/hosts/{host_id}/ha-sync/restart", "operator", scope, False): "the sync writes to the partner like a network change: needs policy.deploy"
+                 for scope in (None, "deploy")})
+
 
 def _flatten(routes, prefix=""):
     for route in routes:

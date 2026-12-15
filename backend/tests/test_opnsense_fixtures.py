@@ -25,6 +25,11 @@ EXPECTED = {
     "kea_dhcpv6_get.json", "dhcrelay_search_dest.json",
     # 1.44 Phase 2, live step L-A (2026-12-10): a real ISC configuration and real ISC lease rows (test-fw-3, os-isc-dhcp 1.0_7)
     "config_isc_dhcp_full.xml", "isc_leases_search_live.json",
+    # 1.45 package L-K0 (live, 2026-12-14, test-fw-1/2 as a Kea HA pair with config sync): Kea HA, the sync trigger and the HA state lines of the Kea log
+    "kea_dhcpv4_get_ha_live.json", "kea_search_peer_live.json", "kea_get_peer.json", "kea_peer_write_answers.json", "kea_ctrl_agent_get.json",
+    "kea_service_status_running.json", "kea_service_status_stopped.json", "kea_service_status_disabled.json", "core_hasync_get_source_kea.json",
+    "core_hasync_status_services.json", "core_hasync_status_version.json", "core_hasync_status_restart.json", "kea_log_ha_states_primary.json",
+    "kea_log_ha_states_standby.json",
 }
 # Fixtures that keep the field `password` in the shape of the answer, with an EMPTY value (the live value was a secret): the checks below
 # accept the field there and nowhere else, and only while it is empty.

@@ -9,7 +9,7 @@ const getKeaHa = vi.fn();
 const getKeaHaCluster = vi.fn();
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
-  api: { getKeaHa: (...a: unknown[]) => getKeaHa(...a), getKeaHaCluster: (...a: unknown[]) => getKeaHaCluster(...a) },
+  api: { getKeaHa: (...a: unknown[]) => getKeaHa(...a), getKeaHaCluster: (...a: unknown[]) => getKeaHaCluster(...a), me: () => Promise.resolve({ authenticated: true, permissions: [] }) },
 }));
 
 const state = (installed: boolean | null) => ({ installed, enabled: installed, running: installed, interfaces: [] });

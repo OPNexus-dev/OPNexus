@@ -56,7 +56,7 @@ describe("DhcpPanel", () => {
     const onChange = vi.fn();
     render(<DhcpPanel network={base} onChange={onChange} readOnly={false} />);
     const add = screen.getAllByRole("button", { name: /network.rowAdd/ });
-    expect(add).toHaveLength(8);          // the four tables, then the four lists of own options, boot entries and tags (P2-14; their dialogs are tested apart)
+    expect(add).toHaveLength(9);          // the four tables, then the five lists of own options, boot entries, tags (P2-14) and the HA peers (1.45 K1); their dialogs are tested apart
     add.slice(0, 4).forEach((button) => fireEvent.click(button));
     expect(onChange.mock.calls.map((c) => c[0])).toEqual([
       { kind: "dhcp_host", action: "add" }, { kind: "dhcp_range", action: "add" }, { kind: "kea_subnet", action: "add" }, { kind: "kea_reservation", action: "add" },

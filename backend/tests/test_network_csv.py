@@ -562,7 +562,7 @@ async def test_the_export_is_a_file_with_the_columns_the_formula_protected_and_a
     text = resp.content.decode("utf-8-sig")
     assert text.splitlines() == [KEA_HEAD, f"192.0.2.0/24,192.0.2.50,{MAC1},,host-a,printer", "192.0.2.0/24,192.0.2.51,,01:00:00:5e:00:53:22,host-b,'=1+1"]
     (event,) = await _dhcp_events()
-    assert (event.action, event.host_id, event.details) == ("csv.export", host_id, {"rows": 2, "services": ["kea"]})
+    assert (event.action, event.host_id, event.details) == ("csv.export", host_id, {"rows": 2, "services": ["kea"], "list": "kea_reservation"})
     assert MAC1 not in str(event.__dict__) and "host-a" not in str(event.__dict__)
 
 
@@ -575,7 +575,7 @@ async def test_a_longer_list_is_cut_at_the_limit_and_says_so_in_a_header(client,
     assert resp.status_code == 200 and resp.headers.get("x-opnexus-truncated") == "1"
     assert len(resp.content.decode("utf-8-sig").splitlines()) == 2
     (event,) = await _dhcp_events()
-    assert event.details == {"rows": 1}
+    assert event.details == {"rows": 1, "list": "dns_host"}
 
 
 @pytest.mark.asyncio
@@ -584,7 +584,7 @@ async def test_each_export_has_its_service_in_the_audit_and_an_unbound_export_is
     for kind in ("dhcp_host", "dns_host"):
         dhcp_leases._last_read.clear()
         assert (await client.get(f"/api/hosts/{host_id}/csv/{kind}")).status_code == 200
-    assert [(e.action, e.details) for e in await _dhcp_events()] == [("csv.export", {"rows": 1, "services": ["dnsmasq"]}), ("csv.export", {"rows": 1})]
+    assert [(e.action, e.details) for e in await _dhcp_events()] == [("csv.export", {"rows": 1, "services": ["dnsmasq"], "list": "dhcp_host"}), ("csv.export", {"rows": 1, "list": "dns_host"})]
 
 
 @pytest.mark.asyncio
@@ -677,7 +677,7 @@ async def test_the_isc_export_lists_the_assignments_and_is_audited_with_the_serv
     resp = await client.get(f"/api/hosts/{host_id}/csv/isc_staticmap")
     assert resp.status_code == 200 and resp.content.decode("utf-8-sig").splitlines() == ["interface,mac,ipaddr,hostname,descr", f"lan,{MAC2},192.0.2.80,printer-1,'=cmd"]
     (event,) = await _dhcp_events()
-    assert event.details == {"rows": 1, "services": ["isc"]}
+    assert event.details == {"rows": 1, "services": ["isc"], "list": "isc_staticmap"}
 
     async def none(host, *, account=None):
         return None, "unavailable"
@@ -813,5 +813,5 @@ async def test_a_row_the_firewall_refuses_takes_the_whole_import_back(client, re
 @pytest.mark.asyncio
 async def test_the_csv_routes_add_no_write_route_and_the_register_is_unchanged():
     from app.services import approval_registry
-    assert len(approval_registry.ROUTES) == 40
+    assert len(approval_registry.ROUTES) == 41
     assert not any("/csv/" in route.path for route in approval_registry.ROUTES), "the parse reads; the batch execute is the write path"

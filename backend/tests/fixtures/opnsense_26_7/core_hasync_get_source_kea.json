@@ -1,0 +1,184 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-14",
+    "note": "config sync source with the sync items `kea` and `dnsresolver`; the secret field is removed (not masked), the user name replaced"
+  },
+  "hasync": {
+    "disablepreempt": "0",
+    "disconnectppps": "0",
+    "pfsyncinterface": {
+      "": {
+        "value": "Disabled",
+        "selected": 0
+      },
+      "lan": {
+        "value": "LAN",
+        "selected": 1
+      },
+      "opt1": {
+        "value": "opnexus_test_v3999",
+        "selected": 0
+      },
+      "wan": {
+        "value": "WAN",
+        "selected": 0
+      }
+    },
+    "pfsyncpeerip": "192.0.2.3",
+    "pfsyncversion": {
+      "1301": {
+        "value": "OPNsense 24.1 or below",
+        "selected": 0
+      },
+      "1400": {
+        "value": "OPNsense 24.7 - 26.1",
+        "selected": 1
+      },
+      "1500": {
+        "value": "OPNsense 26.7 or above",
+        "selected": 0
+      }
+    },
+    "pfsyncdefer": "0",
+    "synchronizetoip": "198.18.30.3",
+    "verifypeer": "0",
+    "username": "sync-user",
+    "syncitems": {
+      "aliases": {
+        "value": "Aliases",
+        "selected": 0
+      },
+      "authservers": {
+        "value": "Authentication Servers",
+        "selected": 0
+      },
+      "captiveportal": {
+        "value": "Captive Portal",
+        "selected": 0
+      },
+      "certs": {
+        "value": "Certificates and Authorities",
+        "selected": 0
+      },
+      "cron": {
+        "value": "Cron",
+        "selected": 0
+      },
+      "dhcrelay": {
+        "value": "DHCRelay",
+        "selected": 0
+      },
+      "dnsforwarder": {
+        "value": "Dnsmasq DNS/DHCP",
+        "selected": 0
+      },
+      "categories": {
+        "value": "Firewall Categories",
+        "selected": 0
+      },
+      "ifgroups": {
+        "value": "Firewall Groups",
+        "selected": 0
+      },
+      "lvtemplate": {
+        "value": "Firewall Log Templates",
+        "selected": 0
+      },
+      "rules": {
+        "value": "Firewall Rules",
+        "selected": 0
+      },
+      "schedules": {
+        "value": "Firewall Schedules",
+        "selected": 0
+      },
+      "hostwatch": {
+        "value": "Host discovery service",
+        "selected": 0
+      },
+      "suricata": {
+        "value": "Intrusion Detection",
+        "selected": 0
+      },
+      "ipsec": {
+        "value": "IPsec",
+        "selected": 0
+      },
+      "kea": {
+        "value": "Kea DHCP",
+        "selected": 1
+      },
+      "monit": {
+        "value": "Monit System Monitoring",
+        "selected": 0
+      },
+      "nat": {
+        "value": "NAT",
+        "selected": 0
+      },
+      "syslog": {
+        "value": "Netflow / Insight",
+        "selected": 0
+      },
+      "ntpd": {
+        "value": "Network Time",
+        "selected": 0
+      },
+      "opendns": {
+        "value": "OpenDNS",
+        "selected": 0
+      },
+      "ssh": {
+        "value": "OpenSSH",
+        "selected": 0
+      },
+      "openvpn": {
+        "value": "OpenVPN",
+        "selected": 0
+      },
+      "radvd": {
+        "value": "Router Advertisements",
+        "selected": 0
+      },
+      "shaper": {
+        "value": "Shaper",
+        "selected": 0
+      },
+      "staticroutes": {
+        "value": "Static Routes",
+        "selected": 0
+      },
+      "syslog-ng": {
+        "value": "System logging",
+        "selected": 0
+      },
+      "sysctl": {
+        "value": "System Tunables",
+        "selected": 0
+      },
+      "dnsresolver": {
+        "value": "Unbound DNS",
+        "selected": 1
+      },
+      "users": {
+        "value": "Users and Groups",
+        "selected": 0
+      },
+      "virtualip": {
+        "value": "Virtual IPs",
+        "selected": 0
+      },
+      "webgui": {
+        "value": "Web GUI",
+        "selected": 0
+      },
+      "wireguard": {
+        "value": "WireGuard",
+        "selected": 0
+      }
+    }
+  }
+}

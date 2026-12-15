@@ -4,13 +4,14 @@
 // runs client-side in the viewer's own browser, deriving the backend URL
 // from window.location at runtime instead adapts automatically — the
 // backend is reached on this same origin (proxy) or, in direct dev mode, on port 8100.
-import type { DhcpChecks, DhcpOverview, KeaHaCluster, KeaHaNode, LeaseList } from "@/lib/dhcp";
+import type { DhcpChecks, DhcpOverview, KeaHaCluster, KeaHaNode, KeaHaState, LeaseList } from "@/lib/dhcp";
 import type { DhcpMore } from "@/lib/dhcpMore";
 import type { DhcpUsage, DnsUsage } from "@/lib/naming";
 import type { DnsLiveCheck, DnsLocalData, DnsUpstreams } from "@/lib/dnsDiag";
-import type { AddressConflicts, AddressLeaseSearch, AddressSearch, FreeAddresses } from "@/lib/addresses";
-import type { MigrationAnswer, MigrationBatchAnswer, MigrationTargetService } from "@/lib/dhcpMigration";
-import type { BatchPreview, BatchRequest, BatchResult } from "@/lib/networkBatch";
+import type { AddressConflicts, AddressLeaseSearch, AddressSearch, FreeAddresses, KnownNetwork } from "@/lib/addresses";
+import type { MigrationAnswer, MigrationBatchAnswer, MigrationIscState, MigrationTargetService } from "@/lib/dhcpMigration";
+import type { HaSyncItem, HaSyncPreview, HaSyncResult } from "@/lib/haSync";
+import type { BatchApplied, BatchPreview, BatchRequest, BatchResult } from "@/lib/networkBatch";
 import type { CsvKind, CsvParse } from "@/lib/networkCsv";
 import type { NetworkUndoPlan } from "@/lib/networkUndo";
 import type { DnsBlocklistTest, DnsConsistency, DnsFleetRow, DnsRecordRow, DnsResolveResponse, DnsStats, HostDns } from "@/lib/dns";
@@ -270,7 +271,7 @@ export type NetworkKind =
   | "dns_forward" | "dns_dot" | "dhcp_range"
   | "dns_host_alias" | "dns_acl" | "dnsmasq_domain" | "unbound_settings" | "dnsmasq_settings" | "dns_dnsbl"
   | "kea_option" | "dnsmasq_option" | "dnsmasq_boot" | "dnsmasq_tag"
-  | "kea_settings";
+  | "kea_settings" | "kea_peer";
 
 export interface PingResult {
   target: string;
@@ -1803,6 +1804,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ ...data, preview_token: previewToken, acknowledge, ...(acknowledgedRisks ? { acknowledged_risks: acknowledgedRisks } : {}), ...(undoOf ? { undo_of: undoOf } : {}) }),
     }),
+  // 1.45 K3: trigger OPNsense's own config sync now (copies every ticked sync item to the partner and restarts its Kea). Preview first; the execute needs the token
+  // and the codes of the risks that were shown (the server refuses it when the pair changed or other risks are found).
+  previewHaSync: (id: string, item: HaSyncItem) =>
+    request<HaSyncPreview>(`/hosts/${id}/ha-sync/restart/preview`, { method: "POST", body: JSON.stringify({ item }) }),
+  executeHaSync: (id: string, item: HaSyncItem, previewToken: string, acknowledge: boolean, acknowledgedRisks?: string[]) =>
+    request<HaSyncResult>(`/hosts/${id}/ha-sync/restart`, {
+      method: "POST",
+      body: JSON.stringify({ item, preview_token: previewToken, acknowledge, ...(acknowledgedRisks ? { acknowledged_risks: acknowledgedRisks } : {}) }),
+    }),
   getHostPortForwards: (id: string) => request<NatLiveSplit>(`/port-forward/hosts/${id}/live`),
   getHostOneToOne: (id: string) => request<NatLiveSplit>(`/one-to-one/hosts/${id}/live`),
   getHostOutboundNat: (id: string) => request<NatLiveSplit>(`/outbound-nat/hosts/${id}/live`),
@@ -2138,8 +2148,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ ...data, preview_token: previewToken, acknowledge, ...(acknowledgedRisks ? { acknowledged_risks: acknowledgedRisks } : {}) }),
     }),
+  // 1.45 K2: the apply of a batch that was saved with `defer_apply` (status "saved"): Kea is reconfigured now; needs hosts.operate.
+  applyNetworkBatch: (id: string, batchId: string) =>
+    request<BatchApplied>(`/hosts/${id}/network/batches/${encodeURIComponent(batchId)}/apply`, { method: "POST" }),
   // P2-20: the rows of the batch change that creates the Kea objects of ONE ISC interface (reads only; the rows go to previewNetworkBatch/executeNetworkBatch with source "migration").
-  planMigrationBatch: (id: string, data: { interface: string; selected?: string[]; report_fingerprint?: string }) =>
+  planMigrationBatch: (id: string, data: { interface: string; selected?: string[]; report_fingerprint?: string; dns_override?: Record<string, string>; gateway_override?: Record<string, string>; enable_kea?: boolean }) =>
     request<MigrationBatchAnswer>(`/hosts/${id}/dhcp/migration/batch?target=kea`, { method: "POST", body: JSON.stringify(data) }),
   // P2-19: CSV export (a file; devices need hosts.leases and are audited) and import (the file is READ and answered as the rows of a batch change; nothing is written).
   exportNetworkCsv: (id: string, kind: CsvKind) => requestBlob(`/hosts/${id}/csv/${kind}`),
@@ -2157,8 +2170,11 @@ export const api = {
   // P2-09: Kea high availability, configuration only (no secret, no running state: OPNsense offers none).
   getKeaHa: (id: string) => request<KeaHaNode>(`/hosts/${id}/dhcp/ha`),
   getKeaHaCluster: (cluster: string) => request<KeaHaCluster>(`/clusters/${encodeURIComponent(cluster)}/dhcp/ha`),
+  getKeaHaState: (id: string) => request<KeaHaState>(`/hosts/${id}/dhcp/ha/state`),
   // P2-10: read-only inventory of RA, relay, Kea v6 and Kea DDNS (no key is ever sent)
   getDhcpMore: (id: string) => request<DhcpMore>(`/hosts/${id}/dhcp/more`),
+  // 1.45 H5 (e): "ISC is off, go on": reads the services fresh and says what still runs (read only, nothing is stored).
+  getMigrationIscState: (id: string) => request<MigrationIscState>(`/hosts/${id}/dhcp/migration/isc-state`),
   // P2-13: the report of the move from ISC (read only); the assignments with MAC addresses are in it only for a caller with hosts.leases
   getDhcpMigration: (id: string, target: MigrationTargetService = "kea") => request<MigrationAnswer>(`/hosts/${id}/dhcp/migration?target=${target}`),
   // P2-08: pool use and Unbound sums from the sampler (numbers only, read from the database; no firewall is asked).
@@ -2170,6 +2186,8 @@ export const api = {
   getAddressConflicts: () => request<AddressConflicts>("/addresses/conflicts"),
   // LIVE leases of at most 10 firewalls (hosts.leases, audited, throttled): personal data, the answer is never stored by the server and must not be kept here either.
   searchAddressLeases: (q: string, hostIds: string[] = []) => request<AddressLeaseSearch>(`/addresses/leases?q=${encodeURIComponent(q)}${hostIds.length ? `&host_ids=${hostIds.join(",")}` : ""}`),
+  getKnownNetworks: () => request<{ networks: KnownNetwork[] }>("/addresses/networks"),
+  getFreeAddressesInNetwork: (network: string, count = 10) => request<FreeAddresses>(`/addresses/free?network=${encodeURIComponent(network)}&count=${count}`),
   getFreeAddresses: (hostId: string, subnet: string, count = 5) => request<FreeAddresses>(`/hosts/${hostId}/dhcp/free?subnet=${encodeURIComponent(subnet)}&count=${count}`),
 };
 
@@ -2452,6 +2470,8 @@ export interface FirmwarePackageChange {
   new: string;
   repository?: string;
 }
+/** Advice from the maintenance state (1.45): never blocks, not part of what a preview binds. Text: `maint.notice.<code>`. */
+export interface MaintenanceNotice { code: string; params: Record<string, string>; }
 export interface MaintenanceState {
   host_name: string;
   base_url: string;
@@ -2471,6 +2491,7 @@ export interface MaintenanceState {
   backup_fresh?: boolean;
   peers?: {id:string;name:string;enabled:boolean;status:string|null;carp_status:string|null;carp_maintenance_mode:boolean}[];
   actions: {reboot:string[];update:string[];major_update:string[];firmware_rollback?:string[]};
+  notices?: MaintenanceNotice[];
   // Only in the preview of the action firmware_rollback (1.32).
   rollback?: {
     supported: boolean;
@@ -2558,6 +2579,7 @@ export interface CarpSwitchState {
   peers:{id:string;name:string;status:string;carp_status:string|null;carp_maintenance_mode:boolean}[];
   blocked:string[];
   actions:{carp:string[]};
+  notices?: MaintenanceNotice[];
   auto_revert_window: { auto_revert_at: string } | null;
 }
 export interface CarpSwitchPreview {preview_id:string;expires_at:string;action:"carp_enter"|"carp_leave";state:CarpSwitchState;}
@@ -2717,7 +2739,8 @@ export type ProblemType =
   | "approval_pending" | "approvals_disabled"
   | "rule_review_due" | "rule_expiring" | "rule_expiry_problem"
   | "network_batch_partial"
-  | "dhcp_pool_exhausted";
+  | "dhcp_pool_exhausted"
+  | "kea_ha_partner";
 
 export interface CarpEvent {
   id: string;

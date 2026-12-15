@@ -72,3 +72,17 @@ class FreeAddresses(BaseModel):
     # "leases_unavailable" (the leases could not be read: configuration only).
     basis: Literal["config_only", "with_leases", "leases_throttled", "leases_unavailable"]
     fetched_at: str | None = None
+    # The firewalls whose configuration (and, with hosts.leases, leases) went into the answer: network-wide search only.
+    hosts: list[str] = []
+
+
+class KnownNetwork(BaseModel):
+    """A network some firewall has an interface in: `network` as CIDR, `hosts` the names of the firewalls that have one there."""
+    network: str
+    hosts: list[str]
+    # True when every interface in this network is a WAN interface: the firewalls know only their own addresses there, not the devices in the network.
+    wan: bool = False
+
+
+class KnownNetworks(BaseModel):
+    networks: list[KnownNetwork]

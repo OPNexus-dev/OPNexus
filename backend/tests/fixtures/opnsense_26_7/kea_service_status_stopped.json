@@ -1,0 +1,15 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-2",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-14",
+    "note": "read-only GET after `kea/service/stop`, anonymised"
+  },
+  "status": "stopped",
+  "widget": {
+    "caption_restart": "Restart",
+    "caption_start": "Start",
+    "caption_stop": "Stop"
+  }
+}

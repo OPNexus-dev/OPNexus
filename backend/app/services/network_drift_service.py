@@ -335,7 +335,7 @@ async def compute_cluster(hosts: list[OpnsenseHost], db: AsyncSession | None = N
             continue
         services[host.name] = await dhcp_service.detect(host)   # never raises: an unreadable part is None
         # P2-09: only a firewall with Kea is asked; "none" and "unavailable" are both no verdict (None)
-        kea_ha[host.name] = (await kea_ha_service.read(host)).ha if services[host.name].kea.installed is True else None
+        kea_ha[host.name] = (await kea_ha_service.read(host, runtime=False)).ha if services[host.name].kea.installed is True else None
     if len(per_host) < 2:
         return [], sorted(per_host), sorted(unreachable)
     reachable = [h for h in hosts if h.name in per_host]

@@ -1,0 +1,82 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-14",
+    "note": "answers of the peer write calls; body key of addPeer/setPeer is `peer` (a wrong key gives a bare failed). setPeer/delPeer/getPeer with an unknown uuid do NOT answer 404"
+  },
+  "addPeer_ok": {
+    "result": "saved",
+    "uuid": "00000000-0000-4000-8000-000000000001"
+  },
+  "setPeer_ok": {
+    "result": "saved"
+  },
+  "delPeer_ok": {
+    "result": "deleted"
+  },
+  "delPeer_unknown_or_again": {
+    "result": "not found"
+  },
+  "getPeer_unknown": [],
+  "addPeer_duplicate_name": {
+    "result": "failed",
+    "validations": {
+      "peer.name": "Duplicate entry exists."
+    }
+  },
+  "addPeer_duplicate_url": {
+    "result": "failed",
+    "validations": {
+      "peer.url": "Duplicate entry exists."
+    }
+  },
+  "addPeer_bad_role": {
+    "result": "failed",
+    "validations": {
+      "peer.role": "Option [] not in list."
+    }
+  },
+  "addPeer_bad_url": {
+    "result": "failed",
+    "validations": {
+      "peer.url": "Invalid URL."
+    }
+  },
+  "addPeer_empty": {
+    "result": "failed",
+    "validations": {
+      "peer.name": "A value is required.",
+      "peer.url": "A value is required."
+    }
+  },
+  "addPeer_wrong_body_key": {
+    "result": "failed"
+  },
+  "setPeer_unknown_uuid": {
+    "result": "failed",
+    "validations": {
+      "peer.name": "A value is required.",
+      "peer.url": "Duplicate entry exists."
+    }
+  },
+  "set_ha_max_unacked_too_big": {
+    "result": "failed",
+    "validations": {
+      "dhcpv4.ha.max_unacked_clients": "Invalid integer value."
+    }
+  },
+  "set_ha_name_bad_chars": {
+    "result": "failed",
+    "validations": {
+      "dhcpv4.ha.this_server_name": "Text does not validate."
+    }
+  },
+  "set_ha_enabled_not_boolean": {
+    "result": "failed",
+    "validations": {
+      "dhcpv4.ha.enabled": "Value should be a boolean (0,1)."
+    }
+  }
+}

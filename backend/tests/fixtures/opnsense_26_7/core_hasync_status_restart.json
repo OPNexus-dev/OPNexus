@@ -1,0 +1,17 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-14",
+    "note": "answer of POST core/hasync_status/restart/<service>; takes 9.5 to 10 s (exec_sync + reload_templates + restart), the OPNexus default read timeout is 10 s"
+  },
+  "kea": {
+    "response": "Service `kea-dhcp[v4]' has been restarted.",
+    "status": "ok"
+  },
+  "ntpd": {
+    "response": "Service `ntpd' has been restarted.",
+    "status": "ok"
+  }
+}

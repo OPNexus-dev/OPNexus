@@ -15,7 +15,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.schemas.dhcp import DhcpServices, DhcpServiceState
-from app.schemas.network import HostNetwork, NetKeaReservation, NetKeaSubnet
+from app.schemas.network import HostNetwork, NetKeaReservation, NetKeaSubnet, NetVip
 from app.services import network_kinds_dhcp
 from app.services import network_kinds_dhcp as ncs_kinds
 from app.services import dhcp_service, ha_sync_service, isc_migration, isc_source, network_batch_service as svc, network_service, opnsense_client
@@ -351,8 +351,10 @@ def _mig(**kw) -> dict:
     return {"source": "migration", "planned_at": int(time.time()), **kw}
 
 
-async def _call(client, host_id, interface="opt1", selected=None, target="kea", fingerprint=None):
+async def _call(client, host_id, interface="opt1", selected=None, target="kea", fingerprint=None, enable_kea=None):
     body: dict = {"interface": interface}
+    if enable_kea is not None:
+        body["enable_kea"] = enable_kea
     if selected is not None:
         body["selected"] = selected
     if fingerprint is not None:
@@ -582,12 +584,12 @@ async def test_the_real_configuration_goes_through_the_batch_engine_in_order_wit
     assert stub.reads["isc"] == 1
 
 
-async def _e2e(client, respx_mock, monkeypatch, name, xml="config_isc_dhcp_full.xml"):
+async def _e2e(client, respx_mock, monkeypatch, name, xml="config_isc_dhcp_full.xml", settings=False):
     """The end-to-end set-up of the file: a mock firewall behind the batch engine, the ISC side and the prerequisites stubbed."""
     from app.services import network_service as ns
     real_inventory = ns.get_host_network
     host_id = await _host(client, respx_mock, base=MGMT, name=name)
-    fw = FakeFirewall(respx_mock, MGMT)
+    fw = FakeFirewall(respx_mock, MGMT, settings=settings)
     _mock(respx_mock, base=MGMT)
     _unbound_status(respx_mock, MGMT)
     stub = _Fw(monkeypatch, xml)
@@ -1159,3 +1161,147 @@ def test_a_subnet_that_exists_while_what_belongs_into_it_does_not_is_said_not_le
     plan = _batch(BODY + _map(), _existing(kea_subnets=[_sub()]))
     assert "subnet_exists_items_left_out" in plan.notes
     assert "subnet_exists_items_left_out" not in _batch(BODY + _map()).notes
+
+
+# ── H5 (a): a virtual IP as DNS server and router of the subnet ───────────────────────────────────────────────────────────────────
+
+def _vip(address="192.0.2.2/24", interface="lan", mode="carp", vhid="10") -> NetVip:
+    return NetVip(uuid="00000000-0000-4000-8000-000000000001", interface=interface, interface_label=interface.upper(), mode=mode, address=address, vhid=vhid,
+                  advbase="1", advskew="0", description="")
+
+
+def _vip_report(body: str = RANGE, **kw):
+    return _report(body, _existing(vips=[_vip(), _vip("198.18.30.9/24"), _vip("192.0.2.3/24", mode="proxyarp"), _vip("192.0.2.4/24", interface="opt1")]), **kw)
+
+
+def test_the_report_lists_the_virtual_ips_inside_the_network_of_the_interface_only():
+    iface = _vip_report().interfaces[0]
+    assert iface.address == "192.0.2.1" and [(v.address, v.mode, v.vhid) for v in iface.vips] == [("192.0.2.2", "carp", "10")], "no other network, no other mode, no other interface"
+
+
+def test_a_virtual_ip_as_dns_server_switches_the_collection_off_and_writes_all_three_values_as_isc_sent_them():
+    report = _vip_report()
+    plain = isc_migration.to_batch(report, "lan").items[0]["fields"]
+    assert plain["option_data_autocollect"] == "1" and not set(plain) & set(ncs_kinds.KEA_AUTOCOLLECT_FIELDS)
+    plan = isc_migration.to_batch(report, "lan", dns_override={"lan": "192.0.2.2"})
+    fields = plan.items[0]["fields"]
+    assert (fields["option_data_autocollect"], fields["option_data.domain_name_servers"], fields["option_data.routers"]) == ("0", "192.0.2.2", "192.0.2.1")
+    assert "option_data.ntp_servers" not in fields, "ISC sent no NTP server: none now"
+    assert "dns_override_applied" in plan.notes and "autocollect_filled_on_save" not in plan.notes
+    both = isc_migration.to_batch(report, "lan", dns_override={"lan": "192.0.2.2"}, gateway_override={"lan": "192.0.2.2"}).items[0]["fields"]
+    assert both["option_data.routers"] == both["option_data.domain_name_servers"] == "192.0.2.2"
+    own = isc_migration.to_batch(report, "lan", dns_override={"lan": "192.0.2.1"})
+    assert own.items[0]["fields"] == plain and "dns_override_applied" not in own.notes, "the interface address is the default: nothing changes"
+
+
+def test_a_virtual_ip_replaces_the_interface_address_that_isc_sent_explicitly_and_keeps_an_explicit_ntp_server():
+    plan = isc_migration.to_batch(_vip_report(RANGE + "<dnsserver>192.0.2.1</dnsserver><ntpserver>192.0.2.1</ntpserver>"), "lan", dns_override={"lan": "192.0.2.2"})
+    fields = plan.items[0]["fields"]
+    assert (fields["option_data.domain_name_servers"], fields["option_data.ntp_servers"], fields["option_data_autocollect"]) == ("192.0.2.2", "192.0.2.1", "0")
+    off = isc_migration.to_batch(_vip_report(RANGE + "<gateway>192.0.2.9</gateway>"), "lan", dns_override={"lan": "192.0.2.2"}).items[0]["fields"]
+    assert off["option_data.domain_name_servers"] == "192.0.2.2" and off["option_data.routers"] == "192.0.2.9", "the collection was off: the empty DNS list was the interface address"
+
+
+@pytest.mark.parametrize("override,reason", [({"lan": "192.0.2.77"}, "not_in_network"), ({"lan": "198.18.30.9"}, "not_in_network"), ({"lan": "nope"}, "not_in_network"),
+                                             ({"opt1": "192.0.2.2"}, "interface_mismatch")])
+def test_an_address_that_is_no_address_of_this_network_is_refused(override, reason):
+    with pytest.raises(isc_migration.OverrideError) as exc:
+        isc_migration.to_batch(_vip_report(), "lan", dns_override=override)
+    assert exc.value.reason == reason
+    with pytest.raises(isc_migration.OverrideError):
+        isc_migration.to_batch(_vip_report(), "lan", gateway_override=override)
+
+
+def test_a_dns_server_that_isc_sets_to_something_else_is_not_overwritten_by_the_choice():
+    with pytest.raises(isc_migration.OverrideError) as exc:
+        isc_migration.to_batch(_vip_report(RANGE + "<dnsserver>203.0.113.53</dnsserver>"), "lan", dns_override={"lan": "192.0.2.2"})
+    assert (exc.value.reason, exc.value.which) == ("not_applicable", "dns")
+    with pytest.raises(isc_migration.OverrideError):
+        isc_migration.to_batch(_vip_report(RANGE + "<gateway>none</gateway>"), "lan", gateway_override={"lan": "192.0.2.2"})
+
+
+def test_the_choice_is_not_used_where_the_subnet_is_not_in_the_batch_and_the_fingerprint_follows_the_virtual_ips():
+    existing = _existing(vips=[_vip()], kea_subnets=[_sub()])
+    plan = isc_migration.to_batch(_report(RANGE, existing), "lan", dns_override={"lan": "192.0.2.2"})
+    assert plan.items == [] and "override_not_used" in plan.notes
+    with_vip, without = _vip_report(), _report(RANGE, _existing())
+    assert isc_migration.fingerprint(with_vip) != isc_migration.fingerprint(without), "a changed table of virtual IPs makes the old report stale"
+
+
+@pytest.mark.asyncio
+async def test_the_route_answers_422_for_an_address_that_is_not_one_of_the_network(client, respx_mock, monkeypatch):
+    _Fw(monkeypatch)
+    host_id = await _host_id(client, respx_mock, name="fw-h5a", base="https://fw-h5a.test")
+    r = await client.post(f"/api/hosts/{host_id}/dhcp/migration/batch?target=kea", json={"interface": "lan", "dns_override": {"lan": "203.0.113.200"}})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "MIGRATION_OVERRIDE_INVALID" and r.json()["detail"]["params"]["reason"] == "not_in_network", r.text
+
+
+# ── 1.45 K2: "create the subnets and switch Kea on" as ONE batch ──────────────────────────────────────────────────────────────────
+
+def test_the_switch_row_is_the_last_row_and_names_the_interfaces_kea_serves_now_and_this_one():
+    plan = isc_migration.to_batch(_report(BODY + _map()), "lan", enable_kea=["opt1"])
+    assert plan.enables_kea is True and "kea_switched_on_by_batch" in plan.notes
+    assert plan.items[-1] == {"kind": "kea_settings", "action": "set", "fields": {"general.enabled": "1", "general.interfaces": "lan,opt1"}}
+    assert [i["kind"] for i in plan.items][:-1] == [i["kind"] for i in _batch(BODY + _map()).items], "everything before it is the plan without the switch"
+    assert plan.rows[-1].kind == "kea_settings" and plan.rows[-1].item_ids == [] and plan.counts["kea_settings"] == 1
+
+
+def test_without_the_request_no_switch_row_is_planned_and_an_empty_plan_gets_none():
+    assert "kea_settings" not in _kinds(_batch(BODY + _map())) and _batch(BODY + _map()).enables_kea is False
+    empty = isc_migration.to_batch(_report(BODY), "lan", ["nothing-of-this"], enable_kea=[])
+    assert empty.items == [] and empty.enables_kea is False, "no objects, no switch"
+
+
+def test_a_plan_that_leaves_reservations_for_the_next_call_does_not_switch_kea_on_yet():
+    body = "<range><from>198.18.31.200</from><to>198.18.31.210</to></range>" + _many(150)
+    first = isc_migration.to_batch(_report(body, nets=BIG_NET), "lan", enable_kea=[])
+    assert first.remaining > 0 and first.enables_kea is False and "kea_switch_on_later" in first.notes
+    assert "kea_settings" not in _kinds(first) and len(first.items) == 99, "one row of the 100 is kept free for the switch"
+    done = [NetKeaReservation(uuid=f"r{n}", subnet="198.18.30.0/23", ip_address=i["fields"]["ip_address"], hw_address=i["fields"]["hw_address"], hostname="", description="")
+            for n, i in enumerate(first.items[1:])]
+    last = isc_migration.to_batch(_report(body, _existing(kea_subnets=[_sub(subnet="198.18.30.0/23")], kea_reservations=done), nets=BIG_NET), "lan", enable_kea=[])
+    assert last.remaining == 0 and last.enables_kea is True and last.items[-1]["kind"] == "kea_settings", "the switch is the last row of the LAST batch"
+
+
+def test_the_head_and_the_switch_must_fit_into_the_batch():
+    with pytest.raises(ValueError):
+        isc_migration.to_batch(_report(BODY), "lan", max_rows=3, enable_kea=[])      # the options, the subnet and the switch do not fit: refused, never cut
+
+
+@pytest.mark.asyncio
+async def test_the_route_adds_the_switch_only_when_asked_and_reads_which_interfaces_kea_serves(client, respx_mock, monkeypatch):
+    fw = _Fw(monkeypatch)
+    host_id = await _host_id(client, respx_mock, name="fw-mig-k2a", base="https://fw-mig-k2a.test")
+    plain = (await _call(client, host_id, "opt1")).json()["plan"]
+    assert "kea_settings" not in [i["kind"] for i in plain["items"]] and plain["enables_kea"] is False
+    fw.settings = _settings(enabled="1", interfaces=("lan",))
+    asked = (await _call(client, host_id, "opt1", enable_kea=True)).json()["plan"]
+    assert asked["enables_kea"] is True and asked["items"][-1] == {"kind": "kea_settings", "action": "set", "fields": {"general.enabled": "1", "general.interfaces": "lan,opt1"}}
+    fw.settings = _settings(enabled="0", interfaces=("lan",))
+    off = (await _call(client, host_id, "opt1", enable_kea=True)).json()["plan"]
+    assert off["items"][-1]["fields"]["general.interfaces"] == "opt1", "Kea is off: it serves nothing yet, the list is this interface"
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_kea_state_stops_the_plan_with_the_switch_too(client, respx_mock, monkeypatch):
+    fw = _Fw(monkeypatch)
+    host_id = await _host_id(client, respx_mock, name="fw-mig-k2b", base="https://fw-mig-k2b.test")
+    fw.settings = opnsense_client.OpnsenseAPIError(500, "x")
+    body = (await _call(client, host_id, "opt1", enable_kea=True)).json()
+    assert body["plan"] is None and [b["code"] for b in body["blocks"]] == ["kea_state_unreadable"]
+
+
+@pytest.mark.asyncio
+async def test_the_switch_row_goes_through_the_guards_of_the_single_change_while_isc_still_runs(client, respx_mock, monkeypatch):
+    """The point of the row: ISC holds the DHCP socket while it runs, so switching Kea on is judged in the SAME preview as the subnets."""
+    host_id, fw, stub = await _e2e(client, respx_mock, monkeypatch, "fw-mig-k2c", xml=_cfg(RANGE + _map()), settings=True)
+    stub.services = _kea_state(False, False)
+    fw.status["kea"] = "stopped"
+    items = (await _call(client, host_id, "lan", enable_kea=True)).json()["plan"]["items"]
+    assert items[-1]["kind"] == "kea_settings"
+    preview = await _batch_plan(client, host_id, items, **_mig())
+    last = len(items) - 1
+    found = {g["code"]: g["rows"] for g in preview["blocks"]}
+    assert found, preview["risks"]
+    assert set(found) <= {"kea_blocked_by_isc", "dhcp_service_conflict"} and all(rows == [last] for rows in found.values()), found
+    assert preview["can_execute"] is False and all(r["error"] is None for r in preview["rows"])

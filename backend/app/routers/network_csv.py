@@ -49,7 +49,7 @@ async def _export(host_id: uuid.UUID, kind: str, request: Request, db: AsyncSess
     # Looking at the devices of a firewall is audited like the lease table: who, which firewall, how many rows, which service - no content.
     # Written only now: an export that could not be built was not shown to anybody.
     service = network_csv.SERVICE_OF.get(kind)
-    await dhcp_leases.audit_personal_view("csv.export", host, rows=min(len(rows), network_csv.EXPORT_MAX_ROWS), services=[service] if service else None)
+    await dhcp_leases.audit_personal_view("csv.export", host, rows=min(len(rows), network_csv.EXPORT_MAX_ROWS), services=[service] if service else None, listing=kind)
     return response
 
 

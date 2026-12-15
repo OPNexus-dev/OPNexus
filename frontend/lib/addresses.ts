@@ -34,7 +34,8 @@ export type AddressConflictId = "addr.same_ip_two_macs_in_cluster" | "addr.same_
 export interface AddressConflict { id: AddressConflictId; severity: "warning" | "info"; host_ids: string[]; params: Record<string, string | number | string[]> }
 export interface AddressConflicts { conflicts: AddressConflict[]; personal_data_included: boolean; sources: AddressSourceInfo[] }
 
-export interface FreeAddresses { subnet: string; addresses: string[]; basis: "config_only" | "with_leases" | "leases_throttled" | "leases_unavailable"; fetched_at: string | null }
+export interface FreeAddresses { subnet: string; addresses: string[]; basis: "config_only" | "with_leases" | "leases_throttled" | "leases_unavailable"; fetched_at: string | null; hosts?: string[] }
+export interface KnownNetwork { network: string; hosts: string[]; wan?: boolean }
 
 /** Where the object of a hit lives: the page that shows it, narrowed to its firewall where the page knows `?host=`. */
 export function hitHref(hit: AddressHit): string {

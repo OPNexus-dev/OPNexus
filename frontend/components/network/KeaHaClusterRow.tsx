@@ -6,13 +6,15 @@
 import { useLanguage } from "@/components/LanguageProvider";
 import { Badge } from "@/components/ui/Badge";
 import { api } from "@/lib/api";
-import { KeaHaCluster } from "@/lib/dhcp";
+import { KeaHaCluster, KeaHaState } from "@/lib/dhcp";
 import { useEffect, useState } from "react";
 import { KeaHaFindingList } from "./DhcpKeaHa";
+import { DhcpKeaHaState } from "./DhcpKeaHaState";
 
 export function KeaHaClusterRow({ cluster }: { cluster: string }) {
   const { t } = useLanguage();
   const [data, setData] = useState<KeaHaCluster | null>(null);
+  const [states, setStates] = useState<Record<string, KeaHaState>>({});
   useEffect(() => {
     let cancelled = false;
     Promise.resolve()
@@ -23,7 +25,9 @@ export function KeaHaClusterRow({ cluster }: { cluster: string }) {
       cancelled = true;
     };
   }, [cluster]);
-  if (!data || data.findings.length === 0) return null;
+  const haNodes = data ? data.nodes.filter((n) => n.kea_ha?.enabled) : [];
+  // A cluster with HA on is shown even when the comparison has nothing to say (one node is down: the state of the other is what matters then).
+  if (!data || (data.findings.length === 0 && haNodes.length === 0)) return null;
   const found = data.findings.filter((f) => f.passed === false).length;
   return (
     <section className="border-t border-slate-200" data-testid="kea-ha-cluster">
@@ -32,6 +36,20 @@ export function KeaHaClusterRow({ cluster }: { cluster: string }) {
         {found === 0 ? <Badge tone="success">{t("network.dhcp.checks.allOk")}</Badge> : <Badge tone="warning">{t("network.dhcp.keaHa.nFound", { n: found })}</Badge>}
       </div>
       <KeaHaFindingList findings={data.findings} testId="kea-ha-cluster-checks" />
+      {/* 1.45 K4: the state of each node with HA on, read from its own Kea log (one call per node) */}
+      {/* The partner value in a node's own log is only as old as that node's last change; with exactly two nodes the other one's own state is shown next to it. */}
+      {haNodes.map((n) => {
+        const other = haNodes.length === 2 ? haNodes.find((o) => o.host_id !== n.host_id) : undefined;
+        return (
+          <DhcpKeaHaState
+            key={n.host_id}
+            hostId={n.host_id}
+            nodeName={n.host_name}
+            onState={(s) => setStates((prev) => ({ ...prev, [n.host_id]: s }))}
+            partnerLive={other ? { name: other.host_name, state: states[other.host_id] ?? null } : undefined}
+          />
+        );
+      })}
     </section>
   );
 }

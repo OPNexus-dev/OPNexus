@@ -104,3 +104,22 @@ async def test_locked_service_cannot_be_controlled_via_api(client, respx_mock):
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "SERVICE_LOCKED"
     assert stop.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_controlling_a_dhcp_service_drops_the_cached_dhcp_detection(client, respx_mock):
+    """Live 1.45 (L-K1): the maintenance advice reads the cached DHCP detection (5 minutes); a Kea stopped on the services page must not stay "running" there."""
+    import uuid as _uuid
+    from app.services import dhcp_service
+    _mock_vip(respx_mock)
+    h = await _create_host(client, "fw1", "https://fw1.test")
+    respx_mock.get("https://fw1.test/api/core/service/search").respond(
+        200, json={"rows": [{"id": "kea-dhcp/v4", "name": "kea-dhcp", "locked": 0, "running": 1}, {"id": "ntpd", "name": "ntpd", "locked": 0, "running": 1}]})
+    respx_mock.post("https://fw1.test/api/core/service/stop/kea-dhcp").respond(200, json={"result": "ok"})
+    respx_mock.post("https://fw1.test/api/core/service/stop/ntpd").respond(200, json={"result": "ok"})
+    key = str(_uuid.UUID(h["id"]))
+    dhcp_service._cache[key] = (10**12, object())
+    assert (await client.post(f"/api/hosts/{h['id']}/services/ntpd/stop")).status_code == 200
+    assert key in dhcp_service._cache, "an unrelated service leaves the detection alone"
+    assert (await client.post(f"/api/hosts/{h['id']}/services/kea-dhcp/stop")).status_code == 200
+    assert key not in dhcp_service._cache

@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     # A difference that only lies on the receiver of the HA config sync is "sync pending" and silent; after this many hours it alarms.
     network_sync_grace_hours: int = 24
 
+    # ── Kea HA alarm (app/services/notification_checks.py, 1.45 K4) ──
+    # "Kea HA: partner not reachable" opens when a node of a Kea HA pair has been cut off from its partner for this many minutes (by the lines of its own Kea log).
+    kea_ha_alarm_enabled: bool = True
+    kea_ha_alarm_minutes: int = 5
+
     # ── Name and address sampler (app/services/naming_sampler.py, P2-08) ──
     # Every five minutes: pool usage of the DHCP services and the Unbound sums, as numbers only (never a lease). Settings › Operation.
     naming_sampler_enabled: bool = True

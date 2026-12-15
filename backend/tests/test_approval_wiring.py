@@ -66,8 +66,8 @@ def test_every_call_names_a_key_of_the_register_and_every_key_has_exactly_one_ca
 def test_the_gate_is_only_called_from_the_routers():
     assert {c["file"] for c in CALLS} <= {f"routers/{name}.py" for name in (
         "rules", "aliases", "port_forward", "one_to_one", "outbound_nat", "policy_hierarchy", "rule_order", "ipsec", "openvpn", "wireguard",
-        "certificates", "network", "network_batch")}
-    assert len({c["file"] for c in CALLS}) == 13                                      # the twelve routers of DESIGN-APPROVAL 5.4 and the batch change (1.44 P2-06)
+        "certificates", "network", "network_batch", "ha_sync")}
+    assert len({c["file"] for c in CALLS}) == 14                                      # the twelve routers of DESIGN-APPROVAL 5.4, the batch change (1.44 P2-06) and the sync trigger (1.45 K3)
 
 
 @pytest.mark.parametrize("key", sorted(registry.BY_KEY))
@@ -86,16 +86,16 @@ def test_the_arguments_fit_the_route(key):
     assert len(call.args) == 3 and isinstance(call.args[2], (ast.Name, ast.Await, ast.Call)), key
     names = BY_KEY[key]["kwargs"]
     assert ("host" in names) == (route.action == "remove"), (key, names)               # exactly the removes name the firewall they act on
-    assert ("payload" in names) == (route.kind in ("network", "network_batch", "rule_order")), (key, names)
+    assert ("payload" in names) == (route.kind in ("network", "network_batch", "rule_order", "ha_sync")), (key, names)
     assert names <= {"host", "payload"}
     for keyword in call.keywords:
         if keyword.arg == "host":
             assert isinstance(keyword.value, ast.Attribute) and keyword.value.attr == "host"              # deployment.host
         else:
             assert isinstance(keyword.value, ast.Name) and keyword.value.id == "payload"
-    if route.kind not in ("network", "network_batch", "rule_order") and not route.bulk:
+    if route.kind not in ("network", "network_batch", "rule_order", "ha_sync") and not route.bulk:
         assert isinstance(call.args[2], ast.Name) and call.args[2].id in ("rule", "alias", "tunnel", "instance", "group", "cert", "account", "req"), key
-    if route.kind in ("network", "network_batch", "rule_order"):
+    if route.kind in ("network", "network_batch", "rule_order", "ha_sync"):
         assert isinstance(call.args[2], ast.Name) and call.args[2].id == "host"
 
 

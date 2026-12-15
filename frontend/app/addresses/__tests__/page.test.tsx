@@ -21,6 +21,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
     searchAddressLeases: (...a: unknown[]) => searchAddressLeases(...a),
     getAddressConflicts: () => Promise.resolve({ conflicts: [{ id: "dns.name_collision", severity: "warning", host_ids: ["h1"], params: { host: "fw-a", name: "host-a.example.test", reservation_address: "192.0.2.20", override_address: "192.0.2.99" } }], personal_data_included: true, sources: [] }),
     getFreeAddresses: vi.fn(),
+    getKnownNetworks: () => Promise.resolve({ networks: [] }),
   },
 }));
 

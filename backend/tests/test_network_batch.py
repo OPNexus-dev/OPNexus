@@ -157,10 +157,12 @@ def test_only_the_listed_kinds_may_be_batched(kind):
     assert _reason(svc.validate_request, {"kind": kind, "action": "add", "fields": {}})["reason"] == "kind_not_allowed"
 
 
-def test_the_batch_kinds_are_an_explicit_list_of_eight_without_secrets():
-    assert svc.BATCH_KINDS == {"dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option"}      # P2-20 added kea_option
+def test_the_batch_kinds_are_an_explicit_list_of_nine_tables_and_three_settings_without_secrets():
+    assert svc.BATCH_TABLE_KINDS == {"dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "kea_peer"}      # P2-20 kea_option, 1.45 K2 kea_peer
+    assert svc.BATCH_SETTINGS_KINDS == {"kea_settings", "unbound_settings", "dnsmasq_settings"}                                                                     # 1.45 K2
+    assert svc.BATCH_KINDS == svc.BATCH_TABLE_KINDS | svc.BATCH_SETTINGS_KINDS and len(svc.BATCH_KINDS) == 12
     from app.services import network_change_service as ncs
-    assert not any(ncs.SECRET_FIELDS.get(kind) for kind in svc.BATCH_KINDS)
+    assert not any(ncs.SECRET_FIELDS.get(kind) or ncs.SENSITIVE_FIELDS.get(kind) for kind in svc.BATCH_KINDS)
 
 
 @pytest.mark.asyncio
@@ -812,12 +814,15 @@ async def test_the_preview_needs_hosts_read_in_the_code_though_the_table_says_ho
         await c.aclose()
 
 
-def test_the_two_routes_are_in_the_permission_table_and_are_the_only_new_ones():
+def test_the_batch_routes_are_in_the_permission_table_and_are_the_only_new_ones():
     from app.route_permissions import ROUTES
     table = {(m, p): (perm, sub) for m, p, perm, sub in ROUTES}
     assert table[("POST", "/api/hosts/{host_id}/network/batches")] == ("hosts.operate", "")
     assert table[("POST", "/api/hosts/{host_id}/network/batches/preview")] == ("hosts.prepare", "")
-    assert [k for k in table if "/network/batch" in k[1]] == [("POST", "/api/hosts/{host_id}/network/batches"), ("POST", "/api/hosts/{host_id}/network/batches/preview")]
+    # 1.45 K2: the apply of a batch that was saved with `defer_apply` (hosts.operate, no approval row of its own: the save was the approved step)
+    assert table[("POST", "/api/hosts/{host_id}/network/batches/{batch_id}/apply")] == ("hosts.operate", "")
+    assert [k for k in table if "/network/batch" in k[1]] == [("POST", "/api/hosts/{host_id}/network/batches"), ("POST", "/api/hosts/{host_id}/network/batches/preview"),
+                                                              ("POST", "/api/hosts/{host_id}/network/batches/{batch_id}/apply")]
 
 
 @pytest.mark.asyncio

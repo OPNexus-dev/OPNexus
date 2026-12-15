@@ -25,6 +25,11 @@ Live L-A0/L-A3 (test-fw-3, os-isc-dhcp 1.0_7): every field name of the parser is
 identifier only has no `<mac>`; the plugin writes the client identifier as QUOTED TEXT into dhcpd.conf (ISC compares ASCII text, Kea `client-id` wants hex bytes: stays manual,
 `client_id_unverified`); the form sends `bootfilename` AND (with network booting) `filename`: two different values are manual (`boot_file_two_values`, also the reason of the
 server/next-server items that wait for the choice); a false checkbox writes no element at all.
+H5 (1.45): an interface that has ISC data but will have no DHCP after the move is named, not hidden: the ISC checkbox off (`interface_disabled`), the interface itself
+switched off (`interface_off`) or without link (`interface_down`) is `manual` with `MigrationInterface.no_dhcp` set and the note `no_dhcp_after`; nothing of it is planned.
+The link state is read from the firewall's interface list (`NetInterface.status`, `.enabled`), UNCHECKED live: the status text of an interface without link ("no carrier").
+The special cases that need a person (an assignment without address, a number option without a usable code) are also listed in `MigrationReport.todo` with the host name
+from the configuration (never a MAC address). A virtual IP of a network can be chosen as DNS server and router of the subnet (`to_batch`, `dns_override`/`gateway_override`).
 UNCHECKED against a live Kea (live step L-D2 pending): the field name `match-client-id`, a reservation without an address, the `hex`
 encoding with colons, a subnet without pools, what ISC sends for `wpad`, whether `<denyunknown/>` empty means true.
 """
@@ -37,11 +42,12 @@ from dataclasses import dataclass, field
 
 from app.schemas.dhcp import IscConfig, IscInterface, IscOptions, IscPool, IscStaticMap
 from app.schemas.dhcp_migration import (PERSONAL_CATEGORIES, VERDICTS, MigrationBatchPlan, MigrationBatchRow, MigrationInterface, MigrationItem, MigrationReport,
-                                        MigrationSkipped, MigrationStaticStats, MigrationStats, MigrationSubject, MigrationTarget)
+                                        MigrationSkipped, MigrationStaticStats, MigrationStats, MigrationSubject, MigrationTarget, MigrationTodo, MigrationVip)
 from app.schemas.network import HostNetwork
 
 # The report looks at this many static assignments at most (all interfaces together); the rest is counted, not looked at.
 MAX_PLAN_STATICMAPS = 2000
+MAX_TODO = 500                  # the most entries of the "to do by hand" list; `todo_total` counts all
 RANK = {"not_needed": 0, "direct": 1, "adapted": 2, "manual": 3, "conflict": 4}
 
 _MAC = re.compile(r"^[0-9a-f]{2}([:-][0-9a-f]{2}){5}$")
@@ -102,6 +108,19 @@ def _desc(*parts: str) -> str:
     return " ".join(p for p in parts if p)[:200]
 
 
+_MAC_ANYWHERE = re.compile(r"(?i)[0-9a-f]{2}([:-][0-9a-f]{2}){5}|\b[0-9a-f]{12}\b")
+
+
+def _add_todo(run: "_Run", interface: str, category: str, reason: str, item_id: str, source: str, n: int, hostname: str = "") -> None:
+    """One entry of the "to do by hand" list (H5 d). The name is the host name of the configuration; a name that is or contains a MAC address (some people name
+    a host after its MAC) is as good as none: source and number instead. Never the MAC address of the assignment."""
+    name = hostname.strip()
+    named = bool(name) and _MAC_ANYWHERE.search(name) is None
+    run.todo_total += 1
+    if len(run.todo) < MAX_TODO:
+        run.todo.append(MigrationTodo(interface=interface, category=category, reason=reason, name=name if named else f"{source} #{n}", named=named, item_id=item_id))
+
+
 # ── what the firewall already holds (conflicts) ───────────────────────────────────────────────────────────────────────────────────
 @dataclass
 class _Existing:
@@ -114,12 +133,25 @@ class _Existing:
     dns_ranges: list[tuple[str, int, int, str]] = field(default_factory=list)   # (interface, first, last, uuid)
     dns_ip: dict[str, str] = field(default_factory=dict)
     dns_mac: dict[str, str] = field(default_factory=dict)
+    links: dict[str, tuple[bool, str]] = field(default_factory=dict)      # interface identifier -> (switched on, status text such as "up" or "no carrier"); H5 b
+    vips: dict[str, list[MigrationVip]] = field(default_factory=dict)     # interface identifier -> its IPv4 virtual IPs (carp, ipalias); H5 a
+
+
+# What the status of an interface says when it has no link (UNCHECKED live: the exact texts of 26.7.10; FreeBSD ifconfig says "no carrier").
+_NO_LINK = ("no carrier", "down")
 
 
 def _existing(net: HostNetwork | None, target: str) -> _Existing:
     ex = _Existing()
     if net is None:
         return ex
+    for i in net.interfaces:
+        if i.identifier:
+            ex.links[i.identifier] = (bool(i.enabled), (i.status or "").strip().lower())
+    for v in net.vips:
+        addr = _ip4(v.address.split("/")[0]) if v.address else None
+        if addr is not None and v.mode.lower() in ("carp", "ipalias") and v.interface:
+            ex.vips.setdefault(v.interface, []).append(MigrationVip(address=str(addr), mode=v.mode.lower(), vhid=v.vhid or ""))
     missing = set(net.unavailable)
     if target == "kea":
         ex.checked = not missing & {"kea_subnets", "kea_reservations"}
@@ -179,6 +211,8 @@ class _Run:
     used_ips: set[str] = field(default_factory=set)
     mac_interfaces: dict[str, set[str]] = field(default_factory=dict)
     skipped: int = 0
+    todo: list[MigrationTodo] = field(default_factory=list)
+    todo_total: int = 0
 
 
 class _Iface:
@@ -479,7 +513,9 @@ def _kea_interface(c: _Iface) -> None:
         if code is not None and verdict != "manual":
             taken.add(code)
         if verdict == "manual":
-            c.add("option", "numberoptions", "manual", reason, ident=str(n), params={"code": str(item.number)[:8]})
+            added = c.add("option", "numberoptions", "manual", reason, ident=str(n), params={"code": str(item.number)[:8]})
+            if reason == "invalid_option_code":
+                _add_todo(c.run, c.key, "option", reason, added.id, "numberoptions", n)
         else:
             ref = f"kea_option:{c.key}:{code}"
             c.add("option", "numberoptions", verdict, reason, ident=str(n), params={"code": str(code)}, targets=[
@@ -612,6 +648,8 @@ def _staticmap(c: _Iface, n: int, m: IscStaticMap) -> None:
         v.hints.append("mac_on_several_interfaces")
     main = c.add("staticmap", "staticmap", v.verdict, v.reason, hints=v.hints, ident=ident, params={"n": n}, targets=[target] if keep else [],
                  subject=MigrationSubject(mac=m.mac, client_id=m.cid, address=m.ipaddr, hostname=m.hostname))
+    if kea and not m.ipaddr:
+        _add_todo(run, c.key, "staticmap", "reservation_without_ip", main.id, "staticmap", n, m.hostname)       # H5 (d): the name from the configuration, not from the leases
     # the assignment's own options: mapped ones are option_data of the reservation, every other one is manual (UNCHECKED which Kea accepts per reservation)
     o = m.opts
     own = False
@@ -775,7 +813,8 @@ def _dnsmasq_interface(c: _Iface) -> None:
         code = _uint(item.number, 1, 254)
         kind, value = item.type, item.value
         if code is None:
-            c.add("option", "numberoptions", "manual", "invalid_option_code", ident=str(n), params={"n": n})
+            added = c.add("option", "numberoptions", "manual", "invalid_option_code", ident=str(n), params={"n": n})
+            _add_todo(c.run, c.key, "option", "invalid_option_code", added.id, "numberoptions", n)
         elif code in codes or _own_in_use(o, code):
             c.add("option", "numberoptions", "manual", "option_code_duplicate", ident=str(n), params={"code": str(code)})
         elif kind == "text" or kind == "string" or kind == "ip-address":
@@ -826,11 +865,34 @@ def _finish(c: _Iface) -> None:
                 item.depends_on = [c.subnet_id, *item.depends_on]
 
 
+def _has_data(f: IscInterface) -> bool:
+    """The ISC section of the interface holds something that would have to move (a range, pools, assignments, any option)."""
+    return bool(f.range_from or f.range_to or f.pools or f.staticmaps or f.numberoptions or f.opts != IscOptions())
+
+
+def _no_dhcp_reason(run: _Run, f: IscInterface) -> str:
+    """Why the interface has no DHCP after the move ("" = it has): its ISC checkbox is off (with data to move), the interface itself is switched off (what config.xml
+    says, or the firewall's interface list) or has no link (the firewall's interface list; an interface it does not list is not judged)."""
+    if not f.enabled:
+        return "interface_disabled" if _has_data(f) else ""
+    if f.iface_off:
+        return "interface_off"
+    state = run.ex.links.get(f.if_)
+    if state is None:
+        return ""
+    return "interface_off" if not state[0] else ("interface_down" if state[1] in _NO_LINK else "")
+
+
 def _build(run: _Run, f: IscInterface) -> MigrationInterface:
     c = _Iface(run, f)
-    if not f.enabled:
+    no_dhcp = _no_dhcp_reason(run, f)
+    if not f.enabled and not no_dhcp:
         c.add("interface", "interface", "not_needed", "interface_disabled",
               params={"ranges": int(bool(f.range_from or f.range_to)), "pools": len(f.pools), "staticmaps": len(f.staticmaps)})
+        c.stats.total = len(f.staticmaps)
+    elif no_dhcp:
+        # H5 (b): not moved, and the person is told what follows: no DHCP on this network after the switch (also without a link: the network is there, its clients are not)
+        c.add("interface", "interface", "manual", no_dhcp, params={"ranges": int(bool(f.range_from or f.range_to)), "pools": len(f.pools), "staticmaps": len(f.staticmaps)})
         c.stats.total = len(f.staticmaps)
     else:
         (_kea_interface if run.target == "kea" else _dnsmasq_interface)(c)
@@ -845,8 +907,9 @@ def _build(run: _Run, f: IscInterface) -> MigrationInterface:
     counts = {v: 0 for v in VERDICTS}
     for item in c.items:
         counts[item.verdict] += 1
-    return MigrationInterface(key=c.key, label=f.label, enabled=f.enabled, network=str(c.net) if c.net is not None else "", items=c.items, counts=counts,
-                              staticmaps=c.stats)
+    vips = [v for v in run.ex.vips.get(c.key, []) if c.net is not None and ipaddress.IPv4Address(v.address) in c.net] if run.target == "kea" and f.enabled and not no_dhcp else []
+    return MigrationInterface(key=c.key, label=f.label, enabled=f.enabled, network=str(c.net) if c.net is not None else "", address=f.net_ip if c.net is not None else "",
+                              vips=vips, no_dhcp=no_dhcp, items=c.items, counts=counts, staticmaps=c.stats)
 
 
 def plan(isc: IscConfig, target: str, existing: HostNetwork | None = None) -> MigrationReport:
@@ -872,7 +935,7 @@ def plan(isc: IscConfig, target: str, existing: HostNetwork | None = None) -> Mi
                 reasons[item.reason] = reasons.get(item.reason, 0) + 1
     enabled = [f for f in isc.interfaces if f.enabled]
     s = MigrationStats(
-        interfaces=len(isc.interfaces), enabled_interfaces=len(enabled), interfaces_without_ipv4=sum(1 for i in interfaces if i.enabled and not i.network),
+        interfaces=len(isc.interfaces), interfaces_no_dhcp=sum(1 for i in interfaces if i.no_dhcp), enabled_interfaces=len(enabled), interfaces_without_ipv4=sum(1 for i in interfaces if i.enabled and not i.network),
         ranges=sum(1 for f in enabled if f.range_from or f.range_to), pools=sum(len(f.pools) for f in enabled),
         staticmaps=sum(len(f.staticmaps) for f in enabled), staticmaps_skipped=run.skipped,
         staticmaps_in_pool=sum(i.staticmaps.in_pool for i in interfaces), staticmaps_without_ip=sum(i.staticmaps.without_ip for i in interfaces),
@@ -880,6 +943,8 @@ def plan(isc: IscConfig, target: str, existing: HostNetwork | None = None) -> Mi
         macs_on_several_interfaces=sum(1 for ifs in run.mac_interfaces.values() if len(ifs) > 1),
         failover_interfaces=sum(1 for f in enabled if f.failover), ddns_interfaces=sum(1 for f in enabled if f.ddns_enabled or f.ddns_domain or f.ddns_primary or f.ddns_keyname))
     notes = ["isc_eol"]
+    if s.interfaces_no_dhcp:
+        notes.append("no_dhcp_after")             # H5 (b): some interface has ISC data and will have no DHCP after the move
     if target == "dnsmasq":
         notes.append("dnsmasq_no_lease_sync")
     if not run.ex.checked:
@@ -892,7 +957,7 @@ def plan(isc: IscConfig, target: str, existing: HostNetwork | None = None) -> Mi
         notes.append("isc_other_interfaces")      # live 1.44 (LD-1): ISC holds UDP *:67 while it runs on ANY interface, so the target can start only when all are off
     if target == "kea" and any(t.kind == "kea_option" for i in interfaces for item in i.items for t in item.targets):
         notes.append("kea_options_unrequested")   # live 1.44 (LD-6): an own Kea option reaches every client of the subnet, ISC sent only what the client asked for
-    return MigrationReport(target=target, interfaces=interfaces, summary=summary, categories=categories, reasons=reasons, stats=s, notes=notes)
+    return MigrationReport(target=target, interfaces=interfaces, summary=summary, categories=categories, reasons=reasons, stats=s, todo=run.todo, todo_total=run.todo_total, notes=notes)
 
 
 def merge_targets(items) -> list[MigrationTarget]:
@@ -915,10 +980,15 @@ def merge_targets(items) -> list[MigrationTarget]:
 
 
 def redact(report: MigrationReport) -> MigrationReport:
-    """The report for a caller without `hosts.leases`: the items of static assignments (MAC addresses, names, addresses) are gone, every number stays."""
+    """The report for a caller without `hosts.leases`: the items of static assignments (MAC addresses, names, addresses) are gone, and so are the host names in the
+    "to do by hand" list (`<source> #<n>` instead); every number stays."""
     out = report.model_copy(deep=True)
+    numbers = {i.id: i.params.get("n") for iface in out.interfaces for i in iface.items if i.category in PERSONAL_CATEGORIES}
     for iface in out.interfaces:
         iface.items = [i for i in iface.items if i.category not in PERSONAL_CATEGORIES]
+    for entry in out.todo:
+        if entry.named:                                  # the host name of an assignment is personal like its MAC address: source and number instead (P-1)
+            entry.name, entry.named = f"{entry.category} #{numbers.get(entry.item_id, '?')}", False
     out.details_hidden = True
     return out
 
@@ -952,7 +1022,7 @@ def fingerprint(report: MigrationReport) -> str:
     for the digest of the report its ids came from and refuses a different one. Values of options and targets are not part of it."""
     digest = hashlib.sha256()
     for iface in report.interfaces:
-        digest.update(f"I\x1f{iface.key}\x1f{iface.network}\x1f{int(iface.enabled)}\n".encode())
+        digest.update(f"I\x1f{iface.key}\x1f{iface.network}\x1f{int(iface.enabled)}\x1f{iface.address}\x1f{iface.no_dhcp}\x1f{','.join(v.address for v in iface.vips)}\n".encode())
         for item in iface.items:
             who = item.subject
             digest.update("\x1f".join([item.id, item.verdict, item.reason, who.mac if who else "", who.client_id if who else "", who.address if who else ""]).encode() + b"\n")
@@ -972,14 +1042,67 @@ def _object_problem(obj: MigrationTarget) -> bool:
     return any(not obj.fields.get(name) for name in _REQUIRED.get(obj.kind, ()))
 
 
-def to_batch(report: MigrationReport, interface: str, selected: list[str] | None = None, *, max_rows: int = BATCH_ROWS) -> MigrationBatchPlan:
+class OverrideError(ValueError):
+    """The address chosen for DNS or router of a subnet is refused (H5 a): `reason` is `not_in_network` (neither the interface address nor a virtual IP of its network,
+    or not an IPv4 address), `not_applicable` (ISC sets this value to something else than the interface address: the choice would overwrite it) or `interface_mismatch`
+    (an entry for another interface than the one planned). The route answers 422."""
+    def __init__(self, interface: str, reason: str, which: str) -> None:
+        super().__init__(f"{which} override of {interface}: {reason}")
+        self.interface, self.reason, self.which = interface, reason, which
+
+
+_ROUTERS, _DNS, _NTP, _AUTO = KEA_FIELD["gateway"], KEA_FIELD["dnsserver"], KEA_FIELD["ntpserver"], "option_data_autocollect"
+
+
+def _checked_override(iface: MigrationInterface, interface: str, override: dict[str, str] | None, which: str) -> str | None:
+    """The address of `override` for this interface, validated: an IPv4 address that is the interface's own address or one of its virtual IPs (the table of the
+    report, which was read a moment ago). None when there is no choice."""
+    if not override:
+        return None
+    if set(override) != {interface}:
+        raise OverrideError(interface, "interface_mismatch", which)
+    ip = _ip4(override[interface])
+    if ip is None or not iface.network or str(ip) not in {iface.address, *(v.address for v in iface.vips)}:
+        raise OverrideError(interface, "not_in_network", which)
+    return str(ip)
+
+
+def _apply_overrides(iface: MigrationInterface, subnet: MigrationTarget, dns: str | None, gateway: str | None) -> None:
+    """DNS server and router of the subnet as chosen (a virtual IP instead of the interface address). Only where ISC sends the interface address today (an empty list
+    or the address itself): a value ISC sets to something else is not ours to overwrite. A subnet that collects its values by itself (`option_data_autocollect` 1)
+    would overwrite the choice at the next save of the Kea settings (F-5), so the choice switches it off and writes the three values it would have collected."""
+    fields, own = subnet.fields, iface.address
+    chosen = {name: value for name, value in ((_DNS, dns), (_ROUTERS, gateway)) if value is not None and value != own}
+    if not chosen:
+        return
+    auto = fields.get(_AUTO) == "1"
+    for name in chosen:
+        if not (auto or fields.get(name) == own):
+            raise OverrideError(iface.key, "not_applicable", "dns" if name == _DNS else "gateway")
+    if auto:
+        fields[_AUTO] = "0"
+        fields[_ROUTERS], fields[_DNS] = own, own
+        item = next((i for i in iface.items if i.id == f"{iface.key}/network/subnet"), None)
+        if item is not None and "autocollect_adds_ntp" not in item.hints:
+            fields[_NTP] = own         # ISC sent the interface address as NTP server explicitly: the collection would have kept it
+    fields.update(chosen)
+
+
+KEA_ENABLED, KEA_INTERFACES = "general.enabled", "general.interfaces"      # the fields of the settings row of ``to_batch(enable_kea=...)`` (kea_settings_guard.ENABLED / INTERFACES)
+
+
+def to_batch(report: MigrationReport, interface: str, selected: list[str] | None = None, *, max_rows: int = BATCH_ROWS,
+             dns_override: dict[str, str] | None = None, gateway_override: dict[str, str] | None = None, enable_kea: list[str] | None = None) -> MigrationBatchPlan:
     """The Kea objects of ONE ISC interface as the rows of a batch change, in the order the objects need each other: own options, then the subnet (its
     `option` field names the options as `$ref:<row>`), then the reservations (`subnet` is `$ref:<row of the subnet>`, or the uuid of the Kea subnet that exists
     already). Only what the report says moves (`direct`, `adapted`) and what the person ticked (`selected` None: everything, but the assignments that were not
     verified against a live Kea). `conflict` and `manual` never go in; an element whose dependency is not in the batch is dropped with it, and so is one of the
     objects it would build if that cannot be made whole. At most `max_rows` rows: what does not fit is `remaining` (reservations only) and is planned by the
     next call, after this batch exists. Pure; the report decides what is there already (`not_needed`, `reservation_already_present`), so a second run plans
-    only what is missing. A report without the assignments (`details_hidden`) plans no reservation."""
+    only what is missing. A report without the assignments (`details_hidden`) plans no reservation.
+    ``enable_kea`` (1.45 K2; the interfaces Kea serves now, [] for none; None = the batch does not switch Kea on): the batch ends with the row that switches Kea on
+    for this interface (``kea_settings``: `general.enabled` 1 and the interfaces it serves plus this one), so that the objects and the switch are ONE approved change.
+    Only when this batch holds the last objects (`remaining` 0) and has any; the batch change judges the row with the protection of the Kea settings (ISC off, ...)."""
     if report.target != "kea":
         raise ValueError("only the Kea target can be planned")
     iface = next((i for i in report.interfaces if i.key == interface), None)
@@ -1022,6 +1145,16 @@ def to_batch(report: MigrationReport, interface: str, selected: list[str] | None
     options = [o for o in objects if o.kind == "kea_option"]
     subnets = [o for o in objects if o.kind == "kea_subnet"]
     reservations = [o for o in objects if o.kind == "kea_reservation"]
+    dns_ip = _checked_override(iface, interface, dns_override, "dns")
+    gateway_ip = _checked_override(iface, interface, gateway_override, "gateway")
+    notes: list[str] = []
+    if dns_ip is not None or gateway_ip is not None:
+        mine = next((o for o in subnets if o.ref == f"kea_subnet:{interface}"), None)
+        if mine is None:
+            notes.append("override_not_used")        # the subnet is not in this batch (exists already, not ticked): there is nothing to set the choice on
+        else:
+            _apply_overrides(iface, mine, dns_ip, gateway_ip)
+            notes += [n for n, v in (("dns_override_applied", dns_ip), ("gateway_override_applied", gateway_ip)) if v is not None and v != iface.address]
     ids_of: dict[str, list[str]] = {}
     for item in chosen.values():
         for t in item.targets:
@@ -1035,9 +1168,9 @@ def to_batch(report: MigrationReport, interface: str, selected: list[str] | None
         items.append({"kind": obj.kind, "action": "add", "fields": fields})
         rows.append(MigrationBatchRow(index=len(rows), kind=obj.kind, item_ids=sorted(set(ids_of.get(obj.ref, [])))))
 
-    if len(options) + len(subnets) >= max_rows:
+    spare = 1 if enable_kea is not None else 0        # the row of the switch is kept free
+    if len(options) + len(subnets) + spare >= max_rows:
         raise ValueError("a subnet with more own options than a batch can hold")
-    notes: list[str] = []
     for obj in options:
         add(obj, dict(obj.fields))
     for obj in subnets:
@@ -1060,9 +1193,19 @@ def to_batch(report: MigrationReport, interface: str, selected: list[str] | None
         else:
             for item_id in ids_of.get(obj.ref, []):
                 reasons[item_id] = "dependency_missing"        # its subnet is neither in this batch nor on the firewall
-    for obj, subnet in resolvable[:max(max_rows - len(items), 0)]:
+    for obj, subnet in resolvable[:max(max_rows - len(items) - spare, 0)]:
         add(obj, {**obj.fields, "subnet": subnet})
     remaining = max(len(resolvable) - (len(items) - len(options) - len(subnets)), 0)
+    enables = False
+    if enable_kea is not None:
+        if items and remaining == 0:
+            items.append({"kind": "kea_settings", "action": "set",
+                          "fields": {KEA_ENABLED: "1", KEA_INTERFACES: ",".join(sorted({*enable_kea, interface}))}})
+            rows.append(MigrationBatchRow(index=len(rows), kind="kea_settings", item_ids=[]))
+            enables = True
+            notes.append("kea_switched_on_by_batch")
+        elif items:
+            notes.append("kea_switch_on_later")         # more reservations come in the next batch: the switch is the last row of the LAST one
     counts: dict[str, int] = {}
     for it in items:
         counts[it["kind"]] = counts.get(it["kind"], 0) + 1
@@ -1078,4 +1221,4 @@ def to_batch(report: MigrationReport, interface: str, selected: list[str] | None
         items=items, rows=rows, counts=counts, remaining=remaining,
         already_present=sum(1 for i in iface.items if i.verdict == "not_needed" and i.reason == "reservation_already_present" and i.category == "staticmap"),
         skipped=skipped[:SKIPPED_SHOWN], skipped_total=len(skipped), unknown_selected=unknown, notes=list(dict.fromkeys(notes)),
-        reservations_hidden=report.details_hidden)
+        reservations_hidden=report.details_hidden, enables_kea=enables)

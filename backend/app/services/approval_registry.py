@@ -100,7 +100,10 @@ ROUTES: tuple[Route, ...] = tuple(
            body={"kind", "action", "uuid", "fields", "preview_token", "acknowledge", "acknowledged_risks", "undo_of"}, ack={"acknowledge", "acknowledged_risks"}),
         # 1.44 Phase 2, P2-06: up to 100 DNS/DHCP changes of one firewall as one call. `source`, `label` and `planned_at` (P2-20) are kept (else they would be dropped from the stored call).
         _r("network.batch_execute", "POST", "/api/hosts/{host_id}/network/batches", "network_batch", "execute", _H, None, "host_id",
-           body={"items", "source", "label", "planned_at", "undo_of", "preview_token", "acknowledge", "acknowledged_risks", "comment"}, ack={"acknowledged_risks", "acknowledge"}),
+           body={"items", "source", "label", "planned_at", "defer_apply", "undo_of", "preview_token", "acknowledge", "acknowledged_risks", "comment"}, ack={"acknowledged_risks", "acknowledge"}),
+        # 1.45 K3: trigger OPNsense's own config sync now (restarts the partner's Kea). `item` is the sync item (fixed list), the token is that of its preview.
+        _r("ha_sync.restart", "POST", "/api/hosts/{host_id}/ha-sync/restart", "ha_sync", "restart", _H, None, "host_id",
+           body={"item", "preview_token", "acknowledge", "acknowledged_risks"}, ack={"acknowledged_risks", "acknowledge"}),
     ]
 )
 # file:line and name of each handler (the def line, as of the code this register was written against; the test checks file and name)
@@ -145,6 +148,7 @@ _HANDLERS: dict[str, tuple[str, int, str]] = {
     "acme_requests.delete": ("routers/certificates.py", 306, "delete_acme_certificate_request"),
     "network.execute": ("routers/network.py", 50, "execute_change"),
     "network.batch_execute": ("routers/network_batch.py", 73, "execute_batch"),
+    "ha_sync.restart": ("routers/ha_sync.py", 42, "execute_restart"),
 }
 ROUTES = tuple(replace(r, source=f"{_HANDLERS[r.key][0]}:{_HANDLERS[r.key][1]} {_HANDLERS[r.key][2]}") for r in ROUTES)
 BY_KEY: dict[str, Route] = {r.key: r for r in ROUTES}
@@ -174,6 +178,7 @@ OPERATIONAL: frozenset[tuple[str, str]] = frozenset([
     ("POST", "/api/rollouts/runs/{run_id}/resume"), ("POST", "/api/rollouts/runs/{run_id}/skip-host"),
     ("POST", "/api/hosts/{host_id}/services/{name}/restart"), ("POST", "/api/hosts/{host_id}/services/{name}/start"),
     ("POST", "/api/hosts/{host_id}/services/{name}/stop"), ("POST", "/api/hosts/{host_id}/snapshots"),
+    ("POST", "/api/hosts/{host_id}/network/batches/{batch_id}/apply"),      # 1.45 K2: only applies what a saved (approved) batch wrote
     ("DELETE", "/api/hosts/{host_id}/snapshots/{snapshot_uuid}"),
 ])
 # Central drafts and OPNexus's own records: nothing is written to a firewall.
@@ -282,8 +287,9 @@ KINDS: dict[str, Kind] = {k.name: k for k in (
     _kind("acme_request", "app.models.acme_certificate_request:AcmeCertificateRequest"),
     _kind("hierarchy_group", "app.models.policy_hierarchy_group:PolicyHierarchyGroup"),
 )}
-# The kinds whose object is the firewall itself (no object id; the path names the firewall): a network change, a batch of them, a move of a rule.
-HOST_KINDS = frozenset({"network", "network_batch", "rule_order"})
+# The kinds whose object is the firewall itself (no object id; the path names the firewall): a network change, a batch of them, a move of a rule,
+# the trigger of the config sync (1.45 K3).
+HOST_KINDS = frozenset({"network", "network_batch", "rule_order", "ha_sync"})
 POLICY_KINDS = frozenset(k for k, v in KINDS.items() if v.preview)    # the eight with a preview token (and a deployment row per firewall)
 CERT_KINDS = frozenset({"certificate", "acme_account", "acme_request"})
 
@@ -396,6 +402,10 @@ async def preview_of(route: Route, db: AsyncSession, obj, *, host: OpnsenseHost 
         return {k: v for k, v in plan.items() if not k.startswith("_")}
     if route.kind == "network_batch":
         return await batch_preview(db, obj, payload)
+    if route.kind == "ha_sync":
+        from app.services import ha_sync_restart_service
+        body = payload if isinstance(payload, dict) else payload.model_dump()
+        return await ha_sync_restart_service.preview(db, obj, body.get("item") or "kea")
     return {"object": object_name(obj) if route.kind not in ("rule_order",) else None,
             "hosts": [h.name for h in await affected_hosts(route, db, obj, host=host, payload=payload)]}
 
@@ -442,7 +452,7 @@ async def batch_preview(db: AsyncSession, host: OpnsenseHost, payload: Any) -> d
     from app.schemas.network_batch import NetworkBatchRequest
     from app.services import network_batch_service
     body = payload if isinstance(payload, dict) else payload.model_dump()
-    request = NetworkBatchRequest(**{k: body[k] for k in ("items", "source", "label", "planned_at") if k in body})
+    request = NetworkBatchRequest(**{k: body[k] for k in ("items", "source", "label", "planned_at", "defer_apply") if k in body})
     memo = _batch_memo.get()
     key = (str(host.id), hashlib.sha256(json.dumps(request.model_dump(), sort_keys=True, default=str).encode()).hexdigest())
     if memo is not None and key in memo:

@@ -18,7 +18,7 @@ from tests.test_network import INTERFACES_INFO, _mock
 from tests.test_network_changes import MGMT, PAIR, _answers, _audit, _execute, _pair, _preview, _setup, _syncs, opnexus_seen  # noqa: F401
 from tests.test_network_settings_kind import Firewall
 
-KEA = {"general.enabled", "general.interfaces", "general.valid_lifetime", "general.fwrules"}
+KEA = {"general.enabled", "general.interfaces", "general.valid_lifetime", "general.fwrules", "ha.enabled", "ha.this_server_name", "ha.max_unacked_clients"}
 
 
 # ── the world: three interfaces with a network each, two Kea subnets (one collects its options), a reservation ─────────────────────────────
@@ -102,7 +102,7 @@ async def _plan(client, host_id, **fields) -> dict:
 
 # ── registration, whitelist, values ──────────────────────────────────────────────────────────────────────────────────────────
 
-def test_the_four_settings_are_the_whitelist_and_the_kind_is_a_kea_kind():
+def test_the_seven_settings_are_the_whitelist_and_the_kind_is_a_kea_kind():
     assert svc.FIELDS["kea_settings"] == KEA
     assert kinds.DHCP_KINDS["kea_settings"] == "kea" and "kea_settings" not in svc.OBJECT_COLUMNS
     assert svc.settings_kinds_without_a_service() == []
@@ -110,7 +110,7 @@ def test_the_four_settings_are_the_whitelist_and_the_kind_is_a_kea_kind():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("field", ["general.manual_config", "general.dhcp_socket_type", "general.compatibility", "lexpire.flush_reclaim_timer_wait_time",
-                                   "ha.enabled", "general.service_sockets_max_retries", "general.decline_probation_period", "general"])
+                                   "ha.peers", "ha.mode", "general.service_sockets_max_retries", "general.decline_probation_period", "general"])
 async def test_every_other_setting_is_refused(client, respx_mock, world, field):
     host_id, fw = await _firewall(client, respx_mock, "fw-k0")
     resp = await _preview(client, host_id, kind="kea_settings", action="set", fields={field: "1"})

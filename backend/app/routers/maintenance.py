@@ -1,7 +1,8 @@
+import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +15,22 @@ from app.services.host_maintenance_service import inspect_host, inspect_carp_swi
 from app.services.policy_service import policy_lock
 
 router = APIRouter(prefix="/hosts/{host_id}/maintenance", tags=["host-maintenance"])
+
+CARP_ACTIONS = ('carp_enter', 'carp_leave')
+# A hand confirmation needs this long after the request (acknowledge/cancel), the self-confirmation waits it out as well.
+CARP_MIN_WAIT = 5
+# Self-confirmation of a CARP switch (1.45, H4): after the toggle, read the roles a few times, then stop. 0 attempts = off.
+# Bounded on purpose (the request stays short): when the roles are not there yet, the operation stays open for the hand confirmation.
+AUTO_CONFIRM_ATTEMPTS = 3
+AUTO_CONFIRM_DELAY = 2.5
+AUTO_CONFIRM_MESSAGE = {
+    'carp_enter': 'CARP-Übergabe automatisch bestätigt: dieser Host ist BACKUP im Wartungsmodus, der Partner ist MASTER (beobachtet).',
+    'carp_leave': 'CARP-Normalbetrieb automatisch bestätigt: Wartungsmodus aus, MASTER und BACKUP vorhanden (beobachtet).',
+}
+
+
+async def _sleep(seconds: float):
+    await asyncio.sleep(seconds)
 
 class Preview(BaseModel):
     action: Literal['reboot','update','major_update','firmware_rollback']
@@ -107,6 +124,47 @@ async def _mark_rolled_back(db, host, target):
 async def carp_snapshot_or_502(db, host):
     try: return await inspect_carp_switch(db,host)
     except client.OpnsenseAPIError as exc: raise api_error(502, ErrorCode.UPSTREAM_REQUEST_FAILED) from exc
+
+
+def _roles_confirm(action, state, host):
+    """Whether the roles OBSERVED in `state` (inspect_carp_switch) prove a CARP switch: None = proven, otherwise the ErrorCode that
+    says what is missing. carp_enter: maintenance mode on, this host BACKUP, an online partner MASTER. carp_leave: maintenance
+    mode off, an online MASTER and an online BACKUP. Used by the hand confirmation and by the self-confirmation: a role that was
+    not observed is never assumed."""
+    peers_=state['peers']
+    current=next((p for p in peers_ if p['id']==str(host.id)),{})
+    others=[p for p in peers_ if p['id']!=str(host.id)]
+    if action=='carp_enter':
+        if not (state['carp_maintenance_mode'] and current.get('carp_status')=='BACKUP' and any(p['status']=='online' and p['carp_status']=='MASTER' for p in others)):
+            return ErrorCode.ROLLENWECHSEL_NOCH_NICHT_BESTAETIGT_DIESER_HOST_MUSS_IM_4676309B
+        return None
+    healthy_roles=any(p['status']=='online' and p['carp_status']=='MASTER' for p in peers_) and any(p['status']=='online' and p['carp_status']=='BACKUP' for p in peers_)
+    if not (not state['carp_maintenance_mode'] and healthy_roles):
+        return ErrorCode.NORMALBETRIEB_NOCH_NICHT_BESTAETIGT_WARTUNGSMODUS_MUSS_AUS_UND_8AF9290B
+    return None
+
+
+async def _auto_confirm_carp(db, host, op):
+    """Close a CARP switch that has just been requested, when (and only when) the roles read back prove it (1.45, H4). Waits the
+    minimum time of the hand confirmation, then reads a few times (bounded). Returns whether it closed; anything else leaves the
+    operation 'submitted' for the hand confirmation. Never replays the toggle, never raises."""
+    for attempt in range(AUTO_CONFIRM_ATTEMPTS):
+        if attempt==0:
+            started=op.started_at
+            pause=CARP_MIN_WAIT-(datetime.now(timezone.utc)-started).total_seconds() if started else 0
+        else:
+            pause=AUTO_CONFIRM_DELAY
+        if pause>0: await _sleep(pause)
+        await db.refresh(op)
+        if op.status!='submitted': return False   # someone closed or cancelled it meanwhile
+        try: state=await carp_snapshot_or_502(db,host)
+        except HTTPException: continue
+        if _roles_confirm(op.action,state,host) is None:
+            op.status='acknowledged';op.message=AUTO_CONFIRM_MESSAGE[op.action]
+            await db.commit()
+            await audit_service.persist(kind='host',action=op.action,status='acknowledged',host_id=str(host.id),host_name=host.name,entity_id=str(op.id),message=op.message,details={'observed_roles':state['peers'],'automatic':True})
+            return True
+    return False
 
 @router.get('')
 async def status(host_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
@@ -251,6 +309,7 @@ async def carp_execute(host_id: uuid.UUID, payload: Execute, request: Request, d
         op.status='unknown';op.message='CARP-Ausgang unklar: '+str(exc)[:760]+'. Nicht erneut klicken; Rollen zuerst prüfen.';result={}
     await db.commit()
     await audit_service.persist(kind='host',action=op.action,status=op.status,host_id=str(host.id),host_name=host.name,entity_id=str(op.id),message=op.message,details={'response':result})
+    if op.status=='submitted': await _auto_confirm_carp(db,host,op)
     return read_operation(op)
 
 @router.post('/{operation_id}/acknowledge')
@@ -261,25 +320,20 @@ async def acknowledge(host_id: uuid.UUID, operation_id: uuid.UUID, payload: Ackn
     if not op or op.host_id!=host.id: raise api_error(404, ErrorCode.WARTUNGSAKTION_NICHT_GEFUNDEN)
     if payload.confirm_name!=host.name: raise api_error(409, ErrorCode.HOSTNAMEN_EXAKT_EINGEBEN)
     if op.status not in ACTIVE: raise api_error(409, ErrorCode.KEINE_OFFENE_WARTUNGSAKTION)
-    minimum_wait=5 if op.action in ('carp_enter','carp_leave') else 30
+    minimum_wait=CARP_MIN_WAIT if op.action in CARP_ACTIONS else 30
     if op.started_at and (datetime.now(timezone.utc)-op.started_at).total_seconds() < minimum_wait:
         raise api_error(409, ErrorCode.MAINTENANCE_WAIT_REQUIRED, seconds=minimum_wait)
-    if op.action in ('carp_enter','carp_leave'):
+    if op.action in CARP_ACTIONS:
         state=await carp_snapshot_or_502(db,host)
-        current=next((p for p in state['peers'] if p['id']==str(host.id)),{})
-        others=[p for p in state['peers'] if p['id']!=str(host.id)]
-        healthy_roles=any(p['status']=='online' and p['carp_status']=='MASTER' for p in state['peers']) and any(p['status']=='online' and p['carp_status']=='BACKUP' for p in state['peers'])
-        if op.action=='carp_enter' and not (state['carp_maintenance_mode'] and current.get('carp_status')=='BACKUP' and any(p['status']=='online' and p['carp_status']=='MASTER' for p in others)):
-            raise api_error(409, ErrorCode.ROLLENWECHSEL_NOCH_NICHT_BESTAETIGT_DIESER_HOST_MUSS_IM_4676309B)
-        if op.action=='carp_leave' and not (not state['carp_maintenance_mode'] and healthy_roles):
-            raise api_error(409, ErrorCode.NORMALBETRIEB_NOCH_NICHT_BESTAETIGT_WARTUNGSMODUS_MUSS_AUS_UND_8AF9290B)
+        missing=_roles_confirm(op.action,state,host)
+        if missing is not None: raise api_error(409, missing)
     else:
         state=await snapshot_or_502(db,host)
         if state['running']!='ready' or not any(p['id']==str(host.id) and p['status']=='online' for p in state['peers']):
             raise api_error(409, ErrorCode.HOST_MUSS_ERREICHBAR_SEIN_UND_FIRMWARE_AUFTRAG_BEENDET_BCE1390B)
     op.status='acknowledged';op.message='Abschluss manuell geprüft und bestätigt.'
     await db.commit()
-    details={'observed_roles':state['peers']} if op.action in ('carp_enter','carp_leave') else {'observed_version':state['version']}
+    details={'observed_roles':state['peers']} if op.action in CARP_ACTIONS else {'observed_version':state['version']}
     await audit_service.persist(kind='host',action=op.action,status='acknowledged',host_id=str(host.id),host_name=host.name,entity_id=str(op.id),message=op.message,details=details)
     return read_operation(op)
 
@@ -296,7 +350,7 @@ async def cancel(host_id: uuid.UUID, operation_id: uuid.UUID, payload: Cancel, d
     if not op or op.host_id!=host.id: raise api_error(404, ErrorCode.WARTUNGSAKTION_NICHT_GEFUNDEN)
     if payload.confirm_name!=host.name: raise api_error(409, ErrorCode.HOSTNAMEN_EXAKT_EINGEBEN)
     if op.status not in ACTIVE: raise api_error(409, ErrorCode.KEINE_OFFENE_WARTUNGSAKTION)
-    minimum_wait=5 if op.action in ('carp_enter','carp_leave') else 30
+    minimum_wait=CARP_MIN_WAIT if op.action in CARP_ACTIONS else 30
     if op.started_at and (datetime.now(timezone.utc)-op.started_at).total_seconds() < minimum_wait:
         raise api_error(409, ErrorCode.MAINTENANCE_WAIT_REQUIRED, seconds=minimum_wait)
     op.status='cancelled';op.message='Manuell abgebrochen, kein bestätigter Abschluss. Grund: '+payload.reason.strip()[:400]

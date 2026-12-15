@@ -5,7 +5,9 @@
 // they live in component state while the page is open and nowhere else (no storage, no URL). Stage 2 (P2-20) adds the plan on this page.
 // The static path wins over `app/network/[tab]` for /network/dhcp/migration; /network/dhcp stays the DHCP tab.
 import { useLanguage } from "@/components/LanguageProvider";
+import { NoDhcpCard, TodoCard } from "@/components/network/MigrationAttentionCards";
 import { MigrationBatchCard } from "@/components/network/MigrationBatchCard";
+import { MigrationIscStep } from "@/components/network/MigrationIscStep";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -67,7 +69,8 @@ function InterfaceCard({ iface, report, onlyAttention }: { iface: MigrationInter
           {iface.label || iface.key} <span className="font-mono text-xs font-normal text-slate-500">{iface.key}{iface.network ? ` · ${iface.network}` : ""}</span>
         </h2>
         <div className="flex flex-wrap gap-1">
-          {!iface.enabled && <Badge tone="neutral">{t("dhcp.migration.interfaceOff")}</Badge>}
+          {iface.no_dhcp !== "" && <Badge tone="warning" data-testid={`migration-no-dhcp-badge-${iface.key}`}>{t("dhcp.migration.noDhcp.badge")}</Badge>}
+          {!iface.enabled && iface.no_dhcp === "" && <Badge tone="neutral">{t("dhcp.migration.interfaceOff")}</Badge>}
           {iface.enabled && !iface.network && <Badge tone="warning">{t("dhcp.migration.noNetwork")}</Badge>}
           {MIGRATION_VERDICTS.filter((v) => (iface.counts[v] ?? 0) > 0).map((v) => (
             <Badge key={v} tone={VERDICT_TONE[v]}>{iface.counts[v]} {t(`dhcp.migration.verdict.${v}`)}</Badge>
@@ -120,6 +123,7 @@ function ReportView({ report, hosts, answer, onApplied }: { report: MigrationRep
         {report.details_hidden && <li className="text-sm text-slate-600" data-testid="migration-details-hidden">{t("dhcp.migration.detailsHidden")}</li>}
         {report.values_hidden && <li className="text-sm text-slate-600" data-testid="migration-values-hidden">{t("dhcp.migration.valuesHidden")}</li>}
       </ul>
+      <NoDhcpCard report={report} />
       <div className="mb-3 flex flex-wrap items-center gap-3 print:hidden">
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" checked={onlyAttention} onChange={(e) => setOnlyAttention(e.target.checked)} />
@@ -139,9 +143,11 @@ function ReportView({ report, hosts, answer, onApplied }: { report: MigrationRep
           </ul>
         </Card>
       )}
+      <TodoCard report={report} />
       {report.target === "kea" && !report.values_hidden && (
         <MigrationBatchCard key={answer.host_id} hostId={answer.host_id} hostName={host?.name ?? ""} report={report} onApplied={onApplied} />
       )}
+      <MigrationIscStep key={`isc-${answer.host_id}-${report.target}`} hostId={answer.host_id} target={report.target} />
       <Card className="mb-4 print:break-inside-avoid print:border-slate-400 print:shadow-none" data-testid="migration-checklist">
         <h2 className="border-b border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700">{t("dhcp.migration.checklistTitle")}</h2>
         <p className="px-5 pt-3 text-xs text-slate-500">{t("dhcp.migration.checklistInfo")}</p>

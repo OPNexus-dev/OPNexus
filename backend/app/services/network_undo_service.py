@@ -39,7 +39,7 @@ UNDOABLE_STATUS = ("applied", "unverified")
 # The kinds a SINGLE change can be taken back for: the eight a batch may carry, the objects P2-14/16/17 added (host aliases, access lists, dnsmasq domain
 # overrides, own DHCP options, boot entries and tags) and the three settings objects (no uuid, only "set": the old values are set back). A batch row
 # is always one of the eight. Every other kind (interfaces, VLANs, ...) wires the network and stays refused as ``wrong_kind``.
-OBJECT_ONLY_KINDS = frozenset({"dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag"})
+OBJECT_ONLY_KINDS = frozenset({"dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "kea_peer"})
 UNDO_KINDS = BATCH_KINDS | OBJECT_ONLY_KINDS | SINGLETON_KINDS
 # What identifies an object besides its uuid, per kind: (fields, fields that may be empty). Two objects of a kind that agree on all fields of one of
 # these keys are duplicates of each other. A MAC address field is a list: one shared address is enough.
@@ -56,6 +56,7 @@ NATURAL_KEYS: dict[str, list[tuple[tuple[str, ...], frozenset[str]]]] = {
     "dnsmasq_domain": [(("domain", "ip", "port"), frozenset({"port"}))],
     "kea_option": [(("description",), frozenset())],          # the description is the key of an own option (network_kinds_dhcp.UNIQUE_FIELDS)
     "dnsmasq_tag": [(("tag",), frozenset())],
+    "kea_peer": [(("name",), frozenset()), (("url",), frozenset())],       # name and url are each unique (network_kinds_dhcp.UNIQUE_FIELDS; 1.45 K1)
 }
 # (kind, field) -> kind of the object whose uuid(s) the field holds (a comma separated list for the options of a subnet). A counter-change that
 # writes such a field must not name an object that is gone (``parent_gone``); an id this same undo adds again is fine ($ref or its old uuid).
@@ -258,7 +259,9 @@ def _order(items: list[dict]) -> list[dict]:
     deleted first. A reservation that comes back with the subnet it belonged to (both were deleted), or that is set back to a subnet that was
     deleted later in the batch, cannot name the subnet's new uuid: the subnet is added first and the reservation points at its row ("$ref:<row>",
     as a batch writes it)."""
-    ordered = list(items)
+    # The settings rows of a batch are the LAST rows (``validate_request``): the counter-batch of a batch that ended with a settings row would start with it. It goes
+    # last, whatever the history order was (1.45 K2); the guards of the peers know the end state of the batch (``kea_ha_guard.read``, ``ahead``).
+    ordered = [i for i in items if i["kind"] not in SINGLETON_KINDS] + [i for i in items if i["kind"] in SINGLETON_KINDS]
 
     def at(item: dict) -> int:
         return next(n for n, other in enumerate(ordered) if other is item)

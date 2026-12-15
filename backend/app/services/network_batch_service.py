@@ -34,17 +34,22 @@ from app.models.audit import AuditEvent
 from app.models.host import OpnsenseHost
 from app.schemas.network import NetKeaSubnet
 from app.schemas.network_batch import BATCH_BODY_LIMIT, BATCH_MAX_ITEMS, NetworkBatchExecute, NetworkBatchRequest
-from app.services import isc_migration, kea_settings_guard
+from app.services import isc_migration, kea_ha_guard, kea_settings_guard
 from app.services import audit_service, backup_store, dhcp_leases, dhcp_option_refs, dhcp_service, ha_sync_service, network_change_service as ncs, network_kinds_dhcp, network_service, opnsense_client
 from app.services.host_maintenance_service import ensure_no_maintenance
 from app.services.network_kinds_core import explode, flatten, memoized, read_memo, risk
 from app.services.opnsense_client import NETWORK_ITEM_APIS, OpnsenseAmbiguousError, OpnsenseAPIError
 from app.services.text_clean import has_hidden
 
-# The kinds a batch may carry: an explicit opt-in, never derived from the tables of the single change (a kind added there later - a singleton,
-# ACL, blocklists - has order or service semantics a batch has not been built for). A later package adds its kind HERE on purpose.
+# The kinds a batch may carry: an explicit opt-in, never derived from the tables of the single change (a kind added there later - ACL, blocklists -
+# has order or service semantics a batch has not been built for). A later package adds its kind HERE on purpose.
 # P2-20: `kea_option` (the own options a migration creates before the subnet that lists them; plain objects, no secret, reconfigure Kea).
-BATCH_KINDS = frozenset({"dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option"})
+# 1.45 K2: `kea_peer` (the two peers of the high availability, written before the switch that turns it on) and the three settings objects.
+BATCH_TABLE_KINDS = frozenset({"dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "kea_peer"})
+# 1.45 K2: a settings object (ONE per firewall: no uuid, only "set") is a row of a batch, the LAST rows (after every table row: it may turn on what the table rows
+# made), at most one per kind, and no row refers to it. Every guard of the single change (`kea_blocked_by_isc`, the HA rules, the ISC check) judges the row itself.
+BATCH_SETTINGS_KINDS = frozenset({"kea_settings", "unbound_settings", "dnsmasq_settings"})
+BATCH_KINDS = BATCH_TABLE_KINDS | BATCH_SETTINGS_KINDS
 # (kind, field) -> kind of the object the field points to. Only these pairs are ever resolved from "$ref:<row>"; in any other field the text is literal.
 REF_FIELDS = {("kea_reservation", "subnet"): "kea_subnet", ("kea_subnet", "option"): "kea_option"}
 # The fields among them that hold SEVERAL ids (comma separated, as the firewall's multi select is sent): each part is an id or a "$ref:<row>" (P2-20).
@@ -67,7 +72,8 @@ BUDGET_S = 270                # worst case at the default 10 s firewall timeout:
 VERIFY_PARALLEL = 4
 INTERRUPTED_AFTER = 2 * BUDGET_S      # a batch that "started" this long ago without an end was interrupted (process gone)
 UNFINISHED_DAYS = 7
-TERMINAL = ("applied", "unverified", "rolled_back", "partial", "apply_uncertain", "aborted", "interrupted")
+TERMINAL = ("applied", "unverified", "rolled_back", "partial", "apply_uncertain", "aborted", "interrupted", "saved")
+SAVED_PENDING_S = 3600        # a batch that was saved (``defer_apply``) and is not applied this long after is "unfinished": the next apply of that service by anyone puts it live
 BAD_ENDS = ("partial", "apply_uncertain", "interrupted")
 _clock = time.monotonic       # tests replace it
 log = logging.getLogger(__name__)
@@ -91,6 +97,7 @@ UUID_PATTERN = re.compile(r"^[0-9a-fA-F-]{36}$")      # what an AuditEvent.entit
 
 for _kind in BATCH_KINDS:
     assert not ncs.SECRET_FIELDS.get(_kind), f"{_kind} has secret fields: not batchable"
+    assert not ncs.SENSITIVE_FIELDS.get(_kind), f"{_kind} has sensitive fields: not batchable"
     assert SERVICE_OF_PATH.get(NETWORK_ITEM_APIS[_kind]["reconfigure"]), f"{_kind}: reconfigure is none of the three service paths"
 
 
@@ -155,6 +162,12 @@ def validate_request(request: NetworkBatchRequest, *, plan_age: bool = True) -> 
         raise _invalid("too_many", limit=BATCH_MAX_ITEMS)
     if body_size(request) > BATCH_BODY_LIMIT:
         raise _invalid("too_large", limit=BATCH_BODY_LIMIT)
+    if request.defer_apply:
+        # Saving without applying is meant for the Kea rows of the HA assistant (the copy to the partner goes between): another service would keep rows that
+        # a later apply of it, by anyone, puts live. Nothing else is deferred.
+        for i, item in enumerate(items):
+            if item.kind in BATCH_KINDS and service_of(item.kind) != "kea":
+                raise _invalid("defer_kea_only", i, kind=item.kind[:40])
     seen: dict[str, int] = {}
     deleted: dict[str, int] = {}              # what the rows before the current one delete (a subnet that a reservation row points to later)
     # Every OWN OPTION a row deletes, wherever the row stands: a row that names it (add or set, before the delete or after) leaves the firewall with a
@@ -163,12 +176,28 @@ def validate_request(request: NetworkBatchRequest, *, plan_age: bool = True) -> 
     for i, item in enumerate(items):
         if item.action == "del" and item.uuid and item.kind == "kea_option":
             deleted_options.setdefault(item.uuid, i)
+    settings_at: dict[str, int] = {}        # 1.45 K2: the row of each settings object (at most one) ...
     for i, item in enumerate(items):
         if item.kind not in BATCH_KINDS:
             raise _invalid("kind_not_allowed", i, kind=item.kind[:40])
-        if item.action == "add" and item.uuid is not None:
+        if item.kind in BATCH_SETTINGS_KINDS:
+            # ONE object per firewall: no uuid, only "set", once, after the last table row, and no reference in it ("$ref:<row>" is resolved in the two
+            # reference fields of the table kinds only: in a settings row it would be sent as it stands).
+            if item.action != "set":
+                raise _invalid("settings_action", i, kind=item.kind)
+            if item.uuid:
+                raise _invalid("settings_uuid", i)
+            if item.kind in settings_at:
+                raise _invalid("settings_twice", i, other=settings_at[item.kind], kind=item.kind)
+            settings_at[item.kind] = i
+            for name, value in item.fields.items():
+                if isinstance(value, str) and value.lstrip().startswith("$"):
+                    raise _invalid("settings_ref", i, field=str(name)[:40])
+        elif settings_at:
+            raise _invalid("settings_not_last", i, other=min(settings_at.values()))      # ... and nothing but settings rows follows the first one
+        elif item.action == "add" and item.uuid is not None:
             raise _invalid("uuid_on_add", i)
-        if item.action != "add" and not item.uuid:
+        elif item.action != "add" and not item.uuid:
             raise _invalid("uuid_missing", i)
         for name, value in item.fields.items():
             if has_hidden(value, allow="\n" if (item.kind, name) in ncs.MULTILINE_FIELDS else ""):      # a name that looks like another one (bidi override, zero-width), a line break in a table; the pools of a Kea subnet are one per line
@@ -257,6 +286,41 @@ class _Subnets:
             self.subnets = [entry if s.uuid == uuid else s for s in self.subnets]
         else:
             self.subnets.append(entry)
+
+
+def _switch(value) -> bool | None:
+    """A switch field of a row as it will be sent: True, False, or None when the row does not name it (or names something else)."""
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip() if value is not None else ""
+    return {"1": True, "0": False}.get(text)
+
+
+class _Peers:
+    """The Kea peers as the batch will leave them, in row order (1.45 K2): what the settings row that switches the high availability on is judged against
+    (``kea_ha_guard`` reads the peers of the FIREWALL, which do not hold what the rows before it add). Started only when the batch has a peer row; a list
+    that could not be read stays None and the row is judged against the firewall's own list, as a single change would be."""
+
+    def __init__(self) -> None:
+        self.peers: list[dict] | None = None
+
+    async def start(self, host: OpnsenseHost) -> None:
+        self.peers = await kea_ha_guard._peers(host)
+
+    def ahead(self, kind: str, ha_off: bool) -> dict | None:
+        """What ``kea_ha_guard.read`` gets for a row of this kind: the peers so far (a peer row and the HA switch), and with ``ha_off`` that the HA is off at the end."""
+        out: dict = {}
+        if kind in ("kea_peer", "kea_settings") and self.peers is not None:
+            out["peers"] = self.peers
+        if kind == "kea_peer" and ha_off:
+            out["ha_on"] = False
+        return out or None
+
+    def apply(self, action: str, uuid: str | None, before: dict, fields: dict) -> None:
+        if self.peers is None:
+            return
+        after = {} if action == "del" else ({**before, **fields} if action == "set" else dict(fields))
+        self.peers = kea_ha_guard.after_peers(self.peers, action, uuid, after)
 
 
 @memoized
@@ -445,6 +509,18 @@ async def _batch_checks(db: AsyncSession, host: OpnsenseHost, rows: list[dict], 
 
     _dhcp_host_clashes(rows, planned, net)
 
+    # --- Kea peers: a name and an address belong to one peer (1.45 K2). The firewall refuses a duplicate ("Duplicate entry exists", 26.7.10, LIVE-K0) after the first
+    # peer is written: the batch would be taken back; the row says so now. A duplicate with a peer that exists is the block of the single row (``dhcp_option_duplicate``).
+    for field, fold in (("name", str.casefold), ("url", str.lower)):
+        held: dict[str, list[int]] = defaultdict(list)
+        for row in planned:
+            if row["kind"] == "kea_peer" and row["action"] != "del" and (value := str(_row_effect(row).get(field) or "").strip()):
+                held[fold(value)].append(row["index"])
+        for value, indices in held.items():
+            if len(indices) > 1:
+                for i in indices:
+                    _add_block(rows[i], "batch_duplicate_peer", field=field, value=value[:80])
+
     # --- deletes that cannot be taken back or that break something ---
     for row in planned:
         if row["action"] != "del":
@@ -548,19 +624,50 @@ async def _unfinished(host: OpnsenseHost) -> dict | None:
         events = (await db.scalars(select(AuditEvent).where(AuditEvent.kind == "network_batch", AuditEvent.host_id == str(host.id),
                                                             AuditEvent.created_at >= since).order_by(AuditEvent.created_at))).all()
     ended: dict[str, str] = {}
+    ended_at: dict[str, datetime] = {}
     started: dict[str, AuditEvent] = {}
     for event in events:
         if event.status in TERMINAL:
             ended[event.entity_id] = event.status
+            ended_at[event.entity_id] = event.created_at
         elif event.status == "started":
             started[event.entity_id] = event
     now = datetime.now(timezone.utc)
     found = None
     for batch_id, event in started.items():
         status = ended.get(batch_id)
-        if status in BAD_ENDS or (status is None and now - event.created_at > timedelta(seconds=INTERRUPTED_AFTER)):
+        stale_save = status == "saved" and now - ended_at[batch_id] > timedelta(seconds=SAVED_PENDING_S)
+        if status in BAD_ENDS or stale_save or (status is None and now - event.created_at > timedelta(seconds=INTERRUPTED_AFTER)):
             found = {"batch_id": batch_id, "services": ", ".join((event.details or {}).get("services") or []) or "-"}
     return found
+
+
+async def saved_pending(db: AsyncSession, host: OpnsenseHost) -> dict | None:
+    """The newest batch of this firewall (7 days) that was SAVED (``defer_apply``) and not applied since: its rows are in the configuration, the service has
+    not been told. The HA card shows it ("saved, not applied yet"), so a half-finished Kea HA setup does not look like "HA on". A later applied batch or single
+    change that reconfigured Kea has put the saved rows live as well (the reconfigure applies the whole section): then nothing is pending. Reads the history
+    only; no firewall is asked and nothing is written. ``{"batch_id", "saved_at", "label"}`` or None."""
+    since = datetime.now(timezone.utc) - timedelta(days=UNFINISHED_DAYS)
+    events = (await db.scalars(select(AuditEvent).where(AuditEvent.kind.in_(("network_batch", "network")), AuditEvent.host_id == str(host.id),
+                                                        AuditEvent.created_at >= since).order_by(AuditEvent.created_at, AuditEvent.id))).all()
+    last: dict[str, AuditEvent] = {}
+    for event in events:
+        if event.kind == "network_batch" and event.status in TERMINAL and event.entity_id:
+            last[event.entity_id] = event
+    saved = [e for e in last.values() if e.status == "saved" and "kea" in ((e.details or {}).get("services") or [])]
+    if not saved:
+        return None
+    newest = max(saved, key=lambda e: (e.created_at, str(e.id)))
+
+    def reconfigured_kea(e: AuditEvent) -> bool:
+        if e.created_at <= newest.created_at or e.status not in ("applied", "unverified"):
+            return False
+        if e.kind == "network_batch":
+            return "kea" in ((e.details or {}).get("services") or [])
+        return str(e.action or "").startswith("kea_") and (e.details or {}).get("batch_id") != newest.entity_id
+    if any(reconfigured_kea(e) for e in events):
+        return None
+    return {"batch_id": str(newest.entity_id), "saved_at": newest.created_at, "label": (newest.entity_name or "")[:255]}
 
 
 async def build_plan(db: AsyncSession, host: OpnsenseHost, request: NetworkBatchRequest, *, fresh: bool = False) -> dict:
@@ -571,6 +678,10 @@ async def build_plan(db: AsyncSession, host: OpnsenseHost, request: NetworkBatch
     with read_memo():
         net = await network_service.get_host_network(host)
         future = _Subnets(net)
+        peers = _Peers()
+        if any(i.kind == "kea_peer" for i in request.items):
+            await peers.start(host)
+        ha_off = any(i.kind == "kea_settings" and _switch(i.fields.get(kea_ha_guard.ENABLED)) is False for i in request.items)
         for i, item in enumerate(request.items):
             refs = refs_of(item.kind, item.fields)
             ref = refs[0] if refs else None
@@ -584,7 +695,8 @@ async def build_plan(db: AsyncSession, host: OpnsenseHost, request: NetworkBatch
                 row["error"] = {"code": "ref_target_error", "params": {"index": broken}}
                 continue
             try:
-                plan = await ncs.preview(db, host, item.kind, item.action, item.uuid, item.fields, fresh=fresh, net=future.view())
+                plan = await ncs.preview(db, host, item.kind, item.action, item.uuid, item.fields, fresh=fresh, net=future.view(),
+                                         ahead=peers.ahead(item.kind, ha_off))
             except HTTPException as exc:
                 row["error"] = _error_of(exc)
                 continue
@@ -593,6 +705,8 @@ async def build_plan(db: AsyncSession, host: OpnsenseHost, request: NetworkBatch
                        before=plan["_before"])
             row["verdict"] = "new" if item.action == "add" else "change" if item.action == "del" or plan["changes"] else "same"
             future.apply(i, item.kind, item.action, item.uuid, plan["_before"], plan["_fields"])
+            if item.kind == "kea_peer":
+                peers.apply(item.action, item.uuid, plan["_before"], plan["_fields"])
 
         await _batch_checks(db, host, rows, net)
         planned = [r for r in rows if r["verdict"] != "error"]
@@ -627,7 +741,10 @@ async def build_plan(db: AsyncSession, host: OpnsenseHost, request: NetworkBatch
             adds[kind] = hashlib.sha256("\n".join(sorted(current)).encode()).hexdigest()
 
     has_error = any(r["verdict"] == "error" for r in rows)
-    token = None if has_error else hashlib.sha256(json.dumps({"v": 1, "rows": [r["token"] for r in rows], "adds": adds}, sort_keys=True).encode()).hexdigest()
+    basis: dict = {"v": 1, "rows": [r["token"] for r in rows], "adds": adds}
+    if request.defer_apply:
+        basis["defer"] = True        # the same rows saved only are another call than the same rows applied: an approval of the one is no approval of the other
+    token = None if has_error else hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
     writes = [r for r in rows if r["verdict"] in ("new", "change")]
     risk_pairs = [(r["index"], e) for r in planned for e in r["risks"]] + [(None, e) for e in batch_risks]
     blocks = _group([(r["index"], e) for r in planned for e in r["blocks"]])
@@ -645,7 +762,7 @@ async def build_plan(db: AsyncSession, host: OpnsenseHost, request: NetworkBatch
         "services": services, "ha": ha,
         "counts": {"rows": len(rows), "new": sum(r["verdict"] == "new" for r in rows), "change": sum(r["verdict"] == "change" for r in rows),
                    "same": sum(r["verdict"] == "same" for r in rows), "error": sum(r["verdict"] == "error" for r in rows), "writes": len(writes)},
-        "revisions_max": 2 * len(writes), "budget_s": BUDGET_S,
+        "revisions_max": 2 * len(writes), "budget_s": BUDGET_S, "deferred": request.defer_apply,
     }
     return {"public": public, "rows": rows, "token": token, "adds_snapshot": adds_snapshot, "services": services}
 
@@ -655,7 +772,7 @@ async def preview(db: AsyncSession, host: OpnsenseHost, request: NetworkBatchReq
 
 
 def _cache_key(host: OpnsenseHost, request: NetworkBatchRequest) -> tuple[str, str]:
-    body = {"items": [i.model_dump() for i in request.items], "source": request.source, "label": request.label}
+    body = {"items": [i.model_dump() for i in request.items], "source": request.source, "label": request.label, "defer_apply": request.defer_apply}
     return str(host.id), hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -771,7 +888,16 @@ def _resolve_send(row: dict, created: dict[int, str]) -> dict:
     return send
 
 
-async def _same_as(host: OpnsenseHost, kind: str, uuid: str, expected: dict) -> bool:
+async def _write(host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict) -> dict:
+    """One write of a row: a settings object has its own call (no uuid, only "set"), every other kind the call of its table."""
+    if kind in BATCH_SETTINGS_KINDS:
+        return await opnsense_client.write_settings_item(host, kind, fields)
+    return await opnsense_client.write_network_item(host, kind, action, uuid, fields)
+
+
+async def _same_as(host: OpnsenseHost, kind: str, uuid: str | None, expected: dict) -> bool:
+    if kind in BATCH_SETTINGS_KINDS:
+        return (await ncs._verify(host, kind, "set", None, expected))[0]
     try:
         actual = flatten(kind, await opnsense_client.get_network_item(host, kind, uuid))
     except OpnsenseAPIError:
@@ -815,7 +941,7 @@ async def _write_forward(host: OpnsenseHost, run: dict, writable: list[dict]) ->
         new_uuid, ambiguous, refused = row["uuid"], False, None
         run["inflight"] = row["index"]                    # until the answer is settled and recorded: an unexpected error here leaves this row unknown
         try:
-            result = await opnsense_client.write_network_item(host, kind, action, row["uuid"], send)
+            result = await _write(host, kind, action, row["uuid"], send)
             if action == "add":
                 new_uuid = result.get("uuid") if isinstance(result, dict) else None
                 ambiguous = not _valid_uuid(new_uuid)     # an add the firewall confirmed but gave no (usable) uuid for: it exists, we cannot name it
@@ -884,7 +1010,7 @@ async def _undo_set(host: OpnsenseHost, run: dict, entry: dict) -> tuple[bool, s
     if not restore:
         return True, None
     try:
-        await opnsense_client.write_network_item(host, entry["kind"], "set", entry["uuid"], restore)
+        await _write(host, entry["kind"], "set", entry["uuid"], restore)
         return True, None
     except OpnsenseAPIError as exc:
         if isinstance(exc, OpnsenseAmbiguousError) and await _same_as(host, entry["kind"], entry["uuid"], restore):
@@ -1102,7 +1228,7 @@ async def execute(db: AsyncSession, host: OpnsenseHost, request: NetworkBatchExe
                     "rows": len(rows), "writes": len(writable), "services": plan["services"], "token": plan["token"][:12],
                     "kinds": _counts(writable), "acknowledged": request.acknowledge,
                     "acknowledged_risks": sorted(set(request.acknowledged_risks)) if request.acknowledged_risks is not None else None,
-                    "risks": now_codes},
+                    "risks": now_codes, "deferred": request.defer_apply},
     }
     if request.undo_of:
         run["details"]["undo_of"] = request.undo_of
@@ -1127,11 +1253,14 @@ async def execute(db: AsyncSession, host: OpnsenseHost, request: NetworkBatchExe
     if failure is not None:
         return await _fail(host, run, failure, started)
 
-    try:
-        apply_state = await _apply(host, plan["services"], kinds_of)
-    except Exception as exc:  # noqa: BLE001 - the apply may or may not have happened: uncertain, never "applied", and nothing is taken back
-        log.error("batch %s: unexpected error while applying: %s", batch_id, type(exc).__name__)
-        apply_state = {service: "failed" for service in plan["services"]}
+    if request.defer_apply:
+        apply_state = {service: "deferred" for service in plan["services"]}        # saved, not applied: the apply is its own call (`apply_saved`)
+    else:
+        try:
+            apply_state = await _apply(host, plan["services"], kinds_of)
+        except Exception as exc:  # noqa: BLE001 - the apply may or may not have happened: uncertain, never "applied", and nothing is taken back
+            log.error("batch %s: unexpected error while applying: %s", batch_id, type(exc).__name__)
+            apply_state = {service: "failed" for service in plan["services"]}
     try:
         checks = await _verify_all(host, run["written"])
     except Exception as exc:  # noqa: BLE001
@@ -1140,14 +1269,14 @@ async def execute(db: AsyncSession, host: OpnsenseHost, request: NetworkBatchExe
     ncs.release_guard_throttle(host)       # H-2: a counter-change right after this one must be able to read the lease table again
     unverified = sorted(i for i, (ok, _m) in checks.items() if ok is not True)
     duration = int((_clock() - started) * 1000)
-    uncertain = [s for s, state in apply_state.items() if state != "ok"]
+    uncertain = [s for s, state in apply_state.items() if state not in ("ok", "deferred")]
     rows_out = [{"index": e["index"], "kind": e["kind"], "action": e["action"], "uuid": e["uuid"], "verified": checks[e["index"]][0],
                  "mismatches": checks[e["index"]][1]} for e in run["written"]]
     for entry in run["written"]:
         ok, mismatches = checks[entry["index"]]
-        status = "apply_uncertain" if uncertain else "applied" if ok else "unverified"
+        status = "apply_uncertain" if uncertain else ("saved" if request.defer_apply else "applied") if ok else "unverified"
         await _safe(_persist_row(host, run, entry, status, None if ok else ", ".join(mismatches)[:500]))
-    result = {"status": "applied" if not unverified else "unverified", "batch_id": batch_id, "backup_id": run["backup_id"],
+    result = {"status": ("saved" if request.defer_apply else "applied") if not unverified else "unverified", "batch_id": batch_id, "backup_id": run["backup_id"],
               "created": {str(i): u for i, u in run["created"].items()}, "rows": rows_out, "apply": apply_state,
               "verified": not unverified, "unverified_rows": unverified, "duration_ms": duration}
     if uncertain:
@@ -1155,6 +1284,60 @@ async def execute(db: AsyncSession, host: OpnsenseHost, request: NetworkBatchExe
         raise api_error(502, ErrorCode.NETWORK_APPLY_UNCERTAIN, host=host.name, batch_id=batch_id, backup_id=run["backup_id"], result={**result, "status": "apply_uncertain"})
     await _safe(_persist_batch(host, run, result["status"], None, apply=apply_state, unverified=unverified, duration_ms=duration))
     return result
+
+
+# ── The apply of a saved batch (1.45 K2) ─────────────────────────────────────────────────────────────────────────────────────────
+
+def _refused_apply(reason: str) -> HTTPException:
+    return api_error(409, ErrorCode.NETWORK_BATCH_APPLY_REFUSED, reason=reason)
+
+
+async def apply_saved_leased(db: AsyncSession, host: OpnsenseHost, batch_id: str) -> dict:
+    async with ncs.network_lease(host):
+        return await apply_saved(db, host, batch_id)
+
+
+async def apply_saved(db: AsyncSession, host: OpnsenseHost, batch_id: str) -> dict:
+    """Puts a batch live that was SAVED (``defer_apply``): the reconfigure of each service the batch wrote to, then the service's status, as the end of a normal
+    batch does. The rows were written, read back and approved at the save; this call carries no content and so no approval of its own (it is listed among the
+    operations like the restart of a service). The caller holds the policy lock. Refused (409 NETWORK_BATCH_APPLY_REFUSED): no such batch of this firewall
+    (``not_found``), one that was not saved or is applied already (``not_saved`` / ``already_applied``), one whose services are not Kea (``services``; the save refuses
+    every other, this is the second look at what the history holds). The batch ends in the history as it would have: ``applied`` (the status of its rows too, so
+    that it can be taken back), or ``apply_uncertain`` and the answer 502 when a service did not come up."""
+    await ensure_no_maintenance(db, [host])
+    events = (await db.scalars(select(AuditEvent).where(AuditEvent.kind == "network_batch", AuditEvent.host_id == str(host.id), AuditEvent.entity_id == batch_id)
+                               .order_by(AuditEvent.created_at, AuditEvent.id))).all()
+    if not events:
+        raise _refused_apply("not_found")
+    last = events[-1]
+    if last.status in ("applied", "unverified"):
+        raise _refused_apply("already_applied")
+    saved = next((e for e in reversed(events) if e.status == "saved"), None)
+    if last.status != "saved" or saved is None:
+        raise _refused_apply("not_saved")
+    details = dict(saved.details or {})
+    services = [s for s in details.get("services") or [] if isinstance(s, str)]
+    if not services or any(s != "kea" for s in services):
+        raise _refused_apply("services")
+    t0 = _clock()
+    kinds_of = {s: next(k for k in sorted(BATCH_KINDS) if service_of(k) == s) for s in services}
+    from app.services import network_undo_service      # here, not on top: that module reads this one
+    rows = await network_undo_service._batch_rows(db, host, batch_id)
+    apply_state = await _apply(host, services, kinds_of)
+    ncs.release_guard_throttle(host)
+    uncertain = [s for s, state in apply_state.items() if state != "ok"]
+    duration = int((_clock() - t0) * 1000)
+    end = "apply_uncertain" if uncertain else "applied"
+    for event in rows:
+        await _safe(audit_service.persist(kind="network", action=event.action, entity_id=event.entity_id, entity_name=event.entity_name, host_id=str(host.id),
+                                          host_name=host.name, status=end if end == "apply_uncertain" or event.status == "saved" else event.status,
+                                          message=event.message, details=event.details))
+    await _safe(audit_service.persist(**_batch_audit(host, batch_id, saved.entity_name or "", str(details.get("source") or "api")), status=end, message=None,
+                                      details={**details, "apply": apply_state, "applied_after_save": True, "duration_ms": duration}))
+    if uncertain:
+        raise api_error(502, ErrorCode.NETWORK_APPLY_UNCERTAIN, host=host.name, batch_id=batch_id, backup_id=details.get("backup_id"),
+                        result={"status": end, "batch_id": batch_id, "apply": apply_state})
+    return {"status": "applied", "batch_id": batch_id, "apply": apply_state, "duration_ms": duration}
 
 
 def _counts(rows: list[dict]) -> dict:

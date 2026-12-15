@@ -2,7 +2,8 @@
 
 // P2-15 (1.44 Phase 2): the card "Kea settings" on Netzwerk › DHCP: on or off, the networks Kea serves, the lease time and the firewall rules. The values are
 // read from the firewall (hosts.read); *Change* opens the normal change dialog (kind kea_settings, no uuid), whose preview carries the protection of the
-// settings (a block for a second DHCP server or a hand-written configuration, a risk for DHCP that stops for a network with leases). Nothing here writes.
+// settings (a block for a second DHCP server or a hand-written configuration, a risk for DHCP that stops for a network with leases). 1.45 K1: the row
+// "High availability" (on or off, the name of this node); the peers are the list "Kea HA peers" under the DHCP options. Nothing here writes.
 import { useLanguage } from "@/components/LanguageProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -68,6 +69,19 @@ export function DhcpKeaSettings({ network, onChange, readOnly, services, reloadK
           <dd data-testid="kea-settings-lifetime">{data["general.valid_lifetime"] || "–"}</dd>
           <dt className="text-slate-500">{t("network.field.general.fwrules")}</dt>
           <dd data-testid="kea-settings-fwrules">{t(data["general.fwrules"] === "1" ? "network.dhcp.keaSettings.rulesOn" : "network.dhcp.keaSettings.rulesOff")}</dd>
+          {"ha.enabled" in data && (
+            <>
+              <dt className="text-slate-500">{t("dhcp.kea.ha.title")}</dt>
+              <dd data-testid="kea-settings-ha">
+                <Badge tone={data["ha.enabled"] === "1" ? "success" : "neutral"}>{t(data["ha.enabled"] === "1" ? "dhcp.kea.ha.on" : "dhcp.kea.ha.off")}</Badge>
+                {data["ha.enabled"] === "1" && (
+                  <span className="ml-2 text-slate-600" data-testid="kea-settings-ha-name">
+                    {t("network.field.ha.this_server_name")}: {data["ha.this_server_name"] || t("dhcp.kea.ha.nameEmpty")}
+                  </span>
+                )}
+              </dd>
+            </>
+          )}
         </dl>
       )}
     </div>

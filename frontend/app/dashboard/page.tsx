@@ -24,7 +24,9 @@ import { useEffect, useState } from "react";
 import { usePermitted } from "@/lib/usePermissions";
 import { useLanguage } from "@/components/LanguageProvider";
 import { ApiRightsBadge, GatewayStateBadge, gatewayNumbers, isUnmonitored } from "@/components/GatewayStatus";
-import { labelFor, type Language } from "@/lib/i18n";
+import { type Language } from "@/lib/i18n";
+import { auditEntityLabel, auditLabel } from "@/lib/audit";
+import { HEALTH_PROBLEM_TYPES, keaHaPartnerLink } from "@/lib/dashboardProblems";
 
 const PENDING_KIND_LABELS: Record<string, string> = {
   rule: "rule",
@@ -218,7 +220,7 @@ export default function DashboardPage() {
     return () => { active = false; };
   }, [mayProblems]);
 
-  const healthProblems = (problems ?? []).filter((p) => ["host_offline", "cert_expiry", "rule_drift", "gateway_down", "resource_threshold", "service_down", "api_rights_missing", "server_disk", "ha_standby_down", "ha_replication_lag", "ha_slot_retention", "ha_sync_stale", "ha_split_brain", "ha_agent_down"].includes(p.problem_type));
+  const healthProblems = (problems ?? []).filter((p) => HEALTH_PROBLEM_TYPES.includes(p.problem_type));
   const gatewayOrder: Record<string, number> = { offline: 0, degraded: 1, unknown: 2, forced_down: 3, online: 4 };
   const gatewayRows = (summary?.hosts ?? [])
     .flatMap((host) => (host.gateways ?? []).map((gateway) => ({ host, gateway })))
@@ -405,6 +407,14 @@ export default function DashboardPage() {
                       <Badge tone="danger" className="shrink-0">{t("dashboard.alert.ha")}</Badge>
                     </Link>
                   )}
+                  {problem.problem_type === "kea_ha_partner" && (
+                    <Link href={keaHaPartnerLink(problem.context.host_id)} className="touch-pad flex items-center justify-between gap-3 hover:underline" data-testid="dashboard-kea-ha-partner">
+                      <span className="min-w-0 truncate font-medium text-slate-900">
+                        {t("dashboard.keaHaLine", { name: String(problem.context.host_name), minutes: String(problem.context.dauer_min ?? "?") })}
+                      </span>
+                      <Badge tone="danger" className="shrink-0">{t("dashboard.alert.kea_ha")}</Badge>
+                    </Link>
+                  )}
                   {problem.problem_type === "server_disk" && (
                     <Link href="/settings" className="touch-pad flex items-center justify-between gap-3 hover:underline">
                       <span className="min-w-0 truncate font-medium text-slate-900">
@@ -463,11 +473,11 @@ export default function DashboardPage() {
                   <li key={item.id} className="py-2 text-sm">
                     <div className="flex items-center justify-between gap-3">
                       <span className="min-w-0 truncate">
-                        <span className="font-medium text-slate-900">{item.entity_name ?? labelFor(t, "audit.kind", item.kind)}</span>
-                        <span className="text-slate-500"> · {labelFor(t, "audit.action", item.action)}{item.host_name ? ` · ${item.host_name}` : ""}</span>
+                        <span className="font-medium text-slate-900">{auditEntityLabel(t, item.entity_name) ?? auditLabel(t, "kind", item.kind)}</span>
+                        <span className="text-slate-500"> · {auditLabel(t, "action", item.action)}{item.host_name ? ` · ${item.host_name}` : ""}</span>
                       </span>
                       <Badge tone={item.status === "success" ? "success" : item.status === "error" ? "danger" : "neutral"} className="shrink-0">
-                        {labelFor(t, "audit.status", item.status)}
+                        {auditLabel(t, "status", item.status, item.kind)}
                       </Badge>
                     </div>
                     <p className="mt-0.5 text-xs text-slate-400">{item.actor} · {timeAgo(item.created_at, language, t)}</p>

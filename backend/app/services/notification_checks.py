@@ -803,3 +803,43 @@ async def check_dhcp_pool_exhausted(db: AsyncSession) -> dict[str, dict]:
                 "used_percent": round(row.used * 100 / row.size, 1) if row.size else None, "schwelle_prozent": threshold, "hinweis": _DHCP_POOL_HINT,
             }
     return problems
+
+
+# ── Kea HA: partner not reachable (1.45 K4) ──────────────────────────────────────────────────────────────────────────────────────────
+_KEA_HA_HINT = ("Das Kea-HA-Paar arbeitet ohne Partner: fällt auch diese Firewall aus, gibt es kein DHCP mehr. "
+                "Den Partner und die Verbindung zwischen den beiden Kea-Diensten prüfen (Peer-Adresse und -Port).")
+
+
+async def check_kea_ha_partner(db: AsyncSession) -> dict[str, dict]:
+    """A firewall of a Kea HA pair has been cut off from its partner for at least `kea_ha_alarm_minutes` (setting, default 5), by the unbroken run of failed
+    contacts in ITS OWN Kea log (`kea_ha_state_service`: no clock of this server, no skew). One problem per firewall. Only firewalls of a cluster with HA
+    switched on and Kea running are looked at. The problem closes when the log shows the partner again (a change with a known partner state), HA is switched
+    off or Kea stops. What cannot be judged (settings or log unreadable, no right to read the Kea log) leaves an open problem as it is. The context holds
+    node names, a state word and times, never a log line or a client."""
+    from app import runtime_settings
+    from app.services import kea_ha_service, kea_ha_state_service
+    problems = Problems()
+    if not runtime_settings.value("kea_ha_alarm_enabled"):
+        return problems
+    limit = int(runtime_settings.value("kea_ha_alarm_minutes")) * 60
+    for host in await _enabled_hosts(db):
+        if not host.cluster_name:
+            continue
+        key = f"{host.id}|"          # ends with a mark: the cycle matches preserved keys by prefix
+        read = await kea_ha_service.read_cached(host)
+        if read.status == "unavailable":
+            problems.preserve_prefixes.add(key)
+            continue
+        if read.status != "ok" or read.ha is None or not read.ha.enabled:
+            continue
+        state = await kea_ha_state_service.observe(host, read.ha)
+        if state.status in ("unavailable", "forbidden"):
+            problems.preserve_prefixes.add(key)
+            continue
+        if state.partner_interrupted and (state.interrupted_seconds or 0) >= limit:
+            problems[key] = {
+                "host_id": str(host.id), "host_name": host.name, "cluster_name": host.cluster_name, "zustand": state.state,
+                "seit": f"{state.interrupted_since} (Firewall-Zeit)", "dauer_min": (state.interrupted_seconds or 0) // 60,
+                "schwelle_min": limit // 60, "hinweis": _KEA_HA_HINT,
+            }
+    return problems

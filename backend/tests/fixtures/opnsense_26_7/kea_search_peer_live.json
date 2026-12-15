@@ -1,0 +1,28 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-14",
+    "note": "peer names equal the system host names (this_server_name is empty), URLs on port 8001, not the Control Agent port"
+  },
+  "rows": [
+    {
+      "uuid": "00000000-0000-4000-8000-000000000601",
+      "name": "host-a",
+      "role": "primary",
+      "%role": "Primary",
+      "url": "http://198.18.30.2:8001/"
+    },
+    {
+      "uuid": "00000000-0000-4000-8000-000000000602",
+      "name": "host-b",
+      "role": "standby",
+      "%role": "Standby",
+      "url": "http://198.18.30.3:8001/"
+    }
+  ],
+  "rowCount": 2,
+  "total": 2,
+  "current": 1
+}

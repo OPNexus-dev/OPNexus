@@ -15,6 +15,9 @@ CRITICAL = {"revert_failed": 100, "error": 90, "denied": 80, "rejected": 70, "in
 HTTP_ONLY = {"accepted": 20, "requested": 10}
 BUSINESS = 50
 COMMENT_LIMIT = 300
+# The request step names an operation by the last word of the path ("restart"); a step that names the operation itself wins for the action of the row
+# (1.45 rc2, F-F: the sync of the Kea configuration to the partner read "Restart . kea-dhcp").
+OWN_ACTIONS = ("ha_sync.restart",)
 
 
 @dataclass
@@ -46,15 +49,22 @@ def summarize(correlation_id: str, steps: list[Step]) -> dict:
     first = steps[0]
     result = max(enumerate(steps), key=lambda pair: (step_priority(pair[1].status), pair[0]))[1]
     hosts: list[dict] = []
-    seen: set[str] = set()
+    seen: dict[str, dict] = {}
     for step in steps:
         key = step.host_id or step.host_name
-        if key and key not in seen:
-            seen.add(key)
-            hosts.append({"id": step.host_id, "name": step.host_name})
+        if not key:
+            continue
+        if key not in seen:
+            seen[key] = {"id": step.host_id, "name": step.host_name}
+            hosts.append(seen[key])
+        elif not seen[key]["name"] and step.host_name:
+            # The HTTP request step knows only the id of the firewall (the middleware has no name); a later step of the same operation names it.
+            seen[key]["name"] = step.host_name
     # One request can touch many objects (a bulk deploy of up to 50 rules shares one correlation id): count them, so the row
     # does not pretend the operation was about the first object only.
-    entities = {s.entity_id or s.entity_name for s in steps if s.entity_id or s.entity_name}
+    own = next((s for s in steps if s.action in OWN_ACTIONS), None)
+    # (the request step of such an operation names the firewall by its id: that is no second object)
+    entities = {s.entity_id or s.entity_name for s in steps if (s.entity_id or s.entity_name) and (own is None or s.action in OWN_ACTIONS)}
     comment = next((s.comment for s in steps if s.comment), None)
     # Entity: the first step that names one (the HTTP request often only knows the id).
     named = next((s for s in steps if s.entity_name), first)
@@ -64,7 +74,7 @@ def summarize(correlation_id: str, steps: list[Step]) -> dict:
         "ended_at": steps[-1].created_at,
         "actor": first.actor,
         "kind": first.kind,
-        "action": first.action,
+        "action": own.action if own else first.action,
         "entity_id": named.entity_id or first.entity_id,
         "entity_name": named.entity_name,
         "entities": len(entities),

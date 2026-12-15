@@ -503,6 +503,33 @@ async def get_hasync(host: OpnsenseHost) -> dict:
     return await _request(host, "GET", "/core/hasync/get")
 
 
+# ── HA config sync trigger (1.45 K3) ─────────────────────────────────────────────────────────────────────────────────────
+# Core/Api/HasyncStatusController (opnsense/core 26.7.10), measured live in LIVE-K0.md (2026-12-14):
+#   GET  core/hasync_status/services          the services of the PARTNER (xmlrpc), {"total", "rowCount", "current", "rows": [{name, description, status, uid, ...}]};
+#                                             `kea-dhcp` only once Kea is switched on on the partner
+#   POST core/hasync_status/restart/{service} runs the config sync first (every ticked item), then restarts only `service` on the partner:
+#                                             {"response": "Service `kea-dhcp[v4]' has been restarted.", "status": "ok"} or {"status": "error", "message": ...};
+#                                             it takes 9.5 to 10 s (the default read timeout of 10 s ended as "ambiguous" although the sync had run)
+# Rights: page-status-habackup on the source (it can restart ANY service of the partner), page-xmlrpclibrary on the partner.
+HASYNC_RESTART_TIMEOUT = 60.0
+HASYNC_RESTARTABLE = frozenset({"kea-dhcp", "ntpd"})       # the service of the Kea sync and its carrier (ha_sync_restart_service): never a name from a client
+
+
+async def hasync_services(host: OpnsenseHost) -> dict:
+    """`core/hasync_status/services` (read-only): the partner's service list."""
+    return await _request(host, "GET", "/core/hasync_status/services")
+
+
+async def hasync_restart_service(host: OpnsenseHost, service: str) -> dict:
+    """`POST core/hasync_status/restart/{service}` on the sync SOURCE: syncs the whole configuration and restarts ``service`` on the partner. Only the two names
+    in ``HASYNC_RESTARTABLE`` are sent. A timeout or a 5xx raises ``OpnsenseAmbiguousError`` (the sync may have run: the caller checks, it does not repeat)."""
+    if service not in HASYNC_RESTARTABLE:
+        raise OpnsenseAPIError(f"Dienst {service} wird nicht über die Synchronisation neu gestartet")
+    timeout = httpx.Timeout(runtime_settings.value("opnsense_timeout"), read=HASYNC_RESTART_TIMEOUT)
+    data = await _request(host, "POST", f"/core/hasync_status/restart/{service}", timeout=timeout)
+    return _mutation_result(data, "Konfigurationsabgleich", set())
+
+
 async def move_rule_before(host: OpnsenseHost, selected_uuid: str, target_uuid: str) -> dict:
     """`firewall/filter/moveRuleBefore/{selected_uuid}/{target_uuid}`
     (FilterController::moveRuleBeforeAction) — repositions `selected_uuid`
@@ -1581,6 +1608,15 @@ NETWORK_ITEM_APIS = {
     # UNCHECKED live until L-B2: the body keys ("option", "boot", "tag") and that a narrow API user may call them.
     "kea_option": {"body_key": "option", "base": "/kea/dhcpv4", "add": "add_option", "set": "set_option", "del": "del_option",
                    "get": "get_option", "search": "search_option", "reconfigure": "/kea/service/reconfigure"},
+    # 1.45 K1: the HA peers of Kea (`ha_peers.peer`: name, role, url). Controller Kea/Api/Dhcpv4Controller `addPeer/setPeer/getPeer/delPeer/searchPeer`
+    # (read from the 26.7.10 source: `addBase("peer", "ha_peers.peer")` etc., body key `peer`). The read already in use (`kea_search_peers`) says `searchPeer`: that
+    # spelling is the fallback (`alt_names`) of the snake_case one every new call uses. Measured live (LIVE-K0.md, 2026-12-14, 26.7.10): body key `peer` for add and
+    # set, answers {"result": "saved", "uuid"}, {"result": "deleted" | "not found"}, validations under "peer.<field>"; setPeer takes a partial body; getPeer of an
+    # unknown uuid answers [] and setPeer of one answers a validation error, never a 404 (the preview checks that the object exists).
+    # UNCHECKED: that the snake_case spelling is accepted by a narrow API user (the lab used camelCase and the full user).
+    "kea_peer": {"body_key": "peer", "base": "/kea/dhcpv4", "add": "add_peer", "set": "set_peer", "del": "del_peer",
+                 "get": "get_peer", "search": "search_peer", "reconfigure": "/kea/service/reconfigure",
+                 "alt_names": {"add": "addPeer", "set": "setPeer", "del": "delPeer", "get": "getPeer", "search": "searchPeer"}},
     "dnsmasq_option": {"body_key": "option", "base": "/dnsmasq/settings", "add": "add_option", "set": "set_option", "del": "del_option",
                        "get": "get_option", "search": "search_option", "reconfigure": "/dnsmasq/service/reconfigure"},
     "dnsmasq_boot": {"body_key": "boot", "base": "/dnsmasq/settings", "add": "add_boot", "set": "set_boot", "del": "del_boot",
@@ -1651,6 +1687,8 @@ def _item_paths(api: dict, action: str, uuid: str | None = None) -> tuple[str, .
     """The URL of one table action, in every spelling the firewall's ACL may know (see _request_acl)."""
     names = [api["acl_names"][action]] if api.get("acl_names") else []
     names.append(api[action])
+    if api.get("alt_names"):
+        names.append(api["alt_names"][action])      # the other spelling of the same action (the firewall maps both; the ACL of a narrow user may know one)
     paths = [f"{api['base']}/{name}" + (f"/{uuid}" if uuid else "") for name in names]
     if api.get("acl_names") and action == "search":
         # The ACL patterns of the narrow privilege end in "/*", which OPNsense matches against the URL INCLUDING the
@@ -1961,6 +1999,20 @@ async def kea_leases4(host: OpnsenseHost, *, row_count: int = -1) -> dict:
     return await _request(host, "GET", "/kea/leases4/search", params={"rowCount": row_count})
 
 
+KEA_LOG_PATH = "/diagnostics/log/core/kea"
+KEA_LOG_TIMEOUT = 20.0       # the answer is a few hundred lines; the default read timeout of 10 s is tight on a busy firewall
+
+
+async def kea_log_ha(host: OpnsenseHost, *, row_count: int) -> dict:
+    """The HA lines of the Kea log (1.45 K4), `POST /diagnostics/log/core/kea` with the search phrase `HA_` (a plain, case-insensitive substring; no
+    regular expression; fixtures kea_log_ha_states_primary / _standby, live 26.7.10). A read although it is a POST (the path is under `/diagnostics/`).
+    The right needed is `page-diagnostics-logs-kea` alone. The answer holds raw log lines, among them per-client lines with MAC addresses and client ids:
+    the caller (`kea_ha_state_service`) reduces it on the spot and keeps nothing of it. One call, no paging (paging repeats a row, live). The sibling
+    `.../kea/clear` DELETES the log: this function pins the path above and nothing else ever calls it."""
+    return await _request(host, "POST", KEA_LOG_PATH, json={"current": 1, "rowCount": row_count, "searchPhrase": "HA_"},
+                          timeout=KEA_LOG_TIMEOUT)
+
+
 # ── DHCP (1.44 P2) ─────────────────────────────────────────────────────────
 # Calls of the DHCP packages of phase 2 (P2-07 to P2-15, P2-20). A package adds its functions below, under a comment line `# P2-xx`, and nothing else
 # in this file; its answers come from tests/fixtures/opnsense_26_7/. Empty until then (P2-00).
@@ -1977,6 +2029,12 @@ async def kea_search_peers(host: OpnsenseHost) -> dict:
     rows derived from the 26.7.10 model: the lab has none). The caller keeps name, role, host and port of the URL, nothing else. The HA settings
     themselves (`ha.*`) come from `kea_dhcpv4_settings`. OPNsense has no call for the running HA state (no status-get): this is configuration only."""
     return await _search_all(host, "/kea/dhcpv4/searchPeer", "/kea/dhcpv4/search_peer")
+
+
+async def kea_ctrl_agent_settings(host: OpnsenseHost) -> dict:
+    """The Kea Control Agent settings, `GET /kea/ctrl_agent/get` -> {"ctrlagent": {"general": {"enabled", "http_host", "http_port"}}} (live
+    capture of the lab, 1.45 H6). Callers read these three fields by name, nothing else."""
+    return await _request(host, "GET", "/kea/ctrl_agent/get")
 
 
 

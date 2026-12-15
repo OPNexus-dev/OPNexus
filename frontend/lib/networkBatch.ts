@@ -8,7 +8,10 @@ type Translate = (key: string, params?: Record<string, string>) => string;
 export const BATCH_MAX_ITEMS = 100;
 
 /** The kinds a batch may carry (the server holds the same list and refuses every other kind with `kind_not_allowed`). */
-export const BATCH_KINDS: readonly NetworkKind[] = ["dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option"];
+export const BATCH_KINDS: readonly NetworkKind[] = ["dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "kea_peer", "kea_settings", "unbound_settings", "dnsmasq_settings"];
+
+/** 1.45 K2: the settings objects among them: ONE per firewall (no uuid, only "set"), at most one row each, always the LAST rows of a batch. */
+export const BATCH_SETTINGS_KINDS: readonly NetworkKind[] = ["kea_settings", "unbound_settings", "dnsmasq_settings"];
 
 export type BatchSource = "csv" | "migration" | "undo" | "api";
 
@@ -30,6 +33,8 @@ export interface BatchRequest {
   undo_of?: string;
   /** Source "migration": when the server made the plan (epoch seconds, from the plan answer). The server refuses an older batch, at preview and at execute. */
   planned_at?: number;
+  /** 1.45 K2: write and read back the rows but do not apply them; the apply is its own call (`api.applyNetworkBatch`). Kea rows only. */
+  defer_apply?: boolean;
 }
 
 export interface BatchGroup {
@@ -77,10 +82,13 @@ export interface BatchPreview {
   counts: { rows: number; new: number; change: number; same: number; error: number; writes: number };
   revisions_max: number;
   budget_s: number;
+  /** The batch was asked to save without applying (`defer_apply`). */
+  deferred?: boolean;
 }
 
 export interface BatchResult {
-  status: "applied" | "unverified";
+  /** `saved` (1.45 K2): written and read back, NOT applied yet (a deferred batch waits for `api.applyNetworkBatch`). */
+  status: "applied" | "unverified" | "saved";
   batch_id: string;
   backup_id: string;
   /** Row (counted from 0) -> UUID of the object the row added. */
@@ -89,6 +97,14 @@ export interface BatchResult {
   apply: Record<string, string>;
   verified: boolean;
   unverified_rows: number[];
+  duration_ms: number;
+}
+
+/** The answer of the apply of a saved batch. */
+export interface BatchApplied {
+  status: "applied" | "unverified";
+  batch_id: string;
+  apply: Record<string, string>;
   duration_ms: number;
 }
 
@@ -123,7 +139,7 @@ export function batchParams(t: Translate, entry: { params: Record<string, string
 export function groupWhere(t: Translate, group: Pick<BatchGroup, "rows">, numbers?: readonly number[]): string {
   if (group.rows.length === 0) return t("network.batch.noRows");
   const shown = group.rows.slice(0, 8).map((i) => numbers?.[i] ?? rowNumber(i)).join(", ");
-  return t(numbers ? "network.batch.lines" : "network.batch.rows", { rows: group.rows.length > 8 ? `${shown} …` : shown });
+  return t(numbers ? "network.batch.lines" : "network.batch.rows", { rows: group.rows.length > 8 ? `${shown} …` : shown, n: String(group.rows.length) });
 }
 
 /** The words for a row's error: the single change's own error text if it is one of the firewall's codes, else the batch's own, else the bare code. */
@@ -183,7 +199,8 @@ export function inverseBatch(
       items.push({ kind: row.kind, action: "del", uuid, fields: {} });
     } else if (row.action === "set") {
       const fields = Object.fromEntries(row.changes.filter((c) => c.before !== c.after).map((c) => [c.field, c.before ?? ""]));
-      if (Object.keys(fields).length > 0 && row.uuid) items.push({ kind: row.kind, action: "set", uuid: row.uuid, fields });
+      // a settings object has no uuid (one per firewall)
+      if (Object.keys(fields).length > 0 && (row.uuid || BATCH_SETTINGS_KINDS.includes(row.kind))) items.push({ kind: row.kind, action: "set", ...(row.uuid ? { uuid: row.uuid } : {}), fields });
     } else {
       const fields = Object.fromEntries(row.changes.filter((c) => c.before !== null && c.before !== "").map((c) => [c.field, c.before as string]));
       if (Object.keys(fields).length === 0) return null;
@@ -193,6 +210,8 @@ export function inverseBatch(
     }
   }
   if (items.length === 0) return null;
+  // The settings rows are the LAST rows of a batch (the server refuses another order): the counter-batch starts from the last row, so they move to the end.
+  items.sort((a, b) => Number(BATCH_SETTINGS_KINDS.includes(a.kind)) - Number(BATCH_SETTINGS_KINDS.includes(b.kind)));
   // A subnet that was deleted and comes back is added BEFORE the reservations that named it, and they name its row.
   for (const [kind, field, target] of [["kea_reservation", "subnet", "kea_subnet"]] as const) {
     const back = new Map(items.filter((i) => i.kind === target && oldUuid.has(i)).map((i) => [oldUuid.get(i) as string, i]));

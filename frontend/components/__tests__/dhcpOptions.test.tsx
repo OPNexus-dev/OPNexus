@@ -20,7 +20,7 @@ const kinds = () => screen.queryAllByTestId(/^section-/).map((e) => e.getAttribu
 describe("DhcpOptions", () => {
   it("lists the options of Kea, and the options, boot entries and tags of dnsmasq, when both are installed", () => {
     render(<DhcpOptions {...props(services(true, true))} />);
-    expect(kinds()).toEqual(["section-kea_option", "section-dnsmasq_option", "section-dnsmasq_boot", "section-dnsmasq_tag"]);
+    expect(kinds()).toEqual(["section-kea_option", "section-kea_peer", "section-dnsmasq_option", "section-dnsmasq_boot", "section-dnsmasq_tag"]);
     expect(screen.getByTestId("section-kea_option")).toHaveAttribute("data-reload", "3");
   });
 
@@ -29,7 +29,7 @@ describe("DhcpOptions", () => {
     expect(kinds()).toEqual(["section-dnsmasq_option", "section-dnsmasq_boot", "section-dnsmasq_tag"]);
     first.unmount();
     const second = render(<DhcpOptions {...props(services(false, true))} />);
-    expect(kinds()).toEqual(["section-kea_option"]);
+    expect(kinds()).toEqual(["section-kea_option", "section-kea_peer"]);
     second.unmount();
     const third = render(<DhcpOptions {...props(services(false, false))} />);
     expect(third.container).toBeEmptyDOMElement();
@@ -41,6 +41,11 @@ describe("DhcpOptions", () => {
     expect(screen.getByTestId("section-kea_option")).toBeInTheDocument();
   });
 
+  it("explains the peers of Kea under their list, and only there", () => {
+    render(<DhcpOptions {...props(services(true, true))} />);
+    expect(screen.getAllByTestId("dhcp-kea-peer-hint")).toHaveLength(1);
+  });
+
   it("passes read only through, so a reader gets no buttons", () => {
     render(<DhcpOptions {...props(services(true, true), { readOnly: true })} />);
     expect(screen.getByTestId("section-dnsmasq_tag")).toHaveAttribute("data-readonly", "true");
@@ -48,6 +53,6 @@ describe("DhcpOptions", () => {
 
   it("shows lists for unknown state (services not loaded yet)", () => {
     render(<DhcpOptions {...props(null)} />);
-    expect(kinds()).toHaveLength(4);
+    expect(kinds()).toHaveLength(5);
   });
 });

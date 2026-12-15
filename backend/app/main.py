@@ -51,6 +51,7 @@ from app.routers import dns as dns_router
 from app.routers import dhcp as dhcp_router
 from app.routers import addresses as addresses_router
 from app.routers import dhcp_migration as dhcp_migration_router
+from app.routers import ha_sync as ha_sync_router
 from app.routers import network_batch as network_batch_router
 from app.routers import network_undo as network_undo_router
 from app.routers import network_csv as network_csv_router
@@ -727,6 +728,7 @@ app.include_router(dhcp_router.router, prefix="/api")     # 1.44 DHCP strand: no
 app.include_router(addresses_router.router, prefix="/api")
 app.include_router(dhcp_migration_router.router, prefix="/api")
 app.include_router(network_batch_router.router, prefix="/api")
+app.include_router(ha_sync_router.router, prefix="/api")      # 1.45 K3: trigger the native config sync now
 app.include_router(network_undo_router.router, prefix="/api")
 app.include_router(network_csv_router.router, prefix="/api")
 app.include_router(diagnostics_router.router, prefix="/api")

@@ -50,6 +50,7 @@ from app.models.wireguard_tunnel_deployment import WireguardTunnelDeployment
 from app.schemas.dashboard import ActivityItem, DashboardHost, DashboardSummary, PendingAction
 from app.models.resource_sample import HostResourceSample
 from app.services import gateway_health_service, notification_settings_service
+from app.services.host_maintenance_service import OPERATION_LABELS
 from app.services.host_status_service import get_statuses
 from app.services.monitor_checks import STALE_AFTER
 
@@ -57,14 +58,6 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 ATTENTION_STATUSES = ("pending", "error", "revert_failed")
 STUCK_OPERATION_STATUSES = ("starting", "submitted", "unknown")
-
-OPERATION_LABELS = {
-    "reboot": "Neustart",
-    "update": "Firmware-Update",
-    "major_update": "Major-Upgrade",
-    "carp_enter": "CARP-Übergabe",
-    "carp_leave": "CARP-Normalbetrieb",
-}
 
 
 async def _rule_actions(db: AsyncSession) -> list[PendingAction]:

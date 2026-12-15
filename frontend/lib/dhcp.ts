@@ -33,20 +33,47 @@ export interface DhcpOverview {
 
 // ── Kea high availability (P2-09): configuration only ──
 export interface KeaPeer { name: string; role: string; url_host: string; url_port: number | null }
-export interface KeaHa { enabled: boolean; this_server_name_effective: string; explicit_name: boolean; peers: KeaPeer[] }
+/** A peer row stored on a firewall whose HA is OFF (left over from an earlier setup); with its uuid so that it can be changed. */
+export interface KeaStoredPeer extends KeaPeer { uuid: string }
+export interface KeaHa {
+  enabled: boolean; this_server_name_effective: string; explicit_name: boolean; peers: KeaPeer[];
+  /** Only with HA off: the rows stored on the firewall (`peers` stays empty then). `null` = could not be read, absent = an older server. */
+  stored_peers?: KeaStoredPeer[] | null;
+  /** Control Agent and Kea service as the firewall reports them; "" / null = could not be read (never "fine"). `kea_state`: running, stopped, disabled or "". */
+  ctrl_host?: string; ctrl_port?: number | null; ctrl_enabled?: boolean | null; kea_state?: string;
+}
 
 /** One check of the Kea HA settings; `params` depends on the check (see `keaHaDetails`). */
 export interface KeaHaFinding { id: string; severity: CheckSeverity; passed: boolean | null; params: Record<string, unknown> }
-export interface KeaHaNode { host_id: string; status: "none" | "ok" | "unavailable"; kea_ha: KeaHa | null; findings: KeaHaFinding[] }
+/** A batch of this firewall saved with `defer_apply` and not applied yet (1.45 rc2): its rows are in the configuration, Kea does not run them. */
+export interface KeaSavedBatch { batch_id: string; saved_at: string; label: string }
+export interface KeaHaNode { host_id: string; status: "none" | "ok" | "unavailable"; kea_ha: KeaHa | null; findings: KeaHaFinding[]; saved_batch?: KeaSavedBatch | null }
 export interface KeaHaClusterNode { host_id: string; host_name: string; status: "none" | "ok" | "unavailable"; kea_ha: KeaHa | null }
 export interface KeaHaCluster { cluster_name: string; nodes: KeaHaClusterNode[]; compared: string[]; unreachable: string[]; findings: KeaHaFinding[] }
+
+// ── Kea HA state (1.45 K4): read from the Kea log of the firewall, normalised on the server. Times are the clock of the firewall, without a zone. ──
+export type KeaHaStateWord = "waiting" | "syncing" | "ready" | "hot-standby" | "partner-down" | "unknown";
+export interface KeaHaStateEvent { at: string; kind: "transition" | "restart"; from_state: string | null; to_state: string; partner_state: string | null }
+export interface KeaHaState {
+  host_id: string; status: "none" | "ok" | "unavailable" | "forbidden"; ha_enabled: boolean | null; state: KeaHaStateWord; partner_state: string;
+  changed_at: string | null; local_dhcp: "on" | "off" | "unknown"; partner_interrupted: boolean; interrupted_since: string | null; interrupted_seconds: number | null;
+  service: string; recent: KeaHaStateEvent[]; config_failed: boolean; truncated: boolean; findings: KeaHaFinding[];
+}
+/** Every state word and reason the state block builds a text from: a test pins them against both catalogues. */
+export const KEA_STATE_WORDS = ["waiting", "syncing", "ready", "hot-standby", "partner-down", "unknown", "undefined"] as const;
+export const KEA_STATE_REASONS = ["log_forbidden", "log_unavailable", "kea_off", "no_state_line", "starting"] as const;
+/** "2026-12-14T22:44:01" -> "2026-12-14 22:44:01" (the clock of the firewall; the block says so). */
+export const keaStateTime = (at: string | null | undefined) => (at ? at.replace("T", " ") : "");
+/** A word of the state list or "unknown": a word the server might add later never reaches `t()` as a missing key. */
+export const keaStateWord = (w: string | null | undefined) => ((KEA_STATE_WORDS as readonly string[]).includes(w ?? "") ? (w as string) : "unknown");
 
 /** Every id and reason the card builds a text from: a test pins them against both catalogues. */
 export const KEA_HA_KEYS = [
   "single_peer", "roles", "name_not_in_peers", "enabled_without_kea", "same_name", "peers_differ", "enabled_on_one_node", "url_not_a_node", "lease_skew",
-  "not_in_config_sync",
+  "not_in_config_sync", "peer_port_is_ctrl_agent", "ctrl_agent_not_loopback", "partner_not_running",
 ] as const;
-export const KEA_HA_REASONS = ["name_unknown", "kea_state_unknown", "addresses_unknown", "peer_url_is_name", "no_samples", "sync_unknown", "ha_off_on_a_node"] as const;
+export const KEA_HA_REASONS = ["name_unknown", "kea_state_unknown", "addresses_unknown", "peer_url_is_name", "no_samples", "sync_unknown", "ha_off_on_a_node",
+  "ctrl_agent_unknown", "peer_url_unknown", "kea_service_unknown"] as const;
 
 /** "kea_ha.same_name" -> "same_name". */
 export const keaHaKey = (id: string) => id.replace(/^kea_ha\./, "");
@@ -72,6 +99,9 @@ export function keaHaDetails(f: KeaHaFinding): Array<[string, Record<string, str
       const leases = (items[0]?.leases && typeof items[0].leases === "object" ? items[0].leases : {}) as Record<string, number>;
       return [["network.dhcp.keaHa.detail.lease_skew", { leases: Object.entries(leases).map(([n, c]) => `${n}: ${c}`).join(", ") }]];
     }
+    case "peer_port_is_ctrl_agent": return [["network.dhcp.keaHa.detail.peer_port_is_ctrl_agent", { port: Number(p.port ?? 0), peers: list(p.peers) }]];
+    case "ctrl_agent_not_loopback": return items.map((i) => ["network.dhcp.keaHa.detail.ctrl_agent_not_loopback", { node: String(i.node ?? ""), host: String(i.host ?? "") }]);
+    case "partner_not_running": return items.map((i) => [`network.dhcp.keaHa.detail.partner_not_running_${i.state === "stopped" ? "stopped" : "disabled"}`, { node: String(i.node ?? "") }]);
     default: return [];
   }
 }

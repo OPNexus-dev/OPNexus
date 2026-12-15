@@ -34,6 +34,21 @@ describe("DhcpKeaSettings", () => {
     expect(screen.getByTestId("kea-settings-fwrules")).toHaveTextContent("network.dhcp.keaSettings.rulesOn");
   });
 
+  it("shows the high availability (1.45 K1): off as off, on with the name of this node or the note that the host name is used, and no row for an answer without it", async () => {
+    const first = render(<DhcpKeaSettings {...props(true)} />);
+    await screen.findByTestId("kea-settings-lifetime");
+    expect(screen.queryByTestId("kea-settings-ha")).toBeNull();      // an older answer without the fields
+    first.unmount();
+    getNetworkItem.mockResolvedValue({ ...settings, "ha.enabled": "0", "ha.this_server_name": "", "ha.max_unacked_clients": "2" });
+    const off = render(<DhcpKeaSettings {...props(true)} />);
+    await waitFor(() => expect(screen.getByTestId("kea-settings-ha")).toHaveTextContent("dhcp.kea.ha.off"));
+    expect(screen.queryByTestId("kea-settings-ha-name")).toBeNull();
+    off.unmount();
+    getNetworkItem.mockResolvedValue({ ...settings, "ha.enabled": "1", "ha.this_server_name": "", "ha.max_unacked_clients": "2" });
+    render(<DhcpKeaSettings {...props(true)} />);
+    await waitFor(() => expect(screen.getByTestId("kea-settings-ha-name")).toHaveTextContent("dhcp.kea.ha.nameEmpty"));
+  });
+
   it("says off, none and own rules for the values that mean it", async () => {
     getNetworkItem.mockResolvedValue({ ...settings, "general.enabled": "0", "general.interfaces": "", "general.fwrules": "0" });
     render(<DhcpKeaSettings {...props(true)} />);

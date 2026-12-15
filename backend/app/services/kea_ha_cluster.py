@@ -40,15 +40,18 @@ async def load_lease_counts(db: AsyncSession, hosts: Sequence[OpnsenseHost]) -> 
 async def compare(db: AsyncSession, cluster_name: str, hosts: Sequence[OpnsenseHost]) -> KeaHaCluster:
     """The Kea HA comparison of the enabled nodes of a cluster."""
     readings: list[tuple[OpnsenseHost, kea_ha_service.KeaHaRead]] = []
-    shown: list[KeaHaClusterNode] = []
     unreachable: list[str] = []
     for host in hosts:
         read = await kea_ha_service.read(host)
-        shown.append(KeaHaClusterNode(host_id=str(host.id), host_name=host.name, status=read.status, kea_ha=read.ha))
         if read.status == "unavailable":
             unreachable.append(host.name)
-        if read.status == "ok":
-            readings.append((host, read))
+        readings.append((host, read))
+    # H6: a node with HA on is read with its Control Agent and Kea service state; its partner is asked for the service state too, also with HA off
+    # ("only one Kea runs, HA is off" is the case `kea_ha.partner_not_running` is for).
+    if any(r.ha is not None and r.ha.enabled for _, r in readings):
+        readings = [(h, await kea_ha_service.with_runtime(h, r) if r.status == "ok" and r.ha is not None and not r.ha.enabled else r) for h, r in readings]
+    shown = [KeaHaClusterNode(host_id=str(h.id), host_name=h.name, status=r.status, kea_ha=r.ha) for h, r in readings]
+    readings = [(h, r) for h, r in readings if r.status == "ok"]
     findings = []
     # HA is off on every node: no check applies, so the addresses of the nodes and the HA sync are not read at all
     if len(readings) >= 2 and any(r.ha is not None and r.ha.enabled for _, r in readings):

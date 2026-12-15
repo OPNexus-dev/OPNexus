@@ -1155,6 +1155,23 @@
    "name": "general.fwrules",
    "type": "check",
    "hint": "network.hint.keaFwrules"
+  },
+  {
+   "name": "ha.enabled",
+   "type": "check",
+   "hint": "network.hint.keaHaEnabled"
+  },
+  {
+   "name": "ha.this_server_name",
+   "type": "text",
+   "hint": "network.hint.keaHaName",
+   "pattern": "^[0-9a-zA-Z.:\\-,_]{0,1024}$"
+  },
+  {
+   "name": "ha.max_unacked_clients",
+   "type": "text",
+   "hint": "network.hint.keaHaUnacked",
+   "pattern": "^[0-9]{1,5}$"
   }
  ],
  "dns_dnsbl": [
@@ -1199,6 +1216,7 @@
   {
    "name": "address",
    "type": "text",
+   "label": "network.field.dnsblAddress",
    "hint": "network.hint.dnsblAddress"
   },
   {
@@ -1210,6 +1228,23 @@
    "type": "text",
    "hint": "network.hint.dnsDigits",
    "pattern": "^[0-9]{1,9}$"
+  }
+ ],
+ "kea_peer": [
+  {
+   "name": "name",
+   "type": "text",
+   "hint": "network.hint.keaPeerName"
+  },
+  {
+   "name": "role",
+   "type": "select"
+  },
+  {
+   "name": "url",
+   "type": "text",
+   "hint": "network.hint.keaPeerUrl",
+   "pattern": "^https?:\\/\\/[^\\s@]+$"
   }
  ]
 }

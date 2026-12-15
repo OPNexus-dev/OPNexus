@@ -85,6 +85,7 @@ async def calls_of(client, world) -> dict[str, tuple[str, str, dict | None]]:
     out["order.move"] = ("POST", f"/api/rule-order/hosts/{world['order_host_id']}/move", {"rule_uuid": "alpha", "before_uuid": None})
     out["network.execute"] = ("POST", f"/api/hosts/{world['net_host_id']}/network/changes", {**VLAN_ADD, "preview_token": ZERO, "acknowledge": False})
     out["network.batch_execute"] = ("POST", f"/api/hosts/{world['net_host_id']}/network/batches", {"items": [BATCH_ROW], "preview_token": ZERO, "acknowledge": False})
+    out["ha_sync.restart"] = ("POST", f"/api/hosts/{world['net_host_id']}/ha-sync/restart", {"item": "kea", "preview_token": ZERO, "acknowledge": False})
     for key, base, kind, suffix in (("certificates.push", "/api/certificates/managed", "certificate", "/push"), ("certificates.delete", "/api/certificates/managed", "certificate", ""),
                                     ("acme_accounts.push", "/api/acme/accounts", "acme_account", "/push"), ("acme_accounts.register", "/api/acme/accounts", "acme_account", "/register"),
                                     ("acme_accounts.delete", "/api/acme/accounts", "acme_account", ""), ("acme_requests.push", "/api/acme/certificates", "acme_request", "/push"),
@@ -129,12 +130,12 @@ async def _item_for(db, world, key, call, *, object_id=None) -> dict:
     route = registry.BY_KEY[key]
     method, url, body = call
     host = None
-    if route.kind in ("network", "network_batch", "rule_order"):
+    if route.kind in ("network", "network_batch", "rule_order", "ha_sync"):
         obj = await db.get(OpnsenseHost, uuid.UUID(world["order_host_id"] if route.kind == "rule_order" else world["net_host_id"]))
     else:
         obj = await load_object(key, object_id or world[route.kind], db)
         host = await db.get(OpnsenseHost, uuid.UUID(world["old_host_id"])) if route.action == "remove" else None
-    payload = body if route.kind in ("network", "network_batch", "rule_order") else None
+    payload = body if route.kind in ("network", "network_batch", "rule_order", "ha_sync") else None
     return {"object_kind": route.kind, "object_id": registry.object_id(route, obj), "action": route.action,
             "host_id": registry.item_host_id(route, obj, host), "fingerprint": await fp.compute(route, db, obj, host=host, payload=payload)}
 

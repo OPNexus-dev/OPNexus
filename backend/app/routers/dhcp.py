@@ -23,7 +23,8 @@ from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
 from app.routers.hosts import _upstream_error
 from app.schemas.dhcp import DhcpChecks, DhcpMore, DhcpOverview, IscConfig, KeaHaCluster, KeaHaNode, LeaseList
-from app.services import dhcp_checks, dhcp_leases, dhcp_option_checks, dhcp_more_service, dhcp_service, kea_ha_checks, kea_ha_cluster, kea_ha_service, isc_source, naming_sampler, network_service
+from app.schemas.kea_ha_state import KeaHaState
+from app.services import dhcp_checks, dhcp_leases, dhcp_option_checks, dhcp_more_service, dhcp_service, kea_ha_checks, kea_ha_cluster, kea_ha_service, kea_ha_state_service, isc_source, naming_sampler, network_batch_service, network_service
 from app.schemas.naming import DhcpUsage, DnsUsage
 from app.services.opnsense_client import OpnsenseAPIError
 
@@ -179,8 +180,34 @@ async def dhcp_kea_ha(host_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     services = await dhcp_service.detect(host)
     if services.kea.installed is False:
         return KeaHaNode(host_id=str(host.id), status="none")
+    read = await kea_ha_service.read_cached(host, stored_peers=True)
+    # a half-finished setup: the rows are saved (the configuration says "HA on") but Kea has not been told; the card says so instead of "HA on" (1.45 rc2, F-A)
+    saved = await network_batch_service.saved_pending(db, host) if read.status == "ok" else None
+    return KeaHaNode(host_id=str(host.id), status=read.status, kea_ha=read.ha, findings=kea_ha_checks.node_findings(read), saved_batch=saved)
+
+
+# ── 1.45 K4: the running state of the pair, from the Kea log (read only; nothing of the log is kept or returned but the normalised state)
+@router.get("/hosts/{host_id}/dhcp/ha/state", response_model=KeaHaState)
+async def dhcp_kea_ha_state(host_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """The state of this node in its Kea HA pair (waiting, syncing, ready, hot-standby, partner-down, or unknown), the state of the partner as the node
+    last saw it, the time of the last change, whether and since when the partner is cut off, and the last few changes. One read of the Kea log
+    (30 s cached); needs the OPNsense right `page-diagnostics-logs-kea` (`status` "forbidden" without it). No line in the log = "unknown", never
+    "healthy". Also the check `dhcp.kea_single_node`. No log line, MAC address or client id leaves."""
+    host = await _live_host(db, host_id)
+    services = await dhcp_service.detect(host)
+    if services.kea.installed is False:
+        return KeaHaState(host_id=str(host.id), status="none")
     read = await kea_ha_service.read_cached(host)
-    return KeaHaNode(host_id=str(host.id), status=read.status, kea_ha=read.ha, findings=kea_ha_checks.node_findings(read))
+    if read.status != "ok" or read.ha is None:
+        return KeaHaState(host_id=str(host.id), status="none" if read.status == "none" else "unavailable")
+    if not read.ha.enabled:
+        return KeaHaState(host_id=str(host.id), status="ok", ha_enabled=False)
+    state = await kea_ha_state_service.observe(host, read.ha)
+    nodes = 1
+    if host.cluster_name:
+        nodes = len((await db.scalars(select(OpnsenseHost.id).where(OpnsenseHost.cluster_name == host.cluster_name, OpnsenseHost.enabled.is_(True)))).all())
+    finding = kea_ha_checks.single_node_finding(read, state, nodes)
+    return state.model_copy(update={"host_id": str(host.id), "findings": [finding] if finding else []})
 
 
 @router.get("/clusters/{cluster_name}/dhcp/ha", response_model=KeaHaCluster)

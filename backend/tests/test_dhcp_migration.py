@@ -88,6 +88,9 @@ async def test_the_assignments_need_hosts_leases_and_looking_at_them_is_audited_
         r = await viewer.get(f"/api/hosts/{host_id}/dhcp/migration")
         body = r.json()
         assert r.status_code == 200 and body["isc_status"] == "ok" and body["report"]["details_hidden"] is True
+        # the list "to do by hand" stays, but its host names do not (P-1): source and number instead; neither names nor MAC addresses anywhere in the report
+        todo = body["report"]["todo"]
+        assert todo and all(t["named"] is False and re.fullmatch(r"(staticmap|numberoptions) #\d+", t["name"]) for t in todo)
         assert not MAC.search(r.text) and "host-192" not in r.text and body["report"]["stats"]["staticmaps"] == 26
         assert all(i["category"] not in ("staticmap", "staticmap_option") for iface in body["report"]["interfaces"] for i in iface["items"])
         assert sum(iface["staticmaps"]["total"] for iface in body["report"]["interfaces"]) == 26
@@ -233,3 +236,31 @@ async def test_the_audit_counts_only_the_assignments_the_report_looked_at(client
     assert body["report"]["stats"]["staticmaps_skipped"] == 16 and "assignments_truncated" in body["report"]["notes"]
     (event,) = await _events()
     assert event.details == {"rows": 10, "services": ["isc"]}
+
+
+# ── H5 (e): "ISC is off, go on" ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_the_isc_state_reads_fresh_and_says_what_still_runs_or_is_still_set_up(client, respx_mock):
+    from app.services import dhcp_leases
+    host_id, routes = await _setup(client, respx_mock, _answers_isc(**{SERVICES: _services(dhcpd=True)}))
+    running = (await client.get(f"/api/hosts/{host_id}/dhcp/migration/isc-state")).json()
+    assert running["state"] == "running" and running["running"] is True and running["interfaces"] and running["interfaces_known"] is True
+    asked = routes[SERVICES].call_count
+    dhcp_leases._last_read.clear()
+    routes[SERVICES].mock(return_value=_services(dhcpd=False))          # switched off a moment ago: the 5-minute cache must not answer
+    configured = (await client.get(f"/api/hosts/{host_id}/dhcp/migration/isc-state")).json()
+    assert routes[SERVICES].call_count > asked, "fresh, not from the cache"
+    assert configured["state"] == "configured" and configured["running"] is False and configured["interfaces"] == running["interfaces"]
+    again = await client.get(f"/api/hosts/{host_id}/dhcp/migration/isc-state")        # a second check right away is throttled
+    assert again.status_code == 429 and again.json()["detail"]["code"] == "MIGRATION_THROTTLED"
+
+
+@pytest.mark.asyncio
+async def test_the_isc_state_is_clear_when_isc_is_stopped_and_set_up_on_no_switched_on_interface_and_it_writes_nothing(client, respx_mock):
+    xml = load_text("config_isc_dhcp_synthetic.xml").replace("<enable>1</enable>", "")
+    host_id, _ = await _setup(client, respx_mock, _answers_isc(**{SERVICES: _services(dhcpd=False), BACKUP: httpx.Response(200, content=xml.encode())}))
+    before = len(respx_mock.calls)
+    body = (await client.get(f"/api/hosts/{host_id}/dhcp/migration/isc-state")).json()
+    assert (body["state"], body["interfaces"]) == ("clear", []) and body["interfaces_known"] is True
+    assert {c.request.method for c in respx_mock.calls[before:]} <= {"GET"}

@@ -1,79 +1,35 @@
 "use client";
 
-// P2-09 (1.44 Phase 2): the card "Kea high availability" on Netzwerk › DHCP. Configuration only: OPNsense has no call for the running state of the
-// Kea pair, so this shows what is configured (HA on or off, the name of this node, the peers) and the checks that need this node only. The checks
-// across both nodes are on the cluster comparison (KeaHaClusterRow). No secret is read or shown; the peer URL appears as host and port.
+// P2-09 (1.44 Phase 2): the card "Kea high availability" on Netzwerk › DHCP. It shows what is configured (HA on or off, the name of this node, the peers) and
+// the checks that need this node only. The checks across both nodes are on the cluster comparison (KeaHaClusterRow). No secret is read or shown; the peer
+// URL appears as host and port. OPNsense has no call for the running state of the Kea pair; since 1.45 K4 the state card (DhcpKeaHaState) reads it from the
+// Kea log of the firewall, which is the state at the last change and can be out of date: configuration and state are two different things.
+// 1.45 K3: the button "Copy configuration to partner now" (HaSyncNow) sits here.
 import { useLanguage } from "@/components/LanguageProvider";
-import { Badge, BadgeTone } from "@/components/ui/Badge";
+import { Badge } from "@/components/ui/Badge";
 import { api } from "@/lib/api";
-import { DhcpServices, KeaHaFinding, KeaHaNode, keaHaDetails, keaHaKey } from "@/lib/dhcp";
+import { DhcpServices, KeaHaNode } from "@/lib/dhcp";
+import { useHolds } from "@/lib/usePermissions";
 import { useEffect, useState } from "react";
+import { DhcpKeaHaSetupButton } from "./DhcpKeaHaSetup";
+import { DhcpKeaHaState } from "./DhcpKeaHaState";
+import { KeaHaFindingList } from "./KeaHaFindingList";
+import { HaSyncNow } from "./HaSyncNow";
 import { Empty, TableProps, dash } from "./shared";
+
+// moved to ./KeaHaFindingList (1.45 K2, so the setup assistant can use it without an import cycle); the old import path keeps working
+export { KeaHaFindingList } from "./KeaHaFindingList";
 
 export type DhcpKeaHaProps = TableProps & { /** What the page knows about the DHCP services of this firewall (null while it loads). */ services: DhcpServices | null };
 
-const TONE: Record<KeaHaFinding["severity"], BadgeTone> = { error: "danger", warning: "warning", info: "info" };
-
-/** The findings of the Kea HA checks: what was found with its details, what could not be decided with the reason, a folded list of the passed ones. */
-export function KeaHaFindingList({ findings, testId }: { findings: KeaHaFinding[]; testId: string }) {
-  const { t } = useLanguage();
-  const found = findings.filter((f) => f.passed === false);
-  const undecided = findings.filter((f) => f.passed === null);
-  const passed = findings.filter((f) => f.passed === true);
-  return (
-    <div data-testid={testId}>
-      {found.length > 0 && (
-        <ul data-testid={`${testId}-found`}>
-          {found.map((f) => (
-            <li key={f.id} className="border-b border-slate-100 py-2 last:border-0" data-testid={`kea-ha-${keaHaKey(f.id)}`}>
-              <div className="flex flex-wrap items-center gap-2 px-5">
-                <Badge tone={TONE[f.severity]}>{t(`network.dhcp.checks.severity.${f.severity}`)}</Badge>
-                <span className="text-sm font-medium text-slate-800">{t(`network.dhcp.keaHa.checks.${keaHaKey(f.id)}.title`)}</span>
-              </div>
-              <p className="px-5 pt-1 text-xs text-slate-500">{t(`network.dhcp.keaHa.checks.${keaHaKey(f.id)}.text`)}</p>
-              {keaHaDetails(f).map(([key, params], i) => (
-                <p key={i} className="px-5 pt-1 font-mono text-xs text-slate-700">
-                  {t(key, params)}
-                </p>
-              ))}
-            </li>
-          ))}
-        </ul>
-      )}
-      {undecided.length > 0 && (
-        <ul data-testid={`${testId}-undecided`}>
-          {undecided.map((f) => (
-            <li key={f.id} className="border-b border-slate-100 py-2 last:border-0" data-testid={`kea-ha-${keaHaKey(f.id)}`}>
-              <div className="flex flex-wrap items-center gap-2 px-5">
-                <Badge tone="neutral">{t("network.dhcp.checks.undecided")}</Badge>
-                <span className="text-sm font-medium text-slate-800">{t(`network.dhcp.keaHa.checks.${keaHaKey(f.id)}.title`)}</span>
-              </div>
-              <p className="px-5 pt-1 text-xs text-slate-600">{t(`network.dhcp.keaHa.reason.${String(f.params.reason ?? "unknown")}`)}</p>
-            </li>
-          ))}
-        </ul>
-      )}
-      {passed.length > 0 && (
-        <details className="border-t border-slate-100 px-5 py-2" data-testid={`${testId}-passed`}>
-          <summary className="cursor-pointer text-sm text-slate-600">{t("network.dhcp.checks.passedSummary", { n: passed.length })}</summary>
-          <ul className="pt-1">
-            {passed.map((f) => (
-              <li key={f.id} className="py-0.5 text-sm text-slate-600">
-                <Badge tone="success">{t("network.dhcp.checks.ok")}</Badge> {t(`network.dhcp.keaHa.checks.${keaHaKey(f.id)}.title`)}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </div>
-  );
-}
-
 /** The card. Nothing at all while Kea is known to be missing; `network` changes after a change on the page, then it reads again. */
-export function DhcpKeaHa({ network, services }: DhcpKeaHaProps) {
+export function DhcpKeaHa({ network, services, readOnly }: DhcpKeaHaProps) {
   const { t, errorMessage } = useLanguage();
   const [data, setData] = useState<KeaHaNode | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);      // after a sync the card reads the firewall once more
+  const [assistantOpen, setAssistantOpen] = useState(false);   // the setup assistant is open: the card keeps it mounted whatever the card reads meanwhile (F-A)
+  const mayOperate = useHolds("hosts.operate");
   const keaThere = services !== null && services.kea.installed === true;
   useEffect(() => {
     if (!keaThere) return;
@@ -89,14 +45,18 @@ export function DhcpKeaHa({ network, services }: DhcpKeaHaProps) {
     };
     // errorMessage changes with the language only; a language switch must not read the firewall again
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [network, keaThere]);
+  }, [network, keaThere, again]);
   if (!keaThere) return null;
   const ha = data?.kea_ha ?? null;
+  // A setup that was saved and not applied: the configuration says "HA on", but Kea runs without it (1.45 rc2, F-A). Said plainly instead of "HA on".
+  const saved = data?.status === "ok" ? data.saved_batch ?? null : null;
+  const mayRun = !readOnly && mayOperate;
   return (
     <section data-testid="dhcp-kea-ha">
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-5 py-3">
         <h2 className="text-sm font-semibold text-slate-700">{t("network.dhcp.keaHa.title")}</h2>
-        {data && data.status === "ok" && <Badge tone={ha?.enabled ? "success" : "neutral"}>{t(ha?.enabled ? "network.dhcp.keaHa.on" : "network.dhcp.keaHa.offBadge")}</Badge>}
+        {data && data.status === "ok" && saved && ha?.enabled && <Badge tone="warning" data-testid="dhcp-kea-ha-pending-badge">{t("network.dhcp.keaHa.pendingBadge")}</Badge>}
+        {data && data.status === "ok" && !(saved && ha?.enabled) && <Badge tone={ha?.enabled ? "success" : "neutral"}>{t(ha?.enabled ? "network.dhcp.keaHa.on" : "network.dhcp.keaHa.offBadge")}</Badge>}
       </div>
       <p className="px-5 pt-2 text-xs text-slate-500">{t("network.dhcp.keaHa.hint")}</p>
       {error && (
@@ -107,6 +67,19 @@ export function DhcpKeaHa({ network, services }: DhcpKeaHaProps) {
       {!data && !error && <Empty text={t("common.loading")} />}
       {data?.status === "unavailable" && <p className="px-5 py-2 text-sm text-slate-700">{t("network.dhcp.keaHa.unavailable")}</p>}
       {data?.status === "ok" && ha && !ha.enabled && <p className="px-5 py-2 text-sm text-slate-600">{t("network.dhcp.keaHa.off")}</p>}
+      {data?.status === "ok" && saved && (
+        <div role="status" className="mx-5 my-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="dhcp-kea-ha-pending">
+          <p className="font-medium">{t("network.dhcp.keaHa.pendingTitle")}</p>
+          <p className="pt-1">{t("network.dhcp.keaHa.pendingText")}</p>
+          <p className="pt-1 text-xs">{t("network.dhcp.keaHa.pendingDrop")}</p>
+        </div>
+      )}
+      {/* The assistant stays mounted while it is open, also when the card now reads "HA on" (saving switches it on in the configuration) */}
+      {/* (an open assistant does not depend on what the card reads: Kea restarts while it applies, and that read can fail) */}
+      {mayRun && (assistantOpen || (data?.status === "ok" && ha && (!ha.enabled || !!saved))) && (
+        <DhcpKeaHaSetupButton hostId={network.host_id} hostName={network.host_name} haOn={ha?.enabled ?? false} savedBatch={saved?.batch_id ?? null} onOpenChange={setAssistantOpen} onDone={() => setAgain((n) => n + 1)} />
+      )}
+      {data?.status === "ok" && <HaSyncNow hostId={network.host_id} hostName={network.host_name} readOnly={readOnly} onDone={() => setAgain((n) => n + 1)} />}
       {data?.status === "ok" && ha?.enabled && (
         <>
           <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 px-5 py-2 text-sm" data-testid="dhcp-kea-ha-settings">
@@ -132,6 +105,7 @@ export function DhcpKeaHa({ network, services }: DhcpKeaHaProps) {
             </dd>
           </dl>
           <KeaHaFindingList findings={data.findings} testId="dhcp-kea-ha-checks" />
+          <DhcpKeaHaState hostId={network.host_id} />
         </>
       )}
     </section>

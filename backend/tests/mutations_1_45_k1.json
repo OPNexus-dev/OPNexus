@@ -1,0 +1,30 @@
+[
+ {
+  "name": "HA is switched on without a pair of peers and nothing is said",
+  "file": "app/services/kea_ha_guard.py",
+  "old": "        if peers is not None and not valid_pair(peers):\n            blocks.append(_risk(\"kea_ha_peers_invalid\", **_counts(peers)))\n        if peers is not None:",
+  "new": "        if peers is not None and not valid_pair(peers):\n            pass\n        if peers is not None:",
+  "tests": "tests/test_kea_ha_guard.py -k \"pair_of_peers or exactly_one_primary\""
+ },
+ {
+  "name": "a peer of a running HA pair can be deleted",
+  "file": "app/services/kea_ha_guard.py",
+  "old": "        if ctx.get(\"ha_on\"):\n            blocks.append(_risk(\"kea_ha_delete_peer_while_on\"",
+  "new": "        if False:\n            blocks.append(_risk(\"kea_ha_delete_peer_while_on\"",
+  "tests": "tests/test_kea_ha_guard.py -k \"deleted\""
+ },
+ {
+  "name": "a name that is no peer name does not stop HA from being switched on",
+  "file": "app/services/kea_ha_guard.py",
+  "old": "            if missing:\n                blocks.append(_risk(\"kea_ha_name_not_in_peers\", names=_names(sorted(set(missing)))",
+  "new": "            if False:\n                blocks.append(_risk(\"kea_ha_name_not_in_peers\", names=_names(sorted(set(missing)))",
+  "tests": "tests/test_kea_ha_guard.py -k \"no_peer_name or host_name_is_no_peer_name\""
+ },
+ {
+  "name": "an explicit server name while Kea is synced is only a risk or nothing",
+  "file": "app/services/kea_ha_guard.py",
+  "old": "        blocks.append(_risk(\"kea_ha_name_explicit_synced\", name=name[:80]))",
+  "new": "        pass",
+  "tests": "tests/test_kea_ha_guard.py -k \"explicit_server_name\""
+ }
+]

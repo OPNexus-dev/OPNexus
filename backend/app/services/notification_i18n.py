@@ -87,6 +87,7 @@ LABELS_EN = {
     "rule_expiry_problem": "Rule expiry not carried out",
     "network_batch_partial": "Batch change did not end cleanly",
     "dhcp_pool_exhausted": "DHCP pool almost full",
+    "kea_ha_partner": "Kea HA: partner not reachable",
     "test": "Test notification",
 }
 
@@ -101,7 +102,7 @@ KEYS_EN = {
     "termin": "scheduled_for", "schweregrad": "severity", "rolle_partner": "partner_role", "regeln": "rules",
     "paketverlust_prozent": "packet_loss_percent", "latenz_ms": "latency_ms", "letzter_abgleich": "last_sync",
     "lesezugriff": "read_access", "endpunkt": "endpoint", "fehlendes_recht": "missing_privilege",
-    "gesamt_gb": "total_gb",
+    "gesamt_gb": "total_gb", "dauer_min": "duration_min", "schwelle_min": "threshold_min",
 }
 
 # Whole values (hints, states, labels, severities).
@@ -124,6 +125,9 @@ VALUES_EN = {
     # DHCP pool (P2-08)
     "Der Adressbereich ist fast voll: neue Geräte bekommen bald keine Adresse mehr. Den Bereich vergrößern, einen weiteren anlegen oder die alten Leases prüfen.":
         "The address pool is almost full: new devices will soon get no address. Enlarge the pool, add another one or check the old leases.",
+    # Kea HA (1.45 K4)
+    "Das Kea-HA-Paar arbeitet ohne Partner: fällt auch diese Firewall aus, gibt es kein DHCP mehr. Den Partner und die Verbindung zwischen den beiden Kea-Diensten prüfen (Peer-Adresse und -Port).":
+        "The Kea HA pair is running without its partner: if this firewall fails too, there is no DHCP any more. Check the partner and the connection between the two Kea services (peer address and port).",
     # services
     "Dienst läuft nicht mehr; absichtlich gestoppt? Dann aus der Überwachungsliste nehmen.":
         "The service is no longer running; stopped on purpose? Then remove it from the watch list.",
@@ -168,6 +172,7 @@ _SUBSTITUTIONS_EN = [
     (_NETWORK_OBJECT_RE, lambda m: _NETWORK_OBJECTS_EN[m.group(1)] + " "),
     (re.compile(r"^Sync steht seit über (\d+) h aus$"), r"sync pending for over \1 h"),
     (re.compile(r"^Festplatte "), "Disk "),
+    (re.compile(r"^(.+) \(Firewall-Zeit\)$"), r"\1 (firewall time)"),
     (re.compile(r"\bPaketverlust\b"), "Packet loss"),
     (re.compile(r"\bLatenz\b"), "Latency"),
     (re.compile(r'^Dem API-Benutzer fehlt das Recht, (.+) zu lesen \(OPNsense-Berechtigung "(.+)"\)\. Alarme, die darauf beruhen, können nicht auslösen\.$'),
@@ -208,11 +213,12 @@ _KIND_NAMES = {
     "ipsec": ("IPsec-Tunnel", "IPsec tunnel"), "openvpn": ("OpenVPN-Instanz", "OpenVPN instance"), "wireguard": ("WireGuard-Tunnel", "WireGuard tunnel"),
     "certificate": ("Zertifikat", "Certificate"), "acme_account": ("ACME-Konto", "ACME account"), "acme_request": ("ACME-Zertifikat", "ACME certificate"),
     "network": ("Netzwerkänderung", "Network change"), "network_batch": ("Sammeländerung", "Batch change"), "rule_order": ("Regelreihenfolge", "Rule order"),
+    "ha_sync": ("HA-Konfigurationsabgleich", "HA config sync"),
 }
 _ACTION_NAMES = {
     "deploy": ("ausrollen", "deploy"), "remove": ("von der Firewall entfernen", "remove from the firewall"), "delete": ("löschen", "delete"),
     "push": ("übertragen", "push"), "register": ("registrieren", "register"), "sign": ("signieren", "sign"), "reassert": ("Reihenfolge durchsetzen", "enforce the order"),
-    "move": ("verschieben", "move"), "execute": ("ausführen", "execute"),
+    "move": ("verschieben", "move"), "execute": ("ausführen", "execute"), "restart": ("jetzt auslösen", "trigger now"),
 }
 _OUTCOME = {  # outcome -> (German, English): what became of a request
     "executed": ("ausgeführt", "executed"), "failed": ("ausgeführt, aber fehlgeschlagen", "executed, but failed"),

@@ -16,6 +16,7 @@ export type DhcpOptionsProps = TableProps & {
 
 const LISTS: { kind: NetworkKind; service: "kea" | "dnsmasq" }[] = [
   { kind: "kea_option", service: "kea" },
+  { kind: "kea_peer", service: "kea" },
   { kind: "dnsmasq_option", service: "dnsmasq" },
   { kind: "dnsmasq_boot", service: "dnsmasq" },
   { kind: "dnsmasq_tag", service: "dnsmasq" },
@@ -29,7 +30,10 @@ export function DhcpOptions({ network, onChange, readOnly, services, reloadKey }
     <div data-testid="dhcp-options">
       <p className="border-b border-slate-200 bg-slate-50 px-5 py-2 text-xs font-semibold uppercase text-slate-500">{t("network.dhcp.options.title")}</p>
       {shown.map((l) => (
-        <NetworkObjectSection key={l.kind} hostId={network.host_id} kind={l.kind} title={t(`network.kinds.${l.kind}`)} reloadKey={reloadKey} readOnly={readOnly} onChange={onChange} />
+        <div key={l.kind}>
+          <NetworkObjectSection hostId={network.host_id} kind={l.kind} title={t(`network.kinds.${l.kind}`)} reloadKey={reloadKey} readOnly={readOnly} onChange={onChange} />
+          {l.kind === "kea_peer" && <p className="px-5 pb-2 text-xs text-slate-500" data-testid="dhcp-kea-peer-hint">{t("dhcp.kea.peer.hint")}</p>}
+        </div>
       ))}
     </div>
   );

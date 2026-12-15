@@ -4,11 +4,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.errors import ErrorCode, api_error
 from app.database import get_db
 from app.models import OpnsenseHost
-from app.services import opnsense_client as client, audit_service
+from app.services import dhcp_service, opnsense_client as client, audit_service
 from app.services.host_maintenance_service import ensure_no_maintenance
 from app.services.policy_service import policy_lock
 
 router = APIRouter(prefix="/hosts/{host_id}/services", tags=["host-services"])
+
+DHCP_SERVICE_PREFIXES = ("dnsmasq", "kea", "dhcpd", "isc")      # the services whose state dhcp_service.detect caches
 
 
 async def host_or_404(db: AsyncSession, host_id: uuid.UUID) -> OpnsenseHost:
@@ -51,6 +53,8 @@ async def _control(host_id: uuid.UUID, name: str, action: str, fn, db: AsyncSess
     )
     try:
         result = await fn(host, name)
+        if name.split("/")[0].lower().startswith(DHCP_SERVICE_PREFIXES):
+            dhcp_service.forget(host.id)       # live 1.45 (L-K1): the cached DHCP detection (five minutes) made the maintenance advice miss a Kea that was stopped on this page
         message = f"Dienst '{name}' {action} übergeben."
         await audit_service.persist(
             kind="host", action=action, status="accepted",

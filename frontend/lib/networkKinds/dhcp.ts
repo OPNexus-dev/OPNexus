@@ -106,5 +106,15 @@ export const DHCP_KIND_FIELDS: Record<DhcpKind, FieldDef[]> = {
     { name: "general.interfaces", type: "multiselect", hint: "network.hint.keaInterfaces" },
     { name: "general.valid_lifetime", type: "text", pattern: /^[0-9]{1,10}$/ },
     { name: "general.fwrules", type: "check", hint: "network.hint.keaFwrules" },
+    // 1.45 K1: the high availability of Kea (the peers are the kind kea_peer). An empty name = every node takes its own host name (right while Kea is in the OPNsense sync).
+    { name: "ha.enabled", type: "check", hint: "network.hint.keaHaEnabled" },
+    { name: "ha.this_server_name", type: "text", hint: "network.hint.keaHaName", pattern: /^[0-9a-zA-Z.:\-,_]{0,1024}$/ },
+    { name: "ha.max_unacked_clients", type: "text", hint: "network.hint.keaHaUnacked", pattern: /^[0-9]{1,5}$/ },
+  ],
+  // 1.45 K1: a peer of the Kea HA pair. Exactly two (one primary, one standby); name and URL are each unique; the URL needs a port of its own (not the one of the Control Agent).
+  kea_peer: [
+    { name: "name", type: "text", hint: "network.hint.keaPeerName" },
+    { name: "role", type: "select" },
+    { name: "url", type: "text", hint: "network.hint.keaPeerUrl", pattern: /^https?:\/\/[^\s@]+$/ },
   ],
 };

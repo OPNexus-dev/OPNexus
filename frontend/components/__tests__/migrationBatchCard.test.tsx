@@ -34,15 +34,16 @@ const stats = { total: 2, in_pool: 0, without_ip: 1, with_own_options: 0, with_c
 const report = (over: Partial<MigrationReport> = {}): MigrationReport => ({
   target: "kea",
   interfaces: [{
-    key: "lan", label: "LAN", enabled: true, network: "192.0.2.0/24", counts: {}, staticmaps: stats,
+    key: "lan", label: "LAN", enabled: true, network: "192.0.2.0/24", address: "192.0.2.1", vips: [], no_dhcp: "", counts: {}, staticmaps: stats,
     items: [
       item({ id: "lan/network/subnet" }),
       item({ id: "lan/staticmap/1", category: "staticmap", params: { n: 1 } }),
       item({ id: "lan/staticmap/2", category: "staticmap", verdict: "manual", reason: "reservation_without_ip", targets: [], params: { n: 2 } }),
     ],
-  }, { key: "opt1", label: "", enabled: false, network: "", counts: {}, staticmaps: stats, items: [] }],
+  }, { key: "opt1", label: "", enabled: false, network: "", address: "", vips: [], no_dhcp: "", counts: {}, staticmaps: stats, items: [] }],
   summary: {}, categories: {}, reasons: {}, notes: [],
-  stats: { interfaces: 2, enabled_interfaces: 1, interfaces_without_ipv4: 0, ranges: 0, pools: 0, staticmaps: 2, staticmaps_skipped: 0, staticmaps_in_pool: 0, staticmaps_without_ip: 1,
+  todo: [], todo_total: 0,
+  stats: { interfaces: 2, interfaces_no_dhcp: 0, enabled_interfaces: 1, interfaces_without_ipv4: 0, ranges: 0, pools: 0, staticmaps: 2, staticmaps_skipped: 0, staticmaps_in_pool: 0, staticmaps_without_ip: 1,
            staticmaps_with_own_options: 0, staticmaps_with_client_id: 0, macs_on_several_interfaces: 0, failover_interfaces: 0, ddns_interfaces: 0 },
   details_hidden: false, values_hidden: false, fingerprint: "fp-1", ...over,
 });
@@ -174,5 +175,57 @@ describe("the stage 2 card of the move report", () => {
     expect(screen.getByTestId("migration-batch-plan")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("dhcp.migration.batch.interface"), { target: { value: "opt2" } });
     expect(screen.queryByTestId("migration-batch-plan")).toBeNull();
+  });
+});
+
+
+describe("1.45 H5 (a): a virtual IP as DNS server and router", () => {
+  const withVips = () => {
+    const r = report();
+    r.interfaces[0] = { ...r.interfaces[0], vips: [{ address: "192.0.2.2", mode: "carp", vhid: "10" }], items: [item({ id: "lan/network/subnet", hints: ["autocollect_filled_on_save"] }), ...r.interfaces[0].items.slice(1)] };
+    return r;
+  };
+
+  it("offers the choice where ISC sends the interface address and sends only a chosen virtual IP", async () => {
+    planMigrationBatch.mockResolvedValue(planAnswer());
+    renderCard(withVips());
+    expect(screen.getByTestId("migration-vip-dns")).toBeInTheDocument();
+    await prepare();
+    expect(planMigrationBatch.mock.calls[0][1]).not.toHaveProperty("dns_override");          // the default: the interface address, nothing is sent
+    fireEvent.change(screen.getByLabelText("dhcp.migration.vip.dns"), { target: { value: "192.0.2.2" } });
+    fireEvent.change(screen.getByLabelText("dhcp.migration.vip.gateway"), { target: { value: "192.0.2.2" } });
+    await prepare();
+    expect(planMigrationBatch.mock.calls[1][1]).toMatchObject({ interface: "lan", dns_override: { lan: "192.0.2.2" }, gateway_override: { lan: "192.0.2.2" } });
+  });
+
+  it("offers nothing without a virtual IP, or where ISC sets the value itself", () => {
+    renderCard();
+    expect(screen.queryByTestId("migration-vip-dns")).toBeNull();
+    const r = withVips();
+    r.interfaces[0].items = [item({ id: "lan/network/subnet" }), ...r.interfaces[0].items.slice(1)];      // collection off, no `dns_default_interface` item: ISC names its own DNS
+    renderCard(r);
+    expect(screen.queryByTestId("migration-vip-dns")).toBeNull();
+  });
+
+  it("drops a plan that was made before the choice changed", async () => {
+    planMigrationBatch.mockResolvedValue(planAnswer());
+    renderCard(withVips());
+    await prepare();
+    expect(await screen.findByTestId("migration-batch-plan")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("dhcp.migration.vip.dns"), { target: { value: "192.0.2.2" } });
+    expect(screen.queryByTestId("migration-batch-plan")).toBeNull();
+  });
+
+  it("1.45 K2: asks for the switch-Kea-on row only when the box is ticked, and drops an older plan when it is toggled", async () => {
+    planMigrationBatch.mockResolvedValue(planAnswer({ enables_kea: true, notes: ["kea_switched_on_by_batch"] }));
+    renderCard();
+    await prepare();
+    expect(planMigrationBatch.mock.calls[0][1]).not.toHaveProperty("enable_kea");
+    expect(screen.getByTestId("migration-batch-plan")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("migration-batch-enable-kea"));
+    expect(screen.queryByTestId("migration-batch-plan")).not.toBeInTheDocument();
+    await prepare();
+    expect(planMigrationBatch.mock.calls[1][1]).toMatchObject({ interface: "lan", enable_kea: true });
+    expect(screen.getByTestId("migration-batch-note-kea_switched_on_by_batch")).toBeInTheDocument();
   });
 });

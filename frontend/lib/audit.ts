@@ -1,5 +1,43 @@
 import type { BadgeTone } from "@/components/ui/Badge";
 
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+/** Text of an audit `kind`, `action` or `status`; the raw value when nothing is known for it. A change of a network object is written as `<kind>.<add|set|del>`
+ *  (`dns_host.set`): there is one text per verb and the name of the kind comes from `network.kinds`, so a new kind needs no entry here.
+ *  A status can mean something else for one kind (`saved`: a network batch is saved and NOT applied, a maintenance window exception is saved and live): give the
+ *  kind of the event as well and `audit.statusByKind.<kind>.<status>` wins over `audit.status.<status>`. */
+export function auditLabel(t: Translate, ns: "kind" | "action" | "status", value: string, kind?: string): string {
+  if (ns === "status" && kind) {
+    const own = t(`audit.statusByKind.${kind}.${value}`);
+    if (own !== `audit.statusByKind.${kind}.${value}`) return own;
+  }
+  const key = `audit.${ns}.${value}`;
+  const text = t(key);
+  if (text !== key) return text;
+  if (ns === "action") {
+    const match = /^(.+)\.(add|set|del)$/.exec(value);
+    if (match) {
+      const kindKey = `network.kinds.${match[1]}`;
+      const kind = t(kindKey);
+      if (kind !== kindKey) return t(`audit.networkAction.${match[2]}`, { kind });
+    }
+  }
+  return value;
+}
+
+/** What an audit row calls its object. The audit keeps the raw name of the object (a service of the firewall `kea-dhcp`, or the kind of an unnamed object
+ *  `kea_settings`); the page shows the translated name of the kind (`network.kinds.<kind>`) or of the service (`audit.entity.<name>`), and any other name as it is. */
+export function auditEntityLabel(t: Translate, name: string | null | undefined): string | null {
+  if (!name) return null;
+  // only the shape of a kind (`kea_settings`) is looked up as one: an object a person named "vlan" or "rule" keeps its own name
+  const keys = [`audit.entity.${name}`, ...(/^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(name) ? [`network.kinds.${name}`] : [])];
+  for (const key of keys) {
+    const text = t(key);
+    if (text !== key) return text;
+  }
+  return name;
+}
+
 /** Colour of an audit result/step state. The text always comes with the colour, so this never carries meaning alone. */
 export function auditTone(status: string): BadgeTone {
   switch (status) {
@@ -9,7 +47,23 @@ export function auditTone(status: string): BadgeTone {
     case "revert_failed":
     case "denied":
     case "rejected":
+    case "failed":
+    case "apply_failed":
+    case "aborted":
       return "danger";
+    case "applied":
+    case "ok":
+    case "completed":
+    case "succeeded":
+    case "done":
+    case "verified":
+    case "confirmed":
+      return "success";
+    case "unverified":
+    case "saved":
+    case "apply_uncertain":
+    case "partial":
+      return "warning";
     case "pending":
     case "starting":
     case "submitted":
@@ -32,7 +86,7 @@ export function sinceFor(range: string, now: Date = new Date()): string {
 }
 
 /** Kinds the audit list and the change report can be filtered by (the middleware's `kind` values). */
-export const AUDIT_KINDS = ["rule","rule_cleanup","alias","port_forward","one_to_one","outbound_nat","host","user","role","auth","backup","ipsec_tunnel","openvpn_instance","wireguard_tunnel","certificate","acme","notification","gui_access","system"];
+export const AUDIT_KINDS = ["rule","rule_cleanup","alias","port_forward","one_to_one","outbound_nat","host","user","role","auth","backup","network","network_batch","dns","dhcp","ipsec_tunnel","openvpn_instance","wireguard_tunnel","certificate","acme","notification","gui_access","system"];
 
 /** `YYYY-MM-DD` of a date in the browser's time zone (what a date input holds). */
 export function dateInputValue(date: Date): string {

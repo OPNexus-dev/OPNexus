@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { canPlan, checklistKeys, isWarningNote, planIsStale, selectionFor, skipReasonKey, skippedByReason, MigrationInterface, MigrationItem, MigrationReport, needsAttention, percentSettled, sortedReasons, subjectText, visibleItems } from "@/lib/dhcpMigration";
+import { canPlan, checklistKeys, isWarningNote, noDhcpInterfaces, overrideApplies, overrideFields, planIsStale, selectionFor, skipReasonKey, skippedByReason, MigrationInterface, MigrationItem, MigrationReport, needsAttention, percentSettled, sortedReasons, subjectText, visibleItems } from "@/lib/dhcpMigration";
 
 const item = (over: Partial<MigrationItem>): MigrationItem => ({
   id: "lan/range/range", interface: "lan", category: "range", source: "range", verdict: "direct", reason: "", hints: [], params: {}, targets: [], depends_on: [], subject: null, ...over,
 });
 const iface = (items: MigrationItem[]): MigrationInterface => ({
-  key: "lan", label: "LAN", enabled: true, network: "192.0.2.0/24", items, counts: {},
+  key: "lan", label: "LAN", enabled: true, network: "192.0.2.0/24", address: "192.0.2.1", vips: [], no_dhcp: "", items, counts: {},
   staticmaps: { total: 0, in_pool: 0, without_ip: 0, with_own_options: 0, with_client_id: 0, mac_on_other_interface: 0 },
 });
 const report = (summary: Record<string, number>, reasons: Record<string, number> = {}): MigrationReport => ({
-  target: "kea", interfaces: [], summary, categories: {}, reasons, notes: [], details_hidden: false, values_hidden: false,
-  stats: { interfaces: 0, enabled_interfaces: 0, interfaces_without_ipv4: 0, ranges: 0, pools: 0, staticmaps: 0, staticmaps_skipped: 0, staticmaps_in_pool: 0, staticmaps_without_ip: 0,
+  target: "kea", interfaces: [], summary, categories: {}, reasons, todo: [], todo_total: 0, notes: [], details_hidden: false, values_hidden: false,
+  stats: { interfaces: 0, interfaces_no_dhcp: 0, enabled_interfaces: 0, interfaces_without_ipv4: 0, ranges: 0, pools: 0, staticmaps: 0, staticmaps_skipped: 0, staticmaps_in_pool: 0, staticmaps_without_ip: 0,
            staticmaps_with_own_options: 0, staticmaps_with_client_id: 0, macs_on_several_interfaces: 0, failover_interfaces: 0, ddns_interfaces: 0 },
 });
 
@@ -112,5 +112,34 @@ describe("the helpers of the batch plan", () => {
   it("counts the skipped elements by reason, the most frequent first", () => {
     const sk = (reason: string) => ({ id: reason, category: "x", source: "x", verdict: "manual" as const, reason });
     expect(skippedByReason({ skipped: [sk("b"), sk("a"), sk("b"), sk("c"), sk("a")] })).toEqual([["a", 2], ["b", 2], ["c", 1]]);
+  });
+});
+
+
+describe("1.45 H5", () => {
+  const sub = (hints: string[] = [], verdict: MigrationItem["verdict"] = "direct") => ({ id: "lan/network/subnet", interface: "lan", category: "network", source: "subnet", verdict, reason: "", hints, params: {}, targets: [], depends_on: [], subject: null }) as MigrationItem;
+  const vip = { address: "192.0.2.2", mode: "carp", vhid: "10" };
+
+  it("an interface without DHCP after the move cannot be planned and is listed", () => {
+    expect(canPlan({ ...iface([]), no_dhcp: "interface_down" })).toBe(false);
+    expect(noDhcpInterfaces({ interfaces: [iface([]), { ...iface([]), key: "opt1", no_dhcp: "interface_off" }] } as MigrationReport).map((i) => i.key)).toEqual(["opt1"]);
+    expect(isWarningNote("no_dhcp_after")).toBe(true);
+  });
+
+  it("the virtual IP is offered only with a virtual IP, a subnet that is created and a value that is the interface address", () => {
+    expect(overrideApplies({ ...iface([sub(["autocollect_filled_on_save"])]), vips: [] }, "dns")).toBe(false);
+    expect(overrideApplies({ ...iface([sub(["autocollect_filled_on_save"])]), vips: [vip] }, "dns")).toBe(true);
+    expect(overrideApplies({ ...iface([sub(["autocollect_filled_on_save"], "conflict")]), vips: [vip] }, "gateway")).toBe(false);
+    expect(overrideApplies({ ...iface([sub(["autocollect_off"])]), vips: [vip] }, "dns")).toBe(false);
+    const own = { id: "lan/option/dnsserver", interface: "lan", category: "option", source: "dnsserver", verdict: "adapted", reason: "dns_default_interface", hints: [], params: {}, targets: [], depends_on: [], subject: null } as MigrationItem;
+    expect(overrideApplies({ ...iface([sub(["autocollect_off"]), own]), vips: [vip] }, "dns")).toBe(true);
+    expect(overrideApplies({ ...iface([sub(["autocollect_off"]), own]), vips: [vip] }, "gateway")).toBe(false);
+  });
+
+  it("only a choice that applies goes into the request", () => {
+    const i = { ...iface([sub(["autocollect_filled_on_save"])]), vips: [vip] };
+    expect(overrideFields(i, "", "")).toEqual({});
+    expect(overrideFields(i, "192.0.2.2", "")).toEqual({ dns_override: { lan: "192.0.2.2" } });
+    expect(overrideFields({ ...i, vips: [] }, "192.0.2.2", "192.0.2.2")).toEqual({});
   });
 });

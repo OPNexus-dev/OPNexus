@@ -410,6 +410,9 @@ def kea_with_ha(respx_mock, *bases, ha=True, peer_secret=None):
     for base in bases:
         respx_mock.get(f"{base}/api/kea/dhcpv4/get").mock(return_value=httpx.Response(200, json=answer))
         respx_mock.get(f"{base}/api/kea/dhcpv4/searchPeer").mock(return_value=httpx.Response(200, json=peers))
+        # 1.45 H6: with HA on, kea_ha_service.read also asks the Control Agent and the service state (two more GETs per node)
+        respx_mock.get(f"{base}/api/kea/ctrl_agent/get").mock(return_value=httpx.Response(200, json=load("kea_ctrl_agent_get")))
+        respx_mock.get(f"{base}/api/kea/service/status").mock(return_value=httpx.Response(200, json=load("kea_service_status_running")))
 
 
 @pytest.mark.asyncio

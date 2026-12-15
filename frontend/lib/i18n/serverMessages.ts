@@ -228,6 +228,7 @@ export const serverMessagesEn: Array<[string | RegExp, string]> = [
   ["Bitte eine ganze Zahl angeben", "Please enter a whole number"],
   ["Bitte Ja oder Nein angeben", "Please answer yes or no"],
   ["Der Adressbereich ist fast voll: neue Geräte bekommen bald keine Adresse mehr. Den Bereich vergrößern, einen weiteren anlegen oder die alten Leases prüfen.", "The address pool is almost full: new devices will soon get no address. Enlarge the pool, add another one or check the old leases."],
+  ["Das Kea-HA-Paar arbeitet ohne Partner: fällt auch diese Firewall aus, gibt es kein DHCP mehr. Den Partner und die Verbindung zwischen den beiden Kea-Diensten prüfen (Peer-Adresse und -Port).", "The Kea HA pair is running without its partner: if this firewall fails too, there is no DHCP any more. Check the partner and the connection between the two Kea services (peer address and port)."],
   ["Kein Syslog-Ziel konfiguriert", "No syslog target configured"],
   ["Keine Webhook-URL konfiguriert", "No webhook URL configured"],
   ["Kein Kanal eingeschaltet", "No channel switched on"],
@@ -278,6 +279,7 @@ export const serverMessagesEn: Array<[string | RegExp, string]> = [
   ["fehlt auf einem Knoten", "missing on a node"],
   ["Einstellungen weichen ab", "settings differ"],
   [/^Sync steht seit über (?<hours>\w+) h aus$/, "sync pending for over {hours} h"],
+  [/^(?<time>[\d:T -]+) \(Firewall-Zeit\)$/, "{time} (firewall time)"],
   ["keine aktuellen Messwerte", "no current measurements"],
   ["Arbeitsspeicher", "Memory"],
   ["CPU-Last (pro Thread)", "CPU load (per thread)"],
@@ -389,6 +391,8 @@ export const serverMessagesEn: Array<[string | RegExp, string]> = [
   [/^Boot-Environment (?<name>\S+) aktiviert, Neustart übergeben\. Nach dem Start Version prüfen \(erwartet (?<version>\S+)\) und Wartung abschließen\. Alles, was seit dem Rückweg-Punkt auf der Firewall geändert wurde, ist danach nicht mehr vorhanden: zentrale Objekte über die Vorschau neu ausrollen\. (?<n>\d+) Deployment\(s\) als unklar markiert\.$/, "Boot environment {name} activated, reboot handed over. After the start, check the version (expected {version}) and complete the maintenance. Everything changed on the firewall since the rollback point is gone afterwards: redeploy the central objects through the preview. {n} deployment(s) marked as unclear."],
   [/^Boot-Environment (?<name>\S+) aktiviert, Neustart übergeben\. Nach dem Start Version prüfen \(erwartet (?<version>\S+)\) und Wartung abschließen\. Alles, was seit dem Rückweg-Punkt auf der Firewall geändert wurde, ist danach nicht mehr vorhanden: zentrale Objekte über die Vorschau neu ausrollen\.$/, "Boot environment {name} activated, reboot handed over. After the start, check the version (expected {version}) and complete the maintenance. Everything changed on the firewall since the rollback point is gone afterwards: redeploy the central objects through the preview."],
   [/^Boot-Environment (?<name>\S+) ist nicht für den nächsten Start vorgemerkt$/, "Boot environment {name} is not marked for the next start"],
+  ["CARP-Übergabe automatisch bestätigt: dieser Host ist BACKUP im Wartungsmodus, der Partner ist MASTER (beobachtet).", "CARP handover confirmed automatically: this host is BACKUP in maintenance mode, the partner is MASTER (observed)."],
+  ["CARP-Normalbetrieb automatisch bestätigt: Wartungsmodus aus, MASTER und BACKUP vorhanden (beobachtet).", "CARP normal operation confirmed automatically: maintenance mode off, MASTER and BACKUP present (observed)."],
   ["CARP-Übergabe angefordert. Prüfen, dass der Partner MASTER und dieser Host BACKUP ist.", "CARP handover requested. Check that the partner is MASTER and this host is BACKUP."],
   ["Normalen CARP-Betrieb angefordert. Rollen und Erreichbarkeit beider Hosts prüfen.", "Normal CARP operation requested. Check the roles and reachability of both hosts."],
   [/^CARP-Ausgang unklar: (?<detail>[\s\S]*)\. Nicht erneut klicken; Rollen zuerst prüfen\.$/, "CARP outcome unclear: {detail}. Do not click again; check the roles first."],
@@ -429,9 +433,16 @@ export const serverMessagesEn: Array<[string | RegExp, string]> = [
   [/^Automatischer Rückschalt-Zeitpunkt: (?<time>[\s\S]*)$/, "Automatic switch-back time: {time}"],
   [/^Dienst '(?<name>[\s\S]+)' (?<action>\S+) übergeben\.$/, "Service '{name}' {action} submitted."],
   ["CARP-Übergabe", "CARP handover"],
+  ["Firmware-Rückweg", "Firmware rollback"],
+  ["CARP-Normalbetrieb", "CARP normal operation"],
+  ["Neustart", "Reboot"],
+  ["Firmware-Update", "Firmware update"],
+  ["Major-Upgrade", "Major upgrade"],
 
   // --- maintenance blockers ------------------------------------------------
   ["Offene Bestätigung oder fehlgeschlagener Rollback im Host/Cluster.", "Open confirmation or failed rollback in the host/cluster."],
+  // Names the open action (host_maintenance_service._shared_change_blockers); the maintenance pages read it apart themselves (lib/maintenanceNotices.ts).
+  [/^Eine frühere Wartungsaktion \((?<operations>[\s\S]+)\) im Host\/Cluster muss zuerst geprüft und abgeschlossen werden\.$/, "An earlier maintenance action ({operations}) in the host/cluster must be checked and completed first."],
   ["Eine frühere Wartungsaktion im Host/Cluster muss zuerst geprüft und abgeschlossen werden.", "An earlier maintenance action in the host/cluster must be checked and completed first."],
   ["Eine Wiederherstellung im Host/Cluster ist offen und muss zuerst bestätigt oder abgebrochen werden.", "A restore in the host/cluster is open and must be confirmed or cancelled first."],
   ["Firmware-Auftrag läuft oder Status ist unbekannt.", "A firmware job is running or the status is unknown."],
@@ -520,4 +531,5 @@ export const serverMessagesEn: Array<[string | RegExp, string]> = [
   ["Einstellungen der Freigabepflicht geändert", "Approval settings changed"],
   [/^Antrag zurückgezogen: (?<reason>[\s\S]+)$/, "Request withdrawn: {reason}"],
   ["Sammeländerung ohne Ende: der Prozess wurde unterbrochen", "Batch change without an end: the process was interrupted"],
+  [/^Dienst (?<service>[^ ]+) wird nicht über die Synchronisation neu gestartet$/, "Service {service} is not restarted through the synchronisation"],
 ];

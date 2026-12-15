@@ -40,6 +40,10 @@ class NetworkBatchRequest(BaseModel):
     # configuration as read then: a batch of this source older than `isc_migration.ISC_MAX_AGE_S` is refused by `validate_request` at preview AND at execute, so an
     # approval that is used hours later is refused too (plan again). Decides nothing else and is not part of the token. Ignored for the other sources.
     planned_at: int | None = Field(default=None, ge=0, le=4_102_444_800)
+    # 1.45 K2: save the rows but do not apply them (no `reconfigure`): the rows are written and read back, the batch ends as `saved`, and the apply is a call of its own
+    # (`POST .../network/batches/{batch_id}/apply`). Only for a batch that holds Kea rows only (`validate_request`: `defer_kea_only`). The HA assistant needs it to put
+    # the copy of the configuration to the partner BETWEEN saving and applying (LIVE-K0: about 21 s without DHCP instead of 66 s).
+    defer_apply: bool = False
 
     @field_validator("label")
     @classmethod
@@ -116,15 +120,24 @@ class NetworkBatchPreview(BaseModel):
     counts: dict[str, int]
     revisions_max: int
     budget_s: int
+    deferred: bool = False        # the batch was asked to save without applying (`defer_apply`)
 
 
 class NetworkBatchResult(BaseModel):
-    status: Literal["applied", "unverified"]
+    status: Literal["applied", "unverified", "saved"]
     batch_id: str
     backup_id: str
     created: dict[str, str] = Field(default_factory=dict)       # row index -> uuid of the object the row added
     rows: list[dict[str, Any]] = []                             # per written row: index, kind, action, uuid, verified, mismatches
-    apply: dict[str, str] = Field(default_factory=dict)         # service -> ok
+    apply: dict[str, str] = Field(default_factory=dict)         # service -> ok (deferred: "deferred", the apply is still to come)
     verified: bool
     unverified_rows: list[int] = []
+    duration_ms: int
+
+
+class NetworkBatchApplied(BaseModel):
+    """The answer of the apply of a saved batch (1.45 K2)."""
+    status: Literal["applied", "unverified"]
+    batch_id: str
+    apply: dict[str, str] = Field(default_factory=dict)         # service -> ok | failed | not_running | unknown
     duration_ms: int

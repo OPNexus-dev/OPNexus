@@ -1,0 +1,21 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-14",
+    "note": "versions of the sync target"
+  },
+  "response": {
+    "base": {
+      "version": "26.7.10"
+    },
+    "firmware": {
+      "version": "26.7.10",
+      "_my_version": "26.7.10"
+    },
+    "kernel": {
+      "version": "26.7.10"
+    }
+  }
+}

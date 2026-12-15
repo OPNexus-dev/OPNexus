@@ -12,14 +12,14 @@ import { MenuAction } from "@/components/ui/ActionMenu";
 import { Column, DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { api, Host } from "@/lib/api";
+import { api } from "@/lib/api";
 import {
-  AddressConflict, AddressConflicts, AddressHit, AddressLeaseSearch, AddressSearch, FreeAddresses, hitHref, leaseQueryFor,
+  AddressConflict, AddressConflicts, AddressHit, AddressLeaseSearch, AddressSearch, FreeAddresses, KnownNetwork, hitHref, leaseQueryFor,
 } from "@/lib/addresses";
 import { useHolds } from "@/lib/usePermissions";
 import { ExternalLink, Search as SearchIcon, Wifi } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 
 const SOURCE_TONE: Record<string, BadgeTone> = { firewall: "info", interface: "neutral", vip: "neutral", nat_target: "neutral", isc_staticmap: "warning" };
 const dash = "–";
@@ -76,37 +76,42 @@ function Conflicts() {
   );
 }
 
-function FreeAddressesCard({ hosts }: { hosts: Host[] }) {
+function FreeAddressesCard() {
   const { t, errorMessage } = useLanguage();
-  const [hostId, setHostId] = useState("");
-  const [subnet, setSubnet] = useState("");
+  const [networks, setNetworks] = useState<KnownNetwork[] | null>(null);
+  const [network, setNetwork] = useState("");
   const [result, setResult] = useState<FreeAddresses | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!hostId || !subnet.trim()) return;
+  const find = (net: string) => {
+    if (!net) return;
     setBusy(true);
     setError(null);
     setResult(null);
-    api.getFreeAddresses(hostId, subnet.trim(), 10).then(setResult).catch((err) => setError(errorMessage(err, "addresses.free.failed"))).finally(() => setBusy(false));
+    api.getFreeAddressesInNetwork(net, 10).then(setResult).catch((err) => setError(errorMessage(err, "addresses.free.failed"))).finally(() => setBusy(false));
   };
+  useEffect(() => {
+    let cancelled = false;
+    api.getKnownNetworks().then((d) => {
+      if (cancelled) return;
+      setNetworks(d.networks);
+      if (d.networks.length > 0) { setNetwork(d.networks[0].network); find(d.networks[0].network); }
+    }).catch((err) => !cancelled && (setNetworks([]), setError(errorMessage(err, "addresses.free.failed"))));
+    return () => { cancelled = true; };
+    // the first network is searched once, when the list arrives
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <Section title={t("addresses.free.title")} info={t("addresses.free.info")} testId="addresses-free">
-      <form onSubmit={submit} className="flex flex-wrap items-end gap-3 px-5 py-3">
-        <label className="min-w-[12rem] flex-1 text-sm text-slate-600">
-          {t("addresses.free.host")}
-          <select value={hostId} onChange={(e) => setHostId(e.target.value)} className={`${inputClass} mt-1`}>
-            <option value="">{t("addresses.free.pickHost")}</option>
-            {hosts.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
-          </select>
-        </label>
-        <label className="min-w-[10rem] flex-1 text-sm text-slate-600">
-          {t("addresses.free.subnet")}
-          <input value={subnet} onChange={(e) => setSubnet(e.target.value)} placeholder="192.0.2.0/24" className={`${inputClass} mt-1 font-mono`} />
-        </label>
-        <Button type="submit" variant="outline" disabled={!hostId || !subnet.trim() || busy}>{t("addresses.free.find")}</Button>
-      </form>
+      <div className="flex flex-wrap items-center gap-3 px-5 py-3">
+        <select aria-label={t("addresses.free.network")} value={network} disabled={!networks || networks.length === 0} className={`${inputClass} flex-1 basis-60 font-mono`}
+          data-testid="addresses-free-network" onChange={(e) => { setNetwork(e.target.value); find(e.target.value); }}>
+          {networks?.map((n) => <option key={n.network} value={n.network}>{n.network} · {n.hosts.join(", ")}{n.wan ? ` · ${t("addresses.free.wanTag")}` : ""}</option>)}
+        </select>
+        <Button type="button" disabled={!network || busy} onClick={() => find(network)}><SearchIcon size={16} />{t("addresses.free.find")}</Button>
+      </div>
+      {networks && networks.length === 0 && !error && <Note testId="addresses-free-nonetworks">{t("addresses.free.noNetworks")}</Note>}
+      {networks?.find((n) => n.network === network)?.wan && <Note testId="addresses-free-wan">{t("addresses.free.wanNote")}</Note>}
       {error && <p role="alert" className="px-5 pb-3 text-sm text-slate-700" data-testid="addresses-free-error">{error}</p>}
       {result && (
         <div className="px-5 pb-3" data-testid="addresses-free-result">
@@ -130,9 +135,7 @@ function AddressesInner() {
   const [busy, setBusy] = useState(false);
   const [lease, setLease] = useState<AddressLeaseSearch | null>(null);
   const [leaseError, setLeaseError] = useState<string | null>(null);
-  const [hosts, setHosts] = useState<Host[]>([]);
 
-  useEffect(() => { api.listHosts().then(setHosts).catch(() => setHosts([])); }, []);
   // the live lease answer does not outlive the page
   useEffect(() => () => setLease(null), []);
 
@@ -215,7 +218,7 @@ function AddressesInner() {
         </Section>
       )}
       <Conflicts />
-      <FreeAddressesCard hosts={hosts.filter((h) => h.enabled)} />
+      <FreeAddressesCard />
     </div>
   );
 }

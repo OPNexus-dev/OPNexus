@@ -58,6 +58,19 @@ def test_summary_fields():
     assert out["started_at"] < out["ended_at"]
 
 
+def test_a_firewall_the_request_step_knows_only_by_id_gets_its_name_from_a_later_step():
+    out = summarize("c", [
+        _step("requested", 0, host_id="h1", host_name=None),
+        _step("pending", 1, host_id="h1", host_name="fw1"),
+        _step("accepted", 2, host_id="h1", host_name="fw1"),
+    ])
+    assert out["hosts"] == [{"id": "h1", "name": "fw1"}]
+    # the first name stays, a second firewall is a second entry, a name-less operation stays name-less
+    out = summarize("c", [_step("requested", 0, host_id="h1", host_name="fw1"), _step("pending", 1, host_id="h1", host_name="renamed"),
+                          _step("pending", 2, host_id="h2", host_name=None)])
+    assert out["hosts"] == [{"id": "h1", "name": "fw1"}, {"id": "h2", "name": None}]
+
+
 def test_a_bulk_operation_counts_its_objects():
     out = summarize("c", [
         _step("requested", 0, entity_id=None, entity_name=None),
@@ -166,3 +179,17 @@ async def test_the_ungrouped_list_is_unchanged(client):
     await _operation([("requested", {}), ("accepted", {})])
     page = (await client.get("/api/audit")).json()
     assert page["total"] == 2 and "details" in page["items"][0]
+
+
+def test_the_sync_of_the_kea_configuration_is_named_by_its_own_step_not_by_the_last_word_of_the_path():
+    """1.45 rc2 (F-F): the request step says "restart" (last path word) and names the firewall by its id; the step of the sync names the operation."""
+    out = summarize("c", [
+        _step("requested", 0, kind="host", action="restart", entity_id="host-uuid", entity_name=None),
+        _step("started", 1, kind="network", action="ha_sync.restart", entity_id=None, entity_name="kea-dhcp"),
+        _step("applied", 2, kind="network", action="ha_sync.restart", entity_id=None, entity_name="kea-dhcp"),
+        _step("accepted", 3, kind="host", action="restart", entity_id="host-uuid", entity_name=None, message="HTTP 200"),
+    ])
+    assert out["action"] == "ha_sync.restart" and out["entity_name"] == "kea-dhcp" and out["entities"] == 1
+    # any other restart keeps the word of the request
+    plain = summarize("c", [_step("requested", 0, kind="host", action="restart", entity_id="h", entity_name=None), _step("success", 1, kind="host", action="restart", entity_name="unbound")])
+    assert plain["action"] == "restart"

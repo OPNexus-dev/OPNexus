@@ -756,6 +756,42 @@
 "kea_option|set|iface": "f58548f0caad",
 "kea_option|set|kea_default_on": "1051dc7cb272",
 "kea_option|set|kea_sent": "c26f6048b67e",
+"kea_peer|add|dhcp_mac_unknown": "6947a4f93802",
+"kea_peer|add|dhcp_managed": "3d997f80c7b1",
+"kea_peer|add|dhcp_noguard": "808e92bf4e39",
+"kea_peer|add|dhcp_receiver": "4aecac00ae59",
+"kea_peer|add|dhcp_source_unknown_own": "355f68b90d2b",
+"kea_peer|add|dns_receiver": "8b3f5e008f11",
+"kea_peer|add|dns_source": "c024facc2308",
+"kea_peer|add|dns_unknown_noright": "a3480f3c8025",
+"kea_peer|add|empty": "6f04b495439a",
+"kea_peer|add|iface": "2499e1dc9324",
+"kea_peer|add|kea_default_on": "ddc18a2dbb59",
+"kea_peer|add|kea_sent": "0e5a3e8cc09c",
+"kea_peer|del|dhcp_mac_unknown": "63017057b108",
+"kea_peer|del|dhcp_managed": "d5cec1b3fd0d",
+"kea_peer|del|dhcp_noguard": "005127cecfbf",
+"kea_peer|del|dhcp_receiver": "47556bd72860",
+"kea_peer|del|dhcp_source_unknown_own": "a6f56852606c",
+"kea_peer|del|dns_receiver": "541480209385",
+"kea_peer|del|dns_source": "78d0fb1a5175",
+"kea_peer|del|dns_unknown_noright": "1b07e23f1a5a",
+"kea_peer|del|empty": "f98759273f48",
+"kea_peer|del|iface": "08b447fae3d9",
+"kea_peer|del|kea_default_on": "d7864d6a8861",
+"kea_peer|del|kea_sent": "353662520303",
+"kea_peer|set|dhcp_mac_unknown": "edeb3c0343c3",
+"kea_peer|set|dhcp_managed": "df994b0f0f9f",
+"kea_peer|set|dhcp_noguard": "37ead8a40ed4",
+"kea_peer|set|dhcp_receiver": "e125ccdffad7",
+"kea_peer|set|dhcp_source_unknown_own": "646c75a2bdcb",
+"kea_peer|set|dns_receiver": "4649091c8d51",
+"kea_peer|set|dns_source": "168b851b3517",
+"kea_peer|set|dns_unknown_noright": "4f72c7fa207c",
+"kea_peer|set|empty": "6146bd9d71e1",
+"kea_peer|set|iface": "5a49a5d13e2a",
+"kea_peer|set|kea_default_on": "7a1298d55734",
+"kea_peer|set|kea_sent": "b6e77589fe64",
 "kea_reservation|add|dhcp_mac_unknown": "be9d004f7490",
 "kea_reservation|add|dhcp_managed": "42b4f536e2ff",
 "kea_reservation|add|dhcp_noguard": "e2362f168f63",
@@ -1197,6 +1233,7 @@
 "dnsmasq_option": "dnsmasq",
 "dnsmasq_tag": "dnsmasq",
 "kea_option": "kea",
+"kea_peer": "kea",
 "kea_reservation": "kea",
 "kea_settings": "kea",
 "kea_subnet": "kea"
@@ -1428,6 +1465,11 @@
 "match_data",
 "match_encoding"
 ],
+"kea_peer": [
+"name",
+"role",
+"url"
+],
 "kea_reservation": [
 "client_id",
 "description",
@@ -1452,7 +1494,10 @@
 "general.enabled",
 "general.fwrules",
 "general.interfaces",
-"general.valid_lifetime"
+"general.valid_lifetime",
+"ha.enabled",
+"ha.max_unacked_clients",
+"ha.this_server_name"
 ],
 "kea_subnet": [
 "description",
@@ -1687,6 +1732,11 @@
 "data",
 "force",
 "description"
+],
+"kea_peer": [
+"name",
+"role",
+"url"
 ],
 "lagg": [
 "laggif",

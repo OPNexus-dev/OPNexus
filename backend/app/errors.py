@@ -153,6 +153,9 @@ class ErrorCode(str, Enum):
     NETWORK_BATCH_ROLLED_BACK = "NETWORK_BATCH_ROLLED_BACK"
     NETWORK_BATCH_PARTIAL = "NETWORK_BATCH_PARTIAL"
     NETWORK_BATCH_PLAN_TIMEOUT = "NETWORK_BATCH_PLAN_TIMEOUT"
+    NETWORK_BATCH_APPLY_REFUSED = "NETWORK_BATCH_APPLY_REFUSED"     # 1.45 K2: the apply of a saved batch does not apply (params: reason)
+    MIGRATION_THROTTLED = "MIGRATION_THROTTLED"                     # 1.45 H5: the check "ISC is off" was made a moment ago (params: wait)
+    MIGRATION_OVERRIDE_INVALID = "MIGRATION_OVERRIDE_INVALID"       # 1.45 H5: the DNS or router address chosen in the ISC move is not an address of that network
     # CSV export and import (1.44 Phase 2, P2-19)
     CSV_INVALID = "CSV_INVALID"
     CSV_THROTTLED = "CSV_THROTTLED"

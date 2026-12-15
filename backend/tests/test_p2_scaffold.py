@@ -53,8 +53,8 @@ def test_the_route_table_has_the_new_sections_and_no_row_in_them():
     paths = [p for _, p, _, _ in ROUTES]
     assert not [p for p in paths if "/network/csv" in p]
     assert sorted(p for p in paths if "/csv/" in p) == sorted(f"/api/hosts/{{host_id}}/csv/{k}" for k in ("dns_host", "kea_reservation", "dhcp_host", "isc_staticmap", "{kind}/parse"))          # P2-19
-    assert sorted(p for p in paths if "/dhcp/migration" in p) == ["/api/hosts/{host_id}/dhcp/migration", "/api/hosts/{host_id}/dhcp/migration/batch"]          # P2-13: the report; P2-20: the rows of the batch (reads only)
-    assert sorted(p for p in paths if "/network/batch" in p) == ["/api/hosts/{host_id}/network/batches", "/api/hosts/{host_id}/network/batches/preview"]
+    assert sorted(p for p in paths if "/dhcp/migration" in p) == ["/api/hosts/{host_id}/dhcp/migration", "/api/hosts/{host_id}/dhcp/migration/batch", "/api/hosts/{host_id}/dhcp/migration/isc-state"]          # P2-13: the report; P2-20: the rows of the batch (reads only); 1.45 H5 e: the state of ISC (reads only)
+    assert sorted(p for p in paths if "/network/batch" in p) == ["/api/hosts/{host_id}/network/batches", "/api/hosts/{host_id}/network/batches/preview", "/api/hosts/{host_id}/network/batches/{batch_id}/apply"]          # 1.45 K2: the apply of a saved batch
 
 
 def test_the_route_table_marks_the_place_of_each_package_in_dhcp_and_dns():

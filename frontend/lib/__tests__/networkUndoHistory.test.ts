@@ -16,7 +16,7 @@ describe("undoOffered", () => {
   });
 
   it("offers nothing for a step that did not finish, for another kind of object, a row of a batch or a step without a firewall", () => {
-    for (const status of ["started", "rejected", "aborted", "apply_uncertain", "written", "rolled_back"]) expect(undoOffered(step({ status }))).toBe(false);
+    for (const status of ["started", "rejected", "aborted", "apply_uncertain", "written", "rolled_back", "saved"]) expect(undoOffered(step({ status }))).toBe(false);
     expect(undoOffered(step({ action: "vlan.set" }))).toBe(false);
     expect(undoOffered(step({ action: "gateway_item.set" }))).toBe(false);
     expect(undoOffered(step({ action: "dns_host.zap" }))).toBe(false);
@@ -83,6 +83,18 @@ describe("inverseBatch", () => {
         { kind: "dns_host", action: "del", uuid: "u-new", fields: {} },
       ],
     });
+  });
+
+  it("1.45 K2: takes a settings row back without a uuid and puts it LAST (the server wants the settings rows last), the table rows first", () => {
+    const plan = { rows: [
+      prow(0, "kea_peer", "add", null, [{ field: "name", before: null, after: "fw-a" }]),
+      prow(1, "kea_settings", "set", null, [{ field: "ha.enabled", before: "0", after: "1" }]),
+    ] };
+    const out = inverseBatch(plan, { created: { "0": "p-new" }, rows: [rrow(0, "kea_peer", "add", null), rrow(1, "kea_settings", "set", null)] })!;
+    expect(out.items).toEqual([
+      { kind: "kea_peer", action: "del", uuid: "p-new", fields: {} },
+      { kind: "kea_settings", action: "set", fields: { "ha.enabled": "0" } },
+    ]);
   });
 
   it("only takes back what was written: a row the batch did not write (unchanged) is not in the result and not in the counter-batch", () => {

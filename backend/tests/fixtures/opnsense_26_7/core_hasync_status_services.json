@@ -1,0 +1,239 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-14",
+    "note": "services of the SYNC TARGET as the source sees them (xmlrpc); Kea is `kea-dhcp`, no id"
+  },
+  "total": 14,
+  "rowCount": 14,
+  "current": 1,
+  "rows": [
+    {
+      "description": "Configd",
+      "pidfile": "/var/run/configd.pid",
+      "mwexec": {
+        "restart": [
+          "/usr/local/etc/rc.d/configd restart"
+        ],
+        "start": [
+          "/usr/local/etc/rc.d/configd start"
+        ],
+        "stop": [
+          "/usr/local/etc/rc.d/configd stop"
+        ]
+      },
+      "name": "configd",
+      "locked": true,
+      "status": true,
+      "uid": "configd"
+    },
+    {
+      "description": "Cron",
+      "php": {
+        "start": [
+          "system_cron_configure"
+        ],
+        "restart": [
+          "system_cron_configure"
+        ]
+      },
+      "pidfile": "/var/run/cron.pid",
+      "name": "cron",
+      "status": true,
+      "uid": "cron"
+    },
+    {
+      "name": "dnsmasq",
+      "dns_ports": [
+        "53053"
+      ],
+      "description": "Dnsmasq DNS/DHCP",
+      "php": {
+        "restart": [
+          "dnsmasq_configure_do"
+        ],
+        "start": [
+          "dnsmasq_configure_do"
+        ]
+      },
+      "configd": {
+        "stop": [
+          "dnsmasq stop"
+        ]
+      },
+      "pidfile": "/var/run/dnsmasq.pid",
+      "status": false,
+      "uid": "dnsmasq"
+    },
+    {
+      "description": "Hostwatch",
+      "configd": {
+        "restart": [
+          "hostwatch restart"
+        ],
+        "start": [
+          "hostwatch start"
+        ],
+        "stop": [
+          "hostwatch stop"
+        ]
+      },
+      "name": "hostwatch",
+      "status": true,
+      "uid": "hostwatch"
+    },
+    {
+      "configd": {
+        "restart": [
+          "kea restart"
+        ],
+        "start": [
+          "kea start"
+        ],
+        "stop": [
+          "kea stop"
+        ]
+      },
+      "name": "kea-dhcp",
+      "description": "Kea DHCP",
+      "status": true,
+      "uid": "kea-dhcp"
+    },
+    {
+      "description": "Users and Groups",
+      "php": {
+        "restart": [
+          "system_login_configure"
+        ]
+      },
+      "nocheck": true,
+      "name": "login",
+      "status": true,
+      "uid": "login"
+    },
+    {
+      "name": "ntpd",
+      "description": "Ntpd",
+      "php": {
+        "restart": [
+          "ntpd_configure_do"
+        ],
+        "start": [
+          "ntpd_configure_do"
+        ]
+      },
+      "status": true,
+      "uid": "ntpd"
+    },
+    {
+      "description": "Secure Shell",
+      "configd": {
+        "restart": [
+          "openssh restart"
+        ],
+        "start": [
+          "openssh start"
+        ],
+        "stop": [
+          "openssh stop"
+        ]
+      },
+      "pidfile": "/var/run/sshd.pid",
+      "name": "openssh",
+      "status": true,
+      "uid": "openssh"
+    },
+    {
+      "description": "Packet Filter",
+      "configd": {
+        "restart": [
+          "filter reload"
+        ]
+      },
+      "nocheck": true,
+      "name": "pf",
+      "status": true,
+      "uid": "pf"
+    },
+    {
+      "description": "System routing",
+      "php": {
+        "restart": [
+          "system_routing_configure"
+        ]
+      },
+      "nocheck": true,
+      "name": "routing",
+      "status": true,
+      "uid": "routing"
+    },
+    {
+      "description": "System tunables",
+      "php": {
+        "restart": [
+          "system_sysctl_configure"
+        ]
+      },
+      "nocheck": true,
+      "name": "sysctl",
+      "status": true,
+      "uid": "sysctl"
+    },
+    {
+      "description": "Syslog-ng",
+      "php": {
+        "start": [
+          "system_syslog_start"
+        ],
+        "restart": [
+          "system_syslog_start"
+        ]
+      },
+      "configd": {
+        "stop": [
+          "syslog stop"
+        ]
+      },
+      "pidfile": "/var/run/syslog-ng.pid",
+      "name": "syslog-ng",
+      "status": true,
+      "uid": "syslog-ng"
+    },
+    {
+      "name": "unbound",
+      "dns_ports": [
+        "53"
+      ],
+      "description": "Unbound",
+      "php": {
+        "restart": [
+          "unbound_configure_do"
+        ],
+        "start": [
+          "unbound_configure_do"
+        ],
+        "stop": [
+          "unbound_service_stop"
+        ]
+      },
+      "pidfile": "/var/run/unbound.pid",
+      "status": true,
+      "uid": "unbound"
+    },
+    {
+      "pidfile": "/var/run/lighty-webConfigurator.pid",
+      "description": "Web GUI",
+      "php": {
+        "restart": [
+          "webgui_configure_defer"
+        ]
+      },
+      "name": "webgui",
+      "locked": true,
+      "status": true,
+      "uid": "webgui"
+    }
+  ]
+}

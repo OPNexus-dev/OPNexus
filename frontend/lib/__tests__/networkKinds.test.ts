@@ -24,7 +24,7 @@ describe("the table of kinds of the change dialog", () => {
       "dns_acl", "dns_dnsbl", "dns_dot", "dns_forward", "dns_host", "dns_host_alias", "dnsmasq_domain", "dnsmasq_settings", "unbound_settings",
     ]);
     expect(Object.keys(DHCP_KIND_FIELDS).sort()).toEqual([
-      "dhcp_host", "dhcp_range", "dnsmasq_boot", "dnsmasq_option", "dnsmasq_tag", "kea_option", "kea_reservation", "kea_settings", "kea_subnet",
+      "dhcp_host", "dhcp_range", "dnsmasq_boot", "dnsmasq_option", "dnsmasq_tag", "kea_option", "kea_peer", "kea_reservation", "kea_settings", "kea_subnet",
     ]);
   });
 
@@ -69,12 +69,27 @@ describe("the table of kinds of the change dialog", () => {
     expect(KIND_FIELDS.vlan.find((f) => f.name === "tag")?.label).toBeUndefined();
   });
 
-  it("names the four settings of Kea with the dotted paths of the firewall's model, and the kind as the one object per firewall that it is", () => {
-    expect(DHCP_KIND_FIELDS.kea_settings.map((f) => f.name)).toEqual(["general.enabled", "general.interfaces", "general.valid_lifetime", "general.fwrules"]);
+  it("names the settings of Kea with the dotted paths of the firewall's model (the four general ones and, since 1.45, the three of the high availability), and the kind as the one object per firewall that it is", () => {
+    expect(DHCP_KIND_FIELDS.kea_settings.map((f) => f.name)).toEqual(["general.enabled", "general.interfaces", "general.valid_lifetime", "general.fwrules",
+      "ha.enabled", "ha.this_server_name", "ha.max_unacked_clients"]);
     expect(SETTINGS_KINDS.has("kea_settings")).toBe(true);
     const lifetime = DHCP_KIND_FIELDS.kea_settings.find((f) => f.name === "general.valid_lifetime")!;
     expect(lifetime.pattern?.test("7200")).toBe(true);
     for (const bad of ["", "abc", "-5", "1.5", "12345678901"]) expect(lifetime.pattern?.test(bad), bad).toBe(false);
+  });
+
+  it("offers a Kea HA peer as name, role and URL, the URL as http(s) without user info, and the server name only with the characters the model allows (1.45 K1)", () => {
+    expect(DHCP_KIND_FIELDS.kea_peer.map((f) => f.name)).toEqual(["name", "role", "url"]);
+    const url = DHCP_KIND_FIELDS.kea_peer.find((f) => f.name === "url")!.pattern!;
+    expect(url.test("http://192.0.2.2:8001/")).toBe(true);
+    expect(url.test("https://fw-b.example.test:8001/")).toBe(true);
+    for (const bad of ["192.0.2.2:8001", "ftp://192.0.2.2/", "http://user:pw@192.0.2.2/", "http://192.0.2.2 /x"]) expect(url.test(bad), bad).toBe(false);
+    const name = DHCP_KIND_FIELDS.kea_settings.find((f) => f.name === "ha.this_server_name")!.pattern!;
+    expect(name.test("fw-a.example.test")).toBe(true);
+    for (const bad of ["fw a", 'fw"a', "fw/a"]) expect(name.test(bad), bad).toBe(false);
+    const unacked = DHCP_KIND_FIELDS.kea_settings.find((f) => f.name === "ha.max_unacked_clients")!.pattern!;
+    expect(unacked.test("2")).toBe(true);
+    expect(unacked.test("-1")).toBe(false);
   });
 
   it("gives every field a name, a known type and no duplicate inside a kind", () => {

@@ -24,7 +24,111 @@ MINOR version. The current version is in `frontend/lib/version.ts` (`APP_VERSION
 maintained by hand — no build pipeline, no git-hash tagging. It is shown in the app on the login page,
 in the footer of every page, on `/about` and in the settings.
 
-Next codenames (in order, when the next MINOR version is due): Geneva.
+Next codenames (in order, when the next MINOR version is due): decided at the next MINOR release.
+
+## [1.45.0] "Geneva" — 2026-12-15
+
+*Kea high availability, from start to finish.* OPNexus can now write the high availability of Kea (the peers and the HA fields), copy the configuration to the partner with OPNsense's own sync, show the state of the pair from the Kea log and raise an alarm when the partner is gone. The move from ISC to Kea no longer leaves networks without DHCP unnoticed, the CARP handover closes itself when the roles prove it, and the audit page is readable.
+
+**Before you update.**
+
+- A new alarm, **Kea HA: partner not reachable**, is on by default (*Settings › Notifications*, after 5 minutes). It acts only on a firewall of a cluster where Kea high availability is switched on, and it needs the OPNsense right to read the Kea log; without that right the state of the pair stays "unknown" and nothing is raised. You can switch the alarm off or change the time there.
+- The approval register grew by one route (41 routes under the approval duty in all): *Copy configuration to partner now*, see below. If the approval duty is on, it applies to the button like to every other change.
+- There is no new OPNexus permission and no database migration. The new routes use `hosts.read` (state of the pair, the "ISC is off" check), `hosts.prepare` (preview of the sync) and `hosts.operate` (the sync itself).
+- An API user with narrow OPNsense rights needs more for the new parts (see `docs/API-RECHTE.md`): "Services: DHCP: Kea Log File" (`page-diagnostics-logs-kea`) for the state of the pair, `page-status-habackup` on the sync source and `page-xmlrpclibrary` on the partner for *Copy configuration to partner now*. The two new read calls of the checks (`kea/ctrl_agent/get`, `kea/service/status`) are assumed to need a Kea read right (the Control Agent may have a right of its own; not checked live); if the right is missing, the checks that need them say "cannot be decided".
+
+### Added
+- **Free addresses over all firewalls.** On the *Addresses* page the free-address search now offers the IPv4 networks the firewalls have an interface in and judges a network over all firewalls together: an address that any firewall uses (interface, virtual IP, management address) is not offered. New routes `GET /api/addresses/networks` and `GET /api/addresses/free` (`hosts.read`; live leases are read on at most 10 firewalls with `hosts.leases`, audited like a lease view).
+
+**Kea high availability: change it**
+
+- **HA fields and peers can be changed in *Network › DHCP* (Kea only).** The card *Kea settings* has the row *High availability* and its *Change* dialog now covers the three HA fields of the Kea settings (`ha.enabled`, `ha.this_server_name`, `ha.max_unacked_clients`); the peers (name, role, URL) are a list of their own, *Kea HA peer*, under the DHCP options (kind `kea_peer`). Like every network change they go through preview, confirmations, approval duty, backup, audit and *Undo*. A peer cannot be deleted while HA is on.
+- **Blocks.** The preview refuses a change when the firewall would accept it and Kea then would not start or would wait for ever: the name of this node (the host name while the field is empty) is not among the peers (Kea does not start although `reconfigure` answers ok), HA is switched on without exactly one primary and one standby, a peer is deleted while HA is on, or an explicit name is set while Kea is part of the OPNsense config sync (the partner would then take the name and the address of this node, and its Kea does not start).
+- **Risks that need your confirmation.** The port of a peer URL is the port of the Kea Control Agent (`kea_ha_peer_port_ctrl_agent`, a risk to confirm and no block); switching HA on interrupts DHCP for about 25 seconds even in the best order (`kea_ha_dhcp_gap`); dnsmasq hands out addresses on the same firewall, so Kea gets no socket although the service says "running" (`kea_ha_dnsmasq_dhcp_active`); the partner runs no Kea, Kea is not in the sync from here, or OPNexus knows no partner (`kea_ha_partner_not_ready`, `kea_ha_partner_unknown`); the address of a peer belongs to no firewall of the cluster; the two firewalls run different OPNsense versions.
+- OPNsense answers a peer call with an unknown id without a 404, so OPNexus checks that the peer exists itself.
+
+**Kea high availability: copy the configuration to the partner**
+
+- **Button *Copy configuration to partner now*** on the card *Kea high availability* (only on the sync source; you pick the target). It starts OPNsense's own config sync: the whole Kea section (and every other ticked sync item, Unbound included) is copied and `kea-dhcp` is restarted on the partner (about 10 seconds, time limit 60). Afterwards OPNexus reads whether Kea runs on the partner. A result that is unclear is never repeated automatically; it is written to the audit log. Register entry `ha_sync.restart`, so the approval duty applies; it needs an administrator, or an operator while *Operators may roll out changes themselves* is on. OPNsense rights: `page-status-habackup` on the source and `page-xmlrpclibrary` on the partner (the partner lists `kea-dhcp` only once Kea is switched on there; until then a harmless call to `ntpd` carries the first sync). A configuration backup of the partner is taken first.
+
+**Kea high availability: state and alarm**
+
+- **Card *State of the Kea pair*** (below the HA card on *Network › DHCP*, and in the cluster row of each HA node): the state of this node, the partner at the last change of this node (Kea logs it only then, so it can be out of date; in the cluster row the other node's own state is shown next to it), the time of the last change, *Partner cut off since*, whether the node answers DHCP, and the last changes. Times are the clock of the firewall.
+- **The only source is the Kea log** (right `page-diagnostics-logs-kea`). A quiet pair can have no line in the log for a long time: then the state is "unknown", never "healthy". No log line, MAC address or client ID is stored, logged or shown; only a normalised state is kept (30 seconds in memory). If the log says the HA configuration failed (no later success), the state stays "unknown" and the card says so.
+- **Alarm *Kea HA: partner not reachable*** (*Settings › Notifications*, default 5 minutes, with a switch). A takeover takes about a minute (measured: 58 to 59 seconds until "communication interrupted", then the partner takes over once at least three devices have waited 15 seconds or more with `max_unacked_clients` at 2; devices that send `secs` = 0 never trigger it).
+- **Check `dhcp.kea_single_node`:** HA is on but the partner is cut off or has not come up, so one node answers alone. Limits: the ~10 seconds of silence of the primary when the standby comes back, outages that write no `HA_` line (a peer port that cannot be bound, a socket that is taken) and the leases per server are not visible.
+- Route `GET /api/hosts/{id}/dhcp/ha/state` (`hosts.read`).
+
+**More Kea HA checks (read only, only while HA is on)**
+
+- *Peer port is the Control Agent port* (warning, per node), *Control Agent not on loopback* (warning, cluster, only when Kea is in the sync) and *Kea is not running on a node* (error, cluster: the primary then answers no DHCP). The text of *both nodes use the same name* now names the cause and the remedy. They read `kea/ctrl_agent/get` and `kea/service/status`.
+
+**Move from ISC to Kea**
+
+- **A warning for networks that would have no DHCP.** The card "n network(s) will have no DHCP after the move" lists interfaces with ISC settings that are not moved because ISC is switched off there, the interface is off, or it has no link. Nothing of them is planned, and the filter "only attention" does not hide the card.
+- **Card *To do by hand* (printable).** Assignments without an IP address (Kea needs one) and options with an invalid number, by the host name from the configuration (never a MAC address); names only with `hosts.leases`, an account without it sees "source #n" instead (a host name is personal data like a MAC address). The card itself is shown to every account.
+- **DNS and router of a network on a virtual IP.** For each network you can choose *Interface address* or a virtual IP (CARP or IP alias) as DNS server and as router, so that the clients keep them when the other node takes over. Offered only where ISC sends the interface address and the Kea subnet is newly created; the subnet then no longer collects the values itself and writes the others out. A value that is no address of that network is refused with 422 `MIGRATION_OVERRIDE_INVALID`.
+- **Step *ISC is off, go on*.** A read-only check (`GET /api/hosts/{id}/dhcp/migration/isc-state`, `hosts.read`; reads fresh, one call per 3 seconds and account, `MIGRATION_THROTTLED`) that tells you whether ISC is off, stopped but still switched on for an interface, running, or not readable.
+- The risk "ISC stopped but set up" no longer counts the tick boxes of switched-off interfaces.
+
+**Several changes at once: settings, save without applying, "Set up HA"**
+
+- **Settings rows in a batch change.** A batch change can now end with the settings of a service: `kea_settings`, `unbound_settings` and `dnsmasq_settings`, at most one row each, always the last rows. They can only be changed (`set`), never added or deleted, and carry no UUID and no `$ref`. The Kea peers (`kea_peer`) are batch kinds now too, so a batch holds 9 table kinds and 3 settings kinds. The preview refuses a batch for `settings_action`, `settings_uuid`, `settings_twice`, `settings_not_last` or `settings_ref`; two peers with the same name or URL are a block. The guards of the single change apply to the row.
+- **Move from ISC to Kea: "Switch Kea on in the same change".** A tick box in the assistant creates the subnets and the Kea switch in one approval. When the interface is split into several partial batches, only the last one switches Kea on.
+- **Save without applying.** A batch change with Kea rows only can set `defer_apply` (state "Saved, not applied yet"; other rows: `defer_kea_only`). It is applied with `POST /api/hosts/{id}/network/batches/{batch_id}/apply` (`hosts.operate`, no approval of its own; the approval register stays at 41 routes). A saved batch cannot be undone before it is applied; after one hour it counts as unfinished and the next batch change on that firewall shows a notice.
+- **Assistant "Set up HA"** on the Kea HA card (only while HA is off, in a cluster with one partner, `hosts.operate`). It checks both nodes (firmware, interface names, Kea, sync source, peer names = host names, port not the Control Agent port, dnsmasq DHCP off, HA not set up yet), proposes the peers from the host names (port 8001) and runs save, *Copy configuration to partner now*, apply, then shows the checks and the state of the pair. DHCP is out for about 25 seconds instead of about 66. The assistant leads the order, the backend does not enforce it. Limits: only a new pair, the server name stays empty, an open intermediate state cannot be continued from the dialog.
+- **Undo.** The counter-batch puts settings rows back as the last row.
+
+### Changed
+
+- **Host maintenance: the CARP handover closes itself when the roles prove it.** After *Switch CARP to partner* and *Restore normal operation* OPNexus reads the roles after about 5 seconds (up to three tries, 2.5 seconds apart) and closes the operation if they are as expected; the history says "confirmed automatically" and the audit entry holds the observed roles. Otherwise the operation stays open and you confirm or cancel it by hand, as before.
+- **The notice about an open maintenance action names it.** "An earlier maintenance must be completed first: CARP handover on fw-a" instead of a general sentence.
+- **A single 502 can be tried again.** *Preview* and *completion* of a maintenance action have a *Try again* button when the firewall did not answer in time (for example right after the partner restarted). It is never offered for performing the CARP switch itself.
+- **Notice "DHCP will be down".** Reboot, update, maintenance mode and CARP handover show a notice when this firewall serves DHCP and its partner has no running DHCP service. It never blocks; it uses the cached detection (up to 5 minutes old). Not done: the same warning in the resolution of a rollout.
+- **Audit page.** Kinds, actions and states are shown in German and English instead of raw keys; network actions are built from verb and kind (`dhcp_host.add` shows as "DHCP host created"); the filter offers *network batch*, *network*, *DNS* and *DHCP*; states have colours (applied green; not confirmed, outcome unclear and partly orange; failed and aborted red). The firewall column is no longer "—" when a later step of the operation knows the name. A CSV export shows as "CSV export · <list>" under "DHCP / address data"; its details name the list, never content.
+
+### Fixed
+
+- **Audit page: "Saved, not applied yet" never showed.** The text `audit.status.saved` was in the catalogs twice and the later one won, so a saved network batch (saved, not applied) read "Saved" like a maintenance window exception (saved and live). The label now depends on the kind of the event. The blocklist field *Answer address* showed the label of the boot option *TFTP server address* for the same reason (a key twice in one object); it has its own text now. `scripts/check_i18n.py` fails on a key twice in one object.
+- **Set up HA: peers left over on a firewall with HA off are seen.** The assistant read the peers only while HA was on, so a batch that created the two peers again was refused (`dhcp_option_duplicate`, `kea_ha_peers_invalid`) without a visible cause. It now reads the stored peers while HA is off, names them (*Peers are already saved on ...*), **changes** a stored peer with the name of a proposed one instead of adding a second, and asks you to delete any other first. The stored peers come with `GET /api/hosts/{id}/dhcp/ha` as `kea_ha.stored_peers` (one more read while HA is off; with HA on the field stays empty, `peers` and every other reader are unchanged).
+- **Switching HA or Kea off warns about the partner.** With Kea in the config sync, the preview of switching HA or Kea off asks for a confirmation (`kea_ha_partner_daemon_may_keep_running`): the Kea service of the partner can keep running after that (see below).
+- **Kea HA setup assistant no longer vanishes after "save".** Saving switches "HA on" in the configuration and the card read it again; the assistant
+  was shown only while HA was off, so the dialog broke away between *Save* and *Copy to partner*, leaving a saved, not applied batch while the card said "HA on" although Kea still ran
+  without HA. The assistant now belongs to the card and stays open whatever the card reads meanwhile (also when that read fails because Kea restarts during the apply). While a saved batch
+  is waiting, `GET /api/hosts/{id}/dhcp/ha` carries it as `saved_batch` (read from the history, nothing is written), and the card shows *Saved, not applied* instead of *HA on* with a
+  notice and the button *Continue the setup*, which opens the assistant at *Copy to partner* with that batch. A later apply of Kea (by anyone) counts as the apply of the saved rows.
+- **Setup assistant: peer addresses.** The proposed peer addresses came from the interface Kea serves on each node and fell back to the address OPNexus manages the firewall by while
+  Kea was not set up on the partner yet, so one node got its LAN address and the other its WAN management address. Both nodes now use the interface Kea serves on either of them; where no
+  own (non-CARP) address is found nothing is proposed, the field stays empty, and the new check *The peer addresses are own addresses of the nodes on the Kea network* says so (it
+  never falls back to the management address). The check *peer port differs from the Control Agent port* is no longer always *unknown* before HA is on: the HA card read now also
+  returns the Control Agent port and the Kea service state while HA is off (two more reads on that card).
+- **Dashboard: the alarm "Kea HA: partner not reachable" is shown** in the panel for security and expiry warnings (with a link to the DHCP page of the firewall); it was only in the problem
+  list and the notification channels.
+- **Texts.** "dnsmasq DHCP is on on: ..." reads "DHCP of dnsmasq is switched on at: ..."; "1 rows" / "1 changes" (batch preview, CSV summary, approval list, row lists) now use singular and
+  plural (a catalog text can hold `{n, plural, one {...} other {...}}`); the setup assistant tells apart peers that are *changed* and peers that are *right as they are* (no row), where it
+  used to say "will be changed" for both; the copy dialog has its own heading *Please check before you copy* instead of "this change can cut the connection" and a confirmation that
+  names the partner ("... configuration of fw-2 is overwritten ... I copy from fw-1") instead of the firewall's name in brackets.
+- **Audit shows words.** The apply of a saved batch no longer lists the raw object kind (`kea_settings and 2 more`; it reads *Kea settings and 2 more*), and the copy of the configuration to
+  the partner reads *Config sync triggered · Kea*, not "Restart · kea-dhcp and 1 more".
+- **Kea HA setup assistant uses the real host names.** The check "peer names are the host names" and the proposed peers came from the names OPNexus knows the firewalls by, so
+  the assistant reported OK and the preview then refused (`kea_ha_name_not_in_peers`) because the firewalls are called something else. The assistant now reads the host name Kea
+  itself uses (the effective server name, as the preview's guard does) and proposes the peers with it. A host name that cannot be read is shown as unknown instead of OK, two
+  firewalls with the same host name stop the assistant, and the assistant says when the host names differ from the OPNexus names. Nothing is written to the firewall for this.
+- **Sync check texts.** The text "cannot copy Kea to the partner ()" no longer shows empty brackets, and the raw role word ("role: none") is gone from the German (and English) texts of
+  the sync block; the text now says what is the case (no sync to a partner, receives from a named firewall, or role not readable).
+- **"Copy configuration to partner" dialog on a firewall that is not the sync source.** The dialog no longer shows the half sentence "... copies its configuration to — now" with the
+  confirmation steps; it says that nothing can be copied from this firewall, gives the reason and only offers *Close*.
+- **Hint on the Kea HA card** no longer claims that OPNsense offers no way to read the state; it says that configuration and state are two different things and that the state card
+  reads the Kea log and can be out of date.
+
+### Not yet verified on a real firewall
+
+- Everything was measured on test firewalls (OPNsense 26.7.10, Kea 3.0.5) and against mocks, not on a production pair. Kea HA is a hot standby (primary and standby) only.
+- That "Services: DHCP: Kea(v4)" covers `kea/ctrl_agent/get` and `kea/service/status` (assumed).
+- How far back the Kea log reaches after a log rotation, and that Kea repeats the "communication interrupted" lines for hours of a real outage (measured for 1.5 minutes).
+- The assistant "Set up HA", saving without applying and the settings rows of a batch change were built and tested against mocks only, not on a firewall.
+- The service states of a partner with Kea switched off beyond "stopped" and "disabled". The handbook marks these with `UNCHECKED` or "not checked live".
+- Taking HA down over the config sync: on the partner the Kea daemon kept running although `kea/service/status` said `disabled`, and only a restart of that firewall stopped it (lab finding; not checked whether this is the 26.7 behaviour or the order of the sync). `partner_state: disabled` mirrors the configuration, not the process. Kea is also missing from the services list while it is disabled.
 
 ## [1.44.0] "Florence" — 2026-12-13
 

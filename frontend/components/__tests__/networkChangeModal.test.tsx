@@ -356,13 +356,13 @@ describe("the Kea settings (an object without a uuid)", () => {
       "general.enabled": { value: "1", options: null }, "general.interfaces": { value: "lan", options: null }, "general.valid_lifetime": { value: "4000", options: null },
       "general.fwrules": { value: "1", options: null }, "general.manual_config": { value: "0", options: null }, "ha.enabled": { value: "0", options: null },
     };
-    item.current = { "general.enabled": "1", "general.interfaces": "lan", "general.valid_lifetime": "4000", "general.fwrules": "1" };
+    item.current = { "general.enabled": "1", "general.interfaces": "lan", "general.valid_lifetime": "4000", "general.fwrules": "1", "ha.enabled": "0" };
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="kea_settings" action="set" onClose={() => {}} onDone={() => {}} />);
     await screen.findByRole("button", { name: "network.change.toPreview" });
     expect(item.asked).toEqual([["h1", "kea_settings", "settings"]]);
     const labels = Array.from(document.querySelectorAll("label")).map((l) => l.textContent ?? "").filter((t) => t.startsWith("network.field."));
     expect(labels).toEqual(["network.field.general.enabled", "network.field.general.enabledHint", "network.field.general.interfaces", "network.field.general.valid_lifetime",
-      "network.field.general.fwrules", "network.field.general.fwrulesHint"]);
+      "network.field.general.fwrules", "network.field.general.fwrulesHint", "network.field.ha.enabled", "network.field.ha.enabledHint"]);
     fireEvent.change(screen.getByDisplayValue("4000"), { target: { value: "7200" } });
     fireEvent.click(screen.getByRole("button", { name: "network.change.toPreview" }));
     await screen.findByRole("button", { name: "network.change.apply" });

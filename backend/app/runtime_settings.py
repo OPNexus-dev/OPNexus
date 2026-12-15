@@ -74,6 +74,9 @@ SPECS: list[Spec] = [
     Spec("update_check_interval_hours", "monitoring", "int", "update_check_interval_hours", "hours", 1, 168),
     # Notifications (Settings > Notifications)
     Spec("network_sync_grace_hours", "notifications", "int", "network_sync_grace_hours", "hours", 1, 168),
+    # 1.45 K4: the alarm "Kea HA: partner not reachable" (on/off) and how long a node may be cut off from its partner before it opens
+    Spec("kea_ha_alarm_enabled", "notifications", "bool", "kea_ha_alarm_enabled"),
+    Spec("kea_ha_alarm_minutes", "notifications", "int", "kea_ha_alarm_minutes", "minutes", 1, 1440),
     # Integrations
     Spec("heartbeat_url", "integrations", "secret_url", "heartbeat_url", env="HEARTBEAT_URL"),
     Spec("smtp_ca_pem", "integrations", "pem", "smtp_ca_file", env="SMTP_CA_FILE"),

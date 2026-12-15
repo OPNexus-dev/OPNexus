@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { FileText, ScrollText } from "lucide-react";
 import { api, AuditEvent, AuditOperation, AuditOperationPage } from "@/lib/api";
-import { AUDIT_KINDS, auditTone, sinceFor } from "@/lib/audit";
+import { AUDIT_KINDS, auditEntityLabel, auditLabel, auditTone, sinceFor } from "@/lib/audit";
 import { AuditOperationDetail } from "@/components/AuditOperationDetail";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -20,7 +20,7 @@ const PAGE = 50;
 
 export default function AuditHistory() {
   const { t, ts, errorMessage, locale } = useLanguage();
-  const lbl = (ns: string, key: string) => { const k = `audit.${ns}.${key}`; const v = t(k); return v === k ? key : v; };
+  const lbl = (ns: "kind" | "action" | "status", key: string, kind?: string) => auditLabel(t, ns, key, kind);
   const [data, setData] = useState<AuditOperationPage | null>(null);
   const [kind, setKind] = useState(""); const [status, setStatus] = useState(""); const [range, setRange] = useState(""); const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0); const [error, setError] = useState(""); const [reload, setReload] = useState(0); const [exporting, setExporting] = useState(false);
@@ -63,12 +63,12 @@ export default function AuditHistory() {
       key: "operation", header: t("audit.col.operation"), priority: "primary",
       cell: (op) => (
         <div className="min-w-0">
-          <span className="font-medium text-slate-900">{lbl("action", op.action)} · {op.entity_name || lbl("kind", op.kind)}{op.entities > 1 && <span className="font-normal text-slate-500"> {t("audit.moreEntities", { count: op.entities - 1 })}</span>}</span>
+          <span className="font-medium text-slate-900">{lbl("action", op.action)} · {auditEntityLabel(t, op.entity_name) || lbl("kind", op.kind)}{op.entities > 1 && <span className="font-normal text-slate-500"> {t("audit.moreEntities", { count: op.entities - 1 })}</span>}</span>
           {(op.comment || op.message) && <span className="block break-words text-xs font-normal text-slate-500">{op.comment ? `“${op.comment}”` : ts(op.message!)}</span>}
         </div>
       ),
     },
-    { key: "result", header: t("audit.col.result"), priority: "primary", cell: (op) => <Badge tone={auditTone(op.result)}>{lbl("status", op.result)}</Badge> },
+    { key: "result", header: t("audit.col.result"), priority: "primary", cell: (op) => <Badge tone={auditTone(op.result)}>{lbl("status", op.result, op.kind)}</Badge> },
     { key: "time", header: t("audit.col.time"), priority: "high", tabular: true, className: "whitespace-nowrap", cell: (op) => new Date(op.started_at).toLocaleString(locale) },
     { key: "host", header: t("audit.col.host"), priority: "high", cell: (op) => hostsText(op) },
     { key: "actor", header: t("audit.col.user"), priority: "medium", cell: (op) => op.actor },

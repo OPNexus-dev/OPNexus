@@ -1,0 +1,16 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-14",
+    "note": "read-only GET; the Control Agent stays at its default (off, 127.0.0.1:8000), HA does not need it"
+  },
+  "ctrlagent": {
+    "general": {
+      "enabled": "0",
+      "http_host": "127.0.0.1",
+      "http_port": "8000"
+    }
+  }
+}

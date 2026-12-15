@@ -15,7 +15,7 @@ from app.database import get_db
 from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
 from app.routers.hosts import _upstream_error
-from app.schemas.network_batch import NetworkBatchExecute, NetworkBatchPreview, NetworkBatchRequest, NetworkBatchResult
+from app.schemas.network_batch import NetworkBatchApplied, NetworkBatchExecute, NetworkBatchPreview, NetworkBatchRequest, NetworkBatchResult
 from app.services import approval_gate, dhcp_inventory, dhcp_service, network_batch_service
 from app.services.network_kinds_dhcp import DHCP_KINDS
 from app.services.opnsense_client import OpnsenseAPIError
@@ -83,3 +83,17 @@ async def execute_batch(host_id: uuid.UUID, payload: NetworkBatchExecute, backgr
         if any(item.kind in DHCP_KINDS for item in payload.items):         # also after a refused or taken-back batch: part of it may have been written
             dhcp_service.forget(host.id)
             background.add_task(dhcp_inventory.refresh_after_change, host.id)
+
+
+@router.post("/{batch_id}/apply", response_model=NetworkBatchApplied)
+async def apply_saved_batch(host_id: uuid.UUID, batch_id: uuid.UUID, background: BackgroundTasks, db: AsyncSession = Depends(get_db)):
+    """1.45 K2: puts a batch live that was saved with ``defer_apply`` (the rows were approved and written at the save; this call only applies them, so it is no
+    register route: an operation like the restart of a service, `hosts.operate`, audited). The HA assistant calls it after the copy of the configuration to the partner."""
+    await policy_lock(db)
+    host = await _host_or_404(db, host_id)
+    task = asyncio.ensure_future(network_batch_service.apply_saved_leased(db, host, str(batch_id)))
+    try:
+        return await run_to_the_end(task)
+    finally:
+        dhcp_service.forget(host.id)
+        background.add_task(dhcp_inventory.refresh_after_change, host.id)

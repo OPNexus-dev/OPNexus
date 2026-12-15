@@ -508,7 +508,7 @@ def test_the_routes_are_in_the_table_and_the_probes_are_not_gated():
     assert rows[("GET", "/api/hosts/{host_id}/dns/stats")] == ("hosts.read", "")
     for key in (("POST", "/api/dns/resolve"), ("POST", "/api/hosts/{host_id}/dns/blocklist-test"), ("GET", "/api/hosts/{host_id}/dns/stats")):
         assert key not in registry.CLASSIFIED and key not in registry.BY_ROUTE        # no new route under the approval duty (B3)
-    assert len(registry.ROUTES) == 40
+    assert len(registry.ROUTES) == 41
 
 
 def test_nothing_of_the_diagnostics_writes_to_a_firewall():

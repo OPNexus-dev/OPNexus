@@ -58,6 +58,7 @@ _CHECKS = [
     ("ha_agent_down", "ha_alerts_enabled", ha_checks.check_agent_down),
     ("network_batch_partial", "revert_failed_enabled", notification_checks.check_network_batch_problems),   # P2-06: a batch that did not end cleanly
     ("dhcp_pool_exhausted", ALWAYS, notification_checks.check_dhcp_pool_exhausted),   # P2-08: a DHCP pool is full (the sampler setting is its switch)
+    ("kea_ha_partner", ALWAYS, notification_checks.check_kea_ha_partner),   # 1.45 K4: a Kea HA node is cut off from its partner (its own switch is the setting kea_ha_alarm_enabled)
     ("approval_pending", "approval_requests_enabled", notification_checks.check_approval_pending),
     ("approvals_disabled", ALWAYS, notification_checks.check_approvals_disabled),   # a weakened duty is always announced (F2, 1.43)
     ("rule_review_due", "rule_lifecycle_enabled", notification_checks.check_rule_review_due),
@@ -100,8 +101,10 @@ async def _attempt(label: str, make_call, gate: asyncio.Semaphore | None = None,
 
 
 def _closed_by_switch(problem: NotificationProblem) -> bool:
-    """A DHCP pool alarm closes when the sampler is switched off (nothing is measured any more): nothing was fixed, so no "resolved" message (G4 fix, L-8)."""
+    """A DHCP pool alarm closes when the sampler is switched off (nothing is measured any more), the Kea HA alarm when it is switched off: nothing was fixed, so no "resolved" message (G4 fix, L-8)."""
     from app import runtime_settings
+    if problem.problem_type == "kea_ha_partner":
+        return not runtime_settings.value("kea_ha_alarm_enabled")          # 1.45 K4: switched off in the settings: nothing was fixed
     return problem.problem_type == "dhcp_pool_exhausted" and not runtime_settings.value("naming_sampler_enabled")
 
 

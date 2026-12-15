@@ -156,6 +156,42 @@ def test_free_addresses_with_thousands_of_disjoint_pools_stay_correct_and_quick(
     assert result == [str(ipaddress.ip_address(free_from + k)) for k in range(5)] and elapsed < 0.5, elapsed
 
 
+def _neighbour_copy():
+    """The second firewall of a pair/site: its interface and management address sit in the same network as `_copy()` (192.0.2.0/24), `_copy()` does not know them."""
+    from app.schemas.dhcp import DhcpCacheInterface, DhcpCacheRange, HostDhcpData
+    data = HostDhcpData(interfaces=[DhcpCacheInterface(identifier="lan", device="vtnet1", description="LAN", enabled=True, addresses=["192.0.2.4/24"]),
+                                    DhcpCacheInterface(identifier="opt1", device="vtnet2", description="DMZ", enabled=True, addresses=["198.51.100.1/24"]),
+                                    DhcpCacheInterface(identifier="opt2", device="vtnet3", description="off", enabled=False, addresses=["203.0.113.1/24"])],
+                        dnsmasq_ranges=[DhcpCacheRange(uuid="n1", interface="lan", start_addr="192.0.2.160", end_addr="192.0.2.169", subnet_mask="", nosync=False, description="")])
+    return HostDhcpCopy(host_id="h2", host_name="fw-2", fetched_at="2026-12-10T10:00:00+00:00", data=data)
+
+
+def test_network_wide_free_addresses_know_what_the_other_firewall_uses():
+    first, second = _copy(), _neighbour_copy()
+    network = ipaddress.ip_network("192.0.2.0/24")
+    alone = ai.free_addresses(first, network, 5)
+    assert "192.0.2.4" in alone                                          # the bug: one firewall alone offers its neighbour's interface address as free
+    entries = ai.dhcp_entries(first) + ai.dhcp_entries(second) + [_hit("192.0.2.5", source="firewall", name="fw-3"), _hit("192.0.2.6", source="dns_override", name="nas")]
+    free = ai.free_in_network([first, second], entries, network, 5)
+    assert free == ["192.0.2.2", "192.0.2.7", "192.0.2.8", "192.0.2.9", "192.0.2.10"]   # .1 and .3 (fw), .4 (fw-2), .5 (management), .6 (DNS entry) are taken
+    assert not {"192.0.2.1", "192.0.2.3", "192.0.2.4", "192.0.2.5", "192.0.2.6"} & set(free)
+    # the pool of the OTHER firewall counts too
+    many = ai.free_in_network([first, second], entries, network, 50)
+    assert not any(160 <= int(a.split(".")[-1]) <= 169 for a in many) and not any(100 <= int(a.split(".")[-1]) <= 159 for a in many)
+    assert ai.free_in_network([first, second], entries, network, 3, extra_used=[int(ipaddress.ip_address("192.0.2.7"))]) == ["192.0.2.2", "192.0.2.8", "192.0.2.9"]
+
+
+def test_known_networks_come_from_enabled_interfaces_of_all_firewalls():
+    found = ai.known_networks([_copy(), _neighbour_copy()])
+    assert [(str(net), names, wan) for net, names, wan in found] == [("192.0.2.0/24", ["fw", "fw-2"], False), ("198.51.100.0/24", ["fw-2"], False)]      # the disabled interface is left out
+    wan_copy = _neighbour_copy()
+    wan_copy.data.interfaces[1].identifier = "wan"                      # 198.51.100.0/24 is a WAN network: listed after the LAN-side ones, flagged
+    wan_copy.data.interfaces[0].addresses = ["10.10.10.4/24"]
+    again = ai.known_networks([_copy(), wan_copy])
+    assert [(str(net), wan) for net, _, wan in again] == [("10.10.10.0/24", False), ("192.0.2.0/24", False), ("198.51.100.0/24", True)]
+    assert [c.host_name for c in ai.hosts_in_network([_copy(), _neighbour_copy()], ipaddress.ip_network("198.51.100.0/24"))] == ["fw-2"]
+
+
 def test_every_source_becomes_entries_and_an_interface_address_that_is_a_vip_only_once():
     hits = ai.dhcp_entries(_copy())
     assert sorted((h.address, h.source) for h in hits) == sorted([
@@ -421,6 +457,38 @@ async def test_free_addresses_with_hosts_leases_read_the_live_leases_audited(cli
     assert event.action == "addresses.free" and event.details["rows"] >= 1 and "dnsmasq" in event.details["services"]
     again = (await client.get(f"/api/hosts/{host_id}/dhcp/free", params={"subnet": "192.0.2.0/29"})).json()
     assert again["basis"] == "leases_throttled" and "192.0.2.4" in again["addresses"]       # throttled: the answer says it is configuration only
+
+
+@pytest.mark.asyncio
+async def test_network_wide_free_addresses_route_offers_known_networks_and_needs_no_firewall(client, respx_mock):
+    host_id, _ = await _world(client, respx_mock, base="https://198.51.100.198", name="fw-adr8")
+    reader = await _viewer(client, ["hosts.read"], "Netfree")
+    try:
+        nets = (await reader.get("/api/addresses/networks")).json()["networks"]
+        mine = next(n for n in nets if n["network"] == "192.0.2.0/24")
+        assert "fw-adr8" in mine["hosts"]
+        body = (await reader.get("/api/addresses/free", params={"network": "192.0.2.0/24", "count": 4})).json()
+        assert body["basis"] == "config_only" and body["subnet"] == "192.0.2.0/24" and "fw-adr8" in body["hosts"]
+        taken = {"192.0.2.1", "192.0.2.3", "192.0.2.30", "192.0.2.50", "192.0.2.140"}
+        assert len(body["addresses"]) == 4 and not taken & set(body["addresses"])
+        assert (await reader.get("/api/addresses/free", params={"network": "2001:db8::/64"})).json()["detail"]["code"] == "ADDRESSES_SUBNET_INVALID"
+        assert (await reader.get("/api/addresses/free", params={"network": "10.0.0.0/8"})).json()["detail"]["code"] == "ADDRESSES_SUBNET_TOO_LARGE"
+    finally:
+        await reader.aclose()
+    assert await _dhcp_events() == []
+
+
+@pytest.mark.asyncio
+async def test_network_wide_free_addresses_with_hosts_leases_read_the_live_leases_audited(client, respx_mock):
+    await _world(client, respx_mock, base="https://198.51.100.199", name="fw-adr9")
+    respx_mock.get("https://198.51.100.199/api/dnsmasq/leases/search").mock(return_value=httpx.Response(200, json={"rows": [
+        {"address": "192.0.2.4", "hwaddr": MARK_MAC, "hostname": MARK_NAME, "lease_type": "dynamic"}]}))
+    body = (await client.get("/api/addresses/free", params={"network": "192.0.2.0/29", "count": 3})).json()
+    assert body["basis"] == "with_leases" and "192.0.2.4" not in body["addresses"] and MARK_MAC not in str(body) and MARK_NAME not in str(body)
+    (event,) = await _dhcp_events()
+    assert event.action == "addresses.free" and event.details["rows"] >= 1
+    again = (await client.get("/api/addresses/free", params={"network": "192.0.2.0/29"})).json()
+    assert again["basis"] == "leases_throttled" and "192.0.2.4" in again["addresses"]
 
 
 @pytest.mark.asyncio

@@ -144,6 +144,7 @@ class IscInterface(BaseModel):
     ddns_keyname: str = Field(default="", exclude=True)        # the NAME of the key, never the key
     ddns_algorithm: str = Field(default="", exclude=True)
     omapi: bool = Field(default=False, exclude=True)           # an `omapi*` element exists (never its content)
+    iface_off: bool = Field(default=False, exclude=True)       # the interface itself is switched off in `<interfaces>` (H5): its ISC checkbox does nothing
     netboot: bool = Field(default=False, exclude=True)         # "enable network booting": only then ISC sends next-server, filename* and rootpath
     truncated: list[str] = Field(default_factory=list, exclude=True)   # "pools", "numberoptions", "staticmaps": a limit cut the list
 
@@ -163,6 +164,12 @@ class KeaPeer(BaseModel):
     url_port: int | None = None
 
 
+class KeaStoredPeer(KeaPeer):
+    """A peer row that is stored on a firewall whose HA is OFF (left over from an earlier setup, F-1 of live test K1). With the `uuid` so that the setup assistant can
+    change it instead of adding a second one. Not part of any comparison between nodes."""
+    uuid: str = ""
+
+
 class KeaHa(BaseModel):
     enabled: bool
     # The name this node uses in the HA pair: `this_server_name`, or the host name of the firewall when it is empty (OPNsense shows that one
@@ -170,6 +177,14 @@ class KeaHa(BaseModel):
     this_server_name_effective: str
     explicit_name: bool
     peers: list[KeaPeer] = []
+    # F-1 (1.45.1): the peer rows stored while HA is OFF (`peers` stays empty then: nothing is checked or compared with them). None = not asked for or not readable.
+    stored_peers: list[KeaStoredPeer] | None = None
+    # H6 (1.45): what the firewall says about the Control Agent and the Kea service (two more reads, `kea/ctrl_agent/get`, `kea/service/status`).
+    # Not readable = "" / None: never a value that looks like "no problem". `kea_state`: "running", "stopped", "disabled" or "" (unknown).
+    ctrl_host: str = ""
+    ctrl_port: int | None = None
+    ctrl_enabled: bool | None = None
+    kea_state: str = ""
 
 
 class DhcpOverview(BaseModel):
@@ -208,12 +223,21 @@ class DhcpChecks(BaseModel):
     kea_ha_findings: list[DhcpFinding] = []
 
 
+class KeaSavedBatch(BaseModel):
+    """A batch of this firewall that was saved with ``defer_apply`` and not applied yet (1.45 rc2, F-A): its rows are in the configuration, Kea does not run them."""
+    batch_id: str
+    saved_at: datetime
+    label: str = ""
+
+
 class KeaHaNode(BaseModel):
-    """Answer of `GET /hosts/{id}/dhcp/ha` (P2-09): the Kea HA settings of one node and the checks that need this node only."""
+    """Answer of `GET /hosts/{id}/dhcp/ha` (P2-09): the Kea HA settings of one node and the checks that need this node only. `saved_batch`: a saved, not yet
+    applied batch (the configuration shows "HA on" before Kea runs it); None when there is none."""
     host_id: str
     status: Literal["none", "ok", "unavailable"]
     kea_ha: KeaHa | None = None
     findings: list[DhcpFinding] = []
+    saved_batch: KeaSavedBatch | None = None
 
 
 class KeaHaClusterNode(BaseModel):

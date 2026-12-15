@@ -106,6 +106,23 @@ describe("NetworkBatchModal", () => {
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 
+  it("1.45 K2: a batch saved without applying says so, offers no undo and tells the caller (onSaved) with the batch id", async () => {
+    previewNetworkBatch.mockResolvedValue(plan({ deferred: true }));
+    executeNetworkBatch.mockResolvedValue(done({ status: "saved", batch_id: "b-saved", apply: {} }));
+    const onSaved = vi.fn();
+    const onDone = vi.fn();
+    render(<NetworkBatchModal hostId="h1" hostName={HOST} request={{ ...REQUEST, defer_apply: true }} onClose={vi.fn()} onDone={onDone} onSaved={onSaved} />);
+    await screen.findByTestId("batch-rows");
+    fireEvent.click(applyButton());
+    await screen.findByTestId("batch-done");
+    expect(executeNetworkBatch).toHaveBeenCalledWith("h1", { ...REQUEST, defer_apply: true }, TOKEN, false, []);
+    expect(screen.getByText("network.batch.doneSaved")).toBeInTheDocument();
+    expect(screen.getByTestId("batch-saved-hint")).toHaveTextContent("network.batch.savedHint");
+    expect(screen.queryByTestId("batch-undo")).not.toBeInTheDocument();
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ status: "saved", batch_id: "b-saved" }));
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
   it("shows a row that read back differently as such, with its row number", async () => {
     previewNetworkBatch.mockResolvedValue(plan());
     executeNetworkBatch.mockResolvedValue(done({ status: "unverified", verified: false, unverified_rows: [1] }));

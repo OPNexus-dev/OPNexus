@@ -1,0 +1,15 @@
+{
+  "_fixture": {
+    "source": "live",
+    "host": "test-fw-1",
+    "opnsense": "26.7.10",
+    "captured": "2026-12-14",
+    "note": "read-only GET while Kea is switched off in the settings (`general.enabled` 0): status `disabled`, not `stopped`"
+  },
+  "status": "disabled",
+  "widget": {
+    "caption_restart": "Restart",
+    "caption_start": "Start",
+    "caption_stop": "Stop"
+  }
+}

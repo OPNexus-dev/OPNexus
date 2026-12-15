@@ -325,10 +325,12 @@ async def _rules_using(host: OpnsenseHost, identifier: str) -> list[str]:
 
 
 async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict, *, fresh: bool = False,
-                  net=None) -> dict:
+                  net=None, ahead: dict | None = None) -> dict:
     """``fresh`` (only the execute step): the reads that are throttled for a preview are made anyway, because this call decides a write.
     ``net`` (only the batch preview, P2-06): the inventory the change is judged against, when it differs from the firewall's own (a row that
-    refers to an object an earlier row of the batch adds); None reads it."""
+    refers to an object an earlier row of the batch adds); None reads it. ``ahead`` (only the batch preview, 1.45 K2): what the rest of the batch
+    does that the rules of the Kea high availability must know (``peers``: the peers as the rows before this one leave them; ``ha_on``: the switch is off at the end
+    of the batch); None reads the firewall's own state."""
     fields = validate_fields(kind, fields)
     network_kinds_dhcp.check_required(kind, action, fields)
     if kind in SINGLETON_KINDS:
@@ -361,7 +363,7 @@ async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
     context: dict = {"sent": fields}
     # The reads of the DNS and DHCP kinds (nothing for any other kind): network_kinds_dns / network_kinds_dhcp.
     context.update(await dns_context(db, host, kind, action, uuid, fields, net=net))
-    context.update(await dhcp_context(db, host, kind, action, uuid, fields, fresh=fresh, net=net))
+    context.update(await dhcp_context(db, host, kind, action, uuid, fields, fresh=fresh, net=net, ahead=ahead))
     ha_sync = context.get("ha_sync") or context.get("dhcp_ha_sync")      # the DNS kinds read the role of Unbound/dnsmasq, the Kea kinds that of Kea (LBC-11)
     if kind == "interface":
         if net.can_configure_interfaces:

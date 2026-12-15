@@ -8,6 +8,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { InfoTip, Tooltip } from "@/components/ui/Tooltip";
 import { api, CarpSwitchPreview, Host, MaintenanceState } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
+import { isUpstreamFailure, noticeText } from "@/lib/maintenanceNotices";
 import type { TranslationParams } from "@/lib/i18n";
 import { useReadOnly } from "@/lib/useReadOnly";
 import { ArrowLeftRight, ArrowRight } from "lucide-react";
@@ -30,6 +31,9 @@ export function CarpSwitchControl({ host, state, disabled = false, onChanged }: 
   const [plan, setPlan] = useState<CarpSwitchPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // One failed read (502) of the preview may be repeated; the run (carp-execute) never: it is a toggle and an unclear outcome must not be replayed.
+  const [retryPreview, setRetryPreview] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [ack, setAck] = useState(false);
   const [autoRevertMinutes, setAutoRevertMinutes] = useState<number | "">(30);
@@ -45,18 +49,22 @@ export function CarpSwitchControl({ host, state, disabled = false, onChanged }: 
   const peerInMaintenance = enter ? state.peers?.find((peer) => peer.id !== host.id && peer.carp_maintenance_mode) : undefined;
   if (peerInMaintenance) return null;
   async function preview() {
-    setBusy(true);setError(null);
+    setBusy(true);setError(null);setRetryPreview(false);setResult(null);
     try {
       setPlan(await api.previewCarpSwitch(host.id));setName("");setAck(false);
     } catch (caught) {
       setError(errorMessage(caught, "carp.previewFailed"));
+      setRetryPreview(isUpstreamFailure(caught));
     } finally { setBusy(false); }
   }
   async function execute() {
     if (!plan) return;
-    setBusy(true);setError(null);
+    setBusy(true);setError(null);setRetryPreview(false);setResult(null);
     try {
-      await api.executeCarpSwitch(host.id,plan.preview_id,name,ack,plan.action==="carp_enter"?(autoRevertMinutes||null):null);
+      const operation = await api.executeCarpSwitch(host.id,plan.preview_id,name,ack,plan.action==="carp_enter"?(autoRevertMinutes||null):null);
+      // The backend closes the switch itself when it read the roles back (status "acknowledged"); otherwise it stays open for the confirmation.
+      if (operation?.status === "acknowledged") setResult(plan.action === "carp_enter" ? t("carp.autoConfirmedEnter", { host: host.name }) : t("carp.autoConfirmedLeave"));
+      else if (operation?.status === "submitted") setResult(t("carp.stillOpen"));
       setPlan(null);
       await onChanged();
     } catch (caught) {
@@ -72,6 +80,13 @@ export function CarpSwitchControl({ host, state, disabled = false, onChanged }: 
         {busy ? <Spinner size={13}/> : <ArrowLeftRight size={14}/>} {enter ? t("carp.switchToPartner") : t("carp.restoreNormal")}
       </Button>
       {error && <p role="alert" className="mt-1 max-w-sm text-xs text-red-600">{error}</p>}
+      {error && retryPreview && (
+        <p className="mt-1 flex max-w-sm flex-wrap items-center gap-2 text-xs text-slate-600">
+          <Button variant="secondary" disabled={readOnly || busy} onClick={() => void preview()}>{t("maint.retry")}</Button>
+          <InfoTip text={t("maint.retryHint")} size={13} />
+        </p>
+      )}
+      {result && <p role="status" className="mt-1 max-w-sm text-xs text-emerald-700">{result}</p>}
     </div>
     {plan && <Modal title={plan.action === "carp_enter" ? t("carp.switchToPartner") : t("carp.restoreNormal")} onClose={() => { if (!busy) setPlan(null); }}>
       <div className="space-y-4 text-sm">
@@ -92,6 +107,7 @@ export function CarpSwitchControl({ host, state, disabled = false, onChanged }: 
             );
           })}
         </div>
+        {plan.action === "carp_enter" && plan.state.notices?.map((notice) => <p key={notice.code} className="flex items-start gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{noticeText(notice, t)}</p>)}
         <p className="flex items-center gap-1.5 text-xs text-slate-500">
           {t("carp.previewValidShort", { time: new Date(plan.expires_at).toLocaleTimeString(locale) })}
           <InfoTip text={t("carp.previewValidTip")} size={13} />

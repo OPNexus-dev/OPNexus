@@ -8,7 +8,7 @@ import { NetworkBatchModal } from "@/components/network/NetworkBatchModal";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useLanguage } from "@/components/LanguageProvider";
-import { auditTone } from "@/lib/audit";
+import { auditLabel, auditTone } from "@/lib/audit";
 import { NetworkUndoPlan, undoChangeOf, undoOffered, undoRefusalText } from "@/lib/networkUndo";
 import { useHolds } from "@/lib/usePermissions";
 
@@ -51,7 +51,7 @@ export function AuditOperationDetail({ operation }: { operation: AuditOperation 
   const bannerOf = (plan: NetworkUndoPlan, key: string, when: string) =>
     [t(key, { when }), t("network.undo.planTime"), plan.lossy ? t("network.change.undoAliases") : ""].filter(Boolean).join(" ");
 
-  const status = (value: string) => { const key = `audit.status.${value}`; const text = t(key); return text === key ? value : text; };
+  const status = (value: string, kind: string) => auditLabel(t, "status", value, kind);
   if (error) return <p role="alert" className="text-sm text-red-600">{error}</p>;
   if (!steps) return <p className="text-sm text-slate-500">{t("audit.loadingSteps")}</p>;
 
@@ -65,7 +65,7 @@ export function AuditOperationDetail({ operation }: { operation: AuditOperation 
             <li key={step.id} className="rounded-lg border border-slate-100 bg-white px-3 py-2 text-sm">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="tabular-nums text-slate-500">{new Date(step.created_at).toLocaleTimeString(locale)}</span>
-                <Badge tone={auditTone(step.status)}>{status(step.status)}</Badge>
+                <Badge tone={auditTone(step.status)}>{status(step.status, step.kind)}</Badge>
                 {step.host_name && <span className="text-slate-700">{step.host_name}</span>}
                 {step.message && !/^HTTP \d+$/.test(step.message) && <span className="min-w-0 break-words text-slate-600">{ts(step.message)}</span>}
               </div>

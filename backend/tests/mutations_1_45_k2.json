@@ -1,0 +1,30 @@
+[
+ {
+  "name": "a settings row may stand twice in one batch",
+  "file": "app/services/network_batch_service.py",
+  "old": "            if item.kind in settings_at:\n",
+  "new": "            if False:\n",
+  "tests": "tests/test_network_batch_settings.py -k \"twice\""
+ },
+ {
+  "name": "a settings row may stand before a table row",
+  "file": "app/services/network_batch_service.py",
+  "old": "        elif settings_at:\n",
+  "new": "        elif False:\n",
+  "tests": "tests/test_network_batch_settings.py -k \"before\""
+ },
+ {
+  "name": "a saved batch that is applied already can be applied again",
+  "file": "app/services/network_batch_service.py",
+  "old": "    if last.status in (\"applied\", \"unverified\"):\n        raise _refused_apply(\"already_applied\")",
+  "new": "    if False:\n        raise _refused_apply(\"already_applied\")",
+  "tests": "tests/test_network_batch_settings.py -k \"apply\""
+ },
+ {
+  "name": "a batch can be saved without applying for a service that is not Kea",
+  "file": "app/services/network_batch_service.py",
+  "old": "            if item.kind in BATCH_KINDS and service_of(item.kind) != \"kea\":",
+  "new": "            if False:",
+  "tests": "tests/test_network_batch_settings.py -k \"saving_without_applying\""
+ }
+]

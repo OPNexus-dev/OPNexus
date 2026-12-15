@@ -66,18 +66,44 @@ class MigrationStaticStats(BaseModel):
     mac_on_other_interface: int = 0     # the same MAC address is also assigned on another interface (allowed: one reservation per subnet)
 
 
+class MigrationVip(BaseModel):
+    """A virtual IP address of the firewall inside the network of an interface (CARP or IP alias): what a client may be told as DNS server or router instead of
+    the interface address (H5 a). No CARP password, never read."""
+    address: str                        # the IPv4 address, no prefix
+    mode: str = ""                      # carp | ipalias
+    vhid: str = ""                      # CARP only
+
+
 class MigrationInterface(BaseModel):
     key: str
     label: str = ""
     enabled: bool
     network: str = ""                   # CIDR of the interface's static IPv4 network; "" = none
+    address: str = ""                   # the interface's own static IPv4 address ("" = none): what DNS and router are without a choice
+    vips: list[MigrationVip] = Field(default_factory=list)      # Kea target: the virtual IPs inside `network`, for the choice of DNS and router (H5 a)
+    # H5 (b): "" = the interface keeps its DHCP after the move; otherwise a code (`interface_disabled`: the ISC checkbox is off, `interface_off`: the interface itself
+    # is switched off, `interface_down`: it has no link) and the interface has NO DHCP after the move, nothing of it is planned.
+    no_dhcp: str = ""
     items: list[MigrationItem]
     counts: dict[str, int]              # verdict -> number of items
     staticmaps: MigrationStaticStats
 
 
+class MigrationTodo(BaseModel):
+    """One special case that needs a person (H5 d). `name` is the host name of the assignment as written in the configuration, never a MAC address; without
+    one (or when the "name" is a MAC address) it is `<source> #<n>`. The host name of an assignment is personal like its MAC address: a caller without
+    `hosts.leases` gets `<source> #<n>` and `named=False` (`isc_migration.redact`); the entry itself stays."""
+    interface: str
+    category: str                       # staticmap | option
+    reason: str                         # a report reason code (reservation_without_ip, invalid_option_code)
+    name: str
+    named: bool = False                 # True: `name` is a host name; False: source and number
+    item_id: str = ""
+
+
 class MigrationStats(BaseModel):
     interfaces: int = 0
+    interfaces_no_dhcp: int = 0
     enabled_interfaces: int = 0
     interfaces_without_ipv4: int = 0
     ranges: int = 0
@@ -100,7 +126,9 @@ class MigrationReport(BaseModel):
     categories: dict[str, dict[str, int]]               # category -> verdict -> number
     reasons: dict[str, int]                             # reason code -> number of items (adapted, manual, conflict)
     stats: MigrationStats
-    notes: list[str] = Field(default_factory=list)      # codes: isc_eol, dnsmasq_no_lease_sync, conflicts_not_checked, assignments_truncated, ...
+    todo: list[MigrationTodo] = Field(default_factory=list)     # the "to do by hand" list (H5 d), at most MAX_TODO entries
+    todo_total: int = 0
+    notes: list[str] = Field(default_factory=list)      # codes: isc_eol, dnsmasq_no_lease_sync, conflicts_not_checked, assignments_truncated, no_dhcp_after, ...
     details_hidden: bool = False                        # True: the items of static assignments were left out (the caller lacks `hosts.leases`)
     values_hidden: bool = False                         # True: the proposed target objects (they hold option values) were left out (the caller lacks `hosts.prepare`)
     fingerprint: str = ""                               # of what THIS caller sees (ids, verdicts, reasons, who the assignments are): the plan route compares it (P2-20)
@@ -128,6 +156,14 @@ class MigrationBatchRequest(BaseModel):
     # The `fingerprint` of the report the ids were taken from (the item ids count the assignments of the file: after a change of the ISC configuration the same id
     # may name another assignment). With a `selected` list it is required: a different one is a block `report_changed`.
     report_fingerprint: str | None = Field(default=None, max_length=64)
+    # H5 (a): the DNS server and the router the clients of a network get, when not the interface address: `{interface: address}`, the address a virtual IP of that network
+    # (or the interface address itself). Only the entry of `interface` may be present. A network whose DNS (router) ISC sets to something else is refused (422).
+    dns_override: dict[Annotated[str, StringConstraints(min_length=1, max_length=64)], Annotated[str, StringConstraints(min_length=7, max_length=15)]] | None = Field(default=None, max_length=1)
+    gateway_override: dict[Annotated[str, StringConstraints(min_length=1, max_length=64)], Annotated[str, StringConstraints(min_length=7, max_length=15)]] | None = Field(default=None, max_length=1)
+    # 1.45 K2: ONE approved change that also switches Kea on for the interface: the last row of the batch is the settings row (`general.enabled` 1, the interfaces
+    # Kea serves plus this one). Only in the batch that holds the last of the reservations (`remaining` 0); the protection of the Kea settings (ISC must be off ...)
+    # judges the row like any change of them.
+    enable_kea: bool = False
 
 
 class MigrationBlock(BaseModel):
@@ -163,6 +199,7 @@ class MigrationBatchPlan(BaseModel):
     unknown_selected: int               # ticked ids the current report does not know (it changed): the page asks for a reload
     notes: list[str] = Field(default_factory=list)
     reservations_hidden: bool = False   # True: the assignments were left out (the caller lacks `hosts.leases`)
+    enables_kea: bool = False           # 1.45 K2: the last row is the settings row that switches Kea on for the interface
 
 
 class MigrationBatchAnswer(BaseModel):
@@ -174,3 +211,18 @@ class MigrationBatchAnswer(BaseModel):
     plan: MigrationBatchPlan | None = None
     valid_for_s: int = 300              # the plan is made from the ISC configuration as read now: after this many seconds the page asks again
     planned_at: int = 0                 # epoch seconds the planning STARTED: the batch carries it (`planned_at`) and the server refuses the batch when it is older than valid_for_s
+
+
+# ── H5 (e): "ISC is off, go on" ───────────────────────────────────────────────────────────────────────────────────────────────────
+class MigrationIscState(BaseModel):
+    """What ISC does on the firewall right now (read fresh, nothing stored, nothing written). `state`:
+    clear       ISC is not installed, or it does not run and is switched on on no (switched-on) interface: Kea may be switched on
+    configured  ISC does not run, but it is switched on on `interfaces`: when dhcpd starts again it holds UDP port 67 on every address (a risk, not a block)
+    running     ISC runs (`interfaces` says where it is switched on, when the configuration could be read): Kea cannot get a socket (a block)
+    unknown     the state of the service, or of its configuration where it matters, could not be read: nobody can say"""
+    host_id: str
+    state: Literal["clear", "configured", "running", "unknown"]
+    installed: bool | None = None
+    running: bool | None = None
+    interfaces: list[str] = Field(default_factory=list)
+    interfaces_known: bool = False

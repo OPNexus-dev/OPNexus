@@ -12,7 +12,8 @@ import { Card } from "@/components/ui/Card";
 import { Select } from "@/components/ui/Field";
 import { api } from "@/lib/api";
 import {
-  MigrationBatchAnswer, MigrationChoice, MigrationInterface, MigrationReport, canPlan, planIsStale, selectionFor, skipReasonKey, skippedByReason,
+  MigrationBatchAnswer, MigrationChoice, MigrationInterface, MigrationReport, OverrideKind, canPlan, overrideApplies, overrideFields, planIsStale, selectionFor,
+  skipReasonKey, skippedByReason,
 } from "@/lib/dhcpMigration";
 import { NETWORK_CHANGED_EVENT } from "@/lib/events";
 import type { BatchRequest } from "@/lib/networkBatch";
@@ -33,6 +34,9 @@ export function MigrationBatchCard({ hostId, hostName, report, onApplied }: Prop
   const candidates = useMemo(() => report.interfaces.filter(canPlan), [report]);
   const [key, setKey] = useState(candidates[0]?.key ?? "");
   const [choice, setChoice] = useState<MigrationChoice>({ subnet: true, reservations: true });
+  const [enableKea, setEnableKea] = useState(false);       // 1.45 K2: the last row of the batch switches Kea on
+  // 1.45 H5 (a): the address the clients of a network get as DNS server and router, per interface ("" = the interface address)
+  const [picks, setPicks] = useState<Record<string, { dns: string; gateway: string }>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The answer belongs to the firewall and the interface it was made for; both are in the key, so a switch drops it.
@@ -45,6 +49,7 @@ export function MigrationBatchCard({ hostId, hostName, report, onApplied }: Prop
   const iface: MigrationInterface | undefined = candidates.find((i) => i.key === key) ?? candidates[0];
   const answer = planned && planned.host === hostId && planned.answer.interface === iface?.key ? planned.answer : null;
   const plan = answer?.plan ?? null;
+  const pick = (iface && picks[iface.key]) || { dns: "", gateway: "" };
   const stale = planned !== null && answer !== null && planIsStale(planned.at, answer.valid_for_s, now);
 
   // the age of the plan is judged against the clock, which ticks only while there is a plan
@@ -62,7 +67,7 @@ export function MigrationBatchCard({ hostId, hostName, report, onApplied }: Prop
     setError(null);
     setApplied(null);
     try {
-      const got = await api.planMigrationBatch(hostId, { interface: iface.key, selected: selectionFor(iface, { ...choice, reservations: choice.reservations && !report.details_hidden }), report_fingerprint: report.fingerprint });
+      const got = await api.planMigrationBatch(hostId, { interface: iface.key, selected: selectionFor(iface, { ...choice, reservations: choice.reservations && !report.details_hidden }), report_fingerprint: report.fingerprint, ...overrideFields(iface, pick.dns, pick.gateway), ...(enableKea ? { enable_kea: true } : {}) });
       setPlanned({ host: hostId, at: Date.now(), answer: got });
       setNow(Date.now());
     } catch (e) {
@@ -91,12 +96,29 @@ export function MigrationBatchCard({ hostId, hostName, report, onApplied }: Prop
             </Select>
           </div>
         </div>
+        {(["dns", "gateway"] as OverrideKind[]).filter((kind) => choice.subnet && overrideApplies(iface, kind)).map((kind) => (
+          <div key={kind} className="min-w-[14rem]" data-testid={`migration-vip-${kind}`}>
+            <label htmlFor={`migration-vip-${kind}-select`} className="mb-1 block text-sm font-medium text-slate-700">{t(`dhcp.migration.vip.${kind}`)}</label>
+            <Select id={`migration-vip-${kind}-select`} value={pick[kind]} onChange={(e) => { setPicks({ ...picks, [iface.key]: { ...pick, [kind]: e.target.value } }); setPlanned(null); }}>
+              <option value="">{t("dhcp.migration.vip.interfaceAddress", { address: iface.address })}</option>
+              {iface.vips.map((v) => (
+                <option key={v.address} value={v.address}>{t("dhcp.migration.vip.option", { address: v.address, mode: t(`dhcp.migration.vip.mode.${v.mode}`), vhid: v.vhid || "-" })}</option>
+              ))}
+            </Select>
+          </div>
+        ))}
+        {choice.subnet && (overrideApplies(iface, "dns") || overrideApplies(iface, "gateway")) && <p className="text-xs text-slate-500" data-testid="migration-vip-hint">{t("dhcp.migration.vip.hint")}</p>}
         <fieldset className="space-y-1" data-testid="migration-batch-choice">
           <label className="flex items-center gap-2"><input type="checkbox" checked={choice.subnet} onChange={(e) => setChoice({ ...choice, subnet: e.target.checked })} />{t("dhcp.migration.batch.groupSubnet")}</label>
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={choice.reservations && !report.details_hidden} disabled={report.details_hidden} onChange={(e) => setChoice({ ...choice, reservations: e.target.checked })} />
             {t("dhcp.migration.batch.groupReservations")}
           </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={enableKea} onChange={(e) => { setEnableKea(e.target.checked); setPlanned(null); }} data-testid="migration-batch-enable-kea" />
+            {t("dhcp.migration.batch.enableKea")}
+          </label>
+          {enableKea && <p className="pl-6 text-xs text-slate-500">{t("dhcp.migration.batch.enableKeaHint")}</p>}
           {report.details_hidden && <p className="pl-6 text-xs text-slate-500" data-testid="migration-batch-hidden">{t("dhcp.migration.batch.reservationsHidden")}</p>}
         </fieldset>
         <div className="flex flex-wrap items-center gap-2">

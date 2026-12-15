@@ -12,6 +12,14 @@ from app.services import carp_maintenance_window_service, notification_checks
 from tests.test_rules import _create_host
 
 
+@pytest.fixture(autouse=True)
+def _hand_confirmation(monkeypatch):
+    """These tests are about the window and the sweep around a CARP switch that is still open. The self-confirmation (1.45,
+    test_maintenance_h4.py) would close it at once with this stateful mock, so it is switched off here."""
+    from app.routers import maintenance as router
+    monkeypatch.setattr(router, "AUTO_CONFIRM_ATTEMPTS", 0)
+
+
 async def _backdate_and_acknowledge(client, host, operation_id: str):
     async with SessionLocal() as db:
         op = await db.get(HostOperation, uuid.UUID(operation_id))
