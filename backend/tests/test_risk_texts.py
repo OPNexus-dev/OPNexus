@@ -78,6 +78,8 @@ def _scan_file(path: pathlib.Path) -> list[tuple[str, str | None, int]]:
         table = "blocks" if func in BLOCK_HELPERS else _table_of(node, parents)
         if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
             found.append((arg.value, table, node.lineno))
+        elif isinstance(arg, ast.IfExp) and all(isinstance(b, ast.Constant) and isinstance(b.value, str) for b in (arg.body, arg.orelse)):
+            found.extend((b.value, table, node.lineno) for b in (arg.body, arg.orelse))      # risk("a" if x else "b"): both texts must exist
         elif isinstance(arg, ast.Name) and (rel, arg.id) in DYNAMIC_CODES:
             found.extend((code, table, node.lineno) for code in sorted(DYNAMIC_CODES[(rel, arg.id)]))
         elif isinstance(arg, ast.Name) and _is_parameter(node, arg.id, parents):
