@@ -8,7 +8,10 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { DataTable } from "@/components/ui/DataTable";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { api, ClusterNetworkDrift, NetworkDifference } from "@/lib/api";
+import { HaSyncBanner } from "@/components/network/HaSyncNow";
 import { KeaHaClusterRow } from "@/components/network/KeaHaClusterRow";
+import { formatKey, formatSignature } from "@/lib/driftDisplay";
+import { waitingForSync } from "@/lib/haSync";
 import { CheckCircle2, Layers } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -20,12 +23,12 @@ const CATEGORY_TAB: Record<string, string> = {
 };
 
 /** One node's signature in the table. The DHCP service signature is "installed|enabled" as 1/0 digits ("1|0"): shown in words. */
-function signatureText(category: string, signature: string, t: (key: string) => string): string {
+function signatureText(category: string, signature: string, t: (key: string, params?: Record<string, string>) => string): string {
   if (category === "dhcp_service") {
     const code = signature.replace("|", "");
     return ["11", "10", "00"].includes(code) ? t(`network.compare.dhcpService.${code}`) : signature;
   }
-  return signature;
+  return formatSignature(category, signature, t);      // the others are written out with their labels (F-H8a)
 }
 
 /** The one state cell of a row: a difference; one that only lies on a node which gets the section by HA sync (WP-10), also when the
@@ -55,17 +58,18 @@ function StateBadge({ d, t, locale, graceHours, source }: {
 }
 
 /** Network configuration differences between the nodes of every HA cluster. */
-export function NetworkCompare() {
+export function NetworkCompare({ readOnly = false }: { readOnly?: boolean }) {
   const { t, locale, errorMessage } = useLanguage();
   const [clusters, setClusters] = useState<ClusterNetworkDrift[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);      // after a sync that was started from here: read the comparison again
 
   useEffect(() => {
     api
       .getNetworkDrift()
       .then((d) => setClusters(d.clusters))
       .catch((e) => setError(errorMessage(e, "network.compare.loadFailed")));
-  }, [errorMessage]);
+  }, [errorMessage, again]);
 
   if (error) return <p className="text-sm text-red-600">{error}</p>;
   if (!clusters) return <Skeleton className="h-48 w-full" />;
@@ -94,6 +98,16 @@ export function NetworkCompare() {
               </span>
             )}
           </div>
+          {c.compared.map((name) => {
+            // 1.46: rows that wait for a sync nobody started; the source firewall of the rows has the button
+            const areas = c.host_ids?.[name] ? waitingForSync(c.differences, name) : [];
+            // The banner stays mounted when nothing waits any more: it then shows no line, but keeps the result dialog of a sync the person started (F-K1).
+            return c.host_ids?.[name] ? (
+              <div key={`sync:${name}`} className={areas.length === 0 ? undefined : "px-5 pt-3"}>
+                <HaSyncBanner hostId={c.host_ids[name]} hostName={name} areas={areas} readOnly={readOnly} onDone={() => setAgain((n) => n + 1)} />
+              </div>
+            ) : null;
+          })}
           {c.differences.length > 0 && (
             // A comparison only makes sense side by side: on a phone the table scrolls (with an edge fade and a fixed first column).
             <DataTable
@@ -111,7 +125,7 @@ export function NetworkCompare() {
                     </Link>
                   ),
                 },
-                { key: "object", header: t("network.compare.object"), priority: "primary", mono: true, cell: (d) => d.key },
+                { key: "object", header: t("network.compare.object"), priority: "primary", mono: true, cell: (d) => formatKey(d.category, d.key, t) },
                 {
                   key: "state", header: t("network.compare.state"), priority: "primary",
                   cell: (d) => <StateBadge d={d} t={t} locale={locale} graceHours={c.grace_hours} source={d.missing_from.join(", ")} />,

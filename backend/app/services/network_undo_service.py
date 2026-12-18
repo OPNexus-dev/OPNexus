@@ -39,7 +39,9 @@ UNDOABLE_STATUS = ("applied", "unverified")
 # The kinds a SINGLE change can be taken back for: the eight a batch may carry, the objects P2-14/16/17 added (host aliases, access lists, dnsmasq domain
 # overrides, own DHCP options, boot entries and tags) and the three settings objects (no uuid, only "set": the old values are set back). A batch row
 # is always one of the eight. Every other kind (interfaces, VLANs, ...) wires the network and stays refused as ``wrong_kind``.
-OBJECT_ONLY_KINDS = frozenset({"dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "kea_peer"})
+OBJECT_ONLY_KINDS = frozenset({"dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "kea_peer",
+                               "dhcrelay_relay", "dhcrelay_dest",
+                               "kea_subnet_ddns"})      # 1.46 V2a: only a change that did not send the TSIG secret (the history masks it: ``secret``)
 UNDO_KINDS = BATCH_KINDS | OBJECT_ONLY_KINDS | SINGLETON_KINDS
 # What identifies an object besides its uuid, per kind: (fields, fields that may be empty). Two objects of a kind that agree on all fields of one of
 # these keys are duplicates of each other. A MAC address field is a list: one shared address is enough.
@@ -57,6 +59,8 @@ NATURAL_KEYS: dict[str, list[tuple[tuple[str, ...], frozenset[str]]]] = {
     "kea_option": [(("description",), frozenset())],          # the description is the key of an own option (network_kinds_dhcp.UNIQUE_FIELDS)
     "dnsmasq_tag": [(("tag",), frozenset())],
     "kea_peer": [(("name",), frozenset()), (("url",), frozenset())],       # name and url are each unique (network_kinds_dhcp.UNIQUE_FIELDS; 1.45 K1)
+    "dhcrelay_dest": [(("name",), frozenset())],                            # 1.46 V3a: the name of a destination is unique (the model's UniqueConstraint)
+    "dhcrelay_relay": [(("interface", "destination"), frozenset())],        # the same destination twice on one interface would be the same relay twice
 }
 # (kind, field) -> kind of the object whose uuid(s) the field holds (a comma separated list for the options of a subnet). A counter-change that
 # writes such a field must not name an object that is gone (``parent_gone``); an id this same undo adds again is fine ($ref or its old uuid).
@@ -64,8 +68,9 @@ REFERENCES = {
     ("dns_host_alias", "host"): "dns_host", ("dnsmasq_option", "tag"): "dnsmasq_tag", ("dnsmasq_option", "set_tag"): "dnsmasq_tag",
     ("dnsmasq_boot", "tag"): "dnsmasq_tag", ("kea_subnet", "option"): "kea_option", ("kea_reservation", "option"): "kea_option",
     ("kea_reservation", "subnet"): "kea_subnet",
+    ("dhcrelay_relay", "destination"): "dhcrelay_dest", ("dhcrelay_relay", "carp_depend_on"): "vip",      # 1.46 V3a
 }
-USED_BY_OTHERS = ("kea_option", "dnsmasq_tag")                 # a delete of these asks who still refers to them (``dhcp_option_refs``)
+USED_BY_OTHERS = ("kea_option", "dnsmasq_tag", "dhcrelay_dest")                 # a delete of these asks who still refers to them (``dhcp_option_refs``)
 MAC_FIELDS = frozenset({"hwaddr", "hw_address"})
 MASKED = "(gesetzt)"                 # what the history keeps instead of a secret (network_change_service._public)
 MAX_ROWS = 100                       # as many as a batch may carry

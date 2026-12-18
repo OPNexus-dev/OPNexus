@@ -7,7 +7,7 @@ write there (Unbound, plan 1.44 F-DNS-3, `dns_ha_sync_target`) or at least say s
 Facts used (answer of ``core/hasync/get``, fixtures core_hasync_get_source.json / core_hasync_get_receiver.json):
   * ``hasync.synchronizetoip`` is the address the node syncs TO; empty = the node syncs nothing (a receiver, or no sync at all);
   * ``hasync.syncitems`` is {id: {"value": label, "selected": 0|1}}; the id of "Unbound DNS" is ``dnsresolver``, of "Dnsmasq DNS/DHCP"
-    ``dnsforwarder``, of "Kea DHCP" ``kea``.
+    ``dnsforwarder``, of "Kea DHCP" ``kea``, of "DHCP relay" ``dhcrelay``, of "Router advertisements" ``radvd``.
 A node that syncs the item to a target is the SOURCE for it; the node of the same cluster that OWNS that target address is the RECEIVER
 (P2-02/S-2: with three nodes, or a source that syncs to something else, an uninvolved node is not a receiver). A receiver has no sync
 target of its own, so it is recognised by the source's answer, not by its own. The target address is compared with the interface
@@ -40,6 +40,11 @@ from app.services.opnsense_client import OpnsenseAPIError
 UNBOUND = "dnsresolver"      # Unbound DNS (OPNsense.unboundplus)
 DNSMASQ = "dnsforwarder"     # Dnsmasq DNS/DHCP
 KEA = "kea"                  # Kea DHCP
+# 1.46 V0: the two sync items of the other DHCP-adjacent services (opnsense/core 26.7.10: `dhcrelay_xmlrpc_sync` section `dhcrelay,dhcrelay6,OPNsense.DHCRelay`,
+# `radvd_xmlrpc_sync` section `OPNsense.radvd`; both have no per-object `nosync`, the whole section is copied). DHCRELAY is used by the relay kinds (1.46 V3a),
+# RADVD is only known here for now: OPNexus does not write radvd.
+DHCRELAY = "dhcrelay"        # DHCP relay
+RADVD = "radvd"              # Router advertisements
 
 
 @dataclass(frozen=True)

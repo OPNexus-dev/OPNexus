@@ -114,6 +114,15 @@ def _reset_p2_readings():
 
 
 @pytest.fixture(autouse=True)
+def _reset_network_drift_cache():
+    # 1.46 review K9: the comparison a page reads is kept for a short time per cluster (module level, by design); a test must not see the one of an earlier test.
+    from app.services import network_drift_cache
+    network_drift_cache.clear()
+    yield
+    network_drift_cache.clear()
+
+
+@pytest.fixture(autouse=True)
 def _reset_login_throttle():
     # The throttle is a module-level singleton (by design — it must survive
     # across requests/sessions in production), so it leaks between tests

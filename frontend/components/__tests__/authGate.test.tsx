@@ -26,7 +26,7 @@ const signedIn = { authenticated: true, username: "julian", role: "admin" };
 const flush = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
 
 describe("AuthGate (B-6: only the server's no ends the session)", () => {
-  beforeEach(() => { replace.mockClear(); pathname = "/hosts"; });
+  beforeEach(() => { replace.mockClear(); pathname = "/hosts"; sessionStorage.clear(); });
   afterEach(() => { vi.useRealTimers(); });
 
   it("a valid session shows the page", async () => {
@@ -47,6 +47,32 @@ describe("AuthGate (B-6: only the server's no ends the session)", () => {
       expect(screen.queryByText("content")).toBeNull();
       view.unmount();
     }
+  });
+
+  it("the wallboard opened without a session comes back after the sign-in, other pages do not set a way back (P12 N3)", async () => {
+    sessionStorage.clear();
+    pathname = "/wallboard";
+    me = () => Promise.resolve({ authenticated: false });
+    const view = render(<AuthGate><p>content</p></AuthGate>);
+    await flush();
+    expect(replace).toHaveBeenCalledWith("/login");
+    expect(sessionStorage.getItem("opnexus-after-login")).toBe("/wallboard");
+    view.unmount();
+    sessionStorage.clear();
+    pathname = "/hosts";
+    me = () => Promise.reject(new ApiError(401, "no"));
+    render(<AuthGate><p>content</p></AuthGate>);
+    await flush();
+    expect(replace).toHaveBeenCalledWith("/login");
+    expect(sessionStorage.getItem("opnexus-after-login")).toBeNull();
+  });
+
+  it("signing out by the server's no also forgets the stand-ins of presentation mode (P12 N-3)", async () => {
+    sessionStorage.setItem("opnexus-presentation-map", "{\"v4\":{\"10.1.1\":\"192.0.2\"}}");
+    me = () => Promise.resolve({ authenticated: false });
+    render(<AuthGate><p>content</p></AuthGate>);
+    await flush();
+    expect(sessionStorage.getItem("opnexus-presentation-map")).toBeNull();
   });
 
   it("an answer that says 'not signed in' sends the browser to /login", async () => {

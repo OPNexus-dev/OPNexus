@@ -40,8 +40,8 @@ export function hasRoute(routeKey: string, ...groups: string[]): boolean {
   return groups.includes(routeGroup(routeKey));
 }
 /** A network change or a batch change: both are shown with their findings by name and both need the typed firewall name for a risk. */
-// A change that restarts a service and asks for the tick and the firewall's name: network changes, batches, and the sync trigger (1.45 K3).
-export const isNetwork = (routeKey: string) => routeKey === "network.execute" || routeKey === "network.batch_execute" || routeKey === "ha_sync.restart";
+// A change that restarts a service and asks for the tick and the firewall's name: network changes, batches, the sync trigger (1.45 K3) and forgetting a Kea lease (1.46 K6).
+export const isNetwork = (routeKey: string) => routeKey === "network.execute" || routeKey === "network.batch_execute" || routeKey === "ha_sync.restart" || routeKey === "dhcp_lease.delete";
 export const isVpn = (routeKey: string) => hasRoute(routeKey, "ipsec", "openvpn", "wireguard");
 
 // ── the picture of a change ────────────────────────────────────────────────────────────────────────────────────────────────────

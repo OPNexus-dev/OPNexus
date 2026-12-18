@@ -903,3 +903,64 @@ def test_the_migration_chain_has_a_single_head_after_0046():
     script = ScriptDirectory.from_config(migrate._config())
     assert len(script.get_heads()) == 1
     assert script.get_revision("0046").down_revision == "0045"
+
+
+def test_the_migration_chain_has_a_single_head_after_0047():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0047").down_revision == "0046"
+
+
+async def test_0047_adds_the_alarm_columns_and_the_mutes_table_and_is_idempotent(scratch):
+    """1.46 (A5): who acknowledged an alarm and when (plus a note and the "held back" mark) and the table of the time-limited mutes; the
+    rows of a mute go with their firewall; the downgrade removes both cleanly and keeps the rest."""
+    await _alembic(scratch, "upgrade", "0046")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('notification_mutes') IS NOT NULL"))).scalar() is False
+        cols = set((await conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'notification_problems'"))).scalars())
+        assert not {"acknowledged_by", "acknowledged_at", "ack_note", "suppressed_at"} & cols
+    # an alarm that exists before the upgrade stays and starts unacknowledged
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO notification_problems (id, problem_type, dedup_key, status, context, first_detected_at, last_seen_at) "
+            "VALUES (:i, 'host_offline', 'k', 'open', '{}', now(), now())"), {"i": str(uuid.uuid4())})
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.connect() as conn:
+        row = (await conn.execute(text("SELECT acknowledged_by, acknowledged_at, ack_note, suppressed_at FROM notification_problems"))).one()
+        assert tuple(row) == (None, None, None, None)
+        indexes = (await conn.execute(text("SELECT indexname FROM pg_indexes WHERE tablename = 'notification_mutes'"))).scalars().all()
+    assert "ix_notification_mutes_host_id" in indexes and "ix_notification_mutes_until" in indexes
+    host = str(uuid.uuid4())
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO opnsense_hosts (id, name, base_url, api_key, verify_tls, enabled, created_at) "
+            "VALUES (:h, 'fw', 'https://fw.test', 'k', false, true, now())"), {"h": host})
+        await conn.execute(text(
+            "INSERT INTO notification_mutes (id, host_id, problem_types, until, created_by, created_at) "
+            "VALUES (:i, :h, '[]', now() + interval '1 hour', 'admin', now())"), {"i": str(uuid.uuid4()), "h": host})
+    with pytest.raises(DBAPIError):                                    # a mute always has an end
+        async with scratch.begin() as conn:
+            await conn.execute(text(
+                "INSERT INTO notification_mutes (id, host_id, problem_types, created_by, created_at) VALUES (:i, :h, '[]', 'admin', now())"),
+                {"i": str(uuid.uuid4()), "h": host})
+    with pytest.raises(DBAPIError):                                    # and belongs to a firewall that exists
+        async with scratch.begin() as conn:
+            await conn.execute(text(
+                "INSERT INTO notification_mutes (id, host_id, problem_types, until, created_by, created_at) VALUES (:i, :h, '[]', now(), 'admin', now())"),
+                {"i": str(uuid.uuid4()), "h": str(uuid.uuid4())})
+    async with scratch.begin() as conn:
+        await conn.execute(text("DELETE FROM opnsense_hosts WHERE id = :h"), {"h": host})
+        assert (await conn.execute(text("SELECT count(*) FROM notification_mutes"))).scalar() == 0     # the mutes go with the firewall
+
+    await _alembic(scratch, "downgrade", "0046")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('notification_mutes') IS NOT NULL"))).scalar() is False
+        cols = set((await conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'notification_problems'"))).scalars())
+        assert not {"acknowledged_by", "acknowledged_at", "ack_note", "suppressed_at"} & cols
+        assert (await conn.execute(text("SELECT count(*) FROM notification_problems"))).scalar() == 1      # the alarm itself stays
+        assert (await conn.execute(text("SELECT to_regclass('naming_samples') IS NOT NULL"))).scalar() is True     # the step below it stays
+    assert await _version(scratch) == "0046"
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []

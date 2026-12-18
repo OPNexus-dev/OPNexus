@@ -52,11 +52,24 @@ describe("DhcpPanel", () => {
     await screen.findByText("network.dhcp.service.dnsmasq");   // let the service bar settle
   });
 
+  it("gives each Kea subnet a row action DDNS that opens the DDNS dialog of that subnet (1.46 V2a), disabled for a reader", async () => {
+    const onChange = vi.fn();
+    const view = render(<DhcpPanel network={full} onChange={onChange} readOnly={false} />);
+    fireEvent.click(screen.getByRole("button", { name: /network.dhcp.ddnsRow/ }));
+    expect(onChange).toHaveBeenCalledWith({ kind: "kea_subnet_ddns", action: "set", uuid: "s1" });
+    expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "kea_subnet", action: "set" }));
+    await screen.findByText("network.dhcp.service.dnsmasq");
+    view.unmount();
+    render(<DhcpPanel network={full} onChange={vi.fn()} readOnly />);
+    expect(screen.getByRole("button", { name: /network.dhcp.ddnsRow/ })).toBeDisabled();
+    await screen.findByText("network.dhcp.service.dnsmasq");
+  });
+
   it("opens an add dialog per section with the kind of that section", async () => {
     const onChange = vi.fn();
     render(<DhcpPanel network={base} onChange={onChange} readOnly={false} />);
     const add = screen.getAllByRole("button", { name: /network.rowAdd/ });
-    expect(add).toHaveLength(9);          // the four tables, then the five lists of own options, boot entries, tags (P2-14) and the HA peers (1.45 K1); their dialogs are tested apart
+    expect(add).toHaveLength(11);         // the four tables, then the five lists of own options, boot entries, tags (P2-14) and the HA peers (1.45 K1), then the two of the DHCP relay (1.46 V3a); their dialogs are tested apart
     add.slice(0, 4).forEach((button) => fireEvent.click(button));
     expect(onChange.mock.calls.map((c) => c[0])).toEqual([
       { kind: "dhcp_host", action: "add" }, { kind: "dhcp_range", action: "add" }, { kind: "kea_subnet", action: "add" }, { kind: "kea_reservation", action: "add" },

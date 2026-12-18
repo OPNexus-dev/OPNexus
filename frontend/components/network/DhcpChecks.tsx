@@ -27,7 +27,8 @@ function ItemLine({ item, onJump }: { item: CheckItem; onJump: (ref: CheckRef) =
   let text: string;
   if (item.service && item.kind === undefined && item.ranges !== undefined) {
     // orphan_config: counts per service, no object
-    text = t("network.dhcp.checks.orphanItem", { service: t(`network.dhcp.service.${item.service}Short`), ranges: item.ranges, reservations: item.reservations ?? 0 });
+    text = t(item.interfaces ? "network.dhcp.checks.orphanGoneItem" : "network.dhcp.checks.orphanItem",
+      { service: t(`network.dhcp.service.${item.service}Short`), ranges: item.ranges, reservations: item.reservations ?? 0, interfaces: item.interfaces ?? "" });
   } else if (item.service && item.with) {
     // kea_and_dnsmasq, isc_and_other: two services, no object
     text = t("network.dhcp.checks.bothItem", { a: t(`network.dhcp.service.${item.service}Short`), b: t(`network.dhcp.service.${item.with}Short`) });

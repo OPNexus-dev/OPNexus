@@ -49,9 +49,11 @@ from app.routers import snapshots as snapshots_router
 from app.routers import network_drift as network_drift_router
 from app.routers import dns as dns_router
 from app.routers import dhcp as dhcp_router
+from app.routers import plugin_inventory as plugin_inventory_router
 from app.routers import addresses as addresses_router
 from app.routers import dhcp_migration as dhcp_migration_router
 from app.routers import ha_sync as ha_sync_router
+from app.routers import dhcp_lease_delete as dhcp_lease_delete_router
 from app.routers import network_batch as network_batch_router
 from app.routers import network_undo as network_undo_router
 from app.routers import network_csv as network_csv_router
@@ -724,11 +726,13 @@ app.include_router(snapshots_router.router, prefix="/api")
 app.include_router(network_drift_router.router, prefix="/api")
 app.include_router(dns_router.router, prefix="/api")      # 1.44 DNS strand: no routes yet (WP-00)
 app.include_router(dhcp_router.router, prefix="/api")     # 1.44 DHCP strand: no routes yet (WP-00)
+app.include_router(plugin_inventory_router.router, prefix="/api")      # 1.46 P2: plugin inventory + IDS status, read only
 # 1.44 phase 2 (P2-00): empty routers, one per package that brings routes of its own; the routes come with the package.
 app.include_router(addresses_router.router, prefix="/api")
 app.include_router(dhcp_migration_router.router, prefix="/api")
 app.include_router(network_batch_router.router, prefix="/api")
 app.include_router(ha_sync_router.router, prefix="/api")      # 1.45 K3: trigger the native config sync now
+app.include_router(dhcp_lease_delete_router.router, prefix="/api")      # 1.46 K6: forget one Kea lease
 app.include_router(network_undo_router.router, prefix="/api")
 app.include_router(network_csv_router.router, prefix="/api")
 app.include_router(diagnostics_router.router, prefix="/api")

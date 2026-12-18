@@ -1,4 +1,4 @@
-"""Extra notification channels: ntfy, Gotify, Telegram, Microsoft Teams, Matrix.
+"""Extra notification channels: ntfy, Gotify, Telegram, Microsoft Teams, Matrix, Slack, Pushover.
 
 They sit beside SMTP and the generic webhook (notification_delivery.py) and reuse its message
 text. Each channel is a row in ``notification_channels`` (see models/notification.py); the
@@ -21,6 +21,19 @@ API formats, checked against the vendors' documentation:
 * Matrix    — PUT <homeserver>/_matrix/client/v3/rooms/<roomId>/send/m.room.message/<txnId> with
               ``Authorization: Bearer <access token>``, JSON {"msgtype": "m.text", "body"}; a fresh
               transaction id per message (Matrix client-server API, "Sending events to a room").
+* Slack     — POST to the Incoming Webhook URL (``https://hooks.slack.com/services/T…/B…/…``; GovSlack uses slack-gov.com, Slack-compatible
+              receivers accept the same body) with Content-Type application/json and a body that must carry ``text`` (else ``no_text``);
+              ``blocks`` (a header block, plain_text, at most 150 characters, and a section block, mrkdwn, at most 3000 characters) give
+              the layout and ``text`` is the notification fallback. ``&``, ``<`` and ``>`` are escaped as ``&amp;``, ``&lt;``, ``&gt;``
+              (docs.slack.dev: "Sending messages using incoming webhooks", "Formatting message text", Block Kit section/header blocks).
+              The URL is the secret. A success answers HTTP 200 with the text ``ok``; failures are 4xx (``invalid_payload``,
+              ``no_service``, ``channel_is_archived`` ...), which raise_for_status turns into a failed delivery.
+* Pushover  — POST https://api.pushover.net/1/messages.json (a fixed host: it cannot be pointed anywhere else) with JSON (the API takes
+              application/json) {"token", "user", "message", "title", "priority", "device"}; message at most 1024 characters, title 250,
+              device names (comma separated) up to 25 characters of letters, digits, _ and -; priority -2..2, and 2 needs retry and
+              expire (a receipt/acknowledge model of its own), so only -1, 0 and 1 are offered. Success is HTTP 200 with {"status": 1,
+              ...}; a 4xx carries {"status": 0, "errors": [...]} (pushover.net/api). The app token and the user key are two secrets that
+              are stored together as ``<token>:<user key>``.
 """
 import re
 import uuid
@@ -38,6 +51,13 @@ from app.services.notification_delivery import NotificationDeliveryError
 
 TELEGRAM_LIMIT = 4096
 TEAMS_LIMIT = 20000
+SLACK_TEXT_LIMIT = 3000      # a section block's text (Block Kit); the fallback ``text`` is held to the same size
+SLACK_HEADER_LIMIT = 150     # a header block's plain_text
+PUSHOVER_URL = "https://api.pushover.net/1/messages.json"
+PUSHOVER_MESSAGE_LIMIT = 1024
+PUSHOVER_TITLE_LIMIT = 250
+_PUSHOVER_DEVICES = re.compile(r"^[A-Za-z0-9_-]{1,25}(,[A-Za-z0-9_-]{1,25}){0,9}$")
+_PUSHOVER_SECRET = re.compile(r"^[A-Za-z0-9]{1,64}:[A-Za-z0-9]{1,64}$")
 _NTFY_TOPIC = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _MATRIX_ROOM = re.compile(r"^![^\s:]+:[^\s/]+$")
 
@@ -48,6 +68,8 @@ _SPEC = {
     "telegram": ({"chat_id"}, True),
     "teams": (set(), True),
     "matrix": ({"homeserver_url", "room_id"}, True),
+    "slack": (set(), True),
+    "pushover": (set(), True),
 }
 assert set(_SPEC) == set(CHANNEL_TYPES)
 
@@ -107,6 +129,14 @@ def clean_config(channel_type: str, config: dict) -> dict:
         if not _MATRIX_ROOM.match(room):
             raise ValueError("Raum-ID: Form !abc123:example.org (nicht der Alias #raum:…)")
         out["room_id"] = room
+    elif channel_type == "pushover":
+        # -2 (no notification at all) and 2 (emergency, needs retry/expire) are not offered.
+        out["priority"] = integer("priority", -1, 1, 1)
+        device = str(config.get("device") or "").replace(" ", "")
+        if device:
+            if not _PUSHOVER_DEVICES.match(device):
+                raise ValueError("Gerät: Gerätenamen (höchstens 25 Zeichen aus Buchstaben, Ziffern, _ und -), mehrere durch Komma getrennt")
+            out["device"] = device
     return out
 
 
@@ -118,6 +148,13 @@ def clean_secret(channel_type: str, secret: str) -> str:
         value = url_guard.validate_url(value, max_length=2000)
         if not value.startswith("https://"):
             raise ValueError("Die Teams-Webhook-Adresse muss mit https:// beginnen")
+    elif channel_type == "slack":
+        value = url_guard.validate_url(value, max_length=2000)
+        if not value.startswith("https://"):
+            raise ValueError("Die Slack-Webhook-Adresse muss mit https:// beginnen")
+    elif channel_type == "pushover":
+        if not _PUSHOVER_SECRET.match(value):
+            raise ValueError("Pushover: App-Token und User-Key in der Form token:userkey (nur Buchstaben und Ziffern)")
     elif any(c.isspace() for c in value) or len(value) > 500:
         raise ValueError("Token: keine Leerzeichen, höchstens 500 Zeichen")
     return value
@@ -190,6 +227,55 @@ def format_matrix(config: dict, problem, transition: str) -> dict:
     return {"msgtype": "m.text", "body": f"{title}\n\n{details}".strip()}
 
 
+_SLACK_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;"}
+
+
+def _slack_text(text: str, limit: int) -> str:
+    """Escapes &, < and > and keeps the result within ``limit`` characters; a cut never lands inside an entity."""
+    full = "".join(_SLACK_ESCAPES.get(c, c) for c in text)
+    if len(full) <= limit:
+        return full
+    out: list[str] = []
+    size = 0
+    for char in text:
+        piece = _SLACK_ESCAPES.get(char, char)
+        if size + len(piece) > limit - 1:
+            out.append("…")
+            break
+        out.append(piece)
+        size += len(piece)
+    return "".join(out)
+
+
+def format_slack(config: dict, problem, transition: str) -> dict:
+    title, details = _parts(problem, transition)
+    resolved = transition == "resolved"
+    body = _slack_text(details, SLACK_TEXT_LIMIT) if details else ""
+    blocks: list[dict] = [{"type": "header", "text": {"type": "plain_text", "text": _clip(f"{'✅' if resolved else '⚠️'} {title}", SLACK_HEADER_LIMIT)}}]
+    if body:
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": body}})
+    return {"text": _slack_text(f"{title}\n{details}".strip(), SLACK_TEXT_LIMIT), "blocks": blocks}
+
+
+def split_pushover_secret(secret: str) -> tuple[str, str]:
+    token, _, user = secret.partition(":")
+    return token, user
+
+
+def format_pushover(config: dict, problem, transition: str, token: str = "", user: str = "") -> dict:
+    title, details = _parts(problem, transition)
+    priority = int(config.get("priority", 1))
+    payload = {
+        "token": token, "user": user, "title": _clip(title, PUSHOVER_TITLE_LIMIT),
+        "message": _clip(details or title, PUSHOVER_MESSAGE_LIMIT),
+        # "resolved" is never louder than normal; a channel set to -1 stays quiet for both
+        "priority": min(priority, 0) if transition == "resolved" else priority,
+    }
+    if config.get("device"):
+        payload["device"] = config["device"]
+    return payload
+
+
 # ── Sending ───────────────────────────────────────────────────────────────────────
 
 def _request_for(channel: NotificationChannel, secret: str, problem, transition: str) -> tuple[str, str, dict, dict, str | None]:
@@ -204,6 +290,11 @@ def _request_for(channel: NotificationChannel, secret: str, problem, transition:
         return "POST", f"{cfg['api_base'].rstrip('/')}/bot{secret}/sendMessage", {}, format_telegram(cfg, problem, transition), "ok"
     if kind == "teams":
         return "POST", secret, {}, format_teams(cfg, problem, transition), None
+    if kind == "slack":
+        return "POST", secret, {}, format_slack(cfg, problem, transition), None
+    if kind == "pushover":
+        token, user = split_pushover_secret(secret)
+        return "POST", PUSHOVER_URL, {}, format_pushover(cfg, problem, transition, token, user), "status"
     room = quote(cfg["room_id"], safe="")
     url = f"{cfg['homeserver_url'].rstrip('/')}/_matrix/client/v3/rooms/{room}/send/m.room.message/{uuid.uuid4().hex}"
     return "PUT", url, {"Authorization": f"Bearer {secret}"}, format_matrix(cfg, problem, transition), None

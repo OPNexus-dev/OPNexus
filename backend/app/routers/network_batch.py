@@ -16,7 +16,7 @@ from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
 from app.routers.hosts import _upstream_error
 from app.schemas.network_batch import NetworkBatchApplied, NetworkBatchExecute, NetworkBatchPreview, NetworkBatchRequest, NetworkBatchResult
-from app.services import approval_gate, dhcp_inventory, dhcp_service, network_batch_service
+from app.services import approval_gate, dhcp_inventory, dhcp_service, ha_sync_restart_service, network_batch_service
 from app.services.network_kinds_dhcp import DHCP_KINDS
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services.policy_service import policy_lock
@@ -70,13 +70,23 @@ async def preview_batch(host_id: uuid.UUID, payload: NetworkBatchRequest, reques
     return plan
 
 
+async def _and_sync(db: AsyncSession, host: OpnsenseHost, batch, kinds: list[str]) -> dict:
+    """The batch (``batch``: the awaitable of ``network_batch_service.execute_leased``, named in the route for the static scan of the approval register) AND what
+    follows it, in one task (see ``routers/network.py``: the automatic sync is as shielded as the writing)."""
+    result = await batch
+    if result.get("status") in ("applied", "unverified"):      # "saved" (defer_apply) is not live yet
+        # 1.46: the partner does not have it yet; with the cluster's setting on OPNexus carries it over itself (not an unverified or a saved-only batch)
+        result = {**result, "ha_sync": await ha_sync_restart_service.hints_after(db, host, kinds, carry=result.get("status") == "applied")}
+    return result
+
+
 @router.post("", response_model=NetworkBatchResult)
 async def execute_batch(host_id: uuid.UUID, payload: NetworkBatchExecute, background: BackgroundTasks, db: AsyncSession = Depends(get_db)):
     network_batch_service.validate_request(payload)
     await policy_lock(db)                       # the whole batch: restore, service restart and the auto-revert sweeper wait for it
     host = await _host_or_404(db, host_id)
     await approval_gate.enforce("network.batch_execute", db, host, payload=payload)
-    task = asyncio.ensure_future(network_batch_service.execute_leased(db, host, payload))
+    task = asyncio.ensure_future(_and_sync(db, host, network_batch_service.execute_leased(db, host, payload), sorted({item.kind for item in payload.items})))
     try:
         return await run_to_the_end(task)
     finally:

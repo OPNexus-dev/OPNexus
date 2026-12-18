@@ -25,12 +25,12 @@ def change(**fields):
 
 
 def test_the_whitelist_is_exactly_the_one_of_the_plan():
-    assert svc.FIELDS["unbound_settings"] == WHITELIST
+    """The 16 fields of 1.44 are still in; 1.46 S1 added 40 (tests/test_dns_settings_s1s2.py holds the literal list)."""
+    assert WHITELIST < svc.FIELDS["unbound_settings"] and len(svc.FIELDS["unbound_settings"]) == 56
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["general.enabled", "general.port", "general.active_interface", "general.outgoing_interface", "general.stats",
-                                  "general.dns64", "general.local_zone_type", "advanced.msgcachesize", "advanced.serveexpired", "advanced.logverbosity",
+@pytest.mark.parametrize("path", ["general.enabled", "general.port", "general.active_interface", "general.outgoing_interface",
                                   "acls.acl", "dnsbl.blocklist", "dots.dot", "hosts.host", "aliases.alias", "general", "forwarding"])
 async def test_core_switches_are_not_writable(client, respx_mock, path):
     host_id = await setup(client, respx_mock, "us0")
@@ -67,7 +67,7 @@ async def test_before_and_the_audit_hold_only_whitelisted_paths(client, respx_mo
     done = await _execute(client, host_id, plan["token"], **change(**{"advanced.hideidentity": "1"}))
     assert done.status_code == 200
     started = (await _audit(host_id))[0]
-    assert set(started.details["before"]) <= WHITELIST and started.details["before"]["advanced.hideidentity"] == "0"
+    assert set(started.details["before"]) <= set(svc.FIELDS["unbound_settings"]) and started.details["before"]["advanced.hideidentity"] == "0"
     assert set(started.details["after"]) == {"advanced.hideidentity"}
 
 

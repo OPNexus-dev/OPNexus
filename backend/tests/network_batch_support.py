@@ -32,7 +32,8 @@ class FakeFirewall:
         ``settings``: also answer `get` and `set` of the three settings objects (``self.settings[kind]``: dotted path -> text; ``self.settings_writes``). Opt-in: the
         routes would win over the answers of the tests that mock those two calls themselves."""
         self.base = base
-        self.kinds = sorted(set(BATCH_TABLE_KINDS) | set(extra_kinds))
+        # a kind that is written through the routes of another kind (`kea_subnet_ddns` through those of `kea_subnet`, one URL pattern for both) is not kept by the fake: it would shadow the other
+        self.kinds = sorted((set(BATCH_TABLE_KINDS) | set(extra_kinds)) - {"kea_subnet_ddns"})
         self.settings: dict[str, dict[str, str]] = {kind: {} for kind in sorted(BATCH_SETTINGS_KINDS)}
         self.settings_writes: list[tuple[str, dict]] = []
         self.settings_hooks: list = []

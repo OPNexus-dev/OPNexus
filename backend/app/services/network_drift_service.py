@@ -36,7 +36,7 @@ from app.models.host import OpnsenseHost
 from app.models.network_drift_seen import NetworkDriftSeen
 from app.schemas.dhcp import DhcpServices, KeaHa
 from app.schemas.network import HostNetwork
-from app.services import dhcp_service, ha_sync_service, kea_ha_service, network_service
+from app.services import dhcp_service, ha_sync_service, kea_ha_service, network_drift_cache, network_service
 from app.services.opnsense_client import OpnsenseAPIError
 
 logger = logging.getLogger(__name__)
@@ -275,6 +275,8 @@ async def store_seen(db: AsyncSession, cluster: str, old: SeenMap, new: SeenMap)
     except SQLAlchemyError as exc:      # the savepoint is rolled back already: the rest of the session is untouched
         logger.warning("The network comparison state could not be saved (%s); it is updated again next cycle", type(exc).__name__)
         return False
+    if old != new:
+        network_drift_cache.bump()      # the statuses the pages show (pending, overdue) come from this state: a page read after the periodic check sees the new ones (review 1.46 K9)
     return await _commit(db)
 
 
@@ -318,11 +320,34 @@ def receiving_categories(items: dict[str, frozenset[str]]) -> dict[str, frozense
     return {name: frozenset(c for c, item in SYNC_ITEM.items() if item in ids) for name, ids in items.items()}
 
 
-async def compute_cluster(hosts: list[OpnsenseHost], db: AsyncSession | None = None, *, persist: bool = False) -> tuple[list[dict], list[str], list[str]]:
+# The synced areas whose LAST entries OPNsense does not take away from the partner: the XML-RPC copy merges the section (`restore_config_section_xmlrpc`), so a source
+# that has no `<hosts>` / `<dhcp_ranges>` node left deletes nothing there (live test I, F-I1; the same happens to the last DHCP relay, see ha_sync_restart_service).
+# Measured to work for the last entry of Unbound hosts and Kea reservations: not listed.
+LAST_ENTRIES_STAY = ("dhcp_hosts", "dhcp_ranges")
+
+
+def source_empty(per_host: dict[str, HostNetwork], sync: dict[str, frozenset[str]]) -> list[str]:
+    """The categories of ``LAST_ENTRIES_STAY`` in which every sending node has no entry any more while a receiving node still has some (counts only, no values).
+    A category one node could not read says nothing."""
+    out = []
+    for category in LAST_ENTRIES_STAY:
+        if any(_UNAVAILABLE_KEY.get(category, category) in net.unavailable for net in per_host.values()):
+            continue
+        receivers = [n for n in per_host if category in sync.get(n, frozenset())]
+        senders = [n for n in per_host if n not in receivers]
+        if receivers and senders and all(not signatures(per_host[n])[category] for n in senders) and any(signatures(per_host[n])[category] for n in receivers):
+            out.append(category)
+    return out
+
+
+async def compute_cluster(hosts: list[OpnsenseHost], db: AsyncSession | None = None, *, persist: bool = False,
+                          notes: dict | None = None, old: SeenMap | None = None) -> tuple[list[dict], list[str], list[str]]:
     """Returns (differences, compared host names, unreachable host names).
 
     db: with it the state of the previous runs is read (deleted on the sync source, overdue). persist: also keep the new state; only the
-    periodic check does that, a page view only reads."""
+    periodic check does that, a page view only reads. notes: an out-parameter for the callers that need more than the rows (the sync preview): ``notes["source_empty"]``
+    = ``source_empty(...)``. old: the state of the earlier runs, already read by the caller (``load_seen``): a caller that puts a time limit on this call reads it
+    before, so that the limit never cancels a query on its session."""
     per_host: dict[str, HostNetwork] = {}
     services: dict[str, DhcpServices] = {}
     kea_ha: dict[str, KeaHa | None] = {}
@@ -341,8 +366,11 @@ async def compute_cluster(hosts: list[OpnsenseHost], db: AsyncSession | None = N
     reachable = [h for h in hosts if h.name in per_host]
     sync = receiving_categories(await ha_sync_service.receiver_items(reachable))   # never raises: an unreadable node is no source
     cluster = hosts[0].cluster_name
-    old: SeenMap = await load_seen(db, cluster) if db is not None and cluster else {}
+    if old is None:
+        old = await load_seen(db, cluster) if db is not None and cluster else {}
     rows, new = evaluate(per_host, services, sync, old, grace=grace_period(), kea_ha=kea_ha)
+    if notes is not None:
+        notes["source_empty"] = source_empty(per_host, sync)
     if persist and db is not None and cluster:
         await store_seen(db, cluster, old, new)
     return rows, sorted(per_host), sorted(unreachable)

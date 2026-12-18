@@ -7,6 +7,11 @@ from app.main import app
 from tests.access import is_rollout, operator_denies
 
 OPERATOR_ALLOWED_WRITES = {
+    # 1.46: acknowledging an alarm and muting one firewall (right notifications.ack, prepare tier) writes nothing to a firewall
+    ("POST", "/api/notifications/problems/x/ack"),
+    ("DELETE", "/api/notifications/problems/x/ack"),
+    ("POST", "/api/notifications/mutes"),
+    ("DELETE", "/api/notifications/mutes/x"),
     # Asking for an approval and withdrawing the own request changes nothing on a firewall (approving does: approvals.decide)
     ("POST", "/api/approvals"),
     ("POST", "/api/approvals/x/withdraw"),
@@ -107,6 +112,7 @@ OPERATOR_ALLOWED_WRITES = {
     ("POST", "/api/hosts/x/diagnostics/portprobe"),
     ("POST", "/api/hosts/x/diagnostics/traceroute"),
     ("POST", "/api/hosts/x/dns/refresh"),
+    ("POST", "/api/hosts/x/dns/core-probe"),  # makes the firewall ask its own DNS about one of its own names; audited once per press, rate limited (1.46 S3-2)
     ("POST", "/api/hosts/x/dns/blocklist-test"),  # makes the firewall match a name against its blocklist file; nothing is written (R30, WP-17)
     ("POST", "/api/dns/resolve"),                  # makes up to 20 firewalls look a name up; audited per firewall, rate limited (R30, WP-17)
     ("POST", "/api/hosts/x/maintenance/carp-preview"),
@@ -117,6 +123,7 @@ OPERATOR_ALLOWED_WRITES = {
     ("POST", "/api/hosts/x/dhcp/migration/batch"),   # reads the ISC configuration and the Kea objects, writes nothing; the rows go to the batch routes (P2-20)
     ("POST", "/api/hosts/x/network/batches/preview"),   # plans up to 100 DNS/DHCP changes against the firewall; reads only (P2-06)
     ("POST", "/api/hosts/x/ha-sync/restart/preview"),   # reads the HA settings and the partner list, writes nothing (1.45 K3)
+    ("POST", "/api/hosts/x/dhcp/leases/delete/preview"),   # reads the lease table and the Kea subnets, writes nothing (1.46 K6; needs hosts.leases)
     ("POST", "/api/hosts/x/restore/preview"),
     ("POST", "/api/hosts/x/rule-cleanup/preview"),
     ("POST", "/api/mcp"),

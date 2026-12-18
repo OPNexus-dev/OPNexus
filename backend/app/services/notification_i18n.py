@@ -82,6 +82,7 @@ LABELS_EN = {
     "ha_agent_down": "High availability: agent not responding",
     "approval_pending": "Approval request",
     "approvals_disabled": "Approval duty switched off",
+    "alarm_muted": "Mute changed",
     "rule_review_due": "Rule review due",
     "rule_expiring": "Rule expiring",
     "rule_expiry_problem": "Rule expiry not carried out",
@@ -93,6 +94,10 @@ LABELS_EN = {
 
 RESOLVED_EN = "resolved"
 
+# A problem whose mute has just ended is announced with this line (1.46, notification_mute_service); the English side is in VALUES_EN / KEYS_EN.
+MUTE_ENDED_KEY = "stumm_beendet"
+MUTE_ENDED_TEXT = "Die Stummschaltung ist abgelaufen, das Problem ist weiterhin offen."
+
 # Names of the lines in the message body (the context keys). Keys that are already English stay as they are.
 KEYS_EN = {
     "hinweis": "hint", "knoten": "node", "zustand": "state", "grund": "reason", "seit": "since",
@@ -103,11 +108,15 @@ KEYS_EN = {
     "paketverlust_prozent": "packet_loss_percent", "latenz_ms": "latency_ms", "letzter_abgleich": "last_sync",
     "lesezugriff": "read_access", "endpunkt": "endpoint", "fehlendes_recht": "missing_privilege",
     "gesamt_gb": "total_gb", "dauer_min": "duration_min", "schwelle_min": "threshold_min",
+    "stumm_beendet": "mute_ended",
+    # the checks of monitor_checks and the compliance / disk checks write these in German (live test B, F9)
+    "dienst": "service", "befund": "finding", "beispiele": "examples", "belegt_prozent": "used_percent", "frei_gb": "free_gb",
 }
 
 # Whole values (hints, states, labels, severities).
 VALUES_EN = {
     "Dies ist eine Testbenachrichtigung von OPNexus.": "This is a test notification from OPNexus.",
+    MUTE_ENDED_TEXT: "The mute has ended and the problem is still open.",
     # rule order / cleanup
     "Reihenfolge: Das automatische Zurücksetzen einer verschobenen Regel ist fehlgeschlagen. Die Reihenfolge auf der Firewall prüfen und in OPNexus erneut zurücknehmen.":
         "Order: automatically resetting a moved rule failed. Check the order on the firewall and revert it again in OPNexus.",
@@ -128,6 +137,9 @@ VALUES_EN = {
     # Kea HA (1.45 K4)
     "Das Kea-HA-Paar arbeitet ohne Partner: fällt auch diese Firewall aus, gibt es kein DHCP mehr. Den Partner und die Verbindung zwischen den beiden Kea-Diensten prüfen (Peer-Adresse und -Port).":
         "The Kea HA pair is running without its partner: if this firewall fails too, there is no DHCP any more. Check the partner and the connection between the two Kea services (peer address and port).",
+    # network deviation: sync pending for too long (1.46)
+    "Der Partner hat die Änderung noch nicht bekommen: OPNsense gleicht nur ab, wenn jemand den Abgleich auslöst. In OPNexus unter Netzwerk › Abgleich oder auf der DNS-Seite „Jetzt mit dem Partner abgleichen“ wählen.":
+        "The partner has not received the change yet: OPNsense only syncs when somebody starts the sync. In OPNexus choose \"Sync with the partner now\" under Network › Compare or on the DNS page.",
     # services
     "Dienst läuft nicht mehr; absichtlich gestoppt? Dann aus der Überwachungsliste nehmen.":
         "The service is no longer running; stopped on purpose? Then remove it from the watch list.",
@@ -190,6 +202,42 @@ def key_name(key: str, language: str) -> str:
     return KEYS_EN.get(key, key) if language == "en" else key
 
 
+# Lines that are a sentence of their own: the text is written without the name of its key ("message: This is a test ..." read like a form field).
+SENTENCE_KEYS = frozenset({"message", MUTE_ENDED_KEY})
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+_ISO_TIME = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d")
+
+
+def _readable_time(value: str) -> str:
+    """'2026-12-06T14:30:00+00:00' -> '2026-12-06 14:30 UTC' (any offset is converted; a time without an offset is shown as it is)."""
+    from datetime import datetime, timezone
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return value
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if moment.tzinfo else value
+
+
+def body_line(key: str, value, language: str) -> str | None:
+    """One line of the message body for one context entry, None = not shown. The webhook's ``context`` is not changed by this: receivers still
+    get every key and value as they were. Here only the human text is tidied: technical ids (a UUID under a key `*_id`) are left out, a list reads "a, b", a
+    time reads "2026-12-06 14:30 UTC", a sentence stands without its key."""
+    if value in (None, "", []):
+        return None
+    technical = key.endswith(("_id", "_ids"))
+    if technical and isinstance(value, str) and _UUID.match(value):
+        return None
+    if isinstance(value, (list, tuple)):
+        if technical and all(isinstance(item, str) and _UUID.match(item) for item in value):
+            return None
+        if all(isinstance(item, (str, int, float)) and not isinstance(item, bool) for item in value):
+            value = ", ".join(str(item) for item in value)
+    elif isinstance(value, str) and _ISO_TIME.match(value):
+        value = _readable_time(value)
+    text = value_text(value, language)
+    return str(text) if key in SENTENCE_KEYS else f"{key_name(key, language)}: {text}"
+
+
 def value_text(value, language: str):
     """The text of one line's value; non-text values (numbers, lists …) are not touched."""
     if language != "en" or not isinstance(value, str):
@@ -213,7 +261,7 @@ _KIND_NAMES = {
     "ipsec": ("IPsec-Tunnel", "IPsec tunnel"), "openvpn": ("OpenVPN-Instanz", "OpenVPN instance"), "wireguard": ("WireGuard-Tunnel", "WireGuard tunnel"),
     "certificate": ("Zertifikat", "Certificate"), "acme_account": ("ACME-Konto", "ACME account"), "acme_request": ("ACME-Zertifikat", "ACME certificate"),
     "network": ("Netzwerkänderung", "Network change"), "network_batch": ("Sammeländerung", "Batch change"), "rule_order": ("Regelreihenfolge", "Rule order"),
-    "ha_sync": ("HA-Konfigurationsabgleich", "HA config sync"),
+    "ha_sync": ("HA-Konfigurationsabgleich", "HA config sync"), "dhcp_lease": ("DHCP-Lease", "DHCP lease"),
 }
 _ACTION_NAMES = {
     "deploy": ("ausrollen", "deploy"), "remove": ("von der Firewall entfernen", "remove from the firewall"), "delete": ("löschen", "delete"),
@@ -321,6 +369,33 @@ def render_approval(problem, transition: str, language: str) -> tuple[str, str]:
     if context.get("comment"):
         lines.append(("Kommentar: " if de else "Comment: ") + str(context["comment"]))
     return subject, "\n".join([subject, "", *lines])
+
+
+# ── Mutes (P12 M-2): "somebody muted / un-muted a firewall", rendered from the audit entry ──────────────────────────────────────────────────
+
+def render_mute(problem, language: str) -> tuple[str, str]:
+    context = problem.context or {}
+    de = language != "en"
+    muted = context.get("action") == "muted"
+    firewall = context.get("host_name") or "?"
+    label = ("Stummschaltung gesetzt" if muted else "Stummschaltung aufgehoben") if de else ("Mute set" if muted else "Mute lifted")
+    subject = f"OPNexus: {label}"
+    head = (f"{context.get('by', '?')} hat die Meldungen der Firewall {firewall} " + ("stummgeschaltet" if muted else "wieder eingeschaltet")) if de else (
+        f"{context.get('by', '?')} " + ("muted" if muted else "lifted the mute of") + f" the alarms of firewall {firewall}")
+    lines = [head + (f" ({_stamp(context.get('at'))})." if context.get("at") else ".")]
+    if muted and context.get("until"):
+        lines.append(("Bis: " if de else "Until: ") + _stamp(str(context["until"])))
+    types = context.get("problem_types") or []
+    lines.append(("Alarmarten: " if de else "Alarm types: ") + (", ".join(label_of(t, language) for t in types) if types else ("alle" if de else "all")))
+    if context.get("reason"):
+        lines.append(("Grund: " if de else "Reason: ") + str(context["reason"]))
+    return subject, "\n".join([subject, "", *lines])
+
+
+def label_of(problem_type: str, language: str) -> str:
+    """The label of an alarm type in the language of the message (the German source table lives in notification_delivery)."""
+    from app.services import notification_delivery
+    return label(problem_type, language, notification_delivery._LABELS)
 
 
 # ── Rule lifecycle (R22): review due, expiry near, expiry problem. Rendered from codes, like the approval messages ─────────────────────

@@ -22,13 +22,13 @@ LISTS = {"way_back": registry.WAY_BACK, "operational": registry.OPERATIONAL, "ce
 NETWORK = ("POST", "/api/hosts/{host_id}/network/changes")
 
 
-def test_there_are_41_gated_routes_with_unique_keys():
-    assert len(registry.ROUTES) == 41 == len(registry.BY_KEY) == len(registry.BY_ROUTE)
+def test_there_are_42_gated_routes_with_unique_keys():
+    assert len(registry.ROUTES) == 42 == len(registry.BY_KEY) == len(registry.BY_ROUTE)
     per_area = {}
     for route in registry.ROUTES:
         per_area[route.key.split(".")[0]] = per_area.get(route.key.split(".")[0], 0) + 1
     assert per_area == {"rules": 4, "aliases": 3, "port_forward": 3, "one_to_one": 3, "outbound_nat": 3, "hierarchy": 4, "order": 1, "ipsec": 3,
-                        "openvpn": 3, "wireguard": 3, "certificates": 2, "acme_accounts": 3, "acme_requests": 3, "network": 2, "ha_sync": 1}
+                        "openvpn": 3, "wireguard": 3, "certificates": 2, "acme_accounts": 3, "acme_requests": 3, "network": 2, "ha_sync": 1, "dhcp_lease": 1}
 
 
 def test_every_firewall_writing_route_is_classified_exactly_once():
@@ -98,7 +98,7 @@ def test_a_route_that_asks_for_a_body_or_query_field_names_only_fields_the_endpo
 
 _WRITES = re.compile(
     r"^(deploy_\w+|undeploy_\w+|push_\w+|revert_\w+|reassert_\w+|move_rule\w*|register_account|sign_certificate_request|delete_certificate\w*|delete_account"
-    r"|network_change_service\.execute|network_batch_service\.execute(_leased)?|ha_sync_restart_service\.execute|opnsense_client\.(add|set|del|apply|reconfigure|move|toggle|reboot|upgrade|install|flush|restart|start|stop|import|restore|create|delete)\w*)$")
+    r"|network_change_service\.execute|network_batch_service\.execute(_leased)?|ha_sync_restart_service\.execute|kea_lease_delete_service\.execute|opnsense_client\.(add|set|del|apply|reconfigure|move|toggle|reboot|upgrade|install|flush|restart|start|stop|import|restore|create|delete)\w*)$")
 _CLIENT_NAMES = ("client", "opnsense_client", "c")
 
 

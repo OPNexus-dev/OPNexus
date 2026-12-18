@@ -89,6 +89,8 @@ class DnsSettings(BaseModel):
     acl_default_action: str = ""                                 # allow, deny, refuse
     forwarding_system_nameservers: bool = False
     query_logging: bool = False
+    # 1.46 S3-1 (read only): the interfaces Unbound sends its own queries from (`general.outgoing_interface`). None = not read yet (an older cached copy).
+    outgoing_interfaces: Optional[list[str]] = None
 
 
 class DnsmasqDns(BaseModel):
@@ -96,6 +98,10 @@ class DnsmasqDns(BaseModel):
     port: Optional[int] = None
     regdhcp: bool = False
     regdhcpstatic: bool = False
+    # 1.46 S3-1 (read only): the interfaces dnsmasq listens on (`interface`, empty = all) and those without DHCP, RA and TFTP (`dhcp.no_interface`).
+    # None = not read yet (an older cached copy). `dns_port` of OPNsense is not kept: it is computed from `port` (empty = 53) and no switch.
+    interfaces: Optional[list[str]] = None
+    no_dhcp_interfaces: Optional[list[str]] = None
 
 
 # source: "settings" (one `settings/get`), "search_fallback" (single searches: the API user may not read settings/get, or its answer

@@ -112,7 +112,7 @@ def _refuse_unresolved_placeholders(method: str, path: str, kwargs: dict) -> Non
 # write of its firewall is not used. Recorded after the request, also when it failed or timed out (a lost reply may
 # still have been executed). Reads that happen to be POST (alias lookup, diagnostics) are no writes.
 _last_write: dict[str, float] = {}
-_READ_ONLY_POSTS = ("/firewall/alias_util/findReferences", "/unbound/diagnostics/test_blocklist")
+_READ_ONLY_POSTS = ("/firewall/alias_util/findReferences", "/unbound/diagnostics/test_blocklist", "/ids/settings/searchInstalledRules")
 
 
 def last_write(host: OpnsenseHost) -> float:
@@ -512,7 +512,7 @@ async def get_hasync(host: OpnsenseHost) -> dict:
 #                                             it takes 9.5 to 10 s (the default read timeout of 10 s ended as "ambiguous" although the sync had run)
 # Rights: page-status-habackup on the source (it can restart ANY service of the partner), page-xmlrpclibrary on the partner.
 HASYNC_RESTART_TIMEOUT = 60.0
-HASYNC_RESTARTABLE = frozenset({"kea-dhcp", "ntpd"})       # the service of the Kea sync and its carrier (ha_sync_restart_service): never a name from a client
+HASYNC_RESTARTABLE = frozenset({"kea-dhcp", "ntpd", "dhcrelay", "unbound", "dnsmasq"})       # the services of the Kea, relay, Unbound and Dnsmasq syncs and the carrier (ha_sync_restart_service): never a name from a client
 
 
 async def hasync_services(host: OpnsenseHost) -> dict:
@@ -520,13 +520,20 @@ async def hasync_services(host: OpnsenseHost) -> dict:
     return await _request(host, "GET", "/core/hasync_status/services")
 
 
-async def hasync_restart_service(host: OpnsenseHost, service: str) -> dict:
-    """`POST core/hasync_status/restart/{service}` on the sync SOURCE: syncs the whole configuration and restarts ``service`` on the partner. Only the two names
-    in ``HASYNC_RESTARTABLE`` are sent. A timeout or a 5xx raises ``OpnsenseAmbiguousError`` (the sync may have run: the caller checks, it does not repeat)."""
+_SERVICE_ID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+async def hasync_restart_service(host: OpnsenseHost, service: str, service_id: str | None = None) -> dict:
+    """`POST core/hasync_status/restart/{service}[/{service_id}]` on the sync SOURCE: syncs the whole configuration and restarts ``service`` on the partner. Only the
+    names in ``HASYNC_RESTARTABLE`` are sent. ``service_id`` (1.46 V3a: the uuid of one DHCP relay, `HasyncStatusController::restartAction($service, $service_id)`; the
+    partner's `dhcrelay_services` names each relay by its uuid) must be a uuid; anything else is refused here. A timeout or a 5xx raises ``OpnsenseAmbiguousError`` (the sync
+    may have run: the caller checks, it does not repeat)."""
     if service not in HASYNC_RESTARTABLE:
         raise OpnsenseAPIError(f"Dienst {service} wird nicht über die Synchronisation neu gestartet")
+    if service_id is not None and not _SERVICE_ID.fullmatch(service_id):
+        raise OpnsenseAPIError("Dienst-ID wird nicht über die Synchronisation neu gestartet")
     timeout = httpx.Timeout(runtime_settings.value("opnsense_timeout"), read=HASYNC_RESTART_TIMEOUT)
-    data = await _request(host, "POST", f"/core/hasync_status/restart/{service}", timeout=timeout)
+    data = await _request(host, "POST", f"/core/hasync_status/restart/{service}" + (f"/{service_id}" if service_id else ""), timeout=timeout)
     return _mutation_result(data, "Konfigurationsabgleich", set())
 
 
@@ -1585,6 +1592,22 @@ NETWORK_ITEM_APIS = {
     # live-proven, L2.6/P3). The kinds have an EMPTY whitelist until P2-15/16/17 name their fields, so nothing can be written through these entries yet.
     "kea_settings": {"singleton": True, "root": "dhcpv4", "get_path": "/kea/dhcpv4/get", "set_path": "/kea/dhcpv4/set",
                      "reconfigure": "/kea/service/reconfigure"},
+    # 1.46 K5: the Kea Control Agent (`general.enabled`, `http_host`, `http_port`), ONE object like the settings above. Controller Kea/Api/CtrlAgentController
+    # (ApiMutableModelControllerBase, `internalModelName = 'ctrlagent'`; `getAction` answers {"ctrlagent": {"general": {...}}}, `set` takes the same shape), OPNsense
+    # 26.7.10 (stable/26.7); the answer is also a live fixture (kea_ctrl_agent_get.json). The change is applied with the Kea service (`kea/service/reconfigure`
+    # re-creates keactrl.conf and the agent's file). The narrow privilege is "Services: DHCP: Kea Ctrl Agent" (`api/kea/ctrl_agent/*`, ACL.xml of the Kea model).
+    # UNCHECKED live: a partial `set` (only the named fields change), like the settings of Kea.
+    "kea_ctrl_agent": {"singleton": True, "root": "ctrlagent", "get_path": "/kea/ctrl_agent/get", "set_path": "/kea/ctrl_agent/set",
+                       "reconfigure": "/kea/service/reconfigure"},
+    # 1.46 V2a: the Kea DDNS agent (`general.enabled`, `server_ip`, `server_port`; `manual_config` is only read), ONE object like the settings above. Controller Kea/Api/DdnsController
+    # (`internalModelName = 'ddns'`, `getAction` answers {"ddns": {"general": {...}}}, `set` is the inherited one), model KeaDdns.xml, OPNsense 26.7.10 (stable/26.7); the answer is a
+    # live fixture (kea_ddns_get.json). The narrow privilege is "Services: DHCP: Kea DDNS" (`api/kea/ddns/*`, `api/kea/service/*`, ACL.xml of the Kea model). UNCHECKED live: the partial `set`.
+    "kea_ddns": {"singleton": True, "root": "ddns", "get_path": "/kea/ddns/get", "set_path": "/kea/ddns/set", "reconfigure": "/kea/service/reconfigure"},
+    # 1.46 V2a: the DDNS fields of a Kea v4 subnet (`ddns_*` of `subnets.subnet4`, KeaDhcpv4.xml 26.7.10), written through the SAME actions as a `kea_subnet` (`setSubnet/<uuid>`, body key `subnet4`),
+    # but as a kind of its own: one field of it is the TSIG secret (`ddns_domain_key_secret`, a Base64Field that `getSubnet` and `searchSubnet` answer in the clear). The kind is `set` only
+    # (network_kinds_dhcp.ALLOWED_ACTIONS) and not part of a batch; the secret never leaves this file (see `_SECRET_MARKERS`). UNCHECKED live: a partial `setSubnet` that names only `ddns_*` fields.
+    "kea_subnet_ddns": {"body_key": "subnet4", "base": "/kea/dhcpv4", "add": "addSubnet", "set": "setSubnet", "del": "delSubnet", "get": "getSubnet", "search": "searchSubnet",
+                        "reconfigure": "/kea/service/reconfigure"},
     "unbound_settings": {"singleton": True, "root": "unbound", "get_path": "/unbound/settings/get", "set_path": "/unbound/settings/set",
                          "reconfigure": "/unbound/service/reconfigure"},
     "dnsmasq_settings": {"singleton": True, "root": "dnsmasq", "get_path": "/dnsmasq/settings/get", "set_path": "/dnsmasq/settings/set",
@@ -1628,6 +1651,17 @@ NETWORK_ITEM_APIS = {
     # UNCHECKED live: the body key, the shape of the answer of `service/dnsbl` and its duration (plan P5, live step L-C4).
     "dns_dnsbl": {"body_key": "blocklist", "base": "/unbound/settings", "add": "add_dnsbl", "set": "set_dnsbl", "del": "del_dnsbl", "get": "get_dnsbl",
                   "search": "search_dnsbl", "reconfigure": "/unbound/service/dnsbl", "reconfigure_timeout": DNSBL_APPLY_TIMEOUT},
+    # 1.46 V3a: the DHCP relay (DHCRelay/Api/SettingsController, opnsense/core 26.7.10: `searchRelay|getRelay|addRelay|setRelay|delRelay` with body key `relay` on
+    # `relays`, `searchDest|getDest|addDest|setDest|delDest` with body key `destination` on `destinations`; applied with `DHCRelay/Api/ServiceController::reconfigureAction`,
+    # POST only, `configd dhcrelay configure`; the whole `api/dhcrelay/*` is one privilege, `page-services-dhcprelay`). The read of both searches is in use since 1.44 under
+    # the camelCase spelling (`dhcrelay_search_relays`), so that spelling is the fallback (`alt_names`) of the snake_case one every new call uses.
+    # UNCHECKED live: that the snake_case spelling is accepted by a narrow API user and that the add/set answers have the usual shape (no relay in the lab so far).
+    "dhcrelay_dest": {"body_key": "destination", "base": "/dhcrelay/settings", "add": "add_dest", "set": "set_dest", "del": "del_dest",
+                      "get": "get_dest", "search": "search_dest", "reconfigure": "/dhcrelay/service/reconfigure",
+                      "alt_names": {"add": "addDest", "set": "setDest", "del": "delDest", "get": "getDest", "search": "searchDest"}},
+    "dhcrelay_relay": {"body_key": "relay", "base": "/dhcrelay/settings", "add": "add_relay", "set": "set_relay", "del": "del_relay",
+                       "get": "get_relay", "search": "search_relay", "reconfigure": "/dhcrelay/service/reconfigure",
+                       "alt_names": {"add": "addRelay", "set": "setRelay", "del": "delRelay", "get": "getRelay", "search": "searchRelay"}},
 }
 
 
@@ -1698,13 +1732,32 @@ def _item_paths(api: dict, action: str, uuid: str | None = None) -> tuple[str, .
     return tuple(paths)
 
 
+# A kind with a secret field whose value the firewall answers in the clear (1.46 V2a: the TSIG secret of a Kea subnet): {kind: {secret field: the flag that says "it is set"}}.
+# `get_network_item` replaces the value by "" and adds the flag ("1" / "0") BEFORE the answer leaves this module, so no caller (the flow, the form, the audit, the cache) ever sees the value.
+_SECRET_MARKERS = {"kea_subnet_ddns": {"ddns_domain_key_secret": "ddns_domain_key_secret_set"}}
+
+
+def _mask_secrets(kind: str, item: dict) -> dict:
+    """``item`` without the secret values and with the flags. An empty answer (an unknown uuid answers `[]`) stays empty: "not found" is still told from it."""
+    if not item:
+        return item
+    out = dict(item)
+    for field, flag in _SECRET_MARKERS[kind].items():
+        value = out.get(field)
+        out[flag] = "1" if isinstance(value, str) and value.strip() else "0"
+        if field in out:
+            out[field] = ""
+    return out
+
+
 async def get_network_item(host: OpnsenseHost, kind: str, uuid: str | None) -> dict:
     api = NETWORK_ITEM_APIS[kind]
     if api.get("singleton"):
         raise ValueError(f"{kind} is a settings object: use get_settings_item")
     data = await _request_acl(host, "GET", _item_paths(api, "get", uuid), remember_as=_item_key(api, "get"))
     item = data.get(api["body_key"]) if isinstance(data, dict) else None
-    return item if isinstance(item, dict) else {}
+    item = item if isinstance(item, dict) else {}
+    return _mask_secrets(kind, item) if kind in _SECRET_MARKERS else item
 
 
 async def get_settings_item(host: OpnsenseHost, kind: str, paths) -> dict:
@@ -1999,6 +2052,20 @@ async def kea_leases4(host: OpnsenseHost, *, row_count: int = -1) -> dict:
     return await _request(host, "GET", "/kea/leases4/search", params={"rowCount": row_count})
 
 
+async def kea_delete_lease4(host: OpnsenseHost, address: str) -> dict:
+    """Forget ONE Kea DHCPv4 lease (1.46 K6), `POST /kea/leases4/delLease/{ips}`. Source: opnsense/core 26.7.10 `Kea/Api/LeasesController::delLeaseAction($ips)` (the
+    action of `Leases4Controller`): it answers `{"status": "error", "message": ...}` for a non-POST or an empty address, runs `configctl kea delete lease <ips>`
+    (`scripts/kea/del_kea_leases.py`: the address list is comma separated, one `lease4-del {"ip-address": ...}` to the control socket of Kea per address) and answers
+    `{"status": "ok"}`, or raises a UserException ("Failed to delete lease(s): <ip>: <text of Kea>") when Kea refuses (for example: no such lease). The ACL pattern of
+    "Services: DHCP: Kea(v4)" is `api/kea/leases4/*`, so the same privilege that reads the table deletes. OPNexus passes exactly ONE address that it has parsed
+    as an IPv4 address itself, never a list. A client that holds the lease keeps its address until it renews; Kea may then give the address to another client."""
+    ipaddress.IPv4Address(address)      # a text that is no IPv4 address never goes into a path
+    data = await _request(host, "POST", f"/kea/leases4/delLease/{address}")
+    if not isinstance(data, dict) or str(data.get("status", "")).strip().lower() != "ok":
+        raise OpnsenseAPIError("Lease löschen von Firewall nicht bestätigt")
+    return data
+
+
 KEA_LOG_PATH = "/diagnostics/log/core/kea"
 KEA_LOG_TIMEOUT = 20.0       # the answer is a few hundred lines; the default read timeout of 10 s is tight on a busy firewall
 
@@ -2064,7 +2131,8 @@ def _node(answer, *path):
 
 
 def _kea_ddns_general(answer) -> dict:
-    """`ddns.general` of the Kea DHCP-DDNS daemon: enabled, server_ip, server_port. The TSIG keys (`ddns.tsig_keys`) are not read."""
+    """`ddns.general` of the Kea DHCP-DDNS daemon: enabled, server_ip, server_port. The model has no table of keys (KeaDdns.xml: only `general`); the TSIG key of a zone
+    is part of each SUBNET (`ddns_domain_key_*`, KeaDhcpv4.xml), and none of it is read here."""
     general = _node(answer, "ddns", "general")
     if not isinstance(general, dict):
         return {}
@@ -2105,6 +2173,23 @@ async def kea_dhcpv6_search_subnets(host: OpnsenseHost) -> dict:
 async def kea_search_subnet_ddns(host: OpnsenseHost) -> dict:
     """Kea DHCPv4 subnets for their DDNS zones, `GET /kea/dhcpv4/searchSubnet`, reduced to KEA_DDNS_ROW_KEYS (the rows carry `ddns_domain_key_secret`)."""
     return _kea_v6_subnet_rows(await _search_all(host, "/kea/dhcpv4/searchSubnet"))
+
+
+async def kea_ddns_key_names(host: OpnsenseHost) -> dict:
+    """The TSIG key NAME of every Kea subnet, v4 and v6 (1.46 V2a, risk `kea_ddns_key_name_shared`): `GET /kea/dhcpv4/searchSubnet` and `/kea/dhcpv6/searchSubnet`, each row reduced to
+    uuid, subnet and `ddns_domain_key_name` AT ONCE. The rows carry `ddns_domain_key_secret` in the clear; it is dropped here, never compared or kept. -> {"v4": [...] | None, "v6": [...] | None}
+    (None = that list could not be read, for example no DHCPv6 or a restricted API user)."""
+    out: dict = {"v4": None, "v6": None}
+    for family, path in (("v4", "/kea/dhcpv4/searchSubnet"), ("v6", "/kea/dhcpv6/searchSubnet")):
+        try:
+            answer = await _search_all(host, path)
+        except OpnsenseAPIError:
+            continue
+        rows = answer.get("rows") if isinstance(answer, dict) else None
+        if isinstance(rows, list):
+            out[family] = [{"uuid": str(r.get("uuid") or ""), "subnet": str(r.get("subnet") or "")[:64], "key_name": str(r.get("ddns_domain_key_name") or "").strip()}
+                           for r in rows if isinstance(r, dict)]
+    return out
 
 
 async def kea_dhcpv6_settings(host: OpnsenseHost) -> dict:

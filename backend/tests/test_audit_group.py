@@ -83,6 +83,23 @@ def test_a_bulk_operation_counts_its_objects():
     assert summarize("c", [_step("requested"), _step("accepted", 1)])["entities"] == 1   # both steps name e1
 
 
+def test_a_batch_of_network_changes_counts_its_written_rows_and_not_the_firewall_and_the_batch_itself():
+    """1.46: "and 4 more" for a batch of 3 rows: the request step names the firewall (host id from the path) and the batch event names the batch."""
+    steps = [
+        _step("requested", 0, kind="host", action="apply", entity_id="host-1", entity_name=None, host_id="host-1"),
+        _step("saved", 1, kind="network", action="kea_peer.add", entity_id="p1", entity_name="fw-a", host_id="host-1", host_name="fw"),
+        _step("saved", 1, kind="network", action="kea_peer.add", entity_id="p2", entity_name="fw-b", host_id="host-1", host_name="fw"),
+        _step("saved", 1, kind="network", action="kea_settings.set", entity_id=None, entity_name="kea_settings", host_id="host-1", host_name="fw"),
+        _step("applied", 2, kind="network", action="kea_peer.add", entity_id="p1", entity_name="fw-a", host_id="host-1", host_name="fw"),
+        _step("applied", 2, kind="network", action="kea_peer.add", entity_id="p2", entity_name="fw-b", host_id="host-1", host_name="fw"),
+        _step("applied", 2, kind="network", action="kea_settings.set", entity_id=None, entity_name="kea_settings", host_id="host-1", host_name="fw"),
+        _step("applied", 3, kind="network_batch", action="batch.execute", entity_id="b-1", entity_name="HA setup", host_id="host-1", host_name="fw"),
+    ]
+    out = summarize("c", steps)
+    assert out["batch_rows"] == 3 and out["entities"] == 3 and out["entity_name"] == "fw-a"
+    assert summarize("c", [_step("requested"), _step("accepted", 1)])["batch_rows"] is None
+
+
 def test_bare_http_lines_are_not_a_message():
     assert is_http_message("HTTP 202") and is_http_message("HTTP 404")
     assert not is_http_message("HTTP rejected") and not is_http_message(None) and not is_http_message("Rule deployed")

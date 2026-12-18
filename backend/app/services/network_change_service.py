@@ -32,10 +32,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
-from app.services import audit_service, backup_store, dns_e8_service, network_kinds_dhcp, network_kinds_dns, network_service, opnsense_client
+from app.services import audit_service, backup_store, dns_e8_service, dhcrelay_guard, isc_source, network_kinds_dhcp, network_kinds_dns, network_service, opnsense_client
 from app.services.deploy_lease import resource_lease
 from app.services.host_maintenance_service import ensure_no_maintenance
-from app.services.network_kinds_core import SECRET_FIELDS, SINGLETON_KINDS, explode_deep, flatten, memoized
+from app.services.network_kinds_core import SECRET_FIELDS, SINGLETON_KINDS, explode_deep, flatten, memoized, redact_secrets
 from app.services.network_kinds_core import explode as _explode
 from app.services.network_kinds_core import ip as _ip
 from app.services.network_kinds_core import network as _network
@@ -98,6 +98,7 @@ OBJECT_COLUMNS: dict[str, list[str]] = {**CORE_OBJECT_COLUMNS, **network_kinds_d
 # come from the firewall's DHCP (or Unbound resolves its name) they have their own checks: DNS_KINDS (hostname_dns) and DHCP_KINDS (WP-18).
 # The kinds whose apply is a download: a read-back of the configuration cannot say the lists are loaded (P2-18).
 LOADING_KINDS = frozenset({"dns_dnsbl"})
+RELAY_OFF_NOT_DELETED_NOTE = "Relay ausgeschaltet, das Löschen wurde abgelehnt: Das Relay ist jetzt aus und besteht noch"
 WIRING_KINDS = {"vlan", "vip", "gateway", "route", "interface", "lagg", "bridge", "gre", "gif", "vxlan"}
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # One field takes a line break on purpose: the pools of a Kea subnet are one per line (P2-20: the move from ISC merges several ranges into one subnet). Only the
@@ -197,6 +198,9 @@ def assess(kind: str, action: str, uuid: str | None, before: dict, after: dict,
             rules = context.get("rules_using") or []
             if rules:
                 risks.append(_risk("interface_rules_removed", count=len(rules), names=", ".join(rules[:5])))
+        if action == "del" and context.get("isc_section"):
+            isc = context["isc_section"]
+            warnings.append(_risk("interface_isc_section", ranges=isc["ranges"], reservations=isc["reservations"]))
         if action in ("set", "del") and uuid in ("wan", "lan") and uuid != mgmt_ident:
             warnings.append(_risk("core_interface", name=uuid))
 
@@ -275,8 +279,11 @@ def _token(host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields:
 
 
 def _public(kind: str, fields: dict) -> dict:
-    return {k: ("(gesetzt)" if k in SECRET_FIELDS.get(kind, set()) and v else v) for k, v in fields.items()
-            if not (k in SECRET_FIELDS.get(kind, set()) and not v)}
+    """The sent fields as the history may keep them: a secret as "(gesetzt)"; an EMPTY secret is left out, except for a kind that may clear it on purpose
+    (``network_kinds_dhcp.CLEARABLE_SECRETS``: it stays as an empty value, so the history says the secret was removed and a taking back of it is refused)."""
+    secret = SECRET_FIELDS.get(kind, set())
+    keep_empty = kind in network_kinds_dhcp.CLEARABLE_SECRETS
+    return {k: ("(gesetzt)" if k in secret and v else v) for k, v in fields.items() if not (k in secret and not v and not keep_empty)}
 
 
 @memoized
@@ -324,6 +331,26 @@ async def _rules_using(host: OpnsenseHost, identifier: str) -> list[str]:
             and identifier in str(r.get("interface") or "").split(",")]
 
 
+async def _isc_section_of(host: OpnsenseHost, identifier: str | None) -> dict | None:
+    """The DHCP section of the old ISC server under this interface's name (1.46, LE-9): OPNsense deletes the rules and NAT entries that use an interface with it,
+    but not this section of the config.xml, which then lingers under a name a new interface may get again. ``{"ranges", "reservations"}`` when the section
+    is there and holds a range or assignments, else None. A read that fails or is throttled decides nothing (no warning); only the counts leave this function."""
+    if not identifier:
+        return None
+    try:
+        config, status = await isc_source.live(host)
+    except Exception:  # noqa: BLE001 - a warning that needs one more read is never a reason to stop the preview of a delete
+        return None
+    if config is None or status != "ok":
+        return None
+    section = next((i for i in config.interfaces if i.if_ == identifier), None)
+    if section is None:
+        return None
+    ranges = 1 if (section.range_from.strip() and section.range_to.strip()) else 0
+    reservations = len(section.staticmaps)
+    return {"ranges": ranges, "reservations": reservations} if ranges or reservations else None
+
+
 async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict, *, fresh: bool = False,
                   net=None, ahead: dict | None = None) -> dict:
     """``fresh`` (only the execute step): the reads that are throttled for a preview are made anyway, because this call decides a write.
@@ -339,6 +366,8 @@ async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
             raise api_error(422, ErrorCode.NETWORK_ACTION_INVALID, kind=kind, action=action)
     elif action in ("set", "del") and not uuid:
         raise api_error(404, ErrorCode.NETWORK_ITEM_NOT_FOUND)
+    if action not in network_kinds_dhcp.ALLOWED_ACTIONS.get(kind, ("add", "set", "del")):
+        raise api_error(422, ErrorCode.NETWORK_ACTION_INVALID, kind=kind, action=action)      # 1.46 V2a: the DDNS fields exist only on a subnet that exists
     net = net if net is not None else await network_service.get_host_network(host)
     before: dict[str, str] = {}
     if kind in SINGLETON_KINDS:
@@ -349,8 +378,9 @@ async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
         if not node or not any(v not in ("", None) for v in node.values() if not isinstance(v, dict)):
             raise api_error(404, ErrorCode.NETWORK_ITEM_NOT_FOUND)
         ensure_forward_type(kind, node)
-        # Only the fields that may be sent: the rest (e.g. Kea's DDNS key secret) never reaches the token or the audit log.
-        before = {k: v for k, v in flatten(kind, node).items() if k in FIELDS[kind]}
+        # Only the fields that may be sent (and the read-only flags of the kind): the rest never reaches the token or the audit log. The TSIG secret of a Kea subnet is not
+        # among them, and the client has replaced it by a flag already.
+        before = {k: v for k, v in flatten(kind, node).items() if k in network_kinds_dhcp.kept_fields(kind, FIELDS[kind])}
     after = {} if action == "del" else ({**before, **fields} if action == "set" else dict(fields))
     validate_kea(kind, action, after, net, set(fields) if action == "set" else None)
     # The data of an own Kea option against its encoding, on the object as it will be (P2-14, C1): an edit of the data alone, of the encoding alone,
@@ -363,13 +393,14 @@ async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
     context: dict = {"sent": fields}
     # The reads of the DNS and DHCP kinds (nothing for any other kind): network_kinds_dns / network_kinds_dhcp.
     context.update(await dns_context(db, host, kind, action, uuid, fields, net=net))
-    context.update(await dhcp_context(db, host, kind, action, uuid, fields, fresh=fresh, net=net, ahead=ahead))
+    context.update(await dhcp_context(db, host, kind, action, uuid, fields, fresh=fresh, net=net, ahead=ahead, before=before))
     ha_sync = context.get("ha_sync") or context.get("dhcp_ha_sync")      # the DNS kinds read the role of Unbound/dnsmasq, the Kea kinds that of Kea (LBC-11)
     if kind == "interface":
         if net.can_configure_interfaces:
             context["pending"] = await opnsense_client.interface_changes_pending(host)
         if action == "del":
             context["rules_using"] = await _rules_using(host, uuid)
+            context["isc_section"] = await _isc_section_of(host, uuid)
     risks, warnings, blocks = assess(kind, action, uuid, before, after, net, mgmt_addresses, await _peers(db, host), context)
     secret = SECRET_FIELDS.get(kind, set())
     changes = []
@@ -380,7 +411,8 @@ async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
                 changes.append({"field": key, "before": present(kind, key, old, None)[0], "after": None})
         elif key in fields and (action == "add" or old != new):
             if key in secret:
-                changes.append({"field": key, "before": None, "after": "(gesetzt)" if new else None})
+                was = "(gesetzt)" if before.get(network_kinds_dhcp.SECRET_FLAGS.get(key, "")) == "1" else None      # a secret that is replaced or removed was there
+                changes.append({"field": key, "before": was, "after": "(gesetzt)" if new else None})
             else:
                 shown_before, shown_after = present(kind, key, old, new)      # a long list or a list of URLs is summarised (P2-18)
                 changes.append({"field": key, "before": shown_before, "after": shown_after})
@@ -498,13 +530,14 @@ async def _execute(db: AsyncSession, host: OpnsenseHost, kind: str, action: str,
         if plan["_before"].get("interface"):
             send.setdefault("interface", plan["_before"]["interface"])
     # What the object must look like afterwards: for an edit that is everything it had, plus the change.
-    expected = {**plan["_before"], **send} if action == "set" else dict(send)
+    expected = network_kinds_dhcp.expected_after(kind, {**plan["_before"], **send} if action == "set" else dict(send), send)
     before_row = plan["_before"]
     entity = (fields.get("name") or fields.get("descr") or fields.get("description") or before_row.get("name") or before_row.get("descr")
-              or before_row.get("description") or kind)
+              or before_row.get("description") or (before_row.get("subnet") if kind == "kea_subnet_ddns" else None) or kind)
     audit = {"kind": "network", "action": f"{kind}.{action}"[:40], "entity_id": uuid, "entity_name": entity,
              "host_id": str(host.id), "host_name": host.name}
     known = sensitive_values(kind, fields, plan["_before"])      # what must not stand in a message of the firewall (redact_message)
+    secrets = [fields[name] for name in SECRET_FIELDS.get(kind, ()) if fields.get(name)]      # a secret that was sent: it must not stand in a message either (redact_secrets)
     details = {"before": audit_view(kind, plan["_before"]), "after": audit_view(kind, _public(kind, fields)) if action != "del" else None,
                "risks": [r["code"] for r in plan["risks"]], "warnings": [w["code"] for w in plan["warnings"]], "acknowledged": acknowledged}
     if undo_of:
@@ -521,14 +554,37 @@ async def _execute(db: AsyncSession, host: OpnsenseHost, kind: str, action: str,
     details["backup_id"] = backup_id
     await audit_service.persist(**audit, status="started", message=None, details=details)
 
+    switched_off = False
+    if dhcrelay_guard.off_first(kind, action, plan["_before"]):
+        # F-C1: OPNsense stops the dhcrelay daemon of a relay only while the relay is still in the configuration, so a relay that is deleted while it is on keeps
+        # running and the read-back ("the row is gone") would call that verified. The same apply that deletes it first switches it off, which does stop it.
+        try:
+            await opnsense_client.write_network_item(host, kind, "set", uuid, {"enabled": "0"})
+        except OpnsenseAPIError as exc:
+            await audit_service.persist(**audit, status="rejected", message=redact_message(kind, str(exc), known)[:500], details=details)
+            raise api_error(502, ErrorCode.UPSTREAM_REJECTED, reason=redact_message(kind, str(exc), known)[:300]) from exc
+        try:
+            await opnsense_client.reconfigure_network(host, kind)
+        except OpnsenseAPIError as exc:
+            await audit_service.persist(**audit, status="apply_uncertain", message=redact_message(kind, str(exc), known)[:500], details=details)
+            raise api_error(502, ErrorCode.NETWORK_APPLY_UNCERTAIN, host=host.name, backup_id=backup_id) from exc
+        # From here on the relay is OFF on the firewall (and its process stopped): whatever goes wrong with the deletion must say so, never just "rejected".
+        switched_off = True
+        details["switched_off"] = True
     try:
         if kind in SINGLETON_KINDS:
             result = await opnsense_client.write_settings_item(host, kind, send)
         else:
             result = await opnsense_client.write_network_item(host, kind, action, uuid, send)
     except OpnsenseAPIError as exc:
-        await audit_service.persist(**audit, status="rejected", message=redact_message(kind, str(exc), known)[:500], details=details)
-        raise api_error(502, ErrorCode.UPSTREAM_REJECTED, reason=redact_message(kind, str(exc), known)[:300]) from exc
+        reason = redact_secrets(redact_message(kind, str(exc), known), secrets)
+        if switched_off:
+            # "partial": not an undoable status (a "restore" would add the relay a second time while it still exists); the relay is off and still there, the person
+            # deletes it again (it is off now, so the second try needs no first step) or switches it on.
+            await audit_service.persist(**audit, status="partial", message=RELAY_OFF_NOT_DELETED_NOTE, details={**details, "reason": reason[:300]})
+            raise api_error(502, ErrorCode.NETWORK_RELAY_OFF_NOT_DELETED, host=host.name, backup_id=backup_id, reason=reason[:300]) from exc
+        await audit_service.persist(**audit, status="rejected", message=reason[:500], details=details)
+        raise api_error(502, ErrorCode.UPSTREAM_REJECTED, reason=reason[:300]) from exc
     new_uuid = uuid or (result.get("uuid") if isinstance(result, dict) else None)
     if kind in LOADING_KINDS:
         # The slow part (the apply downloads the lists: minutes) runs OUTSIDE the policy lock: the backup, the write and the audit entry are done and
@@ -549,7 +605,9 @@ async def _execute(db: AsyncSession, host: OpnsenseHost, kind: str, action: str,
                 live_ok = await _carp_vip_active(host, str(expected.get("vhid")))
     except OpnsenseAPIError as exc:
         # Written but not (provably) applied: say so instead of reporting success.
-        await audit_service.persist(**audit, status="apply_uncertain", message=redact_message(kind, str(exc), known)[:500], details=details)
+        await audit_service.persist(**audit, status="apply_uncertain", message=redact_secrets(redact_message(kind, str(exc), known), secrets)[:500], details=details)
+        if switched_off:      # the relay was switched off first (and that was applied): the person must know it is off even if the deletion is unclear
+            raise api_error(502, ErrorCode.NETWORK_RELAY_OFF_APPLY_UNCERTAIN, host=host.name, backup_id=backup_id) from exc
         raise api_error(502, ErrorCode.NETWORK_APPLY_UNCERTAIN, host=host.name, backup_id=backup_id) from exc
 
     release_guard_throttle(host)      # H-2: a counter-change right after this one must be able to read the lease table again
@@ -618,4 +676,4 @@ async def item(host: OpnsenseHost, kind: str, uuid: str) -> dict[str, str]:
     if not node or not any(v not in ("", None) for v in node.values() if not isinstance(v, dict)):
         raise api_error(404, ErrorCode.NETWORK_ITEM_NOT_FOUND)
     ensure_forward_type(kind, node)
-    return {k: v for k, v in flatten(kind, node).items() if k in FIELDS[kind]}
+    return {k: v for k, v in flatten(kind, node).items() if k in network_kinds_dhcp.kept_fields(kind, FIELDS[kind])}

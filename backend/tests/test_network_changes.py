@@ -20,6 +20,15 @@ OPNEXUS_MAC = "00:00:5e:00:53:01"
 
 
 @pytest.fixture(autouse=True)
+def dnsmasq_interface_list(respx_mock):
+    """1.46 live fix F3: the preview of a dnsmasq range that names an interface reads the interface list of the dnsmasq settings (``dnsmasq/settings/get``), on every firewall of
+    a test. The fixture lists `lan` only. It is a catch-all and so shadows a route that a test registers for that call later (the first route that matches wins): such a test
+    removes it first, ``respx_mock.routes.pop("dnsmasq_interface_list")``."""
+    from tests import opnsense_fixtures as fx
+    respx_mock.get(url__regex=r".*/api/dnsmasq/settings/get$", name="dnsmasq_interface_list").mock(return_value=httpx.Response(200, json=fx.load("dnsmasq_settings_get")))
+
+
+@pytest.fixture(autouse=True)
 def opnexus_seen(monkeypatch):
     """What the firewall says about OPNexus's own address (``own_source_address``) and the lease behind it. Default: an address no test
     object touches and no lease; a test sets ``state["address"]`` (None = cannot be told, an exception = the firewall refuses),
@@ -462,6 +471,41 @@ async def test_deleting_an_interface_lists_the_rules_that_will_vanish(client, re
     risk = next(r for r in plan["risks"] if r["code"] == "interface_rules_removed")
     assert risk["params"]["count"] == 2 and "guest out" in risk["params"]["names"] and "other" not in risk["params"]["names"]
     assert plan["requires_acknowledgement"] is True
+
+
+ISC_OPT1 = b"""<?xml version="1.0"?><opnsense><dhcpd><opt1><enable>1</enable><range><from>198.51.100.10</from><to>198.51.100.20</to></range>
+<staticmap><mac>00:00:5e:00:53:63</mac><ipaddr>198.51.100.50</ipaddr><hostname>host-d</hostname></staticmap></opt1></dhcpd></opnsense>"""
+
+
+@pytest.mark.asyncio
+async def test_deleting_an_interface_warns_when_the_old_isc_server_keeps_a_section_for_it(client, respx_mock):
+    """1.46 (LE-9): OPNsense deletes the rules of the interface, not its DHCP section of the old ISC server; the preview says so (counts only, no MAC address or name)."""
+    host_id = await _setup(client, respx_mock, "fw-i4b")
+    _pending(respx_mock)
+    _item(respx_mock, "/interfaces/assignment/getItem/opt1", "interface", {"if": {"vtnet1_vlan20": {"selected": 1}}, "descr": "GUEST", "enable": "1"})
+    respx_mock.get(_url("/firewall/filter/searchRule")).mock(return_value=httpx.Response(200, json={"rows": []}))
+    respx_mock.get(_url("/core/backup/download/this")).mock(return_value=httpx.Response(200, content=ISC_OPT1))
+    plan = (await _preview(client, host_id, kind="interface", action="del", uuid="opt1", fields={})).json()
+    found = [w for w in plan["warnings"] if w["code"] == "interface_isc_section"]
+    assert len(found) == 1 and found[0]["params"] == {"ranges": 1, "reservations": 1}
+    assert "00:00:5e" not in json.dumps(plan) and "host-d" not in json.dumps(plan)
+    assert plan["requires_acknowledgement"] is False, "a warning, not a block and not a risk to confirm"
+    assert plan["can_execute"] is True
+
+
+@pytest.mark.asyncio
+async def test_no_isc_warning_without_a_section_or_when_the_config_cannot_be_read(client, respx_mock):
+    other = "https://10.20.30.58"
+    for name, base, backup in (("fw-i4c", MGMT, httpx.Response(200, content=b"<opnsense><dhcpd><lan><enable>1</enable></lan></dhcpd></opnsense>")),
+                               ("fw-i4d", other, httpx.Response(500, json={}))):
+        host_id = await _setup(client, respx_mock, name, base=base)
+        _pending(respx_mock, base=base)
+        _item(respx_mock, "/interfaces/assignment/getItem/opt1", "interface", {"if": {"vtnet1_vlan20": {"selected": 1}}, "descr": "GUEST", "enable": "1"}, base=base)
+        respx_mock.get(_url("/firewall/filter/searchRule", base)).mock(return_value=httpx.Response(200, json={"rows": []}))
+        respx_mock.get(_url("/core/backup/download/this", base)).mock(return_value=backup)
+        plan = (await _preview(client, host_id, kind="interface", action="del", uuid="opt1", fields={})).json()
+        assert "interface_isc_section" not in [w["code"] for w in plan["warnings"]], name
+        assert plan["can_execute"] is True, name
 
 
 @pytest.mark.asyncio
@@ -1502,8 +1546,9 @@ DHCP_CHANGES = [
 
 def test_the_dhcp_kinds_are_the_ones_that_restart_a_service():
     from app.services import network_change_service as svc
-    # kea_settings (P2-15) has no add, so it is not in the table of adds; kea_peer (1.45 K1) is tested in test_kea_ha_guard.py
-    assert dict(svc.DHCP_KINDS) == {**{kind: service for kind, service, _ in DHCP_CHANGES}, "kea_settings": "kea", "kea_peer": "kea"}
+    # kea_settings (P2-15) has no add, so it is not in the table of adds; kea_peer (1.45 K1) is tested in test_kea_ha_guard.py, kea_ctrl_agent (1.46 K5) in test_kea_ctrl_agent.py, kea_ddns and kea_subnet_ddns (1.46 V2a) in test_kea_ddns.py
+    assert dict(svc.DHCP_KINDS) == {**{kind: service for kind, service, _ in DHCP_CHANGES}, "kea_settings": "kea", "kea_peer": "kea", "kea_ctrl_agent": "kea", "kea_ddns": "kea", "kea_subnet_ddns": "kea",
+                                       "dhcrelay_relay": "dhcrelay", "dhcrelay_dest": "dhcrelay"}      # 1.46 V3a: tested in test_dhcrelay_write.py
 
 
 @pytest.mark.asyncio
@@ -2085,6 +2130,7 @@ async def test_the_mac_of_the_own_lease_is_read_through_the_firewall_and_never_l
 @pytest.mark.asyncio
 async def test_a_firewall_that_cannot_list_its_leases_leaves_only_the_address_to_go_by(client, respx_mock, opnexus_seen):
     from tests.test_dhcp_service import _serve, MISSING, DNSMASQ, KEA, ISC, SERVICES
+    respx_mock.routes.pop("dnsmasq_interface_list")      # this test serves the dnsmasq settings itself (404: no dnsmasq)
     host_id = await _setup(client, respx_mock, "fw-w7")
     opnexus_seen.update(address="192.0.2.101", real_macs=True)
     _serve(respx_mock, MGMT, {DNSMASQ: MISSING, KEA: MISSING, ISC: MISSING, SERVICES: httpx.Response(403, json={})})
@@ -2254,7 +2300,7 @@ async def test_range_containing_the_opnexus_address_needs_ack(client, respx_mock
     ("dhcp_range", {"interface": "lan", "start_addr": "192.0.2.1", "end_addr": "192.0.2.10"}, True),                  # ... the last
     ("dhcp_range", {"interface": "lan", "start_addr": "192.0.2.11", "end_addr": "192.0.2.20"}, False),                # one past it
     ("dhcp_range", {"interface": "lan", "start_addr": "192.0.2.1", "end_addr": "192.0.2.9"}, False),
-    ("dhcp_range", {"interface": "lan", "start_addr": "192.0.2.10"}, True),                                            # no end: the start alone
+    ("dhcp_range", {"interface": "lan", "start_addr": "192.0.2.10", "mode": "static"}, True),                          # static has no end: the start alone
     ("kea_subnet", {"subnet": "192.0.2.0/24", "pools": "192.0.2.0/28"}, True),                                         # a pool written as a network
     ("kea_subnet", {"subnet": "192.0.2.0/24", "pools": "192.0.2.100-192.0.2.110,192.0.2.9-192.0.2.11"}, True),       # the second of two pools
     ("kea_subnet", {"subnet": "192.0.2.0/24", "pools": "192.0.2.128/25"}, False),
@@ -2272,6 +2318,8 @@ async def test_a_new_range_is_checked_against_the_opnexus_address_too(client, re
 @pytest.mark.asyncio
 async def test_a_range_of_the_other_ip_version_never_matches(client, respx_mock, opnexus_seen):
     host_id = await _setup(client, respx_mock, "fw-w10")
+    from tests.test_dhcp_range_v6 import _reads      # a new IPv6 range reads the IPv6 state of the firewall (Kea DHCPv6, radvd, services, dnsmasq switch)
+    _reads(respx_mock)
     opnexus_seen["address"] = OPNEXUS
     plan = (await _preview(client, host_id, kind="dhcp_range", action="add", fields={"interface": "lan", "start_addr": "::1000", "end_addr": "::ffff:ffff"})).json()      # as a number it would cover 192.0.2.10
     assert plan["risks"] == []

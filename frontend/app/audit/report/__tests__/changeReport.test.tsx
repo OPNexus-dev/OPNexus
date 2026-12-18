@@ -60,6 +60,14 @@ describe("Change report page", () => {
     expect(screen.getByText("audit.report.refusedHidden")).toBeInTheDocument();
   });
 
+  it("names the rows of a batch of network changes instead of counting 'and N more' (1.46)", async () => {
+    auditChanges = vi.fn(() => Promise.resolve(report({ total: 2, items: [op("a", { kind: "host", action: "apply", entities: 3, batch_rows: 3 }), op("b", { entities: 3 })] })));
+    render(<ChangeReportPage />);
+    await screen.findByText(/Rule a/);
+    expect(screen.getAllByText(/audit\.batchRows/)).toHaveLength(1);
+    expect(screen.getAllByText(/audit\.moreEntities/)).toHaveLength(1);       // only the ordinary operation keeps "and N more"
+  });
+
   it("shows an empty state, not an empty table, when nothing changed", async () => {
     auditChanges = vi.fn(() => Promise.resolve(report({ total: 0, items: [] })));
     render(<ChangeReportPage />);

@@ -135,6 +135,9 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('GET', '/api/hosts/{host_id}/dhcp', 'hosts.read', ''),
     ('GET', '/api/hosts/{host_id}/dhcp/checks', 'hosts.read', ''),   # configuration only; leases are read only for a caller with hosts.leases
     ('GET', '/api/hosts/{host_id}/dhcp/leases', 'hosts.leases', ''),   # personal data (MAC addresses, device names): live only, never stored; no token below scope admin
+    # 1.46 K6: forget ONE Kea lease. preview: reads the lease table (personal data), nothing is written; execute: register entry dhcp_lease.delete, needs hosts.leases as well (checked in the router)
+    ('POST', '/api/hosts/{host_id}/dhcp/leases/delete', 'hosts.operate', ''),
+    ('POST', '/api/hosts/{host_id}/dhcp/leases/delete/preview', 'hosts.leases', ''),
     # P2-01
     # P2-04
     # P2-07
@@ -172,6 +175,8 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     # P2-01
     # P2-12
     ('GET', '/api/hosts/{host_id}/dns/upstreams', 'hosts.read', ''),   # configured upstreams + the infra cache of Unbound, read only
+    ('GET', '/api/hosts/{host_id}/dns/core-usage', 'hosts.read', ''),   # who uses this firewall as DNS, by the configuration: networks and names only, no firewall write (1.46 S3-1)
+    ('POST', '/api/hosts/{host_id}/dns/core-probe', 'hosts.prepare', ''),   # makes the firewall ask its own DNS about one of its own names: audited once per press, rate limited, writes nothing (1.46 S3-2)
     ('GET', '/api/hosts/{host_id}/dns/localdata', 'hosts.leases', ''),   # effective local data can hold DHCP client names: audited, throttled, never stored, not for MCP
     # ── gateways
     ('GET', '/api/hosts/{host_id}/gateways', 'hosts.read', ''),
@@ -301,7 +306,12 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('DELETE', '/api/notifications/channels/{channel_id}', 'settings.write', ''),
     ('PUT', '/api/notifications/channels/{channel_id}', 'settings.write', ''),
     ('POST', '/api/notifications/channels/{channel_id}/test', 'settings.write', ''),
+    ('GET', '/api/notifications/mutes', 'notifications.read', ''),
+    ('POST', '/api/notifications/mutes', 'notifications.ack', ''),
+    ('DELETE', '/api/notifications/mutes/{mute_id}', 'notifications.ack', ''),
     ('GET', '/api/notifications/problems', 'notifications.read', ''),
+    ('DELETE', '/api/notifications/problems/{problem_id}/ack', 'notifications.ack', ''),
+    ('POST', '/api/notifications/problems/{problem_id}/ack', 'notifications.ack', ''),
     ('GET', '/api/notifications/settings', 'notifications.read', ''),
     ('PUT', '/api/notifications/settings', 'settings.write', ''),
     ('POST', '/api/notifications/test', 'settings.write', ''),
@@ -355,6 +365,9 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('PATCH', '/api/overlay/peers/{peer_id}', 'settings.write', ''),
     ('GET', '/api/overlay/peers/{peer_id}/instructions', 'settings.view', ''),
     ('PUT', '/api/overlay/settings', 'settings.write', ''),
+    # ── plugin_inventory (1.46 P2): reads the firewalls (GET and one search), writes nothing, stores nothing
+    ('GET', '/api/ids/fleet', 'hosts.read', ''),   # IDS/IPS (Suricata) state per firewall + pair findings; counts and dates only, no alert content
+    ('GET', '/api/plugins/fleet', 'hosts.read', ''),   # installed plugins per firewall, matrix and pair/fleet differences
     # ── policy_hierarchy
     ('GET', '/api/policy-hierarchy/groups/{group_id}/reassert-check', 'policy.read', ''),
     ('POST', '/api/policy-hierarchy/groups/{group_id}/reassert-ordering', 'policy.deploy', ''),

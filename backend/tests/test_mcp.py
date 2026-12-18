@@ -109,6 +109,35 @@ async def test_read_only_users_session_can_use_it_too(client):
 
 
 @pytest.mark.asyncio
+async def test_tool_texts_do_not_mislead_about_alarms_paths_and_the_version_field(client, respx_mock):
+    """Live trial with a real assistant (1.46): it took pending actions for alarms, read `version` as a configuration state and did not know
+    the paths of the plugin inventory and the HA differences. The texts say it, and every path they name is readable with a read token."""
+    import httpx
+    from app import permissions
+    from app.route_permissions import ROUTES
+    from tests.test_search import _create_host
+
+    token = await _make(client, "read")
+    async with _bearer(token["token"]) as api:
+        tools = {t["name"]: t["description"] for t in (await api.post("/api/mcp", json=_rpc("tools/list"))).json()["result"]["tools"]}
+        assert "NOT the open alarms" in tools["fleet_overview"] and "pending actions" in tools["fleet_overview"]
+        assert "/api/plugins/fleet" in tools["api_get"] and "/api/network/drift" in tools["api_get"] and "60000" in tools["api_get"]
+        assert "API_TOKEN_SCOPE_FORBIDDEN" in tools["api_get"] and "/api/notifications/problems" in tools["api_get"]
+        held = permissions.scope_permissions("read")
+        needed = {(m, p): perm for m, p, perm, _flags in ROUTES}
+        for path in ("/api/plugins/fleet", "/api/ids/fleet", "/api/network/drift"):
+            assert needed[("GET", path)] in held, path
+        # what the text says about alarms is what happens: the token, not the role, is the reason
+        alarms = await _call(api, "api_get", path="/api/notifications/problems")
+        assert alarms["isError"] is True and "API_TOKEN_SCOPE_FORBIDDEN" in alarms["content"][0]["text"]
+        # the row save token is not part of the host list of the tool
+        respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+        await _create_host(client, "version-fw", "https://fw-v.test")
+        listed = await _call(api, "list_hosts")
+        assert "version-fw" in listed["content"][0]["text"] and '"version"' not in listed["content"][0]["text"]
+
+
+@pytest.mark.asyncio
 async def test_mcp_search_leaves_out_the_dns_group_the_browser_search_has(client, respx_mock):
     import httpx
     from tests.test_search import _create_host, _override, _store_dns

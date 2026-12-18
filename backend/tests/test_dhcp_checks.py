@@ -483,6 +483,25 @@ def test_kea_and_isc_orphans_and_hosts_without_a_mac_do_not_count_for_dnsmasq():
     assert items == [{"service": "kea", "ranges": 1, "reservations": 1}, {"service": "isc", "ranges": 1, "reservations": 1}]
 
 
+def test_an_isc_section_of_an_interface_that_is_gone_is_named_with_its_old_name_whether_isc_is_on_or_off():
+    """1.46 (LE-9): OPNsense keeps the DHCP section of the old ISC server when its interface is deleted."""
+    isc = IscConfig(interfaces=[_isc_if("lan"), _isc_if("opt1", maps=[_smap("198.51.100.50", MAC_B)]), _isc_if("opt2", enabled=False)])
+    for services in (_services_of(isc=True), _services_of(isc=False)):
+        found = _run(_inv(services=services, isc=isc, isc_status="ok"))["dhcp.orphan_config"]
+        gone = [i for i in found.params["items"] if i.get("interfaces")]
+        assert found.passed is False and gone == [{"service": "isc", "ranges": 1, "reservations": 1, "interfaces": "opt1"}], found.params
+    # an ISC server that is off: the sections of interfaces that exist are the ones counted as before, the gone one is not counted twice
+    off = _run(_inv(services=_services_of(isc=False), isc=isc, isc_status="ok"))["dhcp.orphan_config"].params["items"]
+    assert off == [{"service": "isc", "ranges": 1, "reservations": 0}, {"service": "isc", "ranges": 1, "reservations": 1, "interfaces": "opt1"}]
+
+
+def test_no_section_is_called_gone_when_the_interface_list_or_the_isc_configuration_is_missing():
+    isc = IscConfig(interfaces=[_isc_if("opt1")])
+    assert _run(_inv(services=_services_of(isc=True), interfaces=[], isc=isc, isc_status="ok"))["dhcp.orphan_config"].passed is True
+    assert _run(_inv(services=_services_of(isc=True), isc=None, isc_status="unavailable"))["dhcp.orphan_config"].passed is True
+    assert _run(_inv(services=_services_of(isc=True), isc=IscConfig(interfaces=[_isc_if("lan")]), isc_status="ok"))["dhcp.orphan_config"].passed is True
+
+
 # ── dhcp.kea_autocollect ─────────────────────────────────────────────────────────────────────────────────────────
 
 def test_a_subnet_that_collects_options_is_a_note_one_that_does_not_passes_and_a_missing_answer_is_undecided():

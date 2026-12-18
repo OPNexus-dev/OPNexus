@@ -16,7 +16,7 @@ import { useCan } from "@/lib/usePermissions";
 import { BellRing } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-const TYPES: ChannelType[] = ["ntfy", "gotify", "telegram", "teams", "matrix"];
+const TYPES: ChannelType[] = ["ntfy", "gotify", "telegram", "teams", "matrix", "slack", "pushover"];
 
 interface FieldSpec { key: string; kind: "text" | "number"; placeholder?: string; min?: number; max?: number }
 
@@ -27,6 +27,9 @@ const FIELDS: Record<ChannelType, FieldSpec[]> = {
   telegram: [{ key: "chat_id", kind: "text", placeholder: "-1001234567890" }, { key: "api_base", kind: "text", placeholder: "https://api.telegram.org" }],
   teams: [],
   matrix: [{ key: "homeserver_url", kind: "text", placeholder: "https://matrix.example.org" }, { key: "room_id", kind: "text", placeholder: "!abc123:example.org" }],
+  slack: [],
+  // Priority -1 (quiet), 0 (normal), 1 (high); 2 (emergency) needs a receipt model of its own and is not offered.
+  pushover: [{ key: "priority", kind: "number", min: -1, max: 1 }, { key: "device", kind: "text", placeholder: "iphone,pixel-7" }],
 };
 
 const DEFAULTS: Record<ChannelType, Record<string, string | number>> = {
@@ -35,6 +38,8 @@ const DEFAULTS: Record<ChannelType, Record<string, string | number>> = {
   telegram: { chat_id: "" },
   teams: {},
   matrix: { homeserver_url: "", room_id: "" },
+  slack: {},
+  pushover: { priority: 1, device: "" },
 };
 
 function ChannelForm({ channel, onClose, onSaved }: { channel: NotificationChannel | null; onClose: () => void; onSaved: () => void }) {
@@ -46,11 +51,15 @@ function ChannelForm({ channel, onClose, onSaved }: { channel: NotificationChann
   const [config, setConfig] = useState<Record<string, string | number>>(channel ? { ...channel.config } : { ...DEFAULTS.ntfy });
   const [secret, setSecret] = useState("");
   const [clearSecret, setClearSecret] = useState(false);
+  // Pushover has two credentials (the application's API token and the user key); they are stored together as one secret "token:userkey".
+  const [pushToken, setPushToken] = useState("");
+  const [pushUser, setPushUser] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const secretRequired = type !== "ntfy";
+  const pushover = type === "pushover";
   // Editing an existing channel: nothing to save until something changed (a new channel is always savable).
-  const dirty = useDirty({ type, name, enabled, config, secret, clearSecret }, channel);
+  const dirty = useDirty({ type, name, enabled, config, secret, clearSecret, pushToken, pushUser }, channel);
 
   function changeType(next: ChannelType) {
     setType(next);
@@ -59,13 +68,17 @@ function ChannelForm({ channel, onClose, onSaved }: { channel: NotificationChann
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    // One value or the other is useless for Pushover: both halves are needed, or neither (then the stored credentials stay).
+    const pushGiven = [pushToken.trim(), pushUser.trim()].filter(Boolean).length;
+    if (pushover && pushGiven === 1) { setError(t("settings.channels.pushover.both")); return; }
+    const secretValue = pushover ? (pushGiven === 2 ? `${pushToken.trim()}:${pushUser.trim()}` : "") : secret;
     setSaving(true);
     setError("");
     try {
       if (channel) {
-        await api.updateNotificationChannel(channel.id, { name, enabled, config, ...(secret ? { secret } : {}), clear_secret: clearSecret, expected_updated_at: channel.updated_at });
+        await api.updateNotificationChannel(channel.id, { name, enabled, config, ...(secretValue ? { secret: secretValue } : {}), clear_secret: clearSecret, expected_updated_at: channel.updated_at });
       } else {
-        await api.createNotificationChannel({ name, channel_type: type, enabled, config, ...(secret ? { secret } : {}) });
+        await api.createNotificationChannel({ name, channel_type: type, enabled, config, ...(secretValue ? { secret: secretValue } : {}) });
       }
       toast.show(t("settings.channels.saved"), "success");
       onSaved();
@@ -105,19 +118,37 @@ function ChannelForm({ channel, onClose, onSaved }: { channel: NotificationChann
             />
           </label>
         ))}
-        <label className="block text-sm">
-          <span className="mb-1 block font-medium text-slate-700">
-            {t(`settings.channels.secret.${type}`)} {channel?.secret_set && !clearSecret ? t("settings.notify.isSet") : t("settings.notify.notSet")}
-          </span>
-          <Input
-            type="password"
-            autoComplete="off"
-            value={secret}
-            required={secretRequired && !channel?.secret_set}
-            onChange={(e) => { setSecret(e.target.value); setClearSecret(false); }}
-            placeholder={channel?.secret_set ? t("settings.notify.keepUnchanged") : secretRequired ? "" : t("settings.notify.optional")}
-          />
-        </label>
+        {pushover ? (
+          <>
+            <label className="block text-sm">
+              <span className="mb-1 block font-medium text-slate-700">
+                {t("settings.channels.pushover.token")} {channel?.secret_set ? t("settings.notify.isSet") : t("settings.notify.notSet")}
+              </span>
+              <Input type="password" autoComplete="off" value={pushToken} required={!channel?.secret_set} maxLength={64}
+                onChange={(e) => setPushToken(e.target.value)} placeholder={channel?.secret_set ? t("settings.notify.keepUnchanged") : ""} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block font-medium text-slate-700">{t("settings.channels.pushover.user")}</span>
+              <Input type="password" autoComplete="off" value={pushUser} required={!channel?.secret_set} maxLength={64}
+                onChange={(e) => setPushUser(e.target.value)} placeholder={channel?.secret_set ? t("settings.notify.keepUnchanged") : ""} />
+            </label>
+            <p className="text-xs text-slate-500">{t("settings.channels.pushover.hint")}</p>
+          </>
+        ) : (
+          <label className="block text-sm">
+            <span className="mb-1 block font-medium text-slate-700">
+              {t(`settings.channels.secret.${type}`)} {channel?.secret_set && !clearSecret ? t("settings.notify.isSet") : t("settings.notify.notSet")}
+            </span>
+            <Input
+              type="password"
+              autoComplete="off"
+              value={secret}
+              required={secretRequired && !channel?.secret_set}
+              onChange={(e) => { setSecret(e.target.value); setClearSecret(false); }}
+              placeholder={channel?.secret_set ? t("settings.notify.keepUnchanged") : secretRequired ? "" : t("settings.notify.optional")}
+            />
+          </label>
+        )}
         {channel?.secret_set && !secretRequired && (
           <label className="flex items-center gap-2 text-sm text-slate-500">
             <input type="checkbox" checked={clearSecret} onChange={(e) => { setClearSecret(e.target.checked); if (e.target.checked) setSecret(""); }} />
@@ -139,7 +170,7 @@ function ChannelForm({ channel, onClose, onSaved }: { channel: NotificationChann
 }
 
 export function NotificationChannelsSection() {
-  const { t, errorMessage } = useLanguage();
+  const { t, ts, locale, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
   const toast = useToast();
   const readOnly = !useCan("settings.write");
@@ -162,6 +193,7 @@ export function NotificationChannelsSection() {
       toast.show(errorMessage(e, "settings.notify.testFailed"), "danger");
     } finally {
       setBusy(null);
+      load();    // the list shows the last failed delivery of each channel
     }
   }
 
@@ -220,6 +252,11 @@ export function NotificationChannelsSection() {
                   </>
                 )}
               </span>
+              {c.last_error && (
+                <p role="status" data-testid="channel-last-error" className="w-full text-xs text-[rgb(var(--tone-danger-text))] [overflow-wrap:anywhere]">
+                  {t("settings.channels.lastError", { when: c.last_error_at ? new Date(c.last_error_at).toLocaleString(locale) : "", message: ts(c.last_error) })}
+                </p>
+              )}
             </li>
           ))}
         </ul>

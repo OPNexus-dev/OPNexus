@@ -103,6 +103,17 @@ async def test_dns_lookup(client, respx_mock):
 
 
 @pytest.mark.asyncio
+async def test_dns_lookup_without_a_server_asks_the_firewalls_own_dns_service(client, respx_mock):
+    """1.46 (LE-7): with no server `drill` took one of the resolver list per record type; the page now asks 127.0.0.1 like the DNS page, a server that is named stays."""
+    host_id = await _host(client, respx_mock, "fw-diag5b")
+    route = respx_mock.post(_url("/diagnostics/dns_diagnostics/set")).mock(return_value=httpx.Response(200, json={"result": "ok", "response": {}}))
+    assert (await client.post(f"/api/hosts/{host_id}/diagnostics/dns", json={"name": "example.com"})).status_code == 200
+    assert json.loads(route.calls.last.request.content)["dns"]["settings"]["server"] == "127.0.0.1"
+    assert (await client.post(f"/api/hosts/{host_id}/diagnostics/dns", json={"name": "example.com", "server": "192.0.2.53"})).status_code == 200
+    assert json.loads(route.calls.last.request.content)["dns"]["settings"]["server"] == "192.0.2.53"
+
+
+@pytest.mark.asyncio
 async def test_ping_runs_a_job_and_always_cleans_it_up(client, respx_mock, fast_sleep):
     host_id = await _host(client, respx_mock, "fw-diag6")
     respx_mock.post(_url("/diagnostics/ping/set")).mock(return_value=httpx.Response(200, json={"result": "ok", "uuid": "job-1"}))
@@ -508,7 +519,7 @@ def test_the_routes_are_in_the_table_and_the_probes_are_not_gated():
     assert rows[("GET", "/api/hosts/{host_id}/dns/stats")] == ("hosts.read", "")
     for key in (("POST", "/api/dns/resolve"), ("POST", "/api/hosts/{host_id}/dns/blocklist-test"), ("GET", "/api/hosts/{host_id}/dns/stats")):
         assert key not in registry.CLASSIFIED and key not in registry.BY_ROUTE        # no new route under the approval duty (B3)
-    assert len(registry.ROUTES) == 41
+    assert len(registry.ROUTES) == 42        # 1.46 K6 added dhcp_lease.delete; the DNS routes above are not among them
 
 
 def test_nothing_of_the_diagnostics_writes_to_a_firewall():

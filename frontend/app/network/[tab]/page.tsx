@@ -138,7 +138,7 @@ function NetworkContent() {
     return (
       <div>
         <PageHeader title={t("nav.items.network-compare")} />
-        <NetworkCompare />
+        <NetworkCompare readOnly={readOnly} />
       </div>
     );
   }

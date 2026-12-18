@@ -43,7 +43,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-opnexus}
       # No insecure fallback on purpose — a guessable baked-in default
       # would ship as public, well-known source. Set it in .env.
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env before starting (see .env.example)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting (in .env, or as an environment variable of the stack, see .env.example)}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     # No host port published — only reachable from other containers on
@@ -80,7 +80,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env before starting (see .env.example)}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting (in .env, or as an environment variable of the stack, see .env.example)}
     volumes:
       - postgres_backups:/backups
     entrypoint: ["sh", "-c"]
@@ -112,7 +112,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-opnexus}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env before starting (see .env.example)}@postgres:5432/${POSTGRES_DB:-opnexus}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-opnexus}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting (in .env, or as an environment variable of the stack, see .env.example)}@postgres:5432/${POSTGRES_DB:-opnexus}
       OPNSENSE_SECRET_DIR: /data/opnsense-secrets
       OPNSENSE_BACKUP_DIR: /data/opnsense-backups
       IPSEC_PSK_SECRET_DIR: /data/ipsec-psk-secrets

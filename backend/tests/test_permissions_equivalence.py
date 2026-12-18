@@ -81,6 +81,23 @@ INTENDED.update({("POST", "/api/hosts/{host_id}/network/batches/{batch_id}/apply
 INTENDED.update({("POST", "/api/hosts/{host_id}/ha-sync/restart", "operator", scope, False): "the sync writes to the partner like a network change: needs policy.deploy"
                  for scope in (None, "deploy")})
 
+# 1.46 (A5): acknowledging an alarm and muting a firewall belong to the new right notifications.ack (prepare tier), so an operator and a
+# token of scope deploy may do it; the old rules kept every write below /api/notifications for administrators. A read token and the
+# read-only role still may not.
+_ACK_ROUTES = (("POST", "/api/notifications/problems/{problem_id}/ack"), ("DELETE", "/api/notifications/problems/{problem_id}/ack"),
+               ("POST", "/api/notifications/mutes"), ("DELETE", "/api/notifications/mutes/{mute_id}"))
+INTENDED.update({(method, path, "operator", scope, may_deploy): "notifications.ack is a prepare-tier right (A5)"
+                 for method, path in _ACK_ROUTES for scope in (None, "deploy") for may_deploy in (True, False)})
+INTENDED.update({(method, path, "admin", "deploy", True): "notifications.ack is a prepare-tier right (A5)" for method, path in _ACK_ROUTES})
+# 1.46 K6: forgetting a Kea lease writes to the firewall like a network change (an approval-register route), so with "operators may deploy" off only an
+# administrator does it. The preview (hosts.leases, read tier) writes nothing. The old rules do not know the path and let an operator write below /api.
+INTENDED.update({("POST", "/api/hosts/{host_id}/dhcp/leases/delete", "operator", scope, False): "forgetting a lease writes to the firewall like a network change: needs policy.deploy"
+                 for scope in (None, "deploy")})
+# ... and its preview only reads the lease table (hosts.leases: every role in a browser session, no token below admin), like the lease table itself; the old
+# rules know it as a write below /api.
+INTENDED.update({("POST", "/api/hosts/{host_id}/dhcp/leases/delete/preview", role, scope, may_deploy): "the preview reads the lease table (personal data, secret right)"
+                 for role in SCOPES for scope in SCOPES[role] for may_deploy in (True, False)})
+
 
 def _flatten(routes, prefix=""):
     for route in routes:

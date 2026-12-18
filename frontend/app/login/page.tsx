@@ -8,6 +8,7 @@ import { FieldGroup, Input } from "@/components/ui/Field";
 import { api, ApiError } from "@/lib/api";
 import { LOGIN_INFO_STORAGE_KEY } from "@/lib/loginInfo";
 import { forgetPermissions } from "@/lib/usePermissions";
+import { AFTER_LOGIN_KEY, afterLoginTarget } from "@/lib/wallboard";
 import { APP_CODENAME, APP_MAINTAINER, APP_VERSION } from "@/lib/version";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -75,7 +76,13 @@ export default function LoginPage() {
       }
       setLeaving(true);
       await new Promise((resolve) => window.setTimeout(resolve, 280));
-      router.push("/dashboard");
+      // The wallboard sends an expired session here and wants to be shown again afterwards (only that page, see afterLoginTarget).
+      let target = "/dashboard";
+      try {
+        target = afterLoginTarget(sessionStorage.getItem(AFTER_LOGIN_KEY));
+        sessionStorage.removeItem(AFTER_LOGIN_KEY);
+      } catch { /* storage blocked: the dashboard it is */ }
+      router.push(target);
     } catch (err) {
       if (err instanceof ApiError && err.code === "TOTP_REQUIRED") {
         setNeedCode(true);

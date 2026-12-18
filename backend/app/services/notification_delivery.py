@@ -53,6 +53,7 @@ _LABELS = {
     "ha_agent_down": "Hochverfügbarkeit: Agent antwortet nicht",
     "approval_pending": "Freigabe-Antrag",
     "approvals_disabled": "Freigabepflicht ausgeschaltet",
+    "alarm_muted": "Stummschaltung geändert",
     "rule_review_due": "Regel-Prüfung fällig",
     "rule_expiring": "Regel läuft ab",
     "rule_expiry_problem": "Regel-Ablauf nicht ausgeführt",
@@ -71,6 +72,8 @@ def render_message(problem: NotificationProblem, transition: str, language: str 
     language = language or notification_i18n.current()
     if problem.problem_type in notification_i18n.APPROVAL_TYPES:
         return notification_i18n.render_approval(problem, transition, language)
+    if problem.problem_type == "alarm_muted":
+        return notification_i18n.render_mute(problem, language)
     if problem.problem_type in notification_i18n.LIFECYCLE_TYPES:
         return notification_i18n.render_lifecycle(problem, transition, language)
     label = notification_i18n.label(problem.problem_type, language, _LABELS)
@@ -82,9 +85,9 @@ def render_message(problem: NotificationProblem, transition: str, language: str 
 
     lines = [subject, ""]
     for key, value in problem.context.items():
-        if value in (None, "", []):
-            continue
-        lines.append(f"{notification_i18n.key_name(key, language)}: {notification_i18n.value_text(value, language)}")
+        line = notification_i18n.body_line(key, value, language)
+        if line is not None:
+            lines.append(line)
     body = "\n".join(lines)
     return subject, body
 

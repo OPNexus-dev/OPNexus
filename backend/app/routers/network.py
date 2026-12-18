@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import permissions
 from app.database import get_db
-from app.services import approval_gate
+from app.services import approval_gate, ha_sync_restart_service
 from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
 from app.routers.hosts import _upstream_error
@@ -52,6 +52,16 @@ async def preview_change(host_id: uuid.UUID, payload: NetworkChangeRequest, db: 
     return {k: v for k, v in plan.items() if not k.startswith("_")}
 
 
+async def _and_sync(db: AsyncSession, host: OpnsenseHost, change, kinds: list[str]) -> dict:
+    """The change (``change``: the awaitable of ``network_change_service.execute``, named in the route so that the static scan of the approval register still sees it)
+    AND what follows it, in one task: 1.46 saving on the sync source starts no sync, so the answer says that the partner does not have the change yet (the dialog
+    offers the trigger). With the cluster's setting on, OPNexus carries a change that is applied and verified over itself, and that sync is as shielded as the change:
+    it takes OPNsense about ten seconds, and a closed browser must neither leave its audit entry at "started" nor give the lease back while the firewall syncs."""
+    result = await change
+    carry = result.get("status") == "applied" and bool(result.get("verified"))
+    return {**result, "ha_sync": await ha_sync_restart_service.hints_after(db, host, kinds, carry=carry)}
+
+
 @router.post("/changes", response_model=NetworkChangeResult)
 async def execute_change(host_id: uuid.UUID, payload: NetworkChangeExecute, background: BackgroundTasks, db: AsyncSession = Depends(get_db)):
     await policy_lock(db)
@@ -59,9 +69,9 @@ async def execute_change(host_id: uuid.UUID, payload: NetworkChangeExecute, back
     await approval_gate.enforce("network.execute", db, host, payload=payload)
     # Shielded like the batch: a blocklist apply takes up to 300 s, and a closed browser must neither give the lease of the firewall back while the
     # firewall still downloads nor leave the audit row at "started" (P2-18 review M-B).
-    task = asyncio.ensure_future(network_change_service.execute(
+    task = asyncio.ensure_future(_and_sync(db, host, network_change_service.execute(
         db, host, payload.kind, payload.action, payload.uuid, payload.fields, payload.preview_token, payload.acknowledge,
-        acknowledged_risks=payload.acknowledged_risks, undo_of=payload.undo_of))
+        acknowledged_risks=payload.acknowledged_risks, undo_of=payload.undo_of), [payload.kind]))
     result = await run_to_the_end(task)
     if payload.kind in DNS_KINDS:
         background.add_task(dns_inventory.refresh_after_change, host.id)     # S-7: the DNS pages, the search and the consistency report show the change now, not in 15 minutes

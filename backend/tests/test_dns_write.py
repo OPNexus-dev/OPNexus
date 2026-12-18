@@ -182,8 +182,8 @@ def test_a_list_field_is_verified_by_its_entries_not_their_order():
 
 def test_the_whitelists_never_hold_the_core_switches():
     assert not {p for p in svc.FIELDS["unbound_settings"] if p.split(".")[-1] in ("enabled", "port", "active_interface", "outgoing_interface") and p != "forwarding.enabled"}
-    assert not {"enable", "port", "dns_port", "interface", "no_hosts"} & svc.FIELDS["dnsmasq_settings"]
-    assert "ipset" not in svc.FIELDS["dnsmasq_domain"]
+    assert not {"enable", "port", "dns_port", "interface", "dhcp.no_interface"} & svc.FIELDS["dnsmasq_settings"]
+    assert "ipset" in svc.FIELDS["dnsmasq_domain"], "1.46 S2: the alias for a domain's addresses is writable (the core switches stay locked)"
 
 
 def test_a_whitelist_names_leaf_fields_of_the_firewalls_answer():
@@ -349,6 +349,16 @@ async def test_the_preview_of_an_alias_names_its_parent_override_not_only_the_uu
     # an edit that does not touch the parent shows no label for it
     other = (await _preview(client, host_id, kind="dns_host_alias", action="add", fields={k: v for k, v in ALIAS.items() if k != "host"})).json()
     assert other["labels"] == {}
+
+
+@pytest.mark.asyncio
+async def test_the_preview_of_deleting_an_alias_names_its_parent_too(client, respx_mock):
+    """1.46 (H2): the take-back of an alias is a delete; its preview showed the parent override as a bare uuid because the labels were only read for add and set."""
+    host_id = await setup(client, respx_mock, "al5")
+    _item(respx_mock, "/unbound/settings/get_host_alias/d1-a", "alias", _alias_node())
+    plan = (await _preview(client, host_id, kind="dns_host_alias", action="del", uuid="d1-a", fields={})).json()
+    assert plan["labels"] == {"host": {"d1": "nas.lan.example"}}
+    assert [c["before"] for c in plan["changes"] if c["field"] == "host"] == ["d1"]
 
 
 @pytest.mark.asyncio

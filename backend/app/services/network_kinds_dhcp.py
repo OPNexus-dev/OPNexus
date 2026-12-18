@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
-from app.services import dhcp_leases, dhcp_option_checks, dhcp_option_refs, dhcp_service, ha_sync_service, kea_ha_guard, kea_ha_service, kea_settings_guard, network_service, opnsense_client
+from app.services import dhcp_leases, dhcp_option_checks, dhcp_option_refs, dhcp_range_v6, dhcp_service, dhcrelay_guard, ha_sync_service, kea_ctrl_agent_guard, kea_ddns_guard, kea_ha_guard, kea_ha_service, kea_settings_guard, kea_subnet_guard, network_service, opnsense_client
 from app.services.network_kinds_core import flatten, memoized
 from app.services.network_kinds_core import ip as _ip
 from app.services.network_kinds_core import network as _network
@@ -31,20 +31,32 @@ DHCP_KINDS = {"dhcp_host": "dnsmasq", "dhcp_range": "dnsmasq", "kea_subnet": "ke
               # P2-15: the general settings of Kea (a settings object, see network_kinds_core.SINGLETON_KINDS); the HA block and the restart notice follow from here.
               "kea_settings": "kea",
               # 1.45 K1: the HA peers of Kea (a table: name, role, url). The sync block of a receiver and the restart notice follow from here.
-              "kea_peer": "kea"}
+              "kea_peer": "kea",
+              # 1.46 K5: the Kea Control Agent (a settings object like `kea_settings`; its file is part of the same `OPNsense.Kea` sync section).
+              "kea_ctrl_agent": "kea",
+              # 1.46 V3a: the DHCP relay and its destinations (two tables of the model `OPNsense/DHCRelay`; one service `dhcrelay`, one sync item `dhcrelay`).
+              "dhcrelay_relay": "dhcrelay", "dhcrelay_dest": "dhcrelay",
+              # 1.46 V2a: the DDNS agent (a settings object) and the DDNS fields of a v4 subnet (an edit of the subnet that may carry the TSIG secret); both are part of the `OPNsense.Kea` sync section.
+              "kea_ddns": "kea", "kea_subnet_ddns": "kea"}
 # The HA config-sync item (id in `syncitems` of core/hasync/get) that carries each DHCP service; both ids are in the fixtures.
-DHCP_SYNC_ITEMS = {"dnsmasq": ha_sync_service.DNSMASQ, "kea": ha_sync_service.KEA}
+DHCP_SYNC_ITEMS = {"dnsmasq": ha_sync_service.DNSMASQ, "kea": ha_sync_service.KEA, "dhcrelay": ha_sync_service.DHCRELAY}
+# 1.46 V3a: the services whose section the HA sync copies WHOLE (no per-object `nosync`): a change on the receiver is lost at the next sync, so it is a block, with its
+# own code and text per service. dnsmasq has `nosync` on its objects: only a warning (see assess_dhcp). `radvd` joins when OPNexus writes it.
+SYNC_BLOCK_SERVICES = frozenset({"kea", "dhcrelay"})
 
 # Only these fields can be sent; anything else is rejected, never forwarded.
 FIELDS: dict[str, set[str]] = {
-    "dhcp_host": {"host", "domain", "local", "ip", "hwaddr", "client_id", "lease_time", "ignore", "descr"},
+    # 1.46 S2: `cnames` and `aliases` (names, comma separated), `set_tag` (the uuid of a tag), `comments` (see network_kinds_dns_settings)
+    "dhcp_host": {"host", "domain", "local", "ip", "hwaddr", "client_id", "lease_time", "ignore", "descr", "cnames", "aliases", "set_tag", "comments"},
     "kea_subnet": {"subnet", "pools", "valid_lifetime", "next_server", "description", "option_data.routers",
                    "option_data.domain_name_servers", "option_data.domain_name", "option_data.ntp_servers",
                    "option_data_autocollect",
                    # P2-14 (field names of KeaDhcpv4.xml 26.7.10, read from the source; UNCHECKED live until L-B2: `match-client-id`, `ping_check`).
                    # Not the DDNS fields (`ddns_*`, one of them is a secret): they stay unwritable.
                    "option_data.domain_search", "option_data.time_servers", "option_data.tftp_server_name", "option_data.boot_file_name",
-                   "option_data.classless_static_route", "option_data.static_routes", "match-client-id", "ping_check", "option"},
+                   "option_data.classless_static_route", "option_data.static_routes", "match-client-id", "ping_check", "option",
+                   # 1.46 K6 (KeaDhcpv4.xml 26.7.10): `interface`, the match of a client option, the allocator, options 108 and DNR (see kea_subnet_guard)
+                   *kea_subnet_guard.FIELDS},
     "kea_reservation": {"subnet", "ip_address", "hw_address", "client_id", "hostname", "description", "next_server",
                         # P2-14: the option block of a reservation is the subnet's without `v6_only_preferred` and `v4_dnr`.
                         "option_data.routers", "option_data.domain_name_servers", "option_data.domain_name", "option_data.ntp_servers",
@@ -55,46 +67,76 @@ FIELDS: dict[str, set[str]] = {
     "dnsmasq_option": {"type", "option", "option6", "interface", "tag", "set_tag", "value", "force", "description"},
     "dnsmasq_boot": {"interface", "tag", "filename", "servername", "address", "description"},
     "dnsmasq_tag": {"tag"},
-    "dhcp_range": {"interface", "start_addr", "end_addr", "subnet_mask", "lease_time", "domain_type", "domain", "description"},
+    # 1.46 S2: set_tag, nosync. 1.46 V4: constructor, mode, prefix_len and the five RA fields (all 18 of the model; see dhcp_range_v6)
+    "dhcp_range": {"interface", "start_addr", "end_addr", "subnet_mask", "lease_time", "domain_type", "domain", "description", "set_tag", "nosync",
+                   *dhcp_range_v6.FIELDS},
     # Settings object (P2-05, see network_kinds_core.SINGLETON_KINDS), P2-15: four paths, nothing else. NOT `general.manual_config` (read to refuse, never
     # written), `dhcp_socket_type`, `compatibility`, `lexpire.*`, `ha.*`: a wrong value there stops Kea or breaks its HA.
     "kea_settings": set(kea_settings_guard.WHITELIST),
+    # 1.46 K5: `general.enabled`, `general.http_host`, `general.http_port` of the Control Agent (KeaCtrlAgent.xml), with the protection of kea_ctrl_agent_guard.
+    "kea_ctrl_agent": set(kea_ctrl_agent_guard.WHITELIST),
     # 1.45 K1: `ha_peers.peer` of KeaDhcpv4.xml (26.7.10): name, role (primary | standby), url. The peers of the pair are the same two on both nodes.
     "kea_peer": {"name", "role", "url"},
+    # 1.46 V3a (DHCRelay.xml 26.7.10): the relay and its destination, with the protection of dhcrelay_guard.
+    "dhcrelay_relay": set(dhcrelay_guard.RELAY_FIELDS),
+    "dhcrelay_dest": set(dhcrelay_guard.DEST_FIELDS),
+    # 1.46 V2a: `general.enabled`, `general.server_ip`, `general.server_port` of the Kea DDNS agent (KeaDdns.xml; `general.manual_config` is only read), see kea_ddns_guard.
+    "kea_ddns": set(kea_ddns_guard.AGENT_WHITELIST),
+    # 1.46 V2a: the twelve `ddns_*` fields of a v4 subnet, one of them the TSIG secret (SECRET_FIELDS below). The kind has only "set" (ALLOWED_ACTIONS) and is no batch kind.
+    "kea_subnet_ddns": set(kea_ddns_guard.SUBNET_FIELDS),
 }
-SECRET_FIELDS: dict[str, set[str]] = {}
+# The TSIG secret of a subnet's DDNS key: sent to the firewall, never returned, hashed into the token, "(gesetzt)" in the preview and the history, kept out of the database in an
+# approval request (network_change_service.vault_fields). The firewall's own answer carries it in the clear: opnsense_client.get_network_item replaces it by a flag (DERIVED_FIELDS).
+SECRET_FIELDS: dict[str, set[str]] = {"kea_subnet_ddns": {kea_ddns_guard.SECRET}}
+# Fields that are NOT sent (not in FIELDS) but read back with an object: "1" when the firewall holds a secret (opnsense_client._SECRET_MARKERS). The form shows "set / not set" from it.
+# `subnet` and `description` are there to NAME the subnet the DDNS fields belong to (the history entry, the form), they are not DDNS fields.
+DERIVED_FIELDS: dict[str, frozenset[str]] = {"kea_subnet_ddns": frozenset({kea_ddns_guard.SECRET_SET, "subnet", "description"})}
+# secret field -> the flag that says the firewall holds one (the preview shows a removed secret as "(gesetzt)" -> empty)
+SECRET_FLAGS: dict[str, str] = {kea_ddns_guard.SECRET: kea_ddns_guard.SECRET_SET}
+# Kinds that take only some actions (the others are refused with NETWORK_ACTION_INVALID before anything is read): the DDNS fields exist only on a subnet that exists.
+ALLOWED_ACTIONS: dict[str, frozenset[str]] = {"kea_subnet_ddns": frozenset({"set"})}
+# A secret that may be sent EMPTY on purpose (the person removes the TSIG key): the history keeps the empty value, so a taking back of it is refused as "secret" (it could not restore the secret).
+CLEARABLE_SECRETS = frozenset({"kea_subnet_ddns"})
 # Section of HostNetwork that must be readable for the kind to be managed on this firewall.
-SECTION = {"dhcp_host": "dhcp_hosts", "kea_subnet": "kea_subnets", "kea_reservation": "kea_reservations"}
+SECTION = {"dhcp_host": "dhcp_hosts", "kea_subnet": "kea_subnets", "kea_reservation": "kea_reservations", "kea_subnet_ddns": "kea_subnets"}
 # Columns the generic object lists show (the firewall's own field names). Lists never carry fields outside FIELDS.
 OBJECT_COLUMNS: dict[str, list[str]] = {
-    "dhcp_range": ["interface", "start_addr", "end_addr", "subnet_mask", "lease_time", "description"],
+    "dhcp_range": ["interface", "start_addr", "end_addr", "subnet_mask", "lease_time", "ra_mode", "description"],
     "kea_option": ["code", "encoding", "data", "force", "description"],
     "kea_peer": ["name", "role", "url"],
     "dnsmasq_option": ["type", "option", "interface", "tag", "set_tag", "value", "description"],
     "dnsmasq_boot": ["interface", "tag", "filename", "servername", "address", "description"],
     "dnsmasq_tag": ["tag"],
+    # 1.46 V3a: the columns the search of the relay answers (carp_depend_on is not one of them); the rest is in the form
+    "dhcrelay_relay": ["interface", "destination", "enabled"],
+    "dhcrelay_dest": ["name", "server"],
 }
 # Columns that hold an id of another object (a tag, an interface): the generic list shows the firewall's own label (`%<column>` of the row) for them.
-LABEL_COLUMNS: dict[str, set[str]] = {"dnsmasq_option": {"interface", "tag", "set_tag"}, "dnsmasq_boot": {"interface", "tag"}}
+LABEL_COLUMNS: dict[str, set[str]] = {"dnsmasq_option": {"interface", "tag", "set_tag"}, "dnsmasq_boot": {"interface", "tag"},
+                                      "dhcrelay_relay": {"interface", "destination"}}
 
 # The fields that hold the id(s) of own options or tags: the review table names them (the id stays as a tooltip), see ``change_labels``.
 REFERENCE_FIELDS: dict[str, tuple[str, ...]] = {"kea_subnet": ("option",), "kea_reservation": ("option",), "dnsmasq_option": ("tag", "set_tag"),
-                                                "dnsmasq_boot": ("tag",)}
+                                                "dhcp_host": ("set_tag",), "dhcp_range": ("set_tag",),      # 1.46 S2
+                                                "dnsmasq_boot": ("tag",),
+                                                "dhcrelay_relay": ("interface", "destination", "carp_depend_on")}      # 1.46 V3a: named from the firewall's own form
 # What must be given (an add) or must not be emptied (an edit): the firewall's model says "required" for these (plan P2-14; the description of a
 # Kea option is also its key: it must be unique).
 REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {"kea_option": ("code", "description"), "dnsmasq_boot": ("filename",), "dnsmasq_tag": ("tag",),
-                                               "kea_peer": ("name", "role", "url")}
+                                               "kea_peer": ("name", "role", "url"),
+                                               "dhcrelay_relay": ("interface", "destination"), "dhcrelay_dest": ("name", "server")}      # 1.46 V3a (Required in DHCRelay.xml)
 # The fields that are unique among the objects of the kind, each on its own (the firewall refuses a second one with a bare error: the preview says it first).
 # A peer needs its name AND its url to be unique (UniqueConstraint on both in the model).
-UNIQUE_FIELDS: dict[str, tuple[str, ...]] = {"kea_option": ("description",), "dnsmasq_tag": ("tag",), "kea_peer": ("name", "url")}
+UNIQUE_FIELDS: dict[str, tuple[str, ...]] = {"kea_option": ("description",), "dnsmasq_tag": ("tag",), "kea_peer": ("name", "url"), "dhcrelay_dest": ("name",)}
 # Text that ends up inside a quoted string of the generated Kea configuration: a quote or backslash would break the JSON and Kea would not start.
 # The model says "no quote" for the option block; the stricter rule (also backslash, also the option data) costs no real value. UNCHECKED: the model's
 # own pattern; this is the safe side.
 KEA_TEXT_FIELDS: dict[str, set[str]] = {
-    "kea_subnet": {"option_data.domain_search", "option_data.tftp_server_name", "option_data.boot_file_name", "option_data.domain_name"},
+    "kea_subnet": {"option_data.domain_search", "option_data.tftp_server_name", "option_data.boot_file_name", "option_data.domain_name", "match_data"},
     "kea_reservation": {"option_data.domain_search", "option_data.tftp_server_name", "option_data.boot_file_name", "option_data.domain_name"},
     "kea_option": {"data", "match_data"},
     "kea_peer": {"name", "url"},
+    "kea_subnet_ddns": {kea_ddns_guard.KEY_NAME},       # 1.46 V2a: the key name ends up in a quoted string of kea-dhcp-ddns.conf
 }
 # The fields of network boot: changing one takes effect at the next boot or lease renewal of every client of the network.
 PXE_FIELDS = ("option_data.tftp_server_name", "option_data.boot_file_name", "next_server")
@@ -129,7 +171,24 @@ def _kea_pool_inside(pool: str, network) -> bool | None:
 
 def normalize(kind: str, values: dict) -> dict:
     """The values of a kind in one form for comparing and sending (a list that is really a set is sorted); the same dict for every other kind."""
+    if kind == "dhcp_range":
+        return dhcp_range_v6.normalize(values)      # 1.46 V4: the two list fields in the order of the model
     return kea_settings_guard.normalize(values) if kind == "kea_settings" else values
+
+
+def kept_fields(kind: str, sendable: set[str]) -> set[str]:
+    """The fields of an object that are read back and shown to a form: what can be sent (``sendable``, from the merged table of the service), plus the read-only flags of the
+    kind (a "set / not set" for a secret)."""
+    return sendable | DERIVED_FIELDS.get(kind, frozenset())
+
+
+def expected_after(kind: str, expected: dict, sent: dict) -> dict:
+    """What the object must hold after the write, for the read-back (``_verify``): the values plus the flags of a secret that the change set or removed (the secret itself is
+    never compared; the flag is how a secret that did not get stored shows up)."""
+    out = dict(expected)
+    if kind == "kea_subnet_ddns" and kea_ddns_guard.SECRET in sent:
+        out[kea_ddns_guard.SECRET_SET] = "1" if sent[kea_ddns_guard.SECRET] else "0"
+    return out
 
 
 def validate_kea(kind: str, action: str, merged: dict, net, touched: set[str] | None = None) -> None:
@@ -140,7 +199,7 @@ def validate_kea(kind: str, action: str, merged: dict, net, touched: set[str] | 
       kea_reservation: exactly one of hw_address / client_id (KEA_MAC_OR_CLIENT_ID); an address (KEA_IP_REQUIRED); ip_address inside the subnet (KEA_IP_OUTSIDE_SUBNET);
       kea_subnet: every pool completely inside the subnet (KEA_POOL_OUTSIDE_SUBNET).
     A subnet that is not known or not readable, an address or pool that is no address or pool: no verdict (the firewall decides)."""
-    if action == "del" or kind not in ("kea_reservation", "kea_subnet", "kea_settings"):
+    if action == "del" or kind not in ("kea_reservation", "kea_subnet", "kea_settings", "kea_ctrl_agent", "dhcp_range", "kea_ddns", "kea_subnet_ddns"):
         return
 
     def concerns(*fields: str) -> bool:
@@ -149,7 +208,20 @@ def validate_kea(kind: str, action: str, merged: dict, net, touched: set[str] | 
     if kind == "kea_settings":
         kea_settings_guard.validate(merged, net, touched)
         return
+    if kind == "kea_ctrl_agent":
+        kea_ctrl_agent_guard.validate(merged, touched)
+        return
+    if kind == "dhcp_range":
+        dhcp_range_v6.validate(merged, net, touched)      # 1.46 V4: the rules of Dnsmasq.php for the IPv6 and RA fields, and OPNexus's own bounds
+        return
+    if kind == "kea_ddns":
+        kea_ddns_guard.validate_agent(merged, touched)
+        return
+    if kind == "kea_subnet_ddns":
+        kea_ddns_guard.validate_subnet(merged, touched)
+        return
     if kind == "kea_reservation":
+        kea_subnet_guard.validate_static_routes(merged, touched)      # 1.46 live fixes: an IPv6 static route passes the model and stops Kea when it loads
         if concerns("hw_address", "client_id") and bool(merged.get("hw_address")) == bool(merged.get("client_id")):
             raise api_error(422, ErrorCode.KEA_MAC_OR_CLIENT_ID)
         if concerns("ip_address") and not (merged.get("ip_address") or "").strip():
@@ -160,6 +232,7 @@ def validate_kea(kind: str, action: str, merged: dict, net, touched: set[str] | 
         if concerns("ip_address", "subnet") and subnet is not None and ip is not None and (ip.version != subnet.version or ip not in subnet):
             raise api_error(422, ErrorCode.KEA_IP_OUTSIDE_SUBNET, ip=str(ip), subnet=known.subnet)
     else:
+        kea_subnet_guard.validate(merged, net, touched)
         subnet = _network(merged.get("subnet", "")) if merged.get("subnet") else None
         if concerns("pools", "subnet") and subnet is not None:
             for pool in re.split(r"[,\r\n]+", merged.get("pools", "")):
@@ -283,6 +356,7 @@ def check_fields(kind: str, fields: dict[str, str]) -> None:
             raise api_error(422, ErrorCode.NETWORK_FIELD_INVALID, field=name)
     if kind == "kea_peer":
         check_peer(fields)
+    dhcrelay_guard.check_fields(kind, fields)      # 1.46 V3a (nothing for any other kind)
 
 
 PEER_ROLES = kea_ha_guard.ROLES
@@ -313,9 +387,10 @@ def check_option_data(kind: str, action: str, merged: dict[str, str], touched: s
     form plus the firewall's default encoding when none is sent), so an edit of the data alone or of the encoding alone is checked too. ``touched``
     (an edit: the fields that are sent) keeps an unrelated edit of an object that was already wrong from being blocked; None (an add) checks both pairs.
     No encoding or no data: no verdict."""
-    if kind != "kea_option" or action == "del":
+    if kind not in ("kea_option", "kea_subnet") or action == "del":
         return
-    for data, encoding, code in OPTION_DATA_PAIRS:
+    # An own option has two groups (the option and its match); a subnet has the match only (1.46 K6).
+    for data, encoding, code in OPTION_DATA_PAIRS[-1:] if kind == "kea_subnet" else OPTION_DATA_PAIRS:
         if touched is not None and not touched.intersection((data, encoding, code)):
             continue
         if not (merged.get(data, "").strip() and merged.get(encoding)):
@@ -367,10 +442,14 @@ def _macs(text: str) -> set[str]:
     return {part.lower().replace("-", ":") for part in re.split(r"[,\s]+", text or "") if part}
 
 
-def _spans(kind: str, side: dict) -> list[tuple]:
+def _spans(kind: str, side: dict, v6_networks: dict | None = None) -> list[tuple]:
     """The address spans (first, last; both included) a DHCP range object hands out. A text that is no address or pool gives no span:
-    the firewall's own validation answers it. IPv6 constructor ranges ("::1000") are read as plain addresses (unchecked)."""
+    the firewall's own validation answers it. A constructor range ("::1000" with a constructor interface, 1.46 V4) is the partial address inside each
+    global prefix of that interface (``v6_networks``, see ``dhcp_range_v6.v6_networks``); without a readable prefix it has no span here, and
+    ``_span_unknown`` says so."""
     if kind == "dhcp_range":
+        if dhcp_range_v6.is_constructor(side):
+            return dhcp_range_v6.constructor_spans(side, v6_networks)
         first = _ip(side.get("start_addr", "")) if side.get("start_addr") else None
         last = _ip(side.get("end_addr", "")) if side.get("end_addr") else None
         return [(first, last or first)] if first is not None else []
@@ -389,6 +468,11 @@ def _spans(kind: str, side: dict) -> list[tuple]:
             continue
         spans.append((first, last))
     return spans
+
+
+def _span_unknown(kind: str, side: dict, v6_networks: dict | None) -> bool:
+    """A constructor range whose real addresses cannot be told (the interface has no readable global IPv6 prefix, or the partial address does not fit)."""
+    return kind == "dhcp_range" and dhcp_range_v6.is_constructor(side) and not dhcp_range_v6.constructor_spans(side, v6_networks)
 
 
 def _in_span(address, span: tuple) -> bool:
@@ -427,8 +511,11 @@ def _assess_dhcp_lockout(kind: str, before: dict, after: dict, guard: dict | Non
             if hit:
                 risks.append(_risk("dhcp_managed_host", host=name, address=hit[0]))
     elif kind in RANGE_KINDS:
-        spans = [span for side in sides for span in _spans(kind, side)]
-        if own is None:
+        v6_networks = guard.get("v6_networks")
+        spans = [span for side in sides for span in _spans(kind, side, v6_networks)]
+        # A constructor range whose addresses are unknown could hold OPNexus's IPv6 address: the strict side, like an unknown own address.
+        unknown_span = own is not None and own.version == 6 and any(_span_unknown(kind, side, v6_networks) for side in sides)
+        if own is None or unknown_span:
             risks.append(_risk("dhcp_opnexus_address_unknown"))
         elif any(_in_span(own, span) for span in spans):
             risks.append(_risk("dhcp_opnexus_address", address=str(own)))
@@ -450,7 +537,7 @@ async def _kea_autocollect_default(host: OpnsenseHost) -> str | None:
     return str(value) if value not in (None, "") else None
 
 
-KEA_OBJECT_KINDS = ("kea_subnet", "kea_reservation", "kea_option", "kea_peer")
+KEA_OBJECT_KINDS = ("kea_subnet", "kea_reservation", "kea_option", "kea_peer", "kea_subnet_ddns")
 
 
 @memoized
@@ -558,7 +645,8 @@ async def _own_macs(host: OpnsenseHost, own, *, fresh: bool = False) -> set[str]
 # The kinds after whose apply the service must still run (the firewall answers an apply with success even when the service refused its new
 # configuration and stopped): kind -> service. Live 1.44 (LBC-1): a dnsmasq range added while Kea held UDP port 67 left dnsmasq down ("failed to bind
 # DHCP server socket") and the change was reported as verified, so ranges and hosts are in the list too.
-RUNNING_AFTER_APPLY = {"kea_subnet": "kea", "kea_reservation": "kea", "kea_option": "kea", "kea_settings": "kea", "kea_peer": "kea",
+RUNNING_AFTER_APPLY = {"dhcrelay_relay": "dhcrelay", "dhcrelay_dest": "dhcrelay", "kea_subnet": "kea", "kea_reservation": "kea", "kea_option": "kea", "kea_settings": "kea", "kea_peer": "kea", "kea_ctrl_agent": "kea",
+                       "kea_ddns": "kea", "kea_subnet_ddns": "kea",      # 1.46 V2a
                        "dnsmasq_option": "dnsmasq", "dnsmasq_boot": "dnsmasq", "dnsmasq_tag": "dnsmasq", "dhcp_range": "dnsmasq", "dhcp_host": "dnsmasq"}
 RECHECK_SECONDS = 2        # between two looks: a restart takes a moment
 RECHECK_LOOKS = 4          # the first look at once, then three more: up to 6 s after the apply
@@ -569,6 +657,10 @@ async def _service_stopped(host: OpnsenseHost, service: str) -> bool:
     for look in range(RECHECK_LOOKS):
         if look:
             await asyncio.sleep(RECHECK_SECONDS)
+        if service == "dhcrelay":      # 1.46 V3a: the relays have no service row of their own in the DHCP detection: the status column of their search says
+            if await dhcrelay_guard.stopped(host) is not True:
+                return False
+            continue
         services = await dhcp_service.detect(host, fresh=True)
         state = services.kea if service == "kea" else services.dnsmasq
         if not (state.enabled is True and state.running is False):
@@ -701,8 +793,32 @@ async def _dhcp_guard(db: AsyncSession, host: OpnsenseHost, kind: str, fresh: bo
             "managed": await _managed_hosts(db, host)}
 
 
+# The kinds whose last entries stay on the partner when the source has none left (the areas of ``network_drift_service.LAST_ENTRIES_STAY``).
+LAST_ENTRY_AREAS = {"dhcp_host": "dhcp_hosts", "dhcp_range": "dhcp_ranges"}
+
+
+async def _source_has_none(db: AsyncSession, host: OpnsenseHost, source_name: str | None, area: str) -> bool | None:
+    """Does the sync source hold no entry of ``area`` at all? True: the entry a person deletes here is one of the last ones the sync would never remove, so deleting it on
+    this firewall is the way. False: the source has entries, the sync brings back what is deleted here. None: cannot be told (the source is not readable, the area is
+    not readable there): the general text stays. Same rule as the comparison (``network_drift_service.source_empty``): its signatures, `nosync` ranges left out."""
+    from app.services import network_drift_service      # here, not on top: it reads this module's neighbours
+    if not source_name or not host.cluster_name:
+        return None
+    try:
+        source = await db.scalar(select(OpnsenseHost).where(OpnsenseHost.name == source_name, OpnsenseHost.cluster_name == host.cluster_name,
+                                                            OpnsenseHost.enabled.is_(True)))
+        if source is None:
+            return None
+        net = await network_service.get_host_network(source)
+    except Exception:      # noqa: BLE001 - a hint about the sync: whatever goes wrong is "cannot be told"
+        return None
+    if area in net.unavailable:
+        return None
+    return not network_drift_service.signatures(net)[area]
+
+
 async def dhcp_context(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict, *, fresh: bool = False,
-                       net=None, ahead: dict | None = None) -> dict:
+                       net=None, ahead: dict | None = None, before: dict | None = None) -> dict:
     """The reads ``assess_dhcp`` needs, for a kind of this module (an empty dict for any other kind). Keys: ``kea_autocollect_default`` (a new
     Kea subnet that does not name the switch), ``dhcp_ha_sync`` (the firewall's role in the config sync of the DHCP service), ``dhcp_guard``
     (what the lock-out guard needs), ``kea_settings`` (P2-15: what the protection of the Kea settings needs, see ``kea_settings_guard``). ``net`` = the
@@ -714,15 +830,44 @@ async def dhcp_context(db: AsyncSession, host: OpnsenseHost, kind: str, action: 
     if kind == "kea_subnet" and action == "add" and "option_data_autocollect" not in fields:
         context["kea_autocollect_default"] = await _kea_autocollect_default(host)
     context["dhcp_ha_sync"] = await ha_sync_service.sync_role(db, host, DHCP_SYNC_ITEMS[DHCP_KINDS[kind]])
+    if action == "del" and kind in LAST_ENTRY_AREAS and context["dhcp_ha_sync"].role == "receiver":
+        # 1.46 (live test J, F-J4): deleting on the partner is the right way when the source has nothing of this area left (OPNsense does not remove the last entries there)
+        context["dhcp_source_has_none"] = await _source_has_none(db, host, context["dhcp_ha_sync"].source_host, LAST_ENTRY_AREAS[kind])
     if kind in RESERVATION_FIELDS or kind in RANGE_KINDS:      # the option kinds cannot cut a connection: no read for the guard
         context["dhcp_guard"] = await _dhcp_guard(db, host, kind, fresh)
+    if kind == "dhcp_range":
+        # 1.46 V4: the IPv6 networks of the interfaces (the real span of a constructor range, also for a delete) and the reads of the RA and DHCPv6 rules
+        v6_net = net if net is not None else await network_service.get_host_network(host)
+        context["dhcp_guard"]["v6_networks"] = dhcp_range_v6.v6_networks(v6_net)
+        if dhcp_range_v6.wants_read(action, fields):
+            context["dhcp_v6"] = await dhcp_range_v6.read(host, v6_net)
+        elif dhcp_range_v6.wants_listen_read(action, fields):
+            # 1.46 live fix F3: an IPv4 range on an interface dnsmasq does not listen on does nothing; the interface list is the one read this needs
+            context["dhcp_v6"] = {"listen": await dhcp_range_v6.listen_interfaces(host)}
     if kind == "kea_settings":
         context["kea_settings"] = await kea_settings_guard.read(
             host, fields, net=net, fresh=fresh, own_address=lambda h: _own_address(h, retry=fresh), lease_read=lambda h, backend, fresh: _lease_read(h, backend, fresh=fresh))
+    if kind == "kea_ctrl_agent":
+        context["kea_ctrl_agent"] = await kea_ctrl_agent_guard.read(host, fields)
+    if kind == "kea_subnet" and action != "del" and fields.get(kea_subnet_guard.INTERFACE):
+        context["kea_subnet"] = await kea_subnet_guard.read(host, uuid, fields, net if net is not None else await network_service.get_host_network(host))
+    if kind == "kea_subnet" and action == "del":
+        context["kea_subnet"] = await kea_subnet_guard.read_delete(host, uuid)      # 1.46 V2a (F-5): the DDNS fields that the delete loses
+    if kind == "kea_ddns":
+        context["kea_ddns"] = await kea_ddns_guard.read_agent(host, fields)
+    if kind == "kea_subnet_ddns":
+        context["kea_subnet_ddns"] = await kea_ddns_guard.read_subnet(host, uuid, fields, net if net is not None else await network_service.get_host_network(host))
     if kea_ha_guard.concerns(kind, fields):
         context["kea_ha"] = await kea_ha_guard.read(db, host, kind, action, uuid, fields, ahead=ahead)
     if kind in KEA_OBJECT_KINDS:
         context["kea_manual"] = await _kea_manual(host)
+    if kind in dhcrelay_guard.KINDS:
+        # 1.46 V3a: the relay and its destinations. The surroundings of a relay (the local DHCP servers, the addresses) are read for an add or an edit of a relay only.
+        around = kind == dhcrelay_guard.RELAY and action != "del"
+        context["dhcrelay"] = await dhcrelay_guard.read(
+            db, host, kind, action, uuid, fields, before, net=(net if net is not None else await network_service.get_host_network(host)) if around else None,
+            services=await _services_now(host) if around else None, own=await _own_address(host, retry=fresh) if around else None,
+            managed=await _managed_hosts(db, host) if around else [])
     if kind == "dhcp_range" and action == "add":
         context["kea_switched_on"] = await _kea_switched_on(host)
         context["isc_running"] = await _isc_running(host)
@@ -733,7 +878,9 @@ async def dhcp_context(db: AsyncSession, host: OpnsenseHost, kind: str, action: 
         context["dhcp_duplicate"] = await _duplicate(host, kind, uuid, fields)
     if kind == "dnsmasq_boot" or (kind in ("kea_subnet", "kea_reservation") and (action == "del" or any(f in fields for f in PXE_FIELDS))):
         context["dhcp_boot_clients"] = await _boot_clients(host, kind, action, uuid, fields, fresh=fresh)
-    if kind in REFERENCE_FIELDS and action != "del" and any(f in fields for f in REFERENCE_FIELDS[kind]):
+    # A delete sends no fields, but the review shows the object as it is (its interface and destination as ids): a relay is named like it is when it is added (live test H,
+    # F-H6: the delete showed the uuid of the destination and the lower-case `wan`). Only the relay: the other kinds' deletes would each need one more read of the form.
+    if kind in REFERENCE_FIELDS and ((action != "del" and any(f in fields for f in REFERENCE_FIELDS[kind])) or (action == "del" and kind == dhcrelay_guard.RELAY)):
         context["dhcp_labels"] = await _reference_labels(host, kind)
     return context
 
@@ -783,21 +930,32 @@ def assess_dhcp(kind: str, action: str, before: dict, after: dict, context: dict
         if DHCP_KINDS[kind] == "dnsmasq":
             warnings.append(_risk("dhcp_dnsmasq_reloads_dns_and_filter"))
         dhcp_sync = context.get("dhcp_ha_sync")
-        if DHCP_KINDS[kind] == "kea":
+        if DHCP_KINDS[kind] in SYNC_BLOCK_SERVICES:
             # Kea has no `nosync`: the whole section `OPNsense.Kea` is synchronised, UUIDs stay, and saving here triggers no sync (live L3), so
             # what is written on the receiver is lost at the next sync: a block, like Unbound (plan 1.44 Phase 2, P4). A partner that cannot be
             # read says "unknown": only a warning (a block on a guess would stop every Kea change of a pair with an unreadable node).
+            # 1.46 V3a: the DHCP relay is the same (the section `dhcrelay,dhcrelay6,OPNsense.DHCRelay`, no `nosync`): same rule, its own code and text.
+            service = DHCP_KINDS[kind]
             if dhcp_sync is not None and dhcp_sync.role == "receiver":
-                blocks.append(_risk("kea_ha_sync_target", source=dhcp_sync.source_host))
+                if service == "kea":
+                    blocks.append(_risk("kea_ha_sync_target", source=dhcp_sync.source_host))
+                else:
+                    blocks.append(_risk("dhcrelay_ha_sync_target", source=dhcp_sync.source_host))
             elif dhcp_sync is not None and dhcp_sync.role == "unknown" and dhcp_sync.reason == "sync_target_not_a_peer":
                 # P2-02/S-2: nothing is unreadable here, the source syncs to an address that none of the cluster's nodes reports.
-                warnings.append(_risk("dhcp_ha_sync_target_unclear", service="kea", source=dhcp_sync.source_host))
+                warnings.append(_risk("dhcp_ha_sync_target_unclear", service=service, source=dhcp_sync.source_host))
             elif dhcp_sync is not None and dhcp_sync.role == "unknown":
-                warnings.append(_risk("kea_ha_sync_unknown", hosts=", ".join(dhcp_sync.unreadable)))
+                if service == "kea":
+                    warnings.append(_risk("kea_ha_sync_unknown", hosts=", ".join(dhcp_sync.unreadable)))
+                else:
+                    warnings.append(_risk("dhcrelay_ha_sync_unknown", hosts=", ".join(dhcp_sync.unreadable)))
         elif dhcp_sync is not None and dhcp_sync.role == "receiver":
             # dnsmasq: only a warning, how the sync treats entries marked `nosync` is not verified (plan 1.44, B1/P6).
             # A partner that cannot be read ("unknown") says nothing here: an unreadable answer is not a reason to warn.
-            warnings.append(_risk("dhcp_ha_sync_target", service=DHCP_KINDS[kind], source=dhcp_sync.source_host))
+            if action == "del" and context.get("dhcp_source_has_none") is True:
+                warnings.append(_risk("dhcp_ha_sync_target_last", service=DHCP_KINDS[kind], source=dhcp_sync.source_host))
+            else:
+                warnings.append(_risk("dhcp_ha_sync_target", service=DHCP_KINDS[kind], source=dhcp_sync.source_host))
         elif dhcp_sync is not None and dhcp_sync.role == "unknown" and dhcp_sync.reason == "sync_target_not_a_peer":
             # P2-02/S-2: the source syncs to an address that none of the cluster's nodes reports, so whether this one receives is unclear.
             warnings.append(_risk("dhcp_ha_sync_target_unclear", service=DHCP_KINDS[kind], source=dhcp_sync.source_host))
@@ -824,10 +982,21 @@ def assess_dhcp(kind: str, action: str, before: dict, after: dict, context: dict
             elif isc is False and idle:                 # set up, not running: dhcpd takes *:67 when it starts again
                 risks.append(_risk("dhcp_isc_configured_inactive", service="dnsmasq", interfaces=kea_settings_guard._names(idle)))
         _assess_dhcp_lockout(kind, before, after, context.get("dhcp_guard"), risks, warnings)
+        if kind == "dhcp_range":
+            dhcp_range_v6.assess(action, before, after, context.get("dhcp_v6"), risks, warnings, blocks)      # 1.46 V4
         _assess_dhcp_options(kind, action, before, after, context, risks, warnings, blocks)
         if kind == "kea_settings":
             kea_settings_guard.assess(before, after, context.get("kea_settings"), risks, warnings, blocks)
+        if kind == "kea_ctrl_agent":
+            kea_ctrl_agent_guard.assess(before, after, context.get("kea_ctrl_agent"), risks, warnings, blocks)
+        if kind == "kea_subnet":
+            kea_subnet_guard.assess(action, before, after, context.get("kea_subnet"), risks, warnings, blocks)
+        if kind == "kea_ddns":
+            kea_ddns_guard.assess_agent(before, after, context.get("kea_ddns"), risks, warnings, blocks)
+        if kind == "kea_subnet_ddns":
+            kea_ddns_guard.assess_subnet(before, after, context.get("kea_subnet_ddns"), risks, warnings, blocks)
         kea_ha_guard.assess(kind, action, before, after, context.get("kea_ha"), risks, warnings, blocks)
+        dhcrelay_guard.assess(kind, action, before, after, context.get("dhcrelay"), set(context.get("sent") or ()), risks, warnings, blocks)      # 1.46 V3a
     # A new subnet whose change does not name the switch gets the firewall's default, which is ON in 26.7.10 (KeaDhcpv4.xml <Default>1</Default>;
     # the design assumed 0): preview reads it from the firewall's blank form (context "kea_autocollect_default").
     autocollect = after["option_data_autocollect"] if "option_data_autocollect" in after else (

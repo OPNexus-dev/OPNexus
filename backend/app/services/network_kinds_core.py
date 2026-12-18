@@ -6,6 +6,7 @@ here: building a risk entry, reading an address or network out of a form value, 
 """
 import functools
 import ipaddress
+import json
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -18,7 +19,7 @@ SECRET_FIELDS: dict[str, set[str]] = {"vip": {"password"}}
 # The kinds that are ONE settings object per firewall (no uuid, only the action "set"; 1.44 Phase 2, P2-05): the whitelist names dotted paths of any depth
 # (`general.interfaces`). The tables of the kinds are in network_kinds_dhcp (Kea) and network_kinds_dns (Unbound, dnsmasq), all with an empty whitelist
 # until P2-15/16/17 name their fields.
-SINGLETON_KINDS = frozenset({"kea_settings", "unbound_settings", "dnsmasq_settings"})
+SINGLETON_KINDS = frozenset({"kea_settings", "kea_ctrl_agent", "kea_ddns", "unbound_settings", "dnsmasq_settings"})      # 1.46 V2a: kea_ddns (the DDNS agent)
 
 
 _LEAF_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)+")
@@ -38,17 +39,37 @@ def is_select(value) -> bool:
     return isinstance(value, dict) and bool(value) and all(isinstance(o, dict) and "selected" in o for o in value.values())
 
 
+def select_list_as_dict(value):
+    """A select whose option keys are 0, 1, 2 ... (Unbound's `logverbosity` and `valloglevel`: <opt1 value="0">) is encoded by PHP as a LIST, not as an
+    object: [{"value": "Level 0", "selected": 0}, ...]. The key of an option is then its position, so it becomes {"0": {...}, "1": {...}} (1.46 S1, live
+    fixture unbound_settings_get). Anything that is not such a list comes back as it is."""
+    if isinstance(value, list) and value and all(isinstance(o, dict) and "selected" in o for o in value):
+        return {str(i): o for i, o in enumerate(value)}
+    return value
+
+
 def explode_deep(node: dict, prefix: str = "") -> dict:
     """A settings answer as dotted paths: {"general": {"interfaces": {...select...}, "enabled": "1"}} -> {"general.interfaces": {...}, "general.enabled": "1"}.
     A select field stays one entry (its options are not paths); every other nested dict is walked."""
     out: dict = {}
     for key, value in node.items():
         path = f"{prefix}{key}"
+        value = select_list_as_dict(value)
         if isinstance(value, dict) and not is_select(value) and value:
             out.update(explode_deep(value, f"{path}."))
         else:
             out[path] = value
     return out
+
+
+def redact_secrets(text: str, secrets) -> str:
+    """``text`` (a message of the firewall, for the audit log and the error) without the given secret values, in every spelling an answer may use: plain, with
+    the slashes escaped as PHP's json_encode does, and as the body of a JSON string. A Base64 secret holds ``/``, ``+`` and ``=``, so all three spellings are real."""
+    for value in sorted({v for v in secrets if v}, key=len, reverse=True):
+        escaped = json.dumps(value)[1:-1]
+        for form in sorted({value, value.replace("/", "\\/"), escaped, escaped.replace("/", "\\/")}, key=len, reverse=True):
+            text = text.replace(form, "...")
+    return text
 
 
 def risk(code: str, **params) -> dict:

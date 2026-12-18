@@ -17,7 +17,8 @@ from app.schemas.dns import (
     DnsBlocklistTest, DnsBlocklistTestRequest, DnsConsistency, DnsFleetRow, DnsLocalData, DnsRecordRow, DnsResolveRequest, DnsResolveResponse, DnsStats,
     DnsUpstreams, HostDns,
 )
-from app.services import dns_consistency, dns_diagnostics, dns_e8_service, dns_inventory
+from app.schemas.dns_core import CoreProbe, DnsCoreUsage
+from app.services import dns_consistency, dns_core_guard, dns_core_probe, dns_diagnostics, dns_e8_service, dns_inventory
 from app.services.dhcp_leases import account_key, claim
 from app.services.opnsense_client import OpnsenseAPIError
 
@@ -135,5 +136,40 @@ async def host_dns_localdata(host_id: uuid.UUID, request: Request, q: str = Quer
         raise api_error(429, ErrorCode.DNS_LOCALDATA_THROTTLED, wait=wait)
     try:
         return await dns_e8_service.localdata(host, q)
+    except OpnsenseAPIError as exc:
+        raise _upstream_error(host, exc) from exc
+
+
+# ── 1.46 S3-1 / S3-2: who uses this firewall as a DNS server, and does it answer
+# Both read only (nothing is written to a firewall, nothing is in the approval register). The calculation holds networks, interface names, firewall names and
+# counts, never a client address or a MAC address, so `hosts.read` is enough. The test makes the firewall run a lookup of one of its own names: like the
+# other lookups it needs `hosts.prepare`, is audited once per press and is limited (one per firewall and account every 10 seconds, 429 with the seconds to wait).
+CORE_USAGE_FRESH_SECONDS = 10      # "calculate again" reads the firewall again at most this often per firewall and account; in between the copy of the last 30 seconds answers
+CORE_PROBE_SECONDS = 10
+
+
+@router.get("/hosts/{host_id}/dns/core-usage", response_model=DnsCoreUsage)
+async def host_dns_core_usage(host_id: uuid.UUID, request: Request, fresh: bool = Query(False), db: AsyncSession = Depends(get_db)):
+    """Who is told to use this firewall as DNS (DHCP, Kea, ISC, radvd), who answers on port 53 of which interface, which forwards point at the firewall
+    itself, which other managed firewalls use it, and what the calculation does not see. By the configuration: it says nothing about running services."""
+    host = await _live_host(db, host_id)
+    if fresh and claim(host.id, "core-usage", CORE_USAGE_FRESH_SECONDS, account=account_key(request)):
+        fresh = False       # asked again within a few seconds: the copy answers, no error
+    try:
+        return await dns_core_guard.usage(db, host, fresh=fresh)
+    except OpnsenseAPIError as exc:
+        raise _upstream_error(host, exc) from exc
+
+
+@router.post("/hosts/{host_id}/dns/core-probe", response_model=CoreProbe)
+async def host_dns_core_probe(host_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db)):
+    """Make the firewall ask its own DNS service about a name that belongs to it (its host name with domain, or a local entry), on 127.0.0.1 and up to three of
+    its interface addresses. Writes nothing; no public name is asked. 429 with the seconds to wait when asked too often."""
+    host = await _live_host(db, host_id)
+    wait = claim(host.id, "core-probe", CORE_PROBE_SECONDS, account=account_key(request))
+    if wait:
+        raise api_error(429, ErrorCode.DNS_DIAGNOSTICS_THROTTLED, wait=wait)
+    try:
+        return await dns_core_probe.probe(db, host)
     except OpnsenseAPIError as exc:
         raise _upstream_error(host, exc) from exc

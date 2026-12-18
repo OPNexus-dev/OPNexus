@@ -8,15 +8,19 @@ import type { DhcpChecks, DhcpOverview, KeaHaCluster, KeaHaNode, KeaHaState, Lea
 import type { DhcpMore } from "@/lib/dhcpMore";
 import type { DhcpUsage, DnsUsage } from "@/lib/naming";
 import type { DnsLiveCheck, DnsLocalData, DnsUpstreams } from "@/lib/dnsDiag";
+import type { CoreProbe, DnsCoreUsage } from "@/lib/dnsCore";
 import type { AddressConflicts, AddressLeaseSearch, AddressSearch, FreeAddresses, KnownNetwork } from "@/lib/addresses";
 import type { MigrationAnswer, MigrationBatchAnswer, MigrationIscState, MigrationTargetService } from "@/lib/dhcpMigration";
-import type { HaSyncItem, HaSyncPreview, HaSyncResult } from "@/lib/haSync";
+import type { HaSyncHint, HaSyncItem, HaSyncPreview, HaSyncResult } from "@/lib/haSync";
+import type { KeaLeasePreview, KeaLeaseResult } from "@/lib/keaLease";
 import type { BatchApplied, BatchPreview, BatchRequest, BatchResult } from "@/lib/networkBatch";
 import type { CsvKind, CsvParse } from "@/lib/networkCsv";
 import type { NetworkUndoPlan } from "@/lib/networkUndo";
+import type { IdsFleet, PluginFleet } from "@/lib/plugins";
 import type { DnsBlocklistTest, DnsConsistency, DnsFleetRow, DnsRecordRow, DnsResolveResponse, DnsStats, HostDns } from "@/lib/dns";
 import { detectLanguage, translate, translateReasonParams, translateServerParams, translateServerText, type Language } from "@/lib/i18n";
 export type { Language } from "@/lib/i18n";
+import { forgetPresentationMap, isBlockedInPresentation, isPresentationActive, maskDisplayText, maskResponse, primeHostNames } from "@/lib/presentation";
 import type { Blueprint, BlueprintPreview, BlueprintRun, BlueprintSchema, BlueprintWrite, StartRunBody } from "@/lib/blueprints";
 
 function resolveApiUrl(): string {
@@ -55,8 +59,19 @@ function makeApiError(status: number, detail: string, code?: string, params?: Re
   // A standby node of an HA pair answers its whole API with NODE_STANDBY except its own door: send the browser there
   // (the page /standby signs in without writing and offers the takeover).
   if (code === "NODE_STANDBY" && typeof window !== "undefined" && window.location.pathname !== "/standby") window.location.replace("/standby");
+  // Presentation mode (A11): what a refusal names (a firewall, an address) is replaced like everything else on the screen.
+  if (isPresentationActive()) {
+    params = params ? maskResponse({ params }).params : params;
+    detail = maskDisplayText(detail);
+  }
   if (code) return new ApiError(status, translate(language, `errors.${code}`, translateReasonParams(language, code, translateServerParams(language, params))), code, params);
   return new ApiError(status, translateServerText(language, detail));
+}
+
+/** In presentation mode only reads go out (A11): the forms show stand-ins, and a stand-in must never be saved on a firewall.
+ *  Nothing is sent; the page gets the same kind of error a refusal would give, with a text that says why. */
+function refuseInPresentation(method: string | undefined, path: string): void {
+  if (isPresentationActive() && isBlockedInPresentation(method, path)) throw new ApiError(423, translate(currentLanguage(), "errors.PRESENTATION_MODE"), "PRESENTATION_MODE");
 }
 
 /** The call a refused request made, in the form the approval request takes it (path without the query, the query as its own object). */
@@ -76,7 +91,16 @@ function approvalCallOf(path: string, options: RequestInit): ApprovalCall {
   return { method: (options.method ?? "GET").toUpperCase(), path: `/api${at >= 0 ? path.slice(0, at) : path}`, query, body };
 }
 
+/** The firewall list as the server sent it (not masked): the presentation mode learns the names from it before the first answer is shown. */
+async function loadHostsRaw(): Promise<unknown> {
+  const res = await fetch(`${API_URL}/api/hosts`, { cache: "no-store", credentials: "include" });
+  if (!res.ok) throw new Error(`hosts ${res.status}`);
+  return res.json();
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  refuseInPresentation(options.method, path);
+  if (isPresentationActive() && !path.startsWith("/auth/") && path !== "/hosts") await primeHostNames(loadHostsRaw);
   const res = await fetch(`${API_URL}/api${path}`, {
     ...options,
     headers: { "Content-Type": "application/json", ...options.headers },
@@ -106,7 +130,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     throw error;
   }
   if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  return maskResponse((await res.json()) as T);
 }
 
 // Separate from request<T>() because a backup download is a raw XML blob,
@@ -116,6 +140,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 // (browsers hide all but a few standard response headers cross-origin by
 // default).
 async function requestBlob(path: string): Promise<{ blob: Blob; filename: string; truncated: boolean }> {
+  // A download carries the real names and addresses (a backup, a CSV): never in presentation mode.
+  if (isPresentationActive()) throw new ApiError(423, translate(currentLanguage(), "errors.PRESENTATION_MODE"), "PRESENTATION_MODE");
   const res = await fetch(`${API_URL}/api${path}`, { cache: "no-store", credentials: "include" });
   if (!res.ok) {
     let detail = res.statusText;
@@ -271,7 +297,9 @@ export type NetworkKind =
   | "dns_forward" | "dns_dot" | "dhcp_range"
   | "dns_host_alias" | "dns_acl" | "dnsmasq_domain" | "unbound_settings" | "dnsmasq_settings" | "dns_dnsbl"
   | "kea_option" | "dnsmasq_option" | "dnsmasq_boot" | "dnsmasq_tag"
-  | "kea_settings" | "kea_peer";
+  | "kea_settings" | "kea_peer"
+  | "kea_ctrl_agent"
+  | "dhcrelay_relay" | "dhcrelay_dest" | "kea_ddns" | "kea_subnet_ddns";
 
 export interface PingResult {
   target: string;
@@ -333,6 +361,8 @@ export interface ClusterNetworkDrift {
   unreachable: string[];
   differences: NetworkDifference[];
   grace_hours?: number;
+  /** host name -> id (1.46: the banner opens the sync of the source firewall) */
+  host_ids?: Record<string, string>;
 }
 
 export interface HostSnapshot {
@@ -385,6 +415,8 @@ export interface NetworkChangeResult {
   backup_id: string;
   /** P2-12: only for a host override (A/AAAA); extra information, never part of `verified`. */
   live_check?: DnsLiveCheck | null;
+  /** 1.46: the sync items whose partner does not have this change yet (this firewall is their source): the dialog says so and offers the sync. */
+  ha_sync?: HaSyncHint[] | null;
 }
 
 export type NetworkTemplate = Record<string, { value: string; options: { value: string; label: string; selected: boolean }[] | null }>;
@@ -439,6 +471,7 @@ export interface NetDhcpRange {
   domain: string;
   nosync: boolean;
   description: string;
+  ra_mode?: string;   // 1.46 V4: the router advertisement modes of an IPv6 range (comma separated), "" for none
 }
 
 export interface NetDnsForward {
@@ -1503,12 +1536,12 @@ export interface UpdaterJob {
 export type SystemSetting = {
   key: string;
   group: "security" | "operation" | "monitoring" | "notifications" | "integrations";
-  kind: "int" | "float" | "bool" | "secret_url" | "pem";
+  kind: "int" | "float" | "bool" | "secret_url" | "pem" | "list";
   unit: string;
   min: number | null;
   max: number | null;
-  value: number | string | boolean | null;
-  default: number | boolean | null;
+  value: number | string | boolean | string[] | null;
+  default: number | boolean | string[] | null;
   /** default: built-in value; ui: changed here; server: set in the server's .env (read-only here) */
   source: "default" | "ui" | "server";
   env: string | null;
@@ -1608,6 +1641,15 @@ export interface StandbyJob {
   finished_at?: string | null;
 }
 
+/** Query string of the fleet reads of the plugin and IDS pages: `?cluster=...&fresh=1`, empty when neither is set. */
+function fleetQuery(cluster?: string, fresh = false): string {
+  const params = new URLSearchParams();
+  if (cluster) params.set("cluster", cluster);
+  if (fresh) params.set("fresh", "1");
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
 export const api = {
   standbyLogin: (body: { username: string; password: string; totp_code?: string }) =>
     request<{ username: string; expires_in: number }>("/ha/standby/login", { method: "POST", body: JSON.stringify(body) }),
@@ -1640,10 +1682,15 @@ export const api = {
   setGatewayAlert: (id: string, name: string, enabled: boolean) =>
     request<{ name: string; alert_enabled: boolean }>(`/hosts/${id}/gateways/${encodeURIComponent(name)}/alert`, { method: "PUT", body: JSON.stringify({ enabled }) }),
   testNotification: (channel: "webhook" | "email") => request<{ success: boolean }>("/notifications/test", { method: "POST", body: JSON.stringify({ channel }) }),
-  notificationProblems: (includeResolved = false) => request<NotificationProblem[]>(`/notifications/problems?include_resolved=${includeResolved}`),
+  notificationProblems: (includeResolved = false, options?: RequestInit) => request<NotificationProblem[]>(`/notifications/problems?include_resolved=${includeResolved}`, options),
+  acknowledgeNotificationProblem: (id: string, note?: string) => request<NotificationProblem>(`/notifications/problems/${id}/ack`, { method: "POST", body: JSON.stringify({ note: note || null }) }),
+  withdrawNotificationAck: (id: string) => request<NotificationProblem>(`/notifications/problems/${id}/ack`, { method: "DELETE" }),
+  notificationMutes: () => request<NotificationMute[]>("/notifications/mutes"),
+  createNotificationMute: (data: NotificationMuteCreate) => request<NotificationMute>("/notifications/mutes", { method: "POST", body: JSON.stringify(data) }),
+  deleteNotificationMute: (id: string) => request<void>(`/notifications/mutes/${id}`, { method: "DELETE" }),
   carpEvents: (clusterName?: string) => request<CarpEvent[]>(`/cluster/carp-events${clusterName ? `?cluster_name=${encodeURIComponent(clusterName)}` : ""}`),
   changePassword: (current_password:string,new_password:string) => request<{ok:boolean}>("/auth/change-password",{method:"POST",body:JSON.stringify({current_password,new_password})}),
-  hostMaintenance: (id:string) => request<MaintenanceRead>(`/hosts/${id}/maintenance`),
+  hostMaintenance: (id:string, options?: RequestInit) => request<MaintenanceRead>(`/hosts/${id}/maintenance`, options),
   previewMaintenance: (id:string, action:"reboot"|"update"|"major_update"|"firmware_rollback") => request<MaintenancePreview>(`/hosts/${id}/maintenance/preview`,{method:"POST",body:JSON.stringify({action})}),
   executeMaintenance: (id:string, preview_id:string, confirm_name:string, acknowledge_downtime:boolean) => request<HostOperation>(`/hosts/${id}/maintenance/execute`,{method:"POST",body:JSON.stringify({preview_id,confirm_name,acknowledge_downtime})}),
   acknowledgeMaintenance: (id:string, operationId:string, confirm_name:string) => request<HostOperation>(`/hosts/${id}/maintenance/${operationId}/acknowledge`,{method:"POST",body:JSON.stringify({confirm_name})}),
@@ -1689,10 +1736,10 @@ export const api = {
   auditChanges: (filters: Record<string,string | number | boolean> = {}) => request<AuditChangeReport>(`/audit/changes?${changeQuery(filters)}`),
   auditChangesCsv: (filters: Record<string,string | number | boolean> = {}) => requestBlob(`/audit/changes?${changeQuery({ ...filters, format: "csv" })}`),
   auditOperations: (filters: Record<string,string | number> = {}) => request<AuditOperationPage>(`/audit?${new URLSearchParams(Object.entries({ group: "operation", ...filters }).filter(([,v])=>v!=="").map(([k,v])=>[k,String(v)]))}`),
-  dashboard: () => request<DashboardSummary>("/dashboard"),
+  dashboard: (options?: RequestInit) => request<DashboardSummary>("/dashboard", options),
   versionCheck: () => request<VersionCheck>("/system/version-check"),
   systemSettings: () => request<{ settings: SystemSetting[]; version?: string }>("/settings/system"),
-  saveSystemSettings: (values: Record<string, number | string | boolean | null>, expectedVersion?: string) =>
+  saveSystemSettings: (values: Record<string, number | string | boolean | string[] | null>, expectedVersion?: string) =>
     request<{ settings: SystemSetting[]; version?: string }>("/settings/system", { method: "PUT", body: JSON.stringify({ values, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
   updateCheck: () => request<UpdateCheckSettings>("/system/update-check"),
   updateUpdateCheck: (body: { enabled?: boolean; feed_url?: string; expected_version?: string }) => request<UpdateCheckSettings>("/system/update-check", { method: "PUT", body: JSON.stringify(body) }),
@@ -1767,13 +1814,17 @@ export const api = {
   runDnsLookup: (id: string, data: { name: string; server?: string }) =>
     request<DnsLookupResult>(`/hosts/${id}/diagnostics/dns`, { method: "POST", body: JSON.stringify(data) }),
   listNetworkObjects: (id: string, kind: NetworkKind) => request<NetworkObjects>(`/hosts/${id}/network/objects/${kind}`),
-  getNetworkDrift: () => request<{ clusters: ClusterNetworkDrift[] }>("/network/drift"),
+  // hostId: only the cluster of this firewall (the DNS page asks for its own banner; without it every cluster is read, as the comparison does)
+  getNetworkDrift: (hostId?: string) => request<{ clusters: ClusterNetworkDrift[] }>(`/network/drift${hostId ? `?host_id=${encodeURIComponent(hostId)}` : ""}`),
   // ── DNS (1.44) ── calls of the DNS strand (WP-01, 12b, 17, 19): append at the end of this block; types go to lib/dns.ts
   // WP-12b: the DNS view. Reads only: the inventory of one firewall from the cache, "read again" (a POST that only reads, at most once a minute
   // per firewall: within it the stored copy comes back), the fleet table and the host overrides of all firewalls (from the cache, at most 500).
   getHostDns: (id: string) => request<HostDns>(`/hosts/${id}/dns`),
   refreshHostDns: (id: string) => request<HostDns>(`/hosts/${id}/dns/refresh`, { method: "POST" }),
   getDnsFleet: () => request<DnsFleetRow[]>("/dns/fleet"),
+  // 1.46 P2: plugin inventory and IDS status of all firewalls (or one cluster), read only; `fresh` reads the firewalls again (at most every 30 s, else the cache answers)
+  getPluginFleet: (cluster?: string, fresh = false) => request<PluginFleet>(`/plugins/fleet${fleetQuery(cluster, fresh)}`),
+  getIdsFleet: (cluster?: string, fresh = false) => request<IdsFleet>(`/ids/fleet${fleetQuery(cluster, fresh)}`),
   getDnsRecords: (q = "") => request<DnsRecordRow[]>(`/dns/records${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   // WP-17: diagnostics. Nothing is stored or changed on a firewall: a name test (the firewalls look it up themselves, at most 20 per call, `server` only
   // an upstream of their forwards), the Unbound sums, and "would the blocklist block this name".
@@ -1787,6 +1838,9 @@ export const api = {
     request<DnsBlocklistTest>(`/hosts/${id}/dns/blocklist-test`, { method: "POST", body: JSON.stringify({ domain }) }),
   // WP-19: hints over the cached inventories of all firewalls (reads the database, asks no firewall, changes nothing).
   getDnsConsistency: () => request<DnsConsistency>("/dns/consistency"),
+  // 1.46 S3-1 / S3-2: who uses this firewall as DNS (by its configuration) and the test that it answers; both read only (the test makes the firewall look up one of its own names).
+  getDnsCoreUsage: (id: string, fresh = false) => request<DnsCoreUsage>(`/hosts/${id}/dns/core-usage${fresh ? "?fresh=true" : ""}`),
+  probeDnsCore: (id: string) => request<CoreProbe>(`/hosts/${id}/dns/core-probe`, { method: "POST" }),
   // ── end DNS (1.44)
   // ── DNS (1.44 P2) ── calls of the DNS packages of phase 2 (P2-12, 16, 17, 18, 21): append at the end of this block; types go to lib/dns.ts
   listSnapshots: (id: string) => request<{ supported: boolean; rows: HostSnapshot[] }>(`/hosts/${id}/snapshots`),
@@ -1812,6 +1866,15 @@ export const api = {
     request<HaSyncResult>(`/hosts/${id}/ha-sync/restart`, {
       method: "POST",
       body: JSON.stringify({ item, preview_token: previewToken, acknowledge, ...(acknowledgedRisks ? { acknowledged_risks: acknowledgedRisks } : {}) }),
+    }),
+  // 1.46 K6: forget ONE Kea lease. Preview first (it reads the lease table, so it needs hosts.leases); the execute needs the token and the codes of the risks that
+  // were shown. Not undoable: the answer says so, the dialog asks for the confirmation every time.
+  previewKeaLeaseDelete: (id: string, address: string) =>
+    request<KeaLeasePreview>(`/hosts/${id}/dhcp/leases/delete/preview`, { method: "POST", body: JSON.stringify({ address }) }),
+  executeKeaLeaseDelete: (id: string, address: string, previewToken: string, acknowledge: boolean, acknowledgedRisks?: string[]) =>
+    request<KeaLeaseResult>(`/hosts/${id}/dhcp/leases/delete`, {
+      method: "POST",
+      body: JSON.stringify({ address, preview_token: previewToken, acknowledge, ...(acknowledgedRisks ? { acknowledged_risks: acknowledgedRisks } : {}) }),
     }),
   getHostPortForwards: (id: string) => request<NatLiveSplit>(`/port-forward/hosts/${id}/live`),
   getHostOneToOne: (id: string) => request<NatLiveSplit>(`/one-to-one/hosts/${id}/live`),
@@ -1946,7 +2009,8 @@ export const api = {
     request<{ enabled: boolean }>("/auth/2fa/disable", { method: "POST", body: JSON.stringify({ password, code }) }),
   resetUserTwoFactor: (id: string) => request<User>(`/users/${id}/reset-2fa`, { method: "POST" }),
   tlsProbe: (base_url: string) => request<TlsProbe>("/hosts/tls-probe", { method: "POST", body: JSON.stringify({ base_url }) }),
-  logout: () => request<AuthState>("/auth/logout", { method: "POST" }),
+  // The table of stand-ins maps every real value to its stand-in: it goes with the session, also when the call fails (P12 N-3).
+  logout: () => request<AuthState>("/auth/logout", { method: "POST" }).finally(forgetPresentationMap),
 
   listPermissions: () => request<PermissionInfo[]>("/permissions"),
   listRoles: () => request<RoleInfo[]>("/roles"),
@@ -2446,7 +2510,7 @@ export interface OutboundMode { host_id: string; host_name: string; mode: string
 export interface AuditEvent { id: string; created_at: string; correlation_id: string; actor: string; kind: string; action: string; status: string; entity_id: string | null; entity_name: string | null; host_id: string | null; host_name: string | null; message: string | null; details: Record<string,unknown>; }
 export interface AuditPage { total: number; offset: number; limit: number; items: AuditEvent[]; }
 /** One operation = all audit steps with the same correlation id (GET /api/audit?group=operation). */
-export interface AuditOperation { correlation_id: string; started_at: string; ended_at: string; actor: string; kind: string; action: string; entity_id: string | null; entity_name: string | null; entities: number; hosts: { id: string | null; name: string | null }[]; result: string; message: string | null; steps: number; comment: string | null; }
+export interface AuditOperation { correlation_id: string; started_at: string; ended_at: string; actor: string; kind: string; action: string; entity_id: string | null; entity_name: string | null; entities: number; batch_rows?: number | null; hosts: { id: string | null; name: string | null }[]; result: string; message: string | null; steps: number; comment: string | null; }
 /** GET /api/audit/changes: operations since a date; `skipped` counts what was left out on purpose, `truncated` says the list was cut. */
 export interface AuditChangeReport { since: string; until: string | null; total: number; truncated: boolean; max_operations: number; skipped: { not_a_change: number; refused: number }; items: AuditOperation[]; }
 function changeQuery(filters: Record<string, string | number | boolean>): string {
@@ -2460,7 +2524,7 @@ export interface GatewayHealth { name: string; address: string | null; status: s
 export interface ApiRightsState { missing: string[] | null; }
 export interface DashboardHost { id: string; name: string; status: HostStatus; carp_status: string | null; cluster_name: string | null; gateways: GatewayHealth[] | null; api_rights_missing: string[] | null; }
 export interface PendingAction { kind: string; status: string; entity_name: string; host_name: string; message: string | null; created_at: string; link: string; }
-export interface ActivityItem { id: string; created_at: string; actor: string; kind: string; action: string; status: string; entity_name: string | null; host_name: string | null; message: string | null; }
+export interface ActivityItem { id: string; created_at: string; actor: string; kind: string; action: string; status: string; entity_name: string | null; host_name: string | null; message: string | null; /** a step OPNexus completed itself (a CARP handover it confirmed by observing the roles) */ automatic?: boolean; }
 export interface DashboardSummary { hosts: DashboardHost[]; pending_actions: PendingAction[]; recent_activity: ActivityItem[]; }
 
 export interface FirmwarePackageChange {
@@ -2641,7 +2705,7 @@ export interface NotificationSettings {
   version?: string;
 }
 
-export type ChannelType = "ntfy" | "gotify" | "telegram" | "teams" | "matrix";
+export type ChannelType = "ntfy" | "gotify" | "telegram" | "teams" | "matrix" | "slack" | "pushover";
 export interface NotificationChannel {
   id: string;
   name: string;
@@ -2651,6 +2715,9 @@ export interface NotificationChannel {
   secret_set: boolean;
   created_at: string;
   updated_at: string;
+  /** The last failed delivery since the server started (admins only), until a later one works. */
+  last_error?: string | null;
+  last_error_at?: string | null;
 }
 export interface NotificationChannelCreate { name: string; channel_type: ChannelType; enabled: boolean; config: Record<string, string | number>; secret?: string; }
 export interface NotificationChannelUpdate { name?: string; enabled?: boolean; config?: Record<string, string | number>; secret?: string; clear_secret?: boolean; expected_updated_at?: string; }
@@ -2736,7 +2803,7 @@ export type ProblemType =
   | "gateway_down" | "resource_threshold" | "service_down" | "api_rights_missing"
   | "rollout_paused" | "rollout_start_failed" | "server_disk"
   | "ha_standby_down" | "ha_replication_lag" | "ha_slot_retention" | "ha_sync_stale" | "ha_split_brain" | "ha_agent_down"
-  | "approval_pending" | "approvals_disabled"
+  | "approval_pending" | "approvals_disabled" | "alarm_muted"
   | "rule_review_due" | "rule_expiring" | "rule_expiry_problem"
   | "network_batch_partial"
   | "dhcp_pool_exhausted"
@@ -2762,7 +2829,28 @@ export interface NotificationProblem {
   resolved_at: string | null;
   last_notified_at: string | null;
   resolved_notified_at: string | null;
+  /** 1.46: who looks after it (acknowledged), and until when the messages about its firewall are muted. */
+  acknowledged_by?: string | null;
+  acknowledged_at?: string | null;
+  ack_note?: string | null;
+  muted_until?: string | null;
+  /** false: the kind of alarm no mute and no acknowledgement holds back. */
+  mutable?: boolean;
+  /** The firewall the alarm is about, when it names one. */
+  host_id?: string | null;
 }
+
+export interface NotificationMute {
+  id: string;
+  host_id: string;
+  host_name: string | null;
+  problem_types: string[];
+  until: string;
+  reason: string | null;
+  created_by: string;
+  created_at: string;
+}
+export interface NotificationMuteCreate { host_id: string; hours: number; problem_types?: string[]; reason?: string; }
 
 // Hierarchische Policies (Pre-/Post-Rulebases mit Vererbung) — separate
 // tree from DeviceGroup/FirewallRule on purpose (see backend

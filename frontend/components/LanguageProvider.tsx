@@ -3,13 +3,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { usePathname } from "next/navigation";
 import { api } from "@/lib/api";
-import { detectLanguage, isLanguage, Language, translate, translateReasonParams, translateServerParams, translateServerText, TranslationParams } from "@/lib/i18n";
+import { detectLanguage, isLanguage, Language, translate, translateCount, translateReasonParams, translateServerParams, translateServerText, TranslationParams } from "@/lib/i18n";
 
 interface LanguageContextValue {
   language: Language;
   locale: string;
   setLanguage: (language: Language) => void;
   t: (key: string, params?: TranslationParams) => string;
+  /** A text with a count in singular or plural: `tn("key", n, params)`; the catalog text holds the forms. */
+  tn: (key: string, n: number, params?: TranslationParams) => string;
   ts: (text: string) => string;
   errorMessage: (error: unknown, fallbackKey?: string) => string;
 }
@@ -19,6 +21,7 @@ const LanguageContext = createContext<LanguageContextValue>({
   locale: "de-DE",
   setLanguage: () => {},
   t: (key) => key,
+  tn: (key) => key,
   ts: (text) => text,
   errorMessage: () => "common.requestFailed",
 });
@@ -62,6 +65,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const t = useCallback((key: string, params?: TranslationParams) => translate(language, key, params), [language]);
+  const tn = useCallback((key: string, n: number, params?: TranslationParams) => translateCount(language, key, n, params), [language]);
   const ts = useCallback((text: string) => translateServerText(language, text), [language]);
   const errorMessage = useCallback((error: unknown, fallbackKey = "common.requestFailed") => {
     if (error && typeof error === "object" && "code" in error && typeof error.code === "string") {
@@ -75,7 +79,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   }, [language]);
 
   const locale = language === "en" ? "en-GB" : "de-DE";
-  const value = useMemo(() => ({ language, locale, setLanguage, t, ts, errorMessage }), [language, locale, setLanguage, t, ts, errorMessage]);
+  const value = useMemo(() => ({ language, locale, setLanguage, t, tn, ts, errorMessage }), [language, locale, setLanguage, t, tn, ts, errorMessage]);
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }
 

@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 let me: ReturnType<typeof vi.fn>;
@@ -8,6 +8,7 @@ vi.mock("@/lib/api", async () => {
 });
 
 import { forgetPermissions, useCan, useHolds, usePermissions, usePermitted } from "@/lib/usePermissions";
+import { resetPresentationForTests, setPresentationActive } from "@/lib/presentation";
 import { useReadOnly, useReadOnlyFor } from "@/lib/useReadOnly";
 
 beforeEach(() => {
@@ -67,5 +68,34 @@ describe("permissions of the signed-in account (R29)", () => {
     await waitFor(() => expect(result.current.policy).toBe(true));
     expect(result.current.vpn).toBe(false);
     expect(result.current.both).toBe(true);
+  });
+});
+
+
+describe("presentation mode disables what the API would answer with 423 (P12 N4)", () => {
+  beforeEach(() => {
+    resetPresentationForTests();
+    forgetPermissions();
+    me = vi.fn(() => Promise.resolve({ authenticated: true, role: "admin", permissions: ["hosts.read", "hosts.leases", "hosts.operate", "notifications.ack", "policy.write"], read_only: false }));
+  });
+
+  it("a write permission is not held while the mode is on, the reads and the lease read are", async () => {
+    const { result } = renderHook(() => ({ ack: useCan("notifications.ack"), write: useCan("policy.write"), operate: useHolds("hosts.operate"), leases: useHolds("hosts.leases"), read: useHolds("hosts.read") }));
+    await waitFor(() => expect(result.current.leases).toBe(true));
+    expect(result.current).toEqual({ ack: true, write: true, operate: true, leases: true, read: true });
+    act(() => setPresentationActive(true));
+    await waitFor(() => expect(result.current.ack).toBe(false));
+    expect(result.current).toEqual({ ack: false, write: false, operate: false, leases: true, read: true });
+    act(() => setPresentationActive(false));
+    await waitFor(() => expect(result.current.ack).toBe(true));
+    resetPresentationForTests();
+  });
+
+  it("a control that stays visible asks with showInPresentation and checks the mode itself", async () => {
+    const { result } = renderHook(() => useCan("notifications.ack", true));
+    await waitFor(() => expect(me).toHaveBeenCalled());
+    act(() => setPresentationActive(true));
+    expect(result.current).toBe(true);
+    resetPresentationForTests();
   });
 });

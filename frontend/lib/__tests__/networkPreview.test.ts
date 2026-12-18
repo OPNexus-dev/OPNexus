@@ -22,6 +22,19 @@ describe("service names in the notes of a preview (H-3)", () => {
   });
 });
 
+describe("the items of the config sync are named, not shown as ids (1.46)", () => {
+  const warning = { code: "hasync_copies_all", params: { items: "aliases, nat, rules" } };
+  it("English and German names, joined", () => {
+    expect(riskParams(tIn("en"), warning)).toEqual({ items: "Aliases, NAT, Firewall rules" });
+    expect(riskParams(tIn("de"), warning)).toEqual({ items: "Aliase, NAT, Firewall-Regeln" });
+    expect(say("de", "network.warnings.hasync_copies_all", riskParams(tIn("de"), warning))).toContain("nicht nur Kea: Aliase, NAT, Firewall-Regeln.");
+  });
+  it("an id the list does not know stays as it is, and other warnings are left alone", () => {
+    expect(riskParams(tIn("en"), { code: "hasync_copies_all", params: { items: "nat, newthing" } })).toEqual({ items: "NAT, newthing" });
+    expect(riskParams(tIn("en"), { code: "other", params: { items: "rules" } })).toEqual({ items: "rules" });
+  });
+});
+
 describe("a value that is an id on the firewall shows its name (H-3)", () => {
   const plan = { labels: { subnet: { "s-1": "192.0.2.0/24" } } };
   it("the name when the server sent one, nothing otherwise", () => {

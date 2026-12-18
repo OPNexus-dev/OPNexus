@@ -293,10 +293,13 @@ def test_a_file_over_256_kib_is_refused_and_blank_lines_do_not_count_as_rows():
     assert plan("kea_reservation", padded).counts["rows"] == 1
 
 
-def test_a_batch_that_is_too_big_for_an_approval_request_is_refused_as_the_batch_would():
+def test_a_batch_that_is_too_big_for_an_approval_request_is_refused_as_the_batch_would(monkeypatch):
     from fastapi import HTTPException
+    from app.services import network_batch_service
+    # (the rows carry a real address now: the size comes from the other long cells, so the limit is set below what they reach)
+    monkeypatch.setattr(network_batch_service, "BATCH_BODY_LIMIT", 100_000)
     long = "z" * 250
-    lines = [f"{long[:240]}{i:03d},{long[:240]},A,{long},{long},,{long},,,{long}" for i in range(100)]
+    lines = [f"{long[:240]}{i:03d},{long[:240]},A,192.0.2.1,{long},,{long},,,{long}" for i in range(100)]
     with pytest.raises(HTTPException) as caught:
         plan("dns_host", csv_text(DNS_HEAD, *lines))
     assert caught.value.detail["code"] == "NETWORK_BATCH_INVALID" and caught.value.detail["params"]["reason"] == "too_large"
@@ -515,6 +518,29 @@ def test_the_row_problems_of_the_other_kinds():
     assert plan("dns_host", csv_text(DNS_HEAD, "h,example.test,A,192.0.2.1,,,,,yes,")).batch.items[0].fields["addptr"] == "1"
     assert plan("dns_host", csv_text(DNS_HEAD, "h,example.test,A,192.0.2.1,,,,,nein,")).batch.items[0].fields["addptr"] == "0"
     assert plan("dhcp_host", csv_text(HOST_HEAD, ",example.test,192.0.2.60,,,,")).rows[0].error.code == "key_missing"
+
+
+@pytest.mark.parametrize("kind,head,line,code,params", [
+    ("dns_host", DNS_HEAD, "h,example.test,A,198.18.30.610,,,,,,", "ip_invalid", {"column": "server"}),
+    ("dns_host", DNS_HEAD, "h,example.test,QQ,192.0.2.1,,,,,,", "rr_invalid", {}),
+    ("dns_host", DNS_HEAD, "h,example.test,SRV,192.0.2.1,,,,,,", "rr_invalid", {}),
+    ("dns_host", DNS_HEAD, "h,example.test,A,2001:db8::1,,,,,,", "ip_family", {"column": "server", "record": "A"}),
+    ("dns_host", DNS_HEAD, "h,example.test,AAAA,192.0.2.1,,,,,,", "ip_family", {"column": "server", "record": "AAAA"}),
+    ("dhcp_host", HOST_HEAD, "h,example.test,198.18.30.610,,,,", "ip_invalid", {"column": "ip"}),
+    ("dhcp_host", HOST_HEAD, 'h,example.test,"192.0.2.61,not-an-ip",,,,', "ip_invalid", {"column": "ip"}),
+])
+def test_a_host_override_and_a_dnsmasq_host_take_real_addresses_and_known_record_types_only(kind, head, line, code, params):
+    """1.46 (H2): `198.18.30.610` and the type `QQ` passed the check and were refused only when the batch ran (or, for a wrong family, written)."""
+    row = plan(kind, csv_text(head, line)).rows[0]
+    assert (row.verdict, row.error.code, row.error.params) == ("error", code, params)
+
+
+def test_the_four_record_types_and_both_families_are_taken_and_a_dnsmasq_host_may_list_several_addresses():
+    for line in ("h,example.test,A,192.0.2.1,,,,,,", "h,example.test,AAAA,2001:db8::1,,,,,,", "h,example.test,aaaa,2001:db8::1,,,,,,", "h,example.test,TXT,,,,hello,,,",
+                 "h,example.test,MX,,mail.example.test,10,,,,"):
+        assert plan("dns_host", csv_text(DNS_HEAD, line)).rows[0].verdict == "new", line
+    row = plan("dhcp_host", csv_text(HOST_HEAD, 'h,example.test,"192.0.2.61,2001:db8::61",,,,')).rows[0]
+    assert row.verdict == "new", row.error
 
 
 def test_a_row_starting_on_a_line_after_a_cell_that_spans_lines_is_counted_from_the_start_of_the_row():
@@ -813,5 +839,5 @@ async def test_a_row_the_firewall_refuses_takes_the_whole_import_back(client, re
 @pytest.mark.asyncio
 async def test_the_csv_routes_add_no_write_route_and_the_register_is_unchanged():
     from app.services import approval_registry
-    assert len(approval_registry.ROUTES) == 41
+    assert len(approval_registry.ROUTES) == 42
     assert not any("/csv/" in route.path for route in approval_registry.ROUTES), "the parse reads; the batch execute is the write path"

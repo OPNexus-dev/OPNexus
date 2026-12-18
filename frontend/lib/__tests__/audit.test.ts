@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUDIT_KINDS, auditEntityLabel, auditLabel, auditTone, sinceFor } from "@/lib/audit";
+import { AUDIT_KINDS, activityStatusLabel, auditEntityLabel, auditLabel, auditTone, sinceFor } from "@/lib/audit";
 import { translate, type Language } from "@/lib/i18n";
 
 describe("auditTone", () => {
@@ -31,16 +31,16 @@ const KINDS = ["network", "network_batch", "dns", "dhcp", "approval", "approval_
   "carp_auto_revert", "policy_hierarchy", "maintenance_window", "group", "api_token", "rule", "rule_cleanup", "rule_lifecycle", "rule_order", "alias", "port_forward", "one_to_one", "outbound_nat",
   "host", "user", "role", "auth", "backup", "ipsec_tunnel", "openvpn_instance", "wireguard_tunnel", "certificate", "acme", "notification", "gui_access", "system", "blueprint", "blueprint_run"];
 const ACTIONS = ["batch.execute", "csv.export", "isc.view", "leases.view", "addresses.search", "addresses.lease_search", "addresses.free", "migration.view", "migration.batch", "localdata.view",
-  "snapshot.del", "diag.dns", "diag.ping", "diag.portprobe", "diag.traceroute", "activate", "deactivate", "approve", "reject", "required", "withdraw", "auto_start", "pause", "resume", "skip_host",
+  "snapshot.del", "diag.dns", "diag.dns_core_probe", "diag.ping", "diag.portprobe", "diag.traceroute", "activate", "deactivate", "approve", "reject", "required", "withdraw", "auto_start", "pause", "resume", "skip_host",
   "finish", "wave", "host", "cluster_gate", "resume_gate", "preflight", "waiting_window", "window_open", "promote", "import", "expire", "state_change", "system_settings", "gateway_alert_on",
-  "gateway_alert_off", "carp_auto_revert", "exception_skip", "exception_move", "create", "edit", "delete", "preview", "confirm", "revert", "restore", "cancel", "handoff", "carp_enter", "carp_leave",
-  "start", "settings", "move", "reassert-ordering", "ticket", "redeem", "end", "ha_sync.restart", "apply"];
+  "gateway_alert_off", "alarm_ack", "alarm_unack", "alarm_mute", "alarm_unmute", "carp_auto_revert", "exception_skip", "exception_move", "create", "edit", "delete", "preview", "confirm", "revert", "restore", "cancel", "handoff", "carp_enter", "carp_leave",
+  "start", "settings", "move", "reassert-ordering", "ticket", "redeem", "end", "ha_sync.restart", "lease.delete", "apply"];
 const STATUSES = ["requested", "accepted", "rejected", "denied", "interrupted", "success", "pending", "error", "reverted", "revert_failed", "removed", "submitted", "acknowledged", "starting", "unknown",
   "applied", "started", "unverified", "apply_uncertain", "apply_failed", "aborted", "rolled_back", "partial", "ok", "completed", "failed", "succeeded", "done", "confirmed", "verified", "cancelled",
   "saved", "skipped", "refused", "expired", "active", "open", "draft", "preview", "handed_off", "reverting", "running", "queued", "paused", "preflight", "resuming", "soaking", "gate", "waiting",
   "waiting_window", "wave_running", "awaiting_approval", "awaiting_confirm"];
 // The change of a network object: `<kind>.<add|set|del>` for every kind the change dialog knows (network.kinds).
-const NETWORK_KINDS = ["vlan", "vip", "gateway", "route", "interface", "dns_host", "dhcp_host", "kea_subnet", "kea_reservation", "dns_host_alias", "dhcp_range", "kea_option", "dnsmasq_tag", "kea_settings", "unbound_settings"];
+const NETWORK_KINDS = ["vlan", "vip", "gateway", "route", "interface", "dns_host", "dhcp_host", "kea_subnet", "kea_reservation", "dns_host_alias", "dhcp_range", "kea_option", "dnsmasq_tag", "kea_settings", "kea_ctrl_agent", "kea_ddns", "kea_subnet_ddns", "unbound_settings", "dhcrelay_relay", "dhcrelay_dest"];
 
 describe.each<Language>(["de", "en"])("audit texts (%s)", (language) => {
   const t = (key: string, params?: Record<string, string | number>) => translate(language, key, params);
@@ -63,6 +63,15 @@ describe.each<Language>(["de", "en"])("audit texts (%s)", (language) => {
     expect(auditEntityLabel(t, "vlan")).toBe("vlan");               // a name a person chose is not read as a kind
     expect(auditEntityLabel(t, "192.0.2.1")).toBe("192.0.2.1");
     expect(auditEntityLabel(t, null)).toBeNull();
+  });
+  it("says 'completed automatically' for a CARP handover that OPNexus confirmed itself, and keeps every other label (F-I5)", () => {
+    const manual = { status: "acknowledged", kind: "host" };
+    expect(activityStatusLabel(t, { ...manual, automatic: true })).toBe(t("audit.status.acknowledgedAuto"));
+    expect(activityStatusLabel(t, { ...manual, automatic: true })).not.toBe(activityStatusLabel(t, manual));
+    expect(activityStatusLabel(t, manual)).toBe(t("audit.status.acknowledged"));
+    expect(activityStatusLabel(t, { ...manual, automatic: false })).toBe(t("audit.status.acknowledged"));
+    expect(activityStatusLabel(t, { status: "success", kind: "host", automatic: true })).toBe(t("audit.status.success"));
+    expect(activityStatusLabel(t, { status: "saved", kind: "network_batch" })).toBe(t("audit.statusByKind.network_batch.saved"));
   });
   it("names the sync of the Kea configuration to the partner as such", () => {
     expect(auditLabel(t, "action", "ha_sync.restart")).not.toBe(auditLabel(t, "action", "restart"));

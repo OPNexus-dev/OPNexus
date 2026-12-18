@@ -1,0 +1,156 @@
+[
+ {
+  "name": "effect: a row that is still different is not noticed",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "        if mine:\n            effect[\"reasons\"].append(\"still_different\")",
+  "new": "        if False:\n            effect[\"reasons\"].append(\"still_different\")",
+  "tests": "tests/test_ha_sync_unbound.py -k test_a_row_that_is_still_different"
+ },
+ {
+  "name": "effect: an unanswered name is not noticed",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "if any(a[\"answered\"] is False for a in effect[\"answers\"]):",
+  "new": "if False:",
+  "tests": "tests/test_ha_sync_unbound.py -k test_a_name_the_partner_does_not_answer"
+ },
+ {
+  "name": "effect: not_answered does not make it not arrived",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "if \"still_different\" in effect[\"reasons\"] or \"not_answered\" in effect[\"reasons\"]:",
+  "new": "if \"still_different\" in effect[\"reasons\"]:",
+  "tests": "tests/test_ha_sync_unbound.py -k test_a_name_the_partner_does_not_answer"
+ },
+ {
+  "name": "effect: an unreadable comparison counts as arrived",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "    elif rows is not None:\n        effect[\"arrived\"] = True",
+  "new": "    else:\n        effect[\"arrived\"] = True",
+  "tests": "tests/test_ha_sync_unbound.py -k test_an_unreadable_comparison"
+ },
+ {
+  "name": "effect: not arrived does not make the result unverified",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "if effect[\"arrived\"] is False:\n        mismatches.append(\"sync_not_arrived\")",
+  "new": "if False:\n        mismatches.append(\"sync_not_arrived\")",
+  "tests": "tests/test_ha_sync_unbound.py -k 'test_a_row_that_is_still_different or test_a_name_the_partner_does_not_answer'"
+ },
+ {
+  "name": "trigger: a receiver may trigger (blocks ignored)",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "    if current[\"blocks\"]:\n        raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED",
+  "new": "    if False:\n        raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED",
+  "tests": "tests/test_ha_sync_unbound.py -k test_the_receiver_cannot_trigger"
+ },
+ {
+  "name": "preview: a receiver is not recognised as no source",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "    if role.role != \"source\":\n        blocks.append(risk(\"hasync_not_source\"",
+  "new": "    if False:\n        blocks.append(risk(\"hasync_not_source\"",
+  "tests": "tests/test_ha_sync_unbound.py -k test_preview_on_the_receiver_is_blocked"
+ },
+ {
+  "name": "trigger: open maintenance does not stop it",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "    await ensure_no_maintenance(db, [host])\n    try:\n        current = await plan(db, host, item)",
+  "new": "    try:\n        current = await plan(db, host, item)",
+  "tests": "tests/test_ha_sync_unbound.py -k test_an_open_maintenance"
+ },
+ {
+  "name": "client: unbound is not an allowed service",
+  "file": "app/services/opnsense_client.py",
+  "old": "\"dhcrelay\", \"unbound\", \"dnsmasq\"})",
+  "new": "\"dhcrelay\", \"dnsmasq\"})",
+  "tests": "tests/test_ha_sync_unbound.py -k test_unbound_trigger_backs_up"
+ },
+ {
+  "name": "preview: the restart risk of the DNS items is the DHCP one",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "\"hasync_partner_restarts_dns\" if item in DNS_ITEMS else \"hasync_partner_restarts\"",
+  "new": "\"hasync_partner_restarts\"",
+  "tests": "tests/test_ha_sync_unbound.py -k test_preview_for_unbound_names"
+ },
+ {
+  "name": "lookup targets: a switched-off record is asked",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": " or enabled not in (\"1\", \"True\", \"true\")",
+  "new": "",
+  "tests": "tests/test_ha_sync_unbound.py -k test_the_names_asked"
+ },
+ {
+  "name": "lookup targets: a wildcard is asked",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "or \"*\" in name",
+  "new": "",
+  "tests": "tests/test_ha_sync_unbound.py -k test_the_names_asked"
+ },
+ {
+  "name": "lookup targets: no limit",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "    return out[:LOOKUP_NAMES]",
+  "new": "    return out",
+  "tests": "tests/test_ha_sync_unbound.py -k test_the_names_asked"
+ },
+ {
+  "name": "lookup: any answer counts as the right one",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "if address in [a for a in (_last_address(x) for x in record.get(\"answers\", [])) if a]:",
+  "new": "if record is not None:",
+  "tests": "tests/test_ha_sync_unbound.py -k 'test_a_name_the_partner_does_not_answer or test_a_lookup_that_answers_late'"
+ },
+ {
+  "name": "lookup: an error answer counts as an answer",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "if isinstance(result, dict) and not result.get(\"error\"):",
+  "new": "if isinstance(result, dict):",
+  "tests": "tests/test_ha_sync_unbound.py -k test_a_lookup_that_answers_late"
+ },
+ {
+  "name": "preview: the hardware address of a reservation is shown",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "return key.split(\"|\", 1)[0] if category == \"kea_reservations\" else key",
+  "new": "return key",
+  "tests": "tests/test_ha_sync_unbound.py -k test_preview_lists_what_is_pending"
+ },
+ {
+  "name": "preview: the list is not capped",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "for r in mine[:MAX_AREA_ROWS]],\n            \"more\"",
+  "new": "for r in mine],\n            \"more\"",
+  "tests": "tests/test_ha_sync_unbound.py -k test_preview_caps"
+ },
+ {
+  "name": "hint: the receiver gets one too",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "            if role.role != \"source\":\n                continue\n            partners",
+  "new": "            partners",
+  "tests": "tests/test_ha_sync_unbound.py -k test_after_a_change_on_the_receiver"
+ },
+ {
+  "name": "hint: a kind without an item gets one",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "    items = sorted({i for i in (item_for_kind(k) for k in kinds) if i})",
+  "new": "    items = sorted({i for i in (item_for_kind(k) or \"unbound\" for k in kinds) if i})",
+  "tests": "tests/test_ha_sync_unbound.py -k test_after_a_change_on_the_source"
+ },
+ {
+  "name": "alarm: the overdue hint is missing",
+  "file": "app/services/notification_checks.py",
+  "old": "if row[\"status\"] == \"sync_overdue\":\n                problems[key][\"hinweis\"]",
+  "new": "if row[\"status\"] == \"never\":\n                problems[key][\"hinweis\"]",
+  "tests": "tests/test_network_drift_sync.py -k test_the_whole_way_delete_on_source"
+ },
+ {
+  "name": "drift route: no filter by firewall",
+  "file": "app/routers/network_drift.py",
+  "old": " or (host_id and name != only)",
+  "new": "",
+  "tests": "tests/test_network_drift_sync.py -k test_the_whole_way_delete_on_source"
+ },
+ {
+  "name": "change route: no hint in the answer",
+  "file": "app/routers/network.py",
+  "old": "    result = {**result, \"ha_sync\": hints}\n",
+  "new": "    result = {**result}\n",
+  "tests": "tests/test_ha_sync_unbound.py -k test_the_change_route_carries"
+ }
+]

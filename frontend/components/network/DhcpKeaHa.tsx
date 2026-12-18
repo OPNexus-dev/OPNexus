@@ -105,7 +105,7 @@ export function DhcpKeaHa({ network, services, readOnly }: DhcpKeaHaProps) {
             </dd>
           </dl>
           <KeaHaFindingList findings={data.findings} testId="dhcp-kea-ha-checks" />
-          <DhcpKeaHaState hostId={network.host_id} />
+          <DhcpKeaHaState hostId={network.host_id} stale={!!saved} />
         </>
       )}
     </section>

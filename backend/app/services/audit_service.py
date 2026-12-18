@@ -41,10 +41,18 @@ def make_event(**values):
                       correlation_id=_clean("correlation_id", ctx.get("id", str(uuid.uuid4()))), **values)
 
 
+# Audit kinds that write the network configuration of a firewall or sync it to its partner: what the comparison of a cluster shows is out of date afterwards
+# (``network_drift_cache``, review 1.46 K9).
+_NETWORK_KINDS = frozenset({"network", "dhcp"})
+
+
 async def persist(**values):
     async with SessionLocal() as db:
         db.add(make_event(**values))
         await db.commit()
+    if values.get("kind") in _NETWORK_KINDS:
+        from app.services import network_drift_cache      # here, not on top: nothing else of that module is needed to write an audit entry
+        network_drift_cache.bump()
 
 
 @event.listens_for(Session, "before_flush")

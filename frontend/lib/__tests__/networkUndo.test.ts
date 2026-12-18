@@ -32,6 +32,12 @@ describe("inverseChange (plan 1.44 WP-18)", () => {
     expect(inverseChange("dns_host", "set", null, null, [row("server", "a", "b")])).toBeNull();
   });
 
+  it("never offers a counter-change for the DDNS fields of a subnet: the preview shows the TSIG secret only as (gesetzt), so a take-back would write that text as the secret (1.46 V2a)", () => {
+    const changes = [row("ddns_domain_key_secret", "(gesetzt)", "(gesetzt)"), row("ddns_domain_key_name", "old", "new")];
+    expect(UNDO_KINDS.has("kea_subnet_ddns")).toBe(false);
+    for (const action of ["set", "add", "del"] as const) expect(inverseChange("kea_subnet_ddns", action, "s1", "s1", changes), action).toBeNull();
+  });
+
   it("set of a settings object (no uuid): sets the old values back on the one object", () => {
     const change = inverseChange("unbound_settings", "set", null, null, [row("general.dnssec", "0", "1"), row("advanced.prefetch", "1", "1")]);
     expect(change).toEqual({ kind: "unbound_settings", action: "set", fields: { "general.dnssec": "0" } });
@@ -57,8 +63,8 @@ describe("inverseChange (plan 1.44 WP-18)", () => {
   });
 
   it("every kind of the DNS and DHCP strand has an inverse, and no other kind has one", () => {
-    const strand: NetworkKind[] = ["dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_peer"];
-    const settings: NetworkKind[] = ["unbound_settings", "dnsmasq_settings", "kea_settings"];
+    const strand: NetworkKind[] = ["dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_peer", "dhcrelay_relay", "dhcrelay_dest"];
+    const settings: NetworkKind[] = ["unbound_settings", "dnsmasq_settings", "kea_settings", "kea_ctrl_agent", "kea_ddns"];
     expect([...UNDO_KINDS].sort()).toEqual([...strand, ...settings].sort());
     for (const kind of settings) {
       expect(inverseChange(kind, "add", null, "u", [row("a", null, "b")])).toBeNull();

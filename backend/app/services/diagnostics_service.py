@@ -54,17 +54,21 @@ def _rejected(exc: OpnsenseDiagnosticRejected):
     return api_error(422, ErrorCode.NETWORK_FIELD_INVALID, field=field)
 
 
-async def _guarded(host: OpnsenseHost, tool: str, target: str, params: dict, call):
+async def _guarded(host: OpnsenseHost, tool: str, target: str, params: dict, call, *, audit: bool = True):
+    """``audit=False``: the caller writes ONE entry for a whole series of probes itself (the check after an HA sync, review 1.46 K4), so none is written per probe."""
     async with _SLOTS:
         try:
             result = await call()
         except OpnsenseDiagnosticRejected as exc:
-            await _audit(host, tool, target, False, params, "rejected: " + ", ".join(exc.validations))
+            if audit:
+                await _audit(host, tool, target, False, params, "rejected: " + ", ".join(exc.validations))
             raise _rejected(exc) from exc
         except OpnsenseAPIError as exc:
-            await _audit(host, tool, target, False, params, str(exc)[:300])
+            if audit:
+                await _audit(host, tool, target, False, params, str(exc)[:300])
             raise api_error(502, ErrorCode.HOST_REQUEST_FAILED, host=host.name) from exc
-    await _audit(host, tool, target, True, params)
+    if audit:
+        await _audit(host, tool, target, True, params)
     return result
 
 
@@ -109,7 +113,7 @@ async def portprobe(host: OpnsenseHost, target: str, port: int, ipproto: str, so
     return await _guarded(host, "portprobe", target, params, call)
 
 
-async def dns_lookup(host: OpnsenseHost, name: str, server: str | None) -> dict:
+async def dns_lookup(host: OpnsenseHost, name: str, server: str | None, *, audit: bool = True) -> dict:
     name = clean_target(name, "name")
     server = clean_source(server)
     params = {"name": name, "server": server}
@@ -128,7 +132,7 @@ async def dns_lookup(host: OpnsenseHost, name: str, server: str | None) -> dict:
         if response.get("error_message"):
             result["error"] = str(response["error_message"])[:300]
         return result
-    return await _guarded(host, "dns", name, params, call)
+    return await _guarded(host, "dns", name, params, call, audit=audit)
 
 
 async def ping(host: OpnsenseHost, target: str, ipproto: str, count: int, packetsize: int | None, source: str | None) -> dict:

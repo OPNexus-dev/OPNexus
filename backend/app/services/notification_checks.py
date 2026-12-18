@@ -163,6 +163,9 @@ _NETWORK_LABELS = {
 }
 
 
+_SYNC_OVERDUE_HINT = "Der Partner hat die Änderung noch nicht bekommen: OPNsense gleicht nur ab, wenn jemand den Abgleich auslöst. In OPNexus unter Netzwerk › Abgleich oder auf der DNS-Seite „Jetzt mit dem Partner abgleichen“ wählen."      # 1.46: the person who reads the alarm is told what to do (the trigger of ha_sync_restart_service)
+
+
 async def check_network_drift(db: AsyncSession) -> dict[str, dict]:
     hosts = await _enabled_hosts(db)
     by_cluster: dict[str, list[OpnsenseHost]] = defaultdict(list)
@@ -197,6 +200,8 @@ async def check_network_drift(db: AsyncSession) -> dict[str, dict]:
                 "present_on": row["present_on"],
                 "missing_from": row["missing_from"],
             }
+            if row["status"] == "sync_overdue":
+                problems[key]["hinweis"] = _SYNC_OVERDUE_HINT
     return problems
 
 
@@ -595,6 +600,37 @@ async def check_approvals_disabled(db: AsyncSession) -> dict[str, dict]:
             "withdrawn": len(details.get("withdrawn") or []) or None,
             "weakened": weakened,
             "switched_off": "switched_off" in weakened,
+        }
+    return problems
+
+
+ALARM_MUTE_WINDOW = timedelta(hours=24)
+ALARM_MUTE_REASON_LIMIT = 200
+
+
+async def check_alarm_mutes(db: AsyncSession) -> dict[str, dict]:
+    """Event (P12 M-2): somebody muted a firewall or lifted a mute (the audit entries ``notification``/``alarm_mute`` and ``alarm_unmute``,
+    written by routers/notifications.py). A mute silences a firewall, so setting and lifting it is announced on the channels like every other
+    alarm: reported for 24 hours after the entry and then closed without a "resolved" message (notification_service._NO_RESOLVED_NOTICE). The
+    type is in NEVER_MUTED and carries no ``host_id``, so no mute can hold this message back. Not behind a switch of the settings, and read
+    from the audit trail only (the same reason as ``check_approvals_disabled``)."""
+    from app.models.audit import AuditEvent
+    since = datetime.now(timezone.utc) - ALARM_MUTE_WINDOW
+    rows = (await db.scalars(select(AuditEvent).where(
+        AuditEvent.kind == "notification", AuditEvent.action.in_(("alarm_mute", "alarm_unmute")), AuditEvent.status == "accepted",
+        AuditEvent.created_at >= since,
+    ).order_by(AuditEvent.created_at))).all()
+    problems: dict[str, dict] = {}
+    for event in rows:
+        details = event.details or {}
+        problems[str(event.id)] = {
+            "action": "muted" if event.action == "alarm_mute" else "unmuted",
+            "host_name": event.host_name,
+            "by": event.actor,
+            "at": event.created_at.isoformat(timespec="seconds"),
+            "until": details.get("until"),
+            "problem_types": list(details.get("problem_types") or []),
+            "reason": (str(details.get("reason"))[:ALARM_MUTE_REASON_LIMIT] if details.get("reason") else None),
         }
     return problems
 

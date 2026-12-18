@@ -166,6 +166,7 @@ async def _ha_now(host: OpnsenseHost) -> bool:
 # Public names for the sync trigger (ha_sync_restart_service), which reads the same two facts.
 kea_state = _kea_state
 ha_enabled = _ha_now
+partners = _partners
 
 
 async def read(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict, *, ahead: dict | None = None) -> dict:

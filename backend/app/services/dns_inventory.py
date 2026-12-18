@@ -172,7 +172,7 @@ def _settings(model: dict) -> DnsSettings:
         hideidentity=_bool(advanced.get("hideidentity")), hideversion=_bool(advanced.get("hideversion")),
         prefetch=_bool(advanced.get("prefetch")), rebind_protection=bool(private), privateaddress_count=len(private),
         acl_default_action=_one(acls.get("default_action")), forwarding_system_nameservers=_bool(forwarding.get("enabled")),
-        query_logging=_bool(advanced.get("logqueries")))
+        query_logging=_bool(advanced.get("logqueries")), outgoing_interfaces=_selected(general.get("outgoing_interface")))
 
 
 def parse_settings(data: dict) -> HostDnsData:
@@ -214,8 +214,10 @@ def parse_dnsmasq(data: dict) -> DnsmasqDns:
     model = data.get("dnsmasq") if isinstance(data, dict) else None
     if not isinstance(model, dict):
         raise ValueError("no dnsmasq model in the answer")
+    dhcp = model.get("dhcp") if isinstance(model.get("dhcp"), dict) else {}
     return DnsmasqDns(enabled=_bool(model.get("enable")), port=_int(model.get("port")), regdhcp=_bool(model.get("regdhcp")),
-                      regdhcpstatic=_bool(model.get("regdhcpstatic")))
+                      regdhcpstatic=_bool(model.get("regdhcpstatic")), interfaces=_selected(model.get("interface")),
+                      no_dhcp_interfaces=_selected(dhcp.get("no_interface")))
 
 
 # ── Reading a firewall ───────────────────────────────────────────────────────────────────────────────────────────

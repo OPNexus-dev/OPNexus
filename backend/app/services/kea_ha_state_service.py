@@ -110,12 +110,26 @@ def _stamp(value) -> datetime | None:
         return None
 
 
-def _event(row) -> _Event | None:
+_LOGGER = re.compile(r"\[(kea-[a-z0-9-]+)\.")
+
+
+def _of_process(row: dict, line: str, process: str) -> bool:
+    """1.46 V0 (F-1): is the row written by `process` (`kea-dhcp4`)? The log of the shared `kea` service also holds the lines of `kea-dhcp6` (a DHCPv6 HA
+    pair has its own HA hook and writes the same identifiers), and those must not move the DHCPv4 card. The row names its process (`process_name`);
+    a row without it falls back to the logger tag in the line (`[kea-dhcp6.ha-hooks...]`); a row with neither is kept, as before."""
+    name = row.get("process_name")
+    if isinstance(name, str) and name.strip():
+        return name.strip() == process
+    tag = _LOGGER.search(line)
+    return tag is None or tag.group(1) == process
+
+
+def _event(row, process: str = "kea-dhcp4") -> _Event | None:
     """The kept facts of one row of the log answer, or None for a row that is no state line. Never raises, keeps nothing of the text."""
     if not isinstance(row, dict):
         return None
     line, stamp = row.get("line"), _stamp(row.get("timestamp"))
-    if not isinstance(line, str) or stamp is None or len(line) > MAX_LINE or _is_client_line(line):
+    if not isinstance(line, str) or stamp is None or len(line) > MAX_LINE or _is_client_line(line) or not _of_process(row, line, process):
         return None
     known = _ident(line)
     if known is None:
@@ -143,15 +157,17 @@ def _iso(at: datetime) -> str:
     return at.isoformat(timespec="seconds")
 
 
-def normalise(answer, *, own_name: str = "") -> KeaHaState:
+def normalise(answer, *, own_name: str = "", process: str = "kea-dhcp4") -> KeaHaState:
     """The normalised state from the answer of the Kea log (pure). `own_name`: the name this node uses in the pair (lines of another name are
-    ignored: a node that was started with the name of its partner writes lines for it). Not a log answer = "unavailable"."""
+    ignored: a node that was started with the name of its partner writes lines for it). `process`: only the lines of this Kea daemon count (1.46 V0,
+    F-1: `kea-dhcp4`, so a DHCPv6 HA pair does not move the DHCPv4 card; the DHCPv6 card of a later release passes `kea-dhcp6`).
+    Not a log answer = "unavailable"."""
     rows = answer.get("rows") if isinstance(answer, dict) else None
     if not isinstance(rows, list):
         return KeaHaState(status="unavailable")
     total = answer.get("total")
     own = own_name.strip().casefold()
-    events = [e for e in (_event(r) for r in rows[:MAX_ROWS]) if e is not None and not (own and e.name and e.name.casefold() != own)]
+    events = [e for e in (_event(r, process) for r in rows[:MAX_ROWS]) if e is not None and not (own and e.name and e.name.casefold() != own)]
     events.sort(key=lambda e: e.at, reverse=True)            # newest first; equal times keep the order of the answer (newest first, live)
     truncated = len(rows) >= ROW_COUNT or (isinstance(total, int) and not isinstance(total, bool) and total > len(rows))
     out = KeaHaState(status="ok", truncated=truncated)

@@ -45,6 +45,7 @@ export function KeaHaClusterRow({ cluster }: { cluster: string }) {
             key={n.host_id}
             hostId={n.host_id}
             nodeName={n.host_name}
+            stale={!!n.saved_batch}
             onState={(s) => setStates((prev) => ({ ...prev, [n.host_id]: s }))}
             partnerLive={other ? { name: other.host_name, state: states[other.host_id] ?? null } : undefined}
           />

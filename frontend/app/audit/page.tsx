@@ -19,7 +19,7 @@ const statusKeys = ["success","pending","error","reverted","revert_failed","remo
 const PAGE = 50;
 
 export default function AuditHistory() {
-  const { t, ts, errorMessage, locale } = useLanguage();
+  const { t, tn, ts, errorMessage, locale } = useLanguage();
   const lbl = (ns: "kind" | "action" | "status", key: string, kind?: string) => auditLabel(t, ns, key, kind);
   const [data, setData] = useState<AuditOperationPage | null>(null);
   const [kind, setKind] = useState(""); const [status, setStatus] = useState(""); const [range, setRange] = useState(""); const [search, setSearch] = useState("");
@@ -63,7 +63,7 @@ export default function AuditHistory() {
       key: "operation", header: t("audit.col.operation"), priority: "primary",
       cell: (op) => (
         <div className="min-w-0">
-          <span className="font-medium text-slate-900">{lbl("action", op.action)} · {auditEntityLabel(t, op.entity_name) || lbl("kind", op.kind)}{op.entities > 1 && <span className="font-normal text-slate-500"> {t("audit.moreEntities", { count: op.entities - 1 })}</span>}</span>
+          <span className="font-medium text-slate-900">{lbl("action", op.action)} · {auditEntityLabel(t, op.entity_name) || lbl("kind", op.kind)}{op.batch_rows != null ? <span className="font-normal text-slate-500"> ({tn("audit.batchRows", op.batch_rows)})</span> : op.entities > 1 && <span className="font-normal text-slate-500"> {t("audit.moreEntities", { count: op.entities - 1 })}</span>}</span>
           {(op.comment || op.message) && <span className="block break-words text-xs font-normal text-slate-500">{op.comment ? `“${op.comment}”` : ts(op.message!)}</span>}
         </div>
       ),

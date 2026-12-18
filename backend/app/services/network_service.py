@@ -209,6 +209,7 @@ def _dhcp_range(row: dict) -> NetDhcpRange:
         uuid=_text(row.get("uuid")), interface=_text(row.get("interface")), start_addr=_text(row.get("start_addr")),
         end_addr=_text(row.get("end_addr")), subnet_mask=_text(row.get("subnet_mask")), lease_time=_text(row.get("lease_time")),
         domain=_text(row.get("domain")), nosync=_flag(row.get("nosync")), description=_text(row.get("description")),
+        constructor=_text(row.get("constructor")), ra_mode=_text(row.get("ra_mode")),
     )
 
 

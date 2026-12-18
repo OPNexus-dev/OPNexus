@@ -245,6 +245,7 @@ class KeaHaClusterNode(BaseModel):
     host_name: str
     status: Literal["none", "ok", "unavailable"]
     kea_ha: KeaHa | None = None
+    saved_batch: KeaSavedBatch | None = None   # the node has a saved, not applied batch: its HA settings may not run yet
 
 
 class KeaHaCluster(BaseModel):

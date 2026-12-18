@@ -9,8 +9,10 @@
 import { useLanguage } from "@/components/LanguageProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Column, DataTable } from "@/components/ui/DataTable";
+import { MenuAction } from "@/components/ui/ActionMenu";
 import { api, HostNetwork } from "@/lib/api";
 import { CheckRef, DHCP_SERVICES, DhcpOverview, DhcpServiceName, DhcpServices, refRowId } from "@/lib/dhcp";
+import { Globe } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { DhcpChecksCard } from "./DhcpChecks";
 import { DhcpCsv } from "./DhcpCsv";
@@ -19,8 +21,11 @@ import { IscSection, LeasesCard } from "./DhcpLeases";
 import { DhcpMigrationCard } from "./DhcpMigrationCard";
 import { DhcpMoreServices } from "./DhcpMoreServices";
 import { DhcpKeaSettings } from "./DhcpKeaSettings";
+import { DhcpKeaCtrlAgent } from "./DhcpKeaCtrlAgent";
+import { DhcpKeaDdns } from "./DhcpKeaDdns";
 import { DhcpOptions } from "./DhcpOptions";
 import { DhcpPoolUsage } from "./DhcpPoolUsage";
+import { DhcpRelay } from "./DhcpRelay";
 import { Empty, SubHeader, TableProps, dash, objectActions } from "./shared";
 
 /** The bar "Active DHCP service: ..." with one chip per active service (or the reason there is none). */
@@ -84,7 +89,12 @@ export function DhcpPanel({ network, onChange, readOnly, reloadKey = 0 }: TableP
   const off = (name: DhcpServiceName) => services?.[name].enabled === false;
   const hostEdit = objectActions("dhcp_host", onChange, readOnly, t);
   const rangeEdit = objectActions("dhcp_range", onChange, readOnly, t);
-  const subnetEdit = objectActions("kea_subnet", onChange, readOnly, t);
+  const subnetBase = objectActions("kea_subnet", onChange, readOnly, t);
+  // 1.46 V2a: the DDNS fields of a subnet have a kind of their own (the TSIG secret must stay out of the normal subnet form): a row action next to Edit
+  const subnetEdit = (uuid: string): MenuAction[] => {
+    const [edit, ...rest] = subnetBase(uuid);
+    return [edit, { key: "ddns", label: t("network.dhcp.ddnsRow"), icon: Globe, onSelect: () => onChange({ kind: "kea_subnet_ddns", action: "set", uuid }), disabled: readOnly }, ...rest];
+  };
   const reservationEdit = objectActions("kea_reservation", onChange, readOnly, t);
   type Host = HostNetwork["dhcp_hosts"][number];
   type Range = HostNetwork["dhcp_ranges"][number];
@@ -101,6 +111,7 @@ export function DhcpPanel({ network, onChange, readOnly, reloadKey = 0 }: TableP
     { key: "interface", header: t("network.field.interface"), priority: "primary", mono: true, cell: (r) => r.interface || dash },
     { key: "lease_time", header: t("network.field.lease_time"), priority: "high", mono: true, cell: (r) => r.lease_time || dash },
     { key: "domain", header: t("network.field.domain"), priority: "medium", cell: (r) => r.domain || dash },
+    { key: "ra_mode", header: t("network.field.ra_mode"), priority: "medium", mono: true, cell: (r) => r.ra_mode || dash },
     { key: "nosync", header: t("network.field.nosync"), priority: "medium", cell: (r) => (r.nosync ? <Badge tone="info">{t("network.field.nosync")}</Badge> : dash) },
     { key: "description", header: t("common.description"), priority: "medium", cell: (r) => r.description || dash },
   ];
@@ -130,7 +141,7 @@ export function DhcpPanel({ network, onChange, readOnly, reloadKey = 0 }: TableP
       {/* Mount points of 1.44 Phase 2 (P2-00): empty until their package; each package changes its own file only. */}
       <DhcpMigrationCard {...slot} />
       <DhcpPoolUsage {...slot} />
-      <LeasesCard hostId={network.host_id} network={network} onChange={onChange} readOnly={readOnly} />
+      <LeasesCard hostId={network.host_id} hostName={network.host_name} network={network} onChange={onChange} readOnly={readOnly} />
       <SubHeader title={t("network.dhcp.dnsmasq")} kind="dhcp_host" onChange={onChange} readOnly={readOnly} />
       {sectionOff("dnsmasq")}
       {network.dhcp_hosts.length === 0 ? <Empty text={t("network.empty")} /> : <DataTable bare label={t("network.dhcp.dnsmasq")} rows={network.dhcp_hosts} rowKey={(h) => h.uuid} rowClassName={markRow} columns={hostColumns} actions={(h) => hostEdit(h.uuid)} />}
@@ -145,6 +156,9 @@ export function DhcpPanel({ network, onChange, readOnly, reloadKey = 0 }: TableP
       {network.kea_reservations.length === 0 ? <Empty text={t("network.empty")} /> : <DataTable bare label={t("network.dhcp.keaReservations")} rows={network.kea_reservations} rowKey={(r) => r.uuid} rowClassName={markRow} columns={reservationColumns} actions={(r) => reservationEdit(r.uuid)} />}
       <DhcpOptions {...slot} reloadKey={reloadKey} />
       <DhcpKeaSettings {...slot} reloadKey={reloadKey} />
+      <DhcpRelay {...slot} reloadKey={reloadKey} />
+      <DhcpKeaCtrlAgent {...slot} reloadKey={reloadKey} />
+      <DhcpKeaDdns {...slot} reloadKey={reloadKey} />
       <DhcpKeaHa {...slot} />
       <DhcpCsv {...slot} />
       <DhcpMoreServices {...slot} />

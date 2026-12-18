@@ -1,6 +1,20 @@
 # Optionaler Updater-Dienst (Compose-Profil "updater"). Er enthält Docker-CLI
 # und Compose, damit das Webinterface ein Update auslösen kann, ohne dass das
 # Backend je den Docker-Socket sieht (siehe server.py und Handbuch).
+# cosign wird aus dem Quelltext der festen Version mit Go 1.27.5 gebaut: die fertigen Programme von sigstore sind mit Go 1.27.3 gebaut und
+# enthalten die Go-Lücken vom 10.12.2026 (CVE-2026-97044 ff.). Das Quelltext-Archiv ist per Prüfsumme festgelegt; go.sum sichert die Abhängigkeiten.
+# Die Übersetzung läuft auf der Build-Plattform (Kreuzübersetzung), damit der arm64-Build nicht unter QEMU kompilieren muss.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS cosign-build
+ARG COSIGN_VERSION=v3.1.7
+ARG COSIGN_SRC_SHA256=e938433179f2aef9ae8a24cb26bdb06e75714d407795630e26122b9f97151b88
+ARG TARGETOS
+ARG TARGETARCH
+RUN set -e; apk add --no-cache curl; \
+    curl -fsSL -o /tmp/cosign.tgz "https://github.com/sigstore/cosign/archive/refs/tags/${COSIGN_VERSION}.tar.gz"; \
+    echo "${COSIGN_SRC_SHA256}  /tmp/cosign.tgz" | sha256sum -c -; \
+    mkdir /src && tar -xzf /tmp/cosign.tgz -C /src --strip-components=1; \
+    cd /src && CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-amd64}" go build -trimpath -ldflags "-s -w" -o /out/cosign ./cmd/cosign
+
 FROM python:3.12-alpine
 
 # openssl: Zertifikat des HA-Gate; iproute2/iputils (arping, ping): VIP und Nachbarn im Hilfscontainer des HA-Agenten (--network host).
@@ -8,18 +22,9 @@ FROM python:3.12-alpine
 RUN apk upgrade --no-cache && apk add --no-cache bash docker-cli docker-cli-compose openssl iproute2 iputils
 
 # cosign prüft vor einem Update die Signatur der neuen Images (cosign.pub liegt im gemounteten
-# Projektverzeichnis, siehe scripts/opnexus). Version und Prüfsummen sind fest eingetragen.
-ARG COSIGN_VERSION=v3.1.6
-ARG TARGETARCH
-RUN set -e; arch="${TARGETARCH:-amd64}"; \
-    case "$arch" in \
-      amd64) sha=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;; \
-      arm64) sha=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;; \
-      *) echo "Architektur $arch nicht unterstützt" >&2; exit 1 ;; \
-    esac; \
-    python -c "import urllib.request; urllib.request.urlretrieve('https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-${arch}', '/usr/local/bin/cosign')"; \
-    echo "$sha  /usr/local/bin/cosign" | sha256sum -c -; \
-    chmod 0755 /usr/local/bin/cosign
+# Projektverzeichnis, siehe scripts/opnexus). Version und Prüfsumme des Quelltexts sind fest eingetragen (Stufe cosign-build oben).
+ARG COSIGN_VERSION=v3.1.7
+COPY --from=cosign-build /out/cosign /usr/local/bin/cosign
 
 # Die Release-Fassung der Compose-Datei legt scripts/build_release_images.sh in den Build-Kontext; `opnexus update`
 # übernimmt sie von hier (B18). Bei einem lokalen Build ohne sie bleibt /usr/share/opnexus leer. (Zwei Quellen, damit

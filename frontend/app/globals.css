@@ -167,6 +167,7 @@
   [data-theme="dark"] .text-green-600 { color: theme('colors.green.300'); }
   [data-theme="dark"] .text-green-700 { color: theme('colors.green.300'); }
   [data-theme="dark"] .text-green-800 { color: theme('colors.green.300'); }
+  [data-theme="dark"] .text-green-900 { color: theme('colors.green.300'); }
   [data-theme="dark"] .text-flame-600 { color: theme('colors.flame.300'); }
   [data-theme="dark"] .text-flame-700 { color: theme('colors.flame.300'); }
   [data-theme="dark"] .text-flame-800 { color: theme('colors.flame.300'); }
@@ -185,6 +186,7 @@
   [data-theme="dark"] .text-red-600 { color: theme('colors.red.300'); }
   [data-theme="dark"] .text-red-700 { color: theme('colors.red.300'); }
   [data-theme="dark"] .text-red-800 { color: theme('colors.red.300'); }
+  [data-theme="dark"] .text-red-900 { color: theme('colors.red.300'); }
   [data-theme="dark"] .text-yellow-600 { color: theme('colors.yellow.300'); }
   [data-theme="dark"] .text-yellow-700 { color: theme('colors.yellow.300'); }
   [data-theme="dark"] .text-yellow-800 { color: theme('colors.yellow.300'); }
@@ -283,4 +285,10 @@
   textarea {
     font-size: 16px !important;
   }
+}
+
+/* Wallboard (/wallboard, set by the page itself): the text grows with the screen so it can be read from a distance. 16 px at 1920x1080, 21 px at 2560x1440,
+   32 px at 3840x2160, never below 14 px (1366x768). Everything on the page is in rem, so one value scales all of it. Only from 1024 px wide up; the rest of the app is untouched. */
+@media (min-width: 1024px) {
+  html.wallboard-active { font-size: clamp(14px, min(0.8333vw, 1.4815vh), 48px); }
 }

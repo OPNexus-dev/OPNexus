@@ -1,6 +1,6 @@
 """Trigger OPNsense's own config sync now (1.45 K3): request and answer of ``/api/hosts/{host_id}/ha-sync/restart``.
 
-Only the sync items OPNexus knows are accepted (``Literal``), so a service name of the firewall never comes from the client."""
+Only the sync items OPNexus knows are accepted (Kea 1.45 K3, the DHCP relay 1.46 V3a, Unbound and Dnsmasq 1.46) (``Literal``), so a service name of the firewall never comes from the client."""
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class HaSyncRestartRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    item: Literal["kea"] = "kea"
+    item: Literal["kea", "dhcrelay", "unbound", "dnsmasq"] = "kea"
 
 
 class HaSyncRestartExecute(HaSyncRestartRequest):
@@ -25,6 +25,7 @@ class HaSyncRestartPreview(BaseModel):
     host_name: str
     receivers: list[str]
     ticked: list[str]                      # the sync items that are ticked on the source: ALL of them are copied by the trigger
+    pending: dict[str, Any] | None = None  # 1.46: what is pending per ticked area (keys and counts, no values), see ha_sync_restart_service.pending_areas
     risks: list[dict[str, Any]]
     warnings: list[dict[str, Any]]
     blocks: list[dict[str, Any]]
@@ -41,3 +42,4 @@ class HaSyncRestartResult(BaseModel):
     backup_ids: dict[str, str]              # receiver name -> id of the backup taken before
     verified: bool
     mismatches: list[str]
+    effect: dict[str, Any] | None = None    # 1.46: did it arrive (drift read again, the partner's resolver asked), see ha_sync_restart_service.effect_of

@@ -51,14 +51,17 @@ _PERSONAL_PATTERNS = tuple(re.compile(pattern) for pattern in (
 TOOLS = [
     {
         "name": "fleet_overview",
-        "description": "Fleet status at a glance: every firewall with online state and CARP role, items that need "
-                       "attention (failed or unconfirmed deployments, stuck maintenance) and the latest activity.",
+        "description": "Fleet status at a glance: every firewall with online state and CARP role, the pending actions "
+                       "(failed or unconfirmed deployments, stuck maintenance) and the latest activity. These are NOT the open alarms: "
+                       "alarms are not readable with a read or deploy token (see api_get).",
         "inputSchema": {"type": "object", "properties": {}},
         "path": "/api/dashboard",
     },
     {
         "name": "list_hosts",
-        "description": "All managed firewalls with name, URL, cluster and whether monitoring is enabled.",
+        "description": "All managed firewalls with name, URL, cluster and whether monitoring is enabled. Says nothing about "
+                       "the configuration state or differences between the nodes of a pair (see api_get: /api/network/drift).",
+        "drop": ("version",),   # M3: the opaque save token of a row (R23); a model read it as a configuration state
         "inputSchema": {"type": "object", "properties": {}},
         "path": "/api/hosts",
     },
@@ -172,8 +175,13 @@ TOOLS = [
     },
     {
         "name": "api_get",
-        "description": "Read any other OPNexus API endpoint (GET only), e.g. /api/rules, /api/aliases, /api/logs. "
-                       "The schema of all endpoints is at /api/openapi.json.",
+        "description": "Read any other OPNexus API endpoint (GET only). Useful paths: /api/rules, /api/aliases, /api/logs, "
+                       "/api/plugins/fleet (installed plugins per firewall), /api/ids/fleet (IDS/IPS state per firewall), "
+                       "/api/network/drift (network configuration differences between the nodes of an HA pair), "
+                       "(CARP role changes: tool carp_events). Use these paths: the schema at /api/openapi.json is "
+                       "cut off at 60000 characters and is too large to read. Not readable with a read or deploy token: open "
+                       "alarms (/api/notifications/problems, error API_TOKEN_SCOPE_FORBIDDEN); look at the wallboard instead. "
+                       "A field called version is a save token of the row, not a configuration state.",
         "inputSchema": {
             "type": "object", "required": ["path"],
             "properties": {

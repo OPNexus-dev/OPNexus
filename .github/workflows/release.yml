@@ -43,12 +43,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: cosign installieren (feste Version, geprüfte Prüfsumme wie in updater/Dockerfile)
+      - name: cosign installieren (feste Version, geprüfte Prüfsumme)
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL -o cosign https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64
-          echo "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6  cosign" | sha256sum -c -
+          curl -fsSL -o cosign https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64
+          echo "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe  cosign" | sha256sum -c -
           sudo install -m 0755 cosign /usr/local/bin/cosign
 
       - name: Images prüfen

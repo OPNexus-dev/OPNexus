@@ -22,6 +22,11 @@ services, then ``assess`` turns the answer into the verdicts of 6.4:
     the address of OPNexus lies in a subnet not served any more   -> risk    dhcp_opnexus_address (cannot be told: dhcp_opnexus_address_unknown)
     the save resets routers/DNS/NTP of automatic subnets          -> warning kea_autocollect_reset, with old -> new
     leases cannot be counted                                      -> warning kea_leases_unknown, and the risks above count as triggered
+    1.46 K5, the eleven fields that were left out until then (``general.service_sockets_*``, ``decline_probation_period``, ``dhcp_socket_type``,
+    ``compatibility``, ``lexpire.*``; names, types and limits from KeaDhcpv4.xml 1.0.7 of OPNsense 26.7.10, the names also seen live on a lab firewall):
+    the socket type becomes ``udp``                               -> risk    kea_socket_udp (clients that have no address yet may not be reached)
+    a retry, probation or lease-reclaim number changes             -> warning kea_timing_changed
+    a compatibility flag is switched on or off                     -> warning kea_compat_changed
 
 ``read`` makes the reads (one place, so a batch memo or a test can replace them); ``assess`` is a pure function of the change and that answer.
 Nothing of a lease leaves ``read`` but a count per subnet; no address of a client, no MAC address.
@@ -46,7 +51,19 @@ ENABLED, INTERFACES, LIFETIME, FWRULES = "general.enabled", "general.interfaces"
 # peers are a table of their own (kind kea_peer).
 HA_ENABLED, HA_NAME, HA_UNACKED = "ha.enabled", "ha.this_server_name", "ha.max_unacked_clients"
 HA_FIELDS = (HA_ENABLED, HA_NAME, HA_UNACKED)
-WHITELIST = {ENABLED, INTERFACES, LIFETIME, FWRULES, *HA_FIELDS}
+# 1.46 K5: the other eleven fields of `general` and `lexpire` (KeaDhcpv4.xml: IntegerField with MinimumValue and no maximum, an empty value = Kea's own default;
+# `dhcp_socket_type` OptionField udp|raw, required; `compatibility` a multiple choice of four flags). Still NOT here: `general.manual_config` (read to refuse).
+SOCKET_RETRIES, SOCKET_WAIT, DECLINE = "general.service_sockets_max_retries", "general.service_sockets_retry_wait_time", "general.decline_probation_period"
+SOCKET_TYPE, COMPAT = "general.dhcp_socket_type", "general.compatibility"
+LEXPIRE = ("lexpire.hold_reclaimed_time", "lexpire.reclaim_timer_wait_time", "lexpire.flush_reclaimed_timer_wait_time", "lexpire.max_reclaim_time",
+           "lexpire.max_reclaim_leases", "lexpire.unwarned_reclaim_cycles")
+# The numbers: field -> smallest value the model takes. The model names no largest one; Kea reads 32-bit numbers (like the lease time), so that is the bound.
+NUMBER_MIN: dict[str, int] = {SOCKET_RETRIES: 0, SOCKET_WAIT: 0, DECLINE: 0, **{name: 0 for name in LEXPIRE}, "lexpire.reclaim_timer_wait_time": 1}
+SOCKET_TYPES = ("udp", "raw")
+COMPAT_FLAGS = ("exclude-first-last-24", "ignore-dhcp-server-identifier", "ignore-rai-link-selection", "lenient-option-parsing")
+K5_FIELDS = (SOCKET_RETRIES, SOCKET_WAIT, DECLINE, SOCKET_TYPE, COMPAT, *LEXPIRE)
+TIMING_FIELDS = (SOCKET_RETRIES, SOCKET_WAIT, DECLINE, *LEXPIRE)
+WHITELIST = {ENABLED, INTERFACES, LIFETIME, FWRULES, *HA_FIELDS, *K5_FIELDS}
 HA_NAME_PATTERN = re.compile(r"[0-9a-zA-Z.:\-,_]{0,1024}")      # the Mask of `this_server_name` in the model
 MAX_UNACKED = 65535                         # the model: IntegerField 0..65535
 MANUAL = "general.manual_config"             # read to refuse, never written
@@ -62,9 +79,11 @@ def _ids(text: str) -> set[str]:
 
 
 def normalize(values: dict) -> dict:
-    """The interface list is a set: sorted and without doubles, so that ticking the same networks again in another order is no change (and no restart)."""
+    """The interface list and the compatibility flags are sets: sorted and without doubles, so that ticking the same ones again in another order is no change (and no restart)."""
     if INTERFACES in values:
-        return {**values, INTERFACES: ",".join(sorted(_ids(values[INTERFACES])))}
+        values = {**values, INTERFACES: ",".join(sorted(_ids(values[INTERFACES])))}
+    if COMPAT in values:      # a multiple choice is a set, too (the firewall may read it back in its own order)
+        values = {**values, COMPAT: ",".join(sorted(_ids(values[COMPAT])))}
     return values
 
 
@@ -134,6 +153,15 @@ def validate(merged: dict, net, touched: set[str] | None) -> None:
     known = {i.identifier for i in net.interfaces if i.identifier}
     if concerns(INTERFACES) and known and not _ids(merged.get(INTERFACES, "")) <= known:
         wrong(INTERFACES)
+    # 1.46 K5. An empty number is no value (Kea's own default); anything else is ASCII digits inside the limits of the model and Kea's 32 bits.
+    for name, low in NUMBER_MIN.items():
+        text = merged.get(name, "")
+        if concerns(name) and text and not (text.isascii() and text.isdecimal() and low <= int(text) <= MAX_SECONDS):
+            wrong(name)
+    if concerns(SOCKET_TYPE) and merged.get(SOCKET_TYPE, "") not in SOCKET_TYPES:
+        wrong(SOCKET_TYPE)
+    if concerns(COMPAT) and not _ids(merged.get(COMPAT, "")) <= set(COMPAT_FLAGS):
+        wrong(COMPAT)
 
 
 async def _old_values(host: OpnsenseHost, uuid: str, gate: asyncio.Semaphore) -> dict[str, str] | None:
@@ -305,11 +333,25 @@ def _names(items: list[str], more: int = 0) -> str:
     return ", ".join(items[:SHOWN]) + (f" (+{rest})" if rest else "")
 
 
+def _assess_k5(before: dict, after: dict, risks: list, warnings: list) -> None:
+    """The verdicts for the 1.46 K5 fields; they need nothing but the two sides of the change."""
+    if after.get(SOCKET_TYPE, "") == "udp" and before.get(SOCKET_TYPE, "") != "udp":
+        # Kea's own manual: `raw` sockets answer clients that have no address yet; with `udp` the server only reaches clients it can address by IP (UNCHECKED live)
+        risks.append(_risk("kea_socket_udp"))
+    moved = [name for name in TIMING_FIELDS if name in after and before.get(name, "") != after[name]]
+    if moved:
+        warnings.append(_risk("kea_timing_changed", count=len(moved)))
+    if COMPAT in after and _ids(before.get(COMPAT, "")) != _ids(after[COMPAT]):
+        flags = sorted(_ids(before.get(COMPAT, "")) ^ _ids(after[COMPAT]))
+        warnings.append(_risk("kea_compat_changed", flags=", ".join(flags)))
+
+
 def assess(before: dict, after: dict, ctx: dict | None, risks: list, warnings: list, blocks: list) -> None:
     """The verdicts of plan 6.4 for a change of the Kea settings (``before``/``after`` hold the whitelisted dotted paths). No ``ctx`` = nothing was
     read: no verdict (the preview always reads)."""
     if not ctx:
         return
+    _assess_k5(before, after, risks, warnings)
     if ctx["manual"]:
         blocks.append(_risk("kea_manual_config"))
     if ctx.get("dnsmasq_exclusive") and not any(c["service"] == "dnsmasq" for c in ctx["conflicts"]):

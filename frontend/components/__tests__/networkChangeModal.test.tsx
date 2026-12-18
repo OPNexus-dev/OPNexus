@@ -106,6 +106,104 @@ describe("transfer to the partner after a DNS change", () => {
   });
 });
 
+// Live round H, F-H8b: with the automatic sync on, the dialog still offered "Transfer to <partner>" (a write on the sync target) next to the note that OPNexus synced itself.
+describe("transfer to the partner when the automatic sync is on", () => {
+  const hint = (auto?: Record<string, unknown>) => ({ item: "dhcrelay", receivers: ["fw-b"], ...(auto ? { auto } : {}) });
+  async function done(kind: NetworkKind, haSync: unknown, onDone: () => void = () => {}, onClose: () => void = () => {}) {
+    preview.current = { ha_sync: { role: "source", source_host: null } };
+    preview.result = { ha_sync: haSync };
+    template.current = {};
+    render(
+      <NetworkChangeModal hostId="h1" hostName="fw-a" kind={kind} action="add" peers={[{ id: "h2", name: "fw-b" }]} onTransfer={() => {}} onClose={onClose} onDone={onDone} />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
+    await screen.findByText("network.change.verified");
+  }
+
+  it("offers no transfer and says that the automatic sync carries the change", async () => {
+    await done("dhcrelay_relay", [hint({ status: "applied", reason: null })]);
+    expect(screen.queryByRole("button", { name: "network.change.transfer" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("network-transfer-by-auto")).toHaveTextContent("network.change.transferByAuto");
+    expect(screen.queryByText("network.change.transferBySync")).not.toBeInTheDocument();
+  });
+
+  it("does the same when the automatic sync was started but did not finish (the note above keeps the button for the sync)", async () => {
+    await done("dhcrelay_relay", [hint({ status: "skipped", reason: "needs_review" })]);
+    expect(screen.queryByRole("button", { name: "network.change.transfer" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("network-transfer-by-auto")).toBeInTheDocument();
+  });
+
+  it("keeps the transfer where the automatic sync is off (hints without `auto`) and where there is no hint", async () => {
+    await done("dhcrelay_relay", [hint()]);
+    expect(screen.getByRole("button", { name: "network.change.transfer" })).toBeInTheDocument();
+    expect(screen.queryByTestId("network-transfer-by-auto")).not.toBeInTheDocument();
+  });
+
+  it("uses the text of the automatic sync, not 'sync now', for Unbound on the source when the automatic sync is on", async () => {
+    await done("dns_host", [{ item: "unbound", receivers: ["fw-b"], auto: { status: "applied", reason: null } }]);
+    expect(screen.getByTestId("network-transfer-by-auto")).toBeInTheDocument();
+    expect(screen.queryByText("network.change.transferBySync")).not.toBeInTheDocument();
+  });
+});
+
+// Live round H, F-H8c: the table behind the result dialog could show the old description for a moment after a change that was applied.
+describe("the table behind the dialog is read again when the dialog is closed", () => {
+  it("calls onDone when the change is applied and once more when the result dialog is closed", async () => {
+    const onDone = vi.fn();
+    const onClose = vi.fn();
+    preview.current = {};
+    template.current = {};
+    render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host" action="add" onClose={onClose} onDone={onDone} />);
+    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
+    await screen.findByText("network.change.verified");
+    expect(onDone).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getAllByRole("button", { name: "common.close" }).at(-1)!);      // the button at the foot of the result (the cross of the dialog has the same name)
+    expect(onDone).toHaveBeenCalledTimes(2);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read it again when a dialog is closed that changed nothing", async () => {
+    const onDone = vi.fn();
+    const onClose = vi.fn();
+    template.current = {};
+    render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host" action="add" onClose={onClose} onDone={onDone} />);
+    await screen.findByRole("button", { name: "network.change.toPreview" });
+    fireEvent.click(screen.getByRole("button", { name: "common.cancel" }));
+    expect(onDone).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+// 1.46 (H2): the alias form showed the first host override as if chosen while its value was empty.
+describe("a choice without an empty entry", () => {
+  const options = [{ value: "d1", label: "nas.lan.example" }, { value: "d2", label: "gw.lan.example" }];
+
+  it("shows 'choose' as the selected entry while nothing is chosen, and the saved choice when there is one", async () => {
+    template.current = { ...offering(["enabled", "hostname", "domain", "description"]), host: { value: "", options } as never };
+    render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host_alias" action="add" onClose={() => {}} onDone={() => {}} />);
+    await screen.findByRole("button", { name: "network.change.toPreview" });
+    const select = screen.getByRole("combobox") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(select.options[select.selectedIndex].textContent).toBe("network.change.pleaseChoose");
+    expect(select.options[select.selectedIndex].disabled).toBe(true);
+    expect(Array.from(select.options).map((o) => o.value)).toEqual(["", "d1", "d2"]);
+    fireEvent.change(select, { target: { value: "d2" } });
+    expect(select.value).toBe("d2");
+    expect(screen.queryByText("network.change.pleaseChoose")).toBeNull();
+  });
+
+  it("adds no placeholder when a value is already chosen", async () => {
+    template.current = { ...offering(["enabled", "hostname", "domain", "description"]), host: { value: "d1", options } as never };
+    render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host_alias" action="add" onClose={() => {}} onDone={() => {}} />);
+    await screen.findByRole("button", { name: "network.change.toPreview" });
+    const select = screen.getByRole("combobox") as HTMLSelectElement;
+    expect(select.value).toBe("d1");
+    expect(Array.from(select.options).map((o) => o.value)).toEqual(["d1", "d2"]);
+  });
+});
+
 // F-DNS-4: the TXT text and the TTL belong to the host override form.
 describe("host override form: TXT and TTL", () => {
   const offered = ["enabled", "hostname", "domain", "rr", "server", "mx", "mxprio", "txtdata", "ttl", "addptr", "description"];

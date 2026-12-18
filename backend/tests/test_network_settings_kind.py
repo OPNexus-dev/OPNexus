@@ -18,9 +18,9 @@ from tests.test_network_changes import (  # noqa: F401  (opnexus_seen is an auto
 )
 
 KEA_FIELDS = {"general.enabled", "general.interfaces", "general.valid_lifetime", "general.fwrules"}
-SETTINGS_KINDS = ("kea_settings", "unbound_settings", "dnsmasq_settings")
+SETTINGS_KINDS = ("kea_settings", "kea_ctrl_agent", "kea_ddns", "unbound_settings", "dnsmasq_settings")
 # P2-16/P2-17 named the fields of the two DNS settings kinds (and put them into DNS_KINDS); P2-15 those of Kea (DHCP_KINDS).
-FILLED_KINDS = ("unbound_settings", "dnsmasq_settings")
+FILLED_KINDS = ("unbound_settings", "dnsmasq_settings")      # 1.46 K5/V2a: kea_ctrl_agent and kea_ddns are more Kea settings objects (DHCP_KINDS)
 
 
 def _kea_answer():
@@ -95,7 +95,7 @@ def test_the_settings_kinds_are_registered_as_singletons_and_only_the_not_yet_bu
         assert svc.FIELDS[kind] != set(), kind        # P2-15 filled the Kea whitelist, P2-16/17 the two DNS ones
         assert kind not in svc.OBJECT_COLUMNS
         assert (kind in svc.DNS_KINDS) is (kind in FILLED_KINDS), "a kind with fields is in the service map (its sync block hangs on that)"
-        assert (kind in svc.DHCP_KINDS) is (kind == "kea_settings"), kind
+        assert (kind in svc.DHCP_KINDS) is (kind in ("kea_settings", "kea_ctrl_agent", "kea_ddns")), kind
     assert not any(opnsense_client.NETWORK_ITEM_APIS[k].get("singleton") for k in opnsense_client.NETWORK_ITEM_APIS if k not in SETTINGS_KINDS)
 
 
@@ -370,6 +370,7 @@ async def test_the_kea_block_does_not_depend_on_dnsmasq_being_synced(client, res
 async def test_dnsmasq_change_on_the_receiver_still_only_warns(client, respx_mock):
     ids = await _pair(client, respx_mock, "p4w")
     _syncs(respx_mock, PAIR["a"], "dnsforwarder", "kea")
+    respx_mock.get(f"{PAIR['b']}/api/dnsmasq/settings/get").mock(return_value=httpx.Response(200, json=fx.load("dnsmasq_settings_get")))      # the interface list (1.46 live fix F3)
     for kind, service, fields in (c for c in DHCP_CHANGES if c[1] == "dnsmasq"):
         plan = (await _preview(client, ids["b"], kind=kind, action="add", fields=fields)).json()
         assert plan["blocks"] == [] and plan["can_execute"] is True, kind

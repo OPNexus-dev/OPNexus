@@ -41,8 +41,8 @@ __all__ += ["HostOperation"]
 from app.models.preferences import UserPreferences
 __all__ += ["UserPreferences"]
 
-from app.models.notification import NotificationSettings, NotificationProblem
-__all__ += ["NotificationSettings", "NotificationProblem"]
+from app.models.notification import NotificationSettings, NotificationProblem, NotificationMute
+__all__ += ["NotificationSettings", "NotificationProblem", "NotificationMute"]
 
 from app.models.policy_hierarchy_group import PolicyHierarchyGroup
 from app.models.policy_hierarchy_rule import PolicyHierarchyRule

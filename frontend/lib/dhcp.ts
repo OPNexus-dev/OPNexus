@@ -48,7 +48,7 @@ export interface KeaHaFinding { id: string; severity: CheckSeverity; passed: boo
 /** A batch of this firewall saved with `defer_apply` and not applied yet (1.45 rc2): its rows are in the configuration, Kea does not run them. */
 export interface KeaSavedBatch { batch_id: string; saved_at: string; label: string }
 export interface KeaHaNode { host_id: string; status: "none" | "ok" | "unavailable"; kea_ha: KeaHa | null; findings: KeaHaFinding[]; saved_batch?: KeaSavedBatch | null }
-export interface KeaHaClusterNode { host_id: string; host_name: string; status: "none" | "ok" | "unavailable"; kea_ha: KeaHa | null }
+export interface KeaHaClusterNode { host_id: string; host_name: string; status: "none" | "ok" | "unavailable"; kea_ha: KeaHa | null; saved_batch?: KeaSavedBatch | null }
 export interface KeaHaCluster { cluster_name: string; nodes: KeaHaClusterNode[]; compared: string[]; unreachable: string[]; findings: KeaHaFinding[] }
 
 // ── Kea HA state (1.45 K4): read from the Kea log of the firewall, normalised on the server. Times are the clock of the firewall, without a zone. ──
@@ -187,6 +187,7 @@ export interface CheckItem extends Partial<CheckRef> {
   with?: string;       // kea_and_dnsmasq, isc_and_other: the other service that is on together with `service`
   ranges?: number;
   reservations?: number;
+  interfaces?: string;   // orphan_config: the ISC sections of interfaces that are gone (their old names)
 }
 
 export interface CheckParams {

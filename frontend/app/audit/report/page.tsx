@@ -18,7 +18,7 @@ const DEFAULT_DAYS = 30;
 
 /** Change report (R13): every change since a date, one row per operation, with CSV download and a print view. Read only. */
 export default function ChangeReportPage() {
-  const { t, ts, locale, errorMessage } = useLanguage();
+  const { t, tn, ts, locale, errorMessage } = useLanguage();
   const lbl = (ns: "kind" | "action" | "status", key: string, kind?: string) => auditLabel(t, ns, key, kind);
   const [from, setFrom] = useState(() => dateInputValue(new Date(Date.now() - DEFAULT_DAYS * 86_400_000)));
   const [until, setUntil] = useState("");
@@ -84,7 +84,7 @@ export default function ChangeReportPage() {
       key: "operation", header: t("audit.col.operation"), priority: "primary",
       cell: (op) => (
         <div className="min-w-0">
-          <span className="font-medium text-slate-900">{lbl("action", op.action)} · {auditEntityLabel(t, op.entity_name) || lbl("kind", op.kind)}{op.entities > 1 && <span className="font-normal text-slate-500"> {t("audit.moreEntities", { count: op.entities - 1 })}</span>}</span>
+          <span className="font-medium text-slate-900">{lbl("action", op.action)} · {auditEntityLabel(t, op.entity_name) || lbl("kind", op.kind)}{op.batch_rows != null ? <span className="font-normal text-slate-500"> ({tn("audit.batchRows", op.batch_rows)})</span> : op.entities > 1 && <span className="font-normal text-slate-500"> {t("audit.moreEntities", { count: op.entities - 1 })}</span>}</span>
           {(op.comment || op.message) && <span className="block break-words text-xs font-normal text-slate-500">{op.comment ? `“${op.comment}”` : ts(op.message!)}</span>}
         </div>
       ),

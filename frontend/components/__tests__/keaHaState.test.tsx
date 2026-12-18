@@ -122,6 +122,29 @@ describe("where it sits", () => {
     expect(getKeaHaState).not.toHaveBeenCalled();
   });
 
+  it("marks the state as not current while a setup is saved and not applied, and not otherwise (1.46)", async () => {
+    getKeaHaState.mockResolvedValue(st());
+    const saved = { batch_id: "b-1", saved_at: "2026-12-15T10:00:00Z", label: "Set up Kea HA" };
+    getKeaHa.mockResolvedValue({ ...haNode(true), saved_batch: saved });
+    const first = render(<DhcpKeaHa network={network} onChange={vi.fn()} readOnly={false} services={services(true)} />);
+    expect(await screen.findByTestId("kea-ha-state-stale")).toHaveTextContent("dhcp.kea.state.stale");
+    first.unmount();
+    getKeaHa.mockResolvedValue({ ...haNode(true), saved_batch: null });
+    render(<DhcpKeaHa network={network} onChange={vi.fn()} readOnly={false} services={services(true)} />);
+    expect(await screen.findByTestId("kea-ha-state-facts")).toBeInTheDocument();
+    expect(screen.queryByTestId("kea-ha-state-stale")).toBeNull();
+  });
+
+  it("the cluster row marks the state of a node with a saved setup as not current", async () => {
+    const node = (id: string, name: string, saved: boolean) => ({ host_id: id, host_name: name, status: "ok" as const, kea_ha: { enabled: true, this_server_name_effective: name, explicit_name: true, peers: [] },
+      saved_batch: saved ? { batch_id: "b-1", saved_at: "2026-12-15T10:00:00Z", label: "x" } : null });
+    getKeaHaCluster.mockResolvedValue({ cluster_name: "ha", nodes: [node("a", "fw-a", true), node("b", "fw-b", false)], compared: ["fw-a", "fw-b"], unreachable: [], findings: [] } as KeaHaCluster);
+    getKeaHaState.mockImplementation((id: string) => Promise.resolve(st({ host_id: id })));
+    render(<KeaHaClusterRow cluster="ha" />);
+    await screen.findAllByTestId("kea-ha-state-facts");
+    expect(screen.getAllByTestId("kea-ha-state-stale")).toHaveLength(1);
+  });
+
   it("the cluster row shows the state of every node with HA on, also when the comparison itself has nothing to say", async () => {
     const node = (id: string, name: string, enabled: boolean) => ({ host_id: id, host_name: name, status: "ok" as const, kea_ha: { enabled, this_server_name_effective: name, explicit_name: true, peers: [] } });
     const cluster: KeaHaCluster = { cluster_name: "ha", nodes: [node("a", "fw-a", true), node("b", "fw-b", false)], compared: ["fw-a"], unreachable: ["fw-b"], findings: [] };

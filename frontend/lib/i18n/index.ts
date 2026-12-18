@@ -141,14 +141,30 @@ export function translate(language: Language, key: string, params: TranslationPa
     value = (value as Record<string, unknown>)[part];
   }
   if (typeof value !== "string") return key;
-  // A count in the text: `{n, plural, one {# row} other {# rows}}` (a light form of ICU; `#` is the number, exactly 1 is "one", everything else "other").
-  // The catalog texts that use it are the ones that show a number a person reads ("1 row", not "1 rows").
+  // A count in the text: `{n, plural, one {# row} other {# rows}}` (a light form of ICU; `#` is the number). The form is chosen by Intl.PluralRules of the language
+  // (German and English have "one" and "other"; 0 and 2 and 1.5 are "other"). The catalog texts that use it are the ones that show a number a person reads
+  // ("1 row", not "1 rows"); the words of each form carry their own verb ("1 rule drifts" / "2 rules drift").
   const text = value.replace(/\{(\w+), plural, one \{([^{}]*)\} other \{([^{}]*)\}\}/g, (match, name: string, one: string, other: string) => {
     if (!Object.prototype.hasOwnProperty.call(params, name)) return match;
     const n = Number(params[name]);
-    return (n === 1 ? one : other).replace(/#/g, String(params[name]));
+    return (pluralForm(language, n) === "one" ? one : other).replace(/#/g, String(params[name]));
   });
   return text.replace(/\{([^}]+)\}/g, (match, name: string) =>
     Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match
   );
+}
+
+const pluralRules: Partial<Record<Language, Intl.PluralRules>> = {};
+
+/** The plural category of a count in a language ("one" or "other": the only two forms German and English have). */
+export function pluralForm(language: Language, n: number): "one" | "other" {
+  if (!Number.isFinite(n)) return "other";
+  const rules = (pluralRules[language] ??= new Intl.PluralRules(language === "de" ? "de" : "en"));
+  return rules.select(n) === "one" ? "one" : "other";
+}
+
+/** A text with a count: `tn("rules.countDraft", 3)`. The catalog text holds the forms, `{count, plural, one {# rule} other {# rules}}`; the count is given once and
+ *  fills `{n}` and `{count}` (and the `#` of the forms), further placeholders come from `params`. */
+export function translateCount(language: Language, key: string, n: number, params: TranslationParams = {}): string {
+  return translate(language, key, { n, count: n, ...params });
 }

@@ -220,9 +220,9 @@ async def test_dhcp_ranges_are_part_of_the_inventory(client, respx_mock):
     assert len(data["dhcp_ranges"]) == 2
     v6 = next(r for r in data["dhcp_ranges"] if r["start_addr"] == "::1000")
     assert (v6["interface"], v6["end_addr"], v6["domain"], v6["lease_time"], v6["subnet_mask"]) == ("lan", "::2000", "", "", "")
-    assert "slaac" not in str(data["dhcp_ranges"])   # ra_mode of the constructor range is not an inventory field
-    # picked by name: nothing of the router-advertisement or constructor columns leaks into the inventory
-    assert set(v4) == {"uuid", "interface", "start_addr", "end_addr", "subnet_mask", "lease_time", "domain", "nosync", "description"}
+    assert (v6["constructor"], v6["ra_mode"]) == ("lan", "slaac") and (v4["constructor"], v4["ra_mode"]) == ("", "")   # 1.46 V4: the constructor and the RA mode of a range are inventory fields
+    # picked by name: the other router-advertisement columns (priority, MTU, interval, lifetime) stay out of the inventory
+    assert set(v4) == {"uuid", "interface", "start_addr", "end_addr", "subnet_mask", "lease_time", "domain", "nosync", "description", "constructor", "ra_mode"}
 
 
 @pytest.mark.asyncio

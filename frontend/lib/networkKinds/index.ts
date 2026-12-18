@@ -5,8 +5,8 @@ import { CORE_KIND_FIELDS, FieldDef } from "./core";
 import { DHCP_KIND_FIELDS } from "./dhcp";
 import { DNS_KIND_FIELDS } from "./dns";
 
-export type { DhcpKind, DnsKind, FieldDef, FieldType } from "./core";
-export { SETTINGS_KINDS } from "./core";
+export type { DhcpKind, DnsKind, FieldDef, FieldGroupName, FieldType } from "./core";
+export { FOLDED_GROUPS, SETTINGS_KINDS } from "./core";
 export { DNS_KINDS } from "./dns";
 
 export const KIND_FIELDS: Record<NetworkKind, FieldDef[]> = { ...CORE_KIND_FIELDS, ...DNS_KIND_FIELDS, ...DHCP_KIND_FIELDS };

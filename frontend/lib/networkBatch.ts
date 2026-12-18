@@ -1,6 +1,7 @@
 // Types and pure helpers of the batch change (1.44 Phase 2, P2-06): up to 100 DNS/DHCP changes of ONE firewall, checked together and applied in one go.
 // New types of the batch and CSV packages go here, not into lib/api.ts (plan 1.44, section 3.1); the calls sit in the `// ── Network batch/CSV (1.44 P2)` block of api.ts.
 import type { NetworkAction, NetworkKind, NetworkRisk } from "@/lib/api";
+import type { HaSyncHint } from "@/lib/haSync";
 
 type Translate = (key: string, params?: Record<string, string>) => string;
 
@@ -8,10 +9,10 @@ type Translate = (key: string, params?: Record<string, string>) => string;
 export const BATCH_MAX_ITEMS = 100;
 
 /** The kinds a batch may carry (the server holds the same list and refuses every other kind with `kind_not_allowed`). */
-export const BATCH_KINDS: readonly NetworkKind[] = ["dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "kea_peer", "kea_settings", "unbound_settings", "dnsmasq_settings"];
+export const BATCH_KINDS: readonly NetworkKind[] = ["dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "kea_peer", "kea_settings", "kea_ctrl_agent", "unbound_settings", "dnsmasq_settings"];
 
 /** 1.45 K2: the settings objects among them: ONE per firewall (no uuid, only "set"), at most one row each, always the LAST rows of a batch. */
-export const BATCH_SETTINGS_KINDS: readonly NetworkKind[] = ["kea_settings", "unbound_settings", "dnsmasq_settings"];
+export const BATCH_SETTINGS_KINDS: readonly NetworkKind[] = ["kea_settings", "kea_ctrl_agent", "unbound_settings", "dnsmasq_settings"];
 
 export type BatchSource = "csv" | "migration" | "undo" | "api";
 
@@ -98,6 +99,8 @@ export interface BatchResult {
   verified: boolean;
   unverified_rows: number[];
   duration_ms: number;
+  /** 1.46: the sync items whose partner does not have this batch yet (this firewall is their source). */
+  ha_sync?: HaSyncHint[] | null;
 }
 
 /** The answer of the apply of a saved batch. */

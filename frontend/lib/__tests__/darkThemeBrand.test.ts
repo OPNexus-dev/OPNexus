@@ -53,3 +53,23 @@ describe("amber notices in the dark theme", () => {
     expect(css).toContain(`[data-theme="dark"] .${name} {`);
   });
 });
+
+// H-fixes F-H2 (live test H): the first line of the green box of the automatic sync was dark green on dark green in the dark theme (measured 1.64:1): the dark
+// theme only turned the background, the text class stayed. A text colour of the status hues (green, red, emerald) from 600 to 900 needs the same override as its background.
+describe("status text colours in the dark theme", () => {
+  const used = new Set<string>();
+  for (const dir of ["app", "components"]) {
+    for (const file of sources(join(root, dir))) {
+      for (const m of readFileSync(file, "utf8").matchAll(/(?<![\w:-])(text-(?:green|red|emerald)-[6-9]00)\b/g)) used.add(m[1]);
+    }
+  }
+
+  it("finds the classes the pages use (guards the scan itself)", () => {
+    expect(used.has("text-green-900")).toBe(true);
+  });
+
+  it.each([...used].sort())("%s has a dark override that is a light shade", (name) => {
+    const hue = name.split("-")[1];
+    expect(css).toMatch(new RegExp(String.raw`\[data-theme="dark"\]\s+\.${name}\s*\{\s*color:\s*theme\('colors\.${hue}\.([1-4]00)'\)`));
+  });
+});

@@ -25,6 +25,13 @@ export function auditLabel(t: Translate, ns: "kind" | "action" | "status", value
   return value;
 }
 
+/** The status of an entry of the activity list (dashboard, wallboard). A CARP handover that OPNexus confirmed itself by observing the roles is "acknowledged" like one a person
+ *  confirmed by hand, but it was not completed manually (live test I, F-I5): the server marks it (`automatic`) and the list says so. Every other entry keeps its label. */
+export function activityStatusLabel(t: Translate, item: { status: string; kind: string; automatic?: boolean }): string {
+  if (item.status === "acknowledged" && item.automatic === true) return t("audit.status.acknowledgedAuto");
+  return auditLabel(t, "status", item.status, item.kind);
+}
+
 /** What an audit row calls its object. The audit keeps the raw name of the object (a service of the firewall `kea-dhcp`, or the kind of an unnamed object
  *  `kea_settings`); the page shows the translated name of the kind (`network.kinds.<kind>`) or of the service (`audit.entity.<name>`), and any other name as it is. */
 export function auditEntityLabel(t: Translate, name: string | null | undefined): string | null {

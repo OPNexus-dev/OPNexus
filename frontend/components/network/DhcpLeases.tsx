@@ -14,17 +14,21 @@ import { Tooltip } from "@/components/ui/Tooltip";
 import { api, HostNetwork } from "@/lib/api";
 import { IscConfig, IscInterface, IscStaticMap, LeaseFilter, LeaseList, NO_LEASE_FILTER, NetLease, filterLeases, leaseToPreset } from "@/lib/dhcp";
 import { useHolds } from "@/lib/usePermissions";
-import { Plus, RefreshCw } from "lucide-react";
+import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { KeaLeaseForget } from "./KeaLeaseForget";
 import { Empty, OpenChange, dash } from "./shared";
 
 /**
  * The card "Leases": nothing at all without the permission `hosts.leases` (not rendered, not requested).
  * With `onChange` and a `network`, a dynamic lease of dnsmasq or Kea gets the row action "Take over as reservation" (not for a read-only account).
+ * With `hostName`, a Kea lease also gets "Forget" (1.46 K6; needs `hosts.operate`, never on a read-only page): a dialog that deletes the one lease on the firewall.
  */
-export function LeasesCard({ hostId, network, onChange, readOnly = true }: { hostId: string; network?: Pick<HostNetwork, "kea_subnets">; onChange?: OpenChange; readOnly?: boolean }) {
+export function LeasesCard({ hostId, hostName, network, onChange, readOnly = true }: { hostId: string; hostName?: string; network?: Pick<HostNetwork, "kea_subnets">; onChange?: OpenChange; readOnly?: boolean }) {
   const { t, errorMessage, locale } = useLanguage();
   const allowed = useHolds("hosts.leases");
+  const mayOperate = useHolds("hosts.operate");
+  const [forgetting, setForgetting] = useState<string | null>(null);   // the address of the lease whose dialog is open (nothing else of a lease is kept)
   const [data, setData] = useState<LeaseList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -93,6 +97,10 @@ export function LeasesCard({ hostId, network, onChange, readOnly = true }: { hos
         return taken ? [{ key: "adopt", label: t("network.dhcp.leases.adopt"), icon: Plus, onSelect: () => onChange({ kind: taken.kind, action: "add", preset: taken.preset }) }] : [];
       }
     : undefined;
+  const forget = hostName && mayOperate && !readOnly
+    ? (lease: NetLease): MenuAction[] => (lease.backend === "kea" ? [{ key: "forget", label: t("network.dhcp.leases.forget"), icon: Trash2, tone: "danger", onSelect: () => setForgetting(lease.address) }] : [])
+    : undefined;
+  const rowActions = adopt || forget ? (lease: NetLease): MenuAction[] => [...(adopt?.(lease) ?? []), ...(forget?.(lease) ?? [])] : undefined;
   const stats = data?.stats ?? {};
   return (
     <section data-testid="dhcp-leases">
@@ -135,11 +143,12 @@ export function LeasesCard({ hostId, network, onChange, readOnly = true }: { hos
           {data.rows.length === 0 ? (
             <Empty text={t("network.dhcp.leases.empty")} />
           ) : (
-            <DataTable bare label={t("network.dhcp.leases.title")} rows={rows} rowKey={(r) => `${r.backend}|${r.interface}|${r.address}|${r.mac}`} columns={columns} actions={adopt} empty={<Empty text={t("network.dhcp.leases.noMatch")} />} />
+            <DataTable bare label={t("network.dhcp.leases.title")} rows={rows} rowKey={(r) => `${r.backend}|${r.interface}|${r.address}|${r.mac}`} columns={columns} actions={rowActions} empty={<Empty text={t("network.dhcp.leases.noMatch")} />} />
           )}
         </>
       )}
       {!data && !error && <Empty text={t("common.loading")} />}
+      {forgetting && hostName && <KeaLeaseForget hostId={hostId} hostName={hostName} address={forgetting} onClose={() => setForgetting(null)} onDone={() => void load()} />}
     </section>
   );
 }

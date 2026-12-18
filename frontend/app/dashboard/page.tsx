@@ -17,6 +17,7 @@ import {
   RefreshCw,
   ScrollText,
   ShieldAlert,
+  Tv,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -25,8 +26,9 @@ import { usePermitted } from "@/lib/usePermissions";
 import { useLanguage } from "@/components/LanguageProvider";
 import { ApiRightsBadge, GatewayStateBadge, gatewayNumbers, isUnmonitored } from "@/components/GatewayStatus";
 import { type Language } from "@/lib/i18n";
-import { auditEntityLabel, auditLabel } from "@/lib/audit";
+import { activityStatusLabel, auditEntityLabel, auditLabel } from "@/lib/audit";
 import { HEALTH_PROBLEM_TYPES, keaHaPartnerLink } from "@/lib/dashboardProblems";
+import { AlarmActions } from "@/components/AlarmActions";
 
 const PENDING_KIND_LABELS: Record<string, string> = {
   rule: "rule",
@@ -121,6 +123,7 @@ export default function DashboardPage() {
   const router = useRouter();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [problems, setProblems] = useState<NotificationProblem[] | null>(null);
+  const [problemsTick, setProblemsTick] = useState(0);   // bumped after an alarm was acknowledged or a firewall muted: the list is asked again
   const [firmwareWarnings, setFirmwareWarnings] = useState<FirmwareWarning[] | null>(null);
   const [posture, setPosture] = useState<ComplianceHost[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -218,7 +221,7 @@ export default function DashboardPage() {
         if (active) setProblems([]);
       });
     return () => { active = false; };
-  }, [mayProblems]);
+  }, [mayProblems, problemsTick]);
 
   const healthProblems = (problems ?? []).filter((p) => HEALTH_PROBLEM_TYPES.includes(p.problem_type));
   const gatewayOrder: Record<string, number> = { offline: 0, degraded: 1, unknown: 2, forced_down: 3, online: 4 };
@@ -246,7 +249,11 @@ export default function DashboardPage() {
 
   return (
     <div>
-      <PageHeader title="Dashboard" info={t("dashboard.subtitle")} />
+      <PageHeader
+        title="Dashboard"
+        info={t("dashboard.subtitle")}
+        actions={<Link href="/wallboard" className="touch-link inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-700 hover:bg-slate-100"><Tv size={16} aria-hidden="true" />{t("wallboard.open")}</Link>}
+      />
 
       {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
 
@@ -356,14 +363,14 @@ export default function DashboardPage() {
                 <li key={index} className="py-2 text-sm">
                   <Link href={item.link} className="touch-pad flex items-center justify-between gap-3 hover:underline">
                     <span className="min-w-0 truncate">
-                      <span className="font-medium text-slate-900">{item.entity_name}</span>
+                      <span className="font-medium text-slate-900">{ts(item.entity_name)}</span>
                       <span className="text-slate-500"> · {PENDING_KIND_LABELS[item.kind] ? t(`dashboard.kinds.${PENDING_KIND_LABELS[item.kind]}`) : item.kind} · {item.host_name}</span>
                     </span>
                     <Badge tone={PENDING_STATUS_TONE[item.status] ?? "neutral"} className="shrink-0">
                       {PENDING_STATUS_LABELS[item.status] ? t(`dashboard.statuses.${PENDING_STATUS_LABELS[item.status]}`) : item.status}
                     </Badge>
                   </Link>
-                  {item.message && <p className="mt-0.5 truncate text-xs text-slate-400">{item.message}</p>}
+                  {item.message && <p className="mt-0.5 truncate text-xs text-slate-400">{ts(item.message)}</p>}
                 </li>
               ))}
             </ul>
@@ -433,6 +440,7 @@ export default function DashboardPage() {
                       </Badge>
                     </Link>
                   )}
+                  <AlarmActions problem={problem} onChanged={() => setProblemsTick((n) => n + 1)} />
                 </li>
               ))}
               {[...driftCountByCluster.entries()].map(([cluster, count]) => (
@@ -477,7 +485,7 @@ export default function DashboardPage() {
                         <span className="text-slate-500"> · {auditLabel(t, "action", item.action)}{item.host_name ? ` · ${item.host_name}` : ""}</span>
                       </span>
                       <Badge tone={item.status === "success" ? "success" : item.status === "error" ? "danger" : "neutral"} className="shrink-0">
-                        {auditLabel(t, "status", item.status, item.kind)}
+                        {activityStatusLabel(t, item)}
                       </Badge>
                     </div>
                     <p className="mt-0.5 text-xs text-slate-400">{item.actor} · {timeAgo(item.created_at, language, t)}</p>

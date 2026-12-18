@@ -24,6 +24,12 @@ class Problems(dict):
         self.preserve_prefixes: set[str] = set()
 
 
+def clear_acknowledgement(row: NotificationProblem) -> None:
+    row.acknowledged_by = None
+    row.acknowledged_at = None
+    row.ack_note = None
+
+
 async def diff_and_update(
     db: AsyncSession, problem_type: str, current: dict[str, dict]
 ) -> tuple[list[NotificationProblem], list[NotificationProblem]]:
@@ -69,6 +75,8 @@ async def diff_and_update(
             row.resolved_at = None
             row.last_notified_at = None
             row.resolved_notified_at = None
+            clear_acknowledgement(row)
+            row.suppressed_at = None
             opened.append(row)
         elif existing is None:
             row = NotificationProblem(
@@ -90,6 +98,7 @@ async def diff_and_update(
         if key not in current and not (preserve and key.startswith(preserve)):
             row.status = "resolved"
             row.resolved_at = now
+            clear_acknowledgement(row)       # "in work by X" ends with the problem; the audit trail keeps who acknowledged it
             resolved.append(row)
 
     return opened, resolved

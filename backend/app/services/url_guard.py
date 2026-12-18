@@ -27,6 +27,7 @@ import contextvars
 import ipaddress
 import logging
 import socket
+import ssl
 from urllib.parse import urlsplit
 
 import httpcore
@@ -203,10 +204,29 @@ def guarded_client(**kwargs) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=GuardedTransport(), trust_env=False, **kwargs)
 
 
+CERTIFICATE_REASON = "Zertifikat nicht vertraut (öffentliche CA nötig)"
+
+
+def _certificate_not_trusted(exc: BaseException) -> bool:
+    """Did the TLS handshake fail because the certificate does not verify (self-signed, an unknown or internal CA, wrong name)? The error chain
+    holds an ``ssl.SSLCertVerificationError``; the text is the fallback for a library that wraps it without a cause."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(current):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def failure_reason(exc: httpx.HTTPError) -> str:
     """Short, URL-free reason for a failed request (the URL often is the credential)."""
     if isinstance(exc, httpx.HTTPStatusError):
         return f"HTTP {exc.response.status_code}"
     if isinstance(exc.__cause__, BlockedAddress):
         return BLOCKED_MESSAGE
+    if _certificate_not_trusted(exc):
+        # The backend trusts the public CA bundle only (no setting for an own CA: Slack and Teams are public services anyway), so the way out is a public certificate.
+        return CERTIFICATE_REASON
     return type(exc).__name__

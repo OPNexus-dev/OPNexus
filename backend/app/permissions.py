@@ -58,7 +58,7 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("config.export", "read"), _p("config.apply", "admin"),
     _p("mcp.use", "read"), _p("metrics.read", "read"),
     # OPNexus itself
-    _p("notifications.read", "read", secret=True), _p("governance.read", "read", secret=True), _p("system_settings.read", "read", secret=True),
+    _p("notifications.read", "read", secret=True), _p("notifications.ack", "prepare"), _p("governance.read", "read", secret=True), _p("system_settings.read", "read", secret=True),
     _p("system.read", "read"), _p("system.status", "read", admin_only=True), _p("system.update", "admin"),
     _p("ha.status", "read", admin_only=True), _p("ha.manage", "admin"),
     _p("settings.read", "read"), _p("settings.view", "read", secret=True, admin_only=True), _p("settings.write", "admin"),

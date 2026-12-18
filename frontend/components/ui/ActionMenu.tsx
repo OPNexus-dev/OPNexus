@@ -39,6 +39,7 @@ export function ActionMenu({ actions, label, align = "end" }: { actions: MenuAct
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const anchorRef = useRef<{ left: number; top: number } | null>(null);      // where the button was when the menu was placed
   const ordered = orderActions(actions);
   const firstDanger = ordered.findIndex((a) => a.tone === "danger");
 
@@ -53,6 +54,7 @@ export function ActionMenu({ actions, label, align = "end" }: { actions: MenuAct
     const menu = menuRef.current;
     if (!trigger || !menu) return;
     const anchor = trigger.getBoundingClientRect();
+    anchorRef.current = { left: anchor.left, top: anchor.top };
     const size = menu.getBoundingClientRect();
     let left = align === "end" ? anchor.right - size.width : anchor.left;
     left = Math.min(Math.max(MARGIN, left), Math.max(MARGIN, window.innerWidth - size.width - MARGIN));
@@ -79,8 +81,16 @@ export function ActionMenu({ actions, label, align = "end" }: { actions: MenuAct
       const target = event.target as Node;
       if (!menuRef.current?.contains(target) && !(triggerRef.current as HTMLElement | null)?.contains(target)) close(false);
     }
-    // The menu sits at a fixed position: when the page scrolls or resizes it would float away from its button, so it closes.
-    const onMove = () => close(false);
+    // The menu sits at a fixed position: when its button moves (the page scrolls, the layout changes) it would float away from it, so it closes. A scroll or resize event that
+    // leaves the button where it was does NOT close it: a browser that scrolls the button into view for a click (a test driver, a focus change) reports that scroll AFTER the
+    // click has opened the menu, and the menu was closed again before anybody saw it open (live test J, F-J5).
+    const onMove = () => {
+      const trigger = triggerRef.current as HTMLElement | null;
+      const anchor = anchorRef.current;
+      if (!trigger || !trigger.isConnected || !anchor) { close(false); return; }
+      const now = trigger.getBoundingClientRect();
+      if (Math.abs(now.left - anchor.left) > 1 || Math.abs(now.top - anchor.top) > 1) close(false);
+    };
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onOutside);
     window.addEventListener("resize", onMove);

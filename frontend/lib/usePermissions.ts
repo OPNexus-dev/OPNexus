@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { forgetApprovalSummary } from "@/lib/approval";
 import { forgetRuleLifecycle } from "@/lib/ruleLifecycle";
+import { isWritePermission } from "@/lib/presentation";
+import { usePresentation } from "@/lib/usePresentation";
 
 // What the signed-in account may do (R29). The server decides again on every request: this only shows or greys out controls.
 // One request is shared by every component of the page; it is asked again after a minute or when the page calls
@@ -66,19 +68,29 @@ export function usePermissions(): Held {
       listeners.delete(ask);
     };
   }, []);
-  return held;
+  // Presentation mode (A11) only looks: every page that greys out its write controls for a read-only role does so here as well.
+  // (The API layer refuses writes in this mode too; this spares people a button that can only answer "not now".)
+  const presenting = usePresentation();
+  return useMemo(() => (presenting && !held.readOnly ? { ...held, readOnly: true } : held), [held, presenting]);
 }
 
 /** May the account do this? Optimistic until the answer is known: pages wrap their controls in <fieldset disabled>, and briefly
- *  enabled controls that get disabled a moment later are less confusing than everything flashing disabled for an administrator. */
-export function useCan(permission: string): boolean {
+ *  enabled controls that get disabled a moment later are less confusing than everything flashing disabled for an administrator.
+ *  While presentation mode is on, nothing that changes something may be done (the API layer answers 423), so a write permission is "not held"
+ *  here and the controls are greyed out like those of a read-only role (P12 N4). A control that stays visible and says why it is disabled passes
+ *  `showInPresentation` and checks `usePresentation()` itself. */
+export function useCan(permission: string, showInPresentation = false): boolean {
   const held = usePermissions();
+  const presenting = usePresentation();
+  if (presenting && !showInPresentation && isWritePermission(permission)) return false;
   return !held.loaded || !held.known || held.permissions.has(permission);
 }
 
-/** Strict version for what should only be shown to those who hold it (false until known). */
+/** Strict version for what should only be shown to those who hold it (false until known). Not held while presentation mode is on for a write permission. */
 export function useHolds(permission: string): boolean {
   const held = usePermissions();
+  const presenting = usePresentation();
+  if (presenting && isWritePermission(permission)) return false;
   return held.loaded && held.permissions.has(permission);
 }
 

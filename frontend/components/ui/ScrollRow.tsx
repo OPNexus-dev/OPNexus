@@ -15,6 +15,7 @@ export function ScrollRow({
   label,
   activeKey,
   layout = "row",
+  hint,
 }: {
   children: ReactNode;
   className?: string;
@@ -26,6 +27,8 @@ export function ScrollRow({
   activeKey?: string;
   /** "row": children laid out in a flex row (navigation). "block": normal block flow (a wide table inside). */
   layout?: "row" | "block";
+  /** A line under the row that says it scrolls sideways; shown only while content is cut off (the fade alone is easy to miss, esp. in dark mode). */
+  hint?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
@@ -80,6 +83,7 @@ export function ScrollRow({
       </div>
       {edges.left && <span aria-hidden="true" data-fade="left" className={clsx(fade, "left-0 bg-gradient-to-r")} />}
       {edges.right && <span aria-hidden="true" data-fade="right" className={clsx(fade, "right-0 bg-gradient-to-l")} />}
+      {hint && scrolls && <p data-testid="scroll-hint" className="border-t border-slate-100 px-4 py-1.5 text-xs text-slate-600">{hint}</p>}
     </div>
   );
 }

@@ -334,12 +334,27 @@ def _orphans(w: _World) -> list[dict]:
             items.append({"service": "dnsmasq", "ranges": ranges, "reservations": reservations})
     if w.state["kea"] is not None and w.state["kea"].enabled is False and (inv.kea_subnets or inv.kea_reservations):
         items.append({"service": "kea", "ranges": len(inv.kea_subnets), "reservations": len(inv.kea_reservations)})
+    gone = _gone_isc_sections(inv)
     if w.state["isc"] is not None and w.state["isc"].enabled is False and inv.isc is not None:
-        used = [i for i in inv.isc.interfaces if i.enabled and (_span(i.range_from, i.range_to) or i.staticmaps)]
+        used = [i for i in inv.isc.interfaces if i.enabled and i not in gone and (_span(i.range_from, i.range_to) or i.staticmaps)]
         if used:
             items.append({"service": "isc", "ranges": sum(1 for i in used if _span(i.range_from, i.range_to)),
                           "reservations": sum(len(i.staticmaps) for i in used)})
+    if gone:
+        # 1.46 (LE-9): OPNsense does not remove the DHCP section of the old ISC server when its interface is deleted; it stays in the configuration under the old
+        # name. Named whether ISC is on or off (the entry says which interfaces it was).
+        items.append({"service": "isc", "ranges": sum(1 for i in gone if _span(i.range_from, i.range_to)), "reservations": sum(len(i.staticmaps) for i in gone),
+                      "interfaces": ", ".join(i.if_ for i in gone)})
     return items
+
+
+def _gone_isc_sections(inv: DhcpInventory) -> list:
+    """The switched-on ISC sections that have a range or assignments and belong to an interface the firewall no longer has. Nothing is claimed when the
+    interface list or the ISC configuration could not be read (an empty list is no list)."""
+    if inv.isc is None or not inv.interfaces or "interfaces" in inv.unavailable:
+        return []
+    known = {i.identifier for i in inv.interfaces if i.identifier}
+    return [i for i in inv.isc.interfaces if i.enabled and i.if_ not in known and (_span(i.range_from, i.range_to) or i.staticmaps)]
 
 
 def _autocollect(w: _World) -> tuple[list[dict], bool]:

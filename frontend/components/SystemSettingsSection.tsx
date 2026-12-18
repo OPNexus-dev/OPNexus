@@ -20,7 +20,7 @@ type Draft = Record<string, string>;
 function draftOf(items: SystemSetting[]): Draft {
   const draft: Draft = {};
   for (const item of items) {
-    draft[item.key] = item.kind === "secret_url" ? "" : item.value === null ? "" : String(item.value);
+    draft[item.key] = item.kind === "secret_url" ? "" : item.kind === "list" ? JSON.stringify(item.value ?? []) : item.value === null ? "" : String(item.value);
   }
   return draft;
 }
@@ -35,6 +35,7 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
   const [draft, setDraft] = useState<Draft>({});
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [clusters, setClusters] = useState<string[]>([]);       // the cluster names the list settings offer (one tick each)
   const [version, setVersion] = useState<string | undefined>(undefined);   // R23: fingerprint of the settings these drafts were filled from
   const { conflict, capture, clear } = useEditConflict();
 
@@ -49,6 +50,12 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
     api.systemSettings().then(apply).catch((e) => setError(errorMessage(e)));
   }, [errorMessage]);
 
+  const hasList = (items ?? []).some((i) => i.kind === "list");
+  useEffect(() => {
+    if (!hasList) return;
+    api.listHosts().then((hosts) => setClusters([...new Set(hosts.map((h) => h.cluster_name).filter((n): n is string => !!n))].sort())).catch(() => setClusters([]));
+  }, [hasList]);
+
   const byGroup = useMemo(() => {
     const out: Record<string, SystemSetting[]> = {};
     for (const item of items ?? []) (out[item.group] ??= []).push(item);
@@ -59,10 +66,11 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
     if (item.source === "server") return false;
     const value = draft[item.key] ?? "";
     if (item.kind === "secret_url") return value.trim() !== "";
+    if (item.kind === "list") return value !== JSON.stringify(item.value ?? []);
     return value !== (item.value === null ? "" : String(item.value));
   }
 
-  async function save(values: Record<string, number | string | boolean | null>, label: string) {
+  async function save(values: Record<string, number | string | boolean | string[] | null>, label: string) {
     setSaving(label);
     setError("");
     try {
@@ -76,11 +84,11 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
   }
 
   function saveGroup(group: string) {
-    const values: Record<string, number | string | boolean | null> = {};
+    const values: Record<string, number | string | boolean | string[] | null> = {};
     for (const item of byGroup[group] ?? []) {
       if (!changed(item)) continue;
       const raw = (draft[item.key] ?? "").trim();
-      values[item.key] = item.kind === "bool" ? raw === "true" : item.kind === "int" || item.kind === "float" ? (raw === "" ? null : Number(raw)) : raw;
+      values[item.key] = item.kind === "list" ? (JSON.parse(raw || "[]") as string[]) : item.kind === "bool" ? raw === "true" : item.kind === "int" || item.kind === "float" ? (raw === "" ? null : Number(raw)) : raw;
     }
     if (Object.keys(values).length) void save(values, group);
   }
@@ -127,6 +135,28 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
             <input type="checkbox" aria-label={label} disabled={locked} checked={value === "true"} onChange={(e) => set(e.target.checked ? "true" : "false")} />
             {t("settings.system.boolOn")}
           </label>
+          {reset && <div className="mt-1 flex justify-end">{reset}</div>}
+        </div>
+      );
+    }
+
+    if (item.kind === "list") {
+      const chosen: string[] = JSON.parse(value || "[]");
+      const names = [...new Set([...clusters, ...chosen])].sort();
+      const toggle = (name: string, on: boolean) => set(JSON.stringify(on ? [...chosen, name].sort() : chosen.filter((n) => n !== name)));
+      return (
+        <div key={item.key} className="block text-sm sm:col-span-2" data-testid={`system-list-${item.key}`}>
+          {head}
+          <p className="mb-2 text-xs text-slate-500">{t(`settings.system.field.${item.key}.warning`)}</p>
+          {names.length === 0 && <p className="text-slate-600">{t("settings.system.noClusters")}</p>}
+          <div className="flex flex-col gap-1">
+            {names.map((name) => (
+              <label key={name} className="flex items-center gap-2 text-slate-700">
+                <input type="checkbox" aria-label={name} disabled={locked} checked={chosen.includes(name)} onChange={(e) => toggle(name, e.target.checked)} />
+                {name}
+              </label>
+            ))}
+          </div>
           {reset && <div className="mt-1 flex justify-end">{reset}</div>}
         </div>
       );

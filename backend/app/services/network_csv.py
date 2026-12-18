@@ -58,7 +58,9 @@ DELIMITERS = (",", ";", "\t")
 OPTIONAL = {"dns_host": ("enabled",)}
 BOOL_COLUMNS = ("addptr", "enabled")
 MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
-RR = re.compile(r"^[A-Z0-9]{1,10}$")
+# The record types of a host override: opnsense/core src/opnsense/mvc/app/models/OPNsense/Unbound/Unbound.xml, `host/rr` OptionValues (A, AAAA, MX, TXT). The
+# `server` of an override is a NetworkField without a netmask (`NetMaskAllowed` N); the `ip` of a dnsmasq host (Dnsmasq.xml, `hosts/ip`) is one too, as a list.
+RR_TYPES = ("A", "AAAA", "MX", "TXT")
 UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 NEWLINES = re.compile(r"\r\n|\r|\n")
 TRUE, FALSE = {"1", "true", "yes", "ja", "y"}, {"0", "false", "no", "nein", "n"}
@@ -303,8 +305,23 @@ def _plan_row(kind: str, line: int, cells: list[str], columns: list[str], index:
                     values[column] = "1" if low in TRUE else "0"
                 elif values[column]:
                     raise RowError("bool_invalid", column=column)
-            if values["rr"] and not RR.match(values["rr"]):
+            if values["rr"] and values["rr"] not in RR_TYPES:
                 raise RowError("rr_invalid")
+            if values["server"] and "server" not in flagged:      # (a formula character is refused below, with its own message)
+                try:
+                    address = ipaddress.ip_address(values["server"])
+                except ValueError:
+                    raise RowError("ip_invalid", column="server") from None
+                # An A record holds an IPv4 address, an AAAA record an IPv6 one; the other way round Unbound cannot read its own configuration
+                if (values["rr"] == "A" and address.version != 4) or (values["rr"] == "AAAA" and address.version != 6):
+                    raise RowError("ip_family", column="server", record=values["rr"])
+        if kind == "dhcp_host":
+            for part in ([] if "ip" in flagged else values["ip"].split(",")):
+                if part.strip():
+                    try:
+                        ipaddress.ip_address(part.strip())
+                    except ValueError:
+                        raise RowError("ip_invalid", column="ip") from None
         subnet_uuid: str | None = None
         if kind == "kea_reservation":
             if values["hw_address"] and values["client_id"]:

@@ -104,7 +104,7 @@ async def summary(request: Request, db: AsyncSession = Depends(get_db), user: Ad
     empty.mine_open = await db.scalar(select(func.count()).select_from(ApprovalRequest).where(*opened, ApprovalRequest.requested_by_id == user.id)) or 0
     if approval_policy.holds_decide(held):
         # What the caller could decide: the call's own right is held, the request is somebody else's (or the single-approver exception applies)
-        keys = [r.key for r in registry.ROUTES if service.decide_permission(r) in held and service.read_permission(r) in held]
+        keys = [r.key for r in registry.ROUTES if service.decide_permission(r) in held and service.may_read(r, held)]
         own = ApprovalRequest.requested_by_id != user.id
         if settings.allow_self_approval and set(await approval_policy.approver_account_ids(db)) <= {user.id}:
             own = ApprovalRequest.id.is_not(None)

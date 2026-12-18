@@ -6,7 +6,7 @@ import pytest
 from app.database import SessionLocal
 from app.schemas.network import NetDnsForward
 from app.models.notification import NotificationProblem
-from app.services import ha_sync_service, network_drift_service, notification_checks, notification_delivery, notification_settings_service
+from app.services import ha_sync_service, network_drift_cache, network_drift_service, notification_checks, notification_delivery, notification_settings_service
 from app.services.ha_sync_service import DNSMASQ, KEA, UNBOUND
 from tests import opnsense_fixtures as fx
 from tests.test_network import INTERFACES_INFO
@@ -143,6 +143,80 @@ def test_difference_on_the_sync_receiver_is_sync_pending():
     row = _rows(a, b, {"b": frozenset({"dns_forwards"})})[0]
     assert (row["status"], row["sync_receivers"]) == ("sync_pending", ["b"])
     assert row["signatures"]["a"] != row["signatures"]["b"]          # the row still says what differs
+
+
+# ── source_empty (H-fixes F-I1, live test I): the last entries of an area stay on the partner ─────────────────────────────
+
+def _host_entry(**over):
+    from app.schemas.network import NetDhcpHost
+    row = {"uuid": "h1", "host": "pc1", "domain": "example.com", "ip": "192.0.2.20", "hwaddr": "", "lease_time": "", "description": ""}
+    row.update(over)
+    return NetDhcpHost(**row)
+
+
+def _range_entry(**over):
+    from tests.test_network_drift import _range
+    return _range(**over)
+
+
+SYNC_B = {"b": frozenset({"dhcp_hosts", "dhcp_ranges", "dns_hosts"})}
+
+
+def test_the_areas_whose_last_entries_stay_are_named_when_the_sender_has_none_and_the_receiver_has_some():
+    a, b = _net(dhcp_hosts=[]), _net(dhcp_hosts=[_host_entry()])
+    assert network_drift_service.source_empty({"a": a, "b": b}, SYNC_B) == ["dhcp_hosts"]
+    a, b = _net(dhcp_ranges=[]), _net(dhcp_ranges=[_range_entry()])
+    assert network_drift_service.source_empty({"a": a, "b": b}, SYNC_B) == ["dhcp_ranges"]
+
+
+def test_an_area_where_the_sender_still_has_an_entry_or_the_receiver_has_none_or_nobody_syncs_is_not_named():
+    one, two = _host_entry(), _host_entry(uuid="h2", host="pc2")
+    assert network_drift_service.source_empty({"a": _net(dhcp_hosts=[one]), "b": _net(dhcp_hosts=[one, two])}, SYNC_B) == [], "the sync removes the second one"
+    assert network_drift_service.source_empty({"a": _net(dhcp_hosts=[]), "b": _net(dhcp_hosts=[])}, SYNC_B) == []
+    assert network_drift_service.source_empty({"a": _net(dhcp_hosts=[]), "b": _net(dhcp_hosts=[one])}, {}) == [], "no sync, no receiver"
+    assert network_drift_service.source_empty({"a": _net(dhcp_hosts=[]), "b": _net(dhcp_hosts=[one])}, {"b": frozenset({"dns_hosts"})}) == []
+    assert network_drift_service.source_empty({"a": _net(dhcp_hosts=[], unavailable=["dhcp_hosts"]), "b": _net(dhcp_hosts=[one])}, SYNC_B) == [], "unreadable: no verdict"
+
+
+def test_a_range_that_is_node_specific_does_not_count_as_an_entry_of_the_sender():
+    only_here = _range_entry(nosync=True)
+    assert network_drift_service.source_empty({"a": _net(dhcp_ranges=[only_here]), "b": _net(dhcp_ranges=[_range_entry(uuid="r2")])}, SYNC_B) == ["dhcp_ranges"]
+
+
+def test_unbound_hosts_are_never_named_their_last_entry_does_reach_the_partner():
+    """Measured live (test I and the Unbound sync test): the last Unbound host and the last Kea reservation are removed from the partner."""
+    from app.schemas.network import NetDnsHost
+    assert "dns_hosts" not in network_drift_service.LAST_ENTRIES_STAY and "kea_reservations" not in network_drift_service.LAST_ENTRIES_STAY
+    host = NetDnsHost(uuid="d1", hostname="app", domain="example.com", record_type="A", server="192.0.2.10", enabled=True, description="")
+    assert network_drift_service.source_empty({"a": _net(dns_hosts=[]), "b": _net(dns_hosts=[host])}, SYNC_B) == []
+
+
+async def test_compute_cluster_hands_the_notes_back_to_the_caller_that_asks(client, respx_mock, monkeypatch):
+    from app.services import dhcp_service
+
+    async def nets(host):
+        return _net(dhcp_hosts=[] if host.name == "a" else [_host_entry()])
+
+    async def detect(host, **kw):
+        from app.schemas.dhcp import DhcpServices, DhcpServiceState
+        off = DhcpServiceState(installed=False, enabled=False, running=False)
+        return DhcpServices(backend="none", dnsmasq=off, kea=off, isc=off)
+
+    class H:
+        def __init__(self, name):
+            self.name, self.cluster_name, self.id = name, "ha", name
+
+    async def items(hosts):
+        return {"b": frozenset({network_drift_service.ha_sync_service.DNSMASQ})}
+
+    monkeypatch.setattr(network_drift_service.network_service, "get_host_network", nets)
+    monkeypatch.setattr(network_drift_service.dhcp_service, "detect", detect)
+    monkeypatch.setattr(network_drift_service.ha_sync_service, "receiver_items", items)
+    notes: dict = {}
+    rows, compared, _ = await network_drift_service.compute_cluster([H("a"), H("b")], None, notes=notes)
+    assert compared == ["a", "b"] and notes == {"source_empty": ["dhcp_hosts"]} and [r["category"] for r in rows] == ["dhcp_hosts"], rows
+    plain, _c, _u = await network_drift_service.compute_cluster([H("a"), H("b")], None)
+    assert plain == rows, "without the out-parameter nothing changes"
 
 
 def test_without_sync_the_same_difference_is_missing():
@@ -564,14 +638,23 @@ async def test_the_whole_way_delete_on_source_pending_then_overdue_alarm(client,
     async with SessionLocal() as db:                                         # the sync never runs: 25 hours later
         await db.execute(text("UPDATE network_drift_seen SET since = now() - interval '25 hours' WHERE cluster_name = 'hj2'"))
         await db.commit()
+    network_drift_cache.clear()                                              # 25 hours are far longer than the 45 s the banner read is kept
     async with SessionLocal() as db:
         problems = await notification_checks.check_network_drift(db)
     assert problems[key]["status"] == "Sync steht seit über 24 h aus"
     assert problems[key]["missing_from"] == ["fw-jb1"] and problems[key]["present_on"] == ["fw-jb2"]
     english = notification_delivery.render_message(NotificationProblem(problem_type="network_drift", dedup_key="k", context=problems[key]), "opened", "en")[1]
     assert "status: sync pending for over 24 h" in english
+    # 1.46: the alarm says what to do (the trigger "sync with the partner now"), in both languages; a row that is only pending carries no hint
+    assert problems[key]["hinweis"] == notification_checks._SYNC_OVERDUE_HINT and "Jetzt mit dem Partner abgleichen" in problems[key]["hinweis"] and "Netzwerk › Abgleich" in problems[key]["hinweis"] and "Vergleich" not in problems[key]["hinweis"]      # H-fixes F-H4: the tab is called Abgleich
+    assert "hint: The partner has not received the change yet" in english and 'choose "Sync with the partner now"' in english
     cluster = next(c for c in (await client.get("/api/network/drift")).json()["clusters"] if c["name"] == "hj2")
     assert cluster["differences"][0]["status"] == "sync_overdue" and cluster["differences"][0]["since"]
+    # 1.46: the names with their ids (the banner opens the sync of the source), and the filter of the DNS page: only the cluster of that firewall
+    assert set(cluster["host_ids"]) == {"fw-jb1", "fw-jb2"}
+    only = (await client.get("/api/network/drift", params={"host_id": cluster["host_ids"]["fw-jb1"]})).json()["clusters"]
+    assert [c["name"] for c in only] == ["hj2"]
+    assert (await client.get("/api/network/drift", params={"host_id": "00000000-0000-4000-8000-000000000001"})).json() == {"clusters": []}
 
     monkeypatch.setattr(notification_checks.network_drift_service, "grace_period", lambda: timedelta(hours=12))
     async with SessionLocal() as db:

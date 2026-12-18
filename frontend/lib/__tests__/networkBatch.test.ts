@@ -29,7 +29,7 @@ const plan = (over: Partial<BatchPreview> = {}): BatchPreview => ({
 describe("batch limits", () => {
   it("knows the same limit and the same eight kinds as the server", () => {
     expect(BATCH_MAX_ITEMS).toBe(100);
-    expect([...BATCH_KINDS].sort()).toEqual(["dhcp_host", "dhcp_range", "dns_dot", "dns_forward", "dns_host", "dnsmasq_settings", "kea_option", "kea_peer", "kea_reservation", "kea_settings", "kea_subnet", "unbound_settings"]);
+    expect([...BATCH_KINDS].sort()).toEqual(["dhcp_host", "dhcp_range", "dns_dot", "dns_forward", "dns_host", "dnsmasq_settings", "kea_ctrl_agent", "kea_option", "kea_peer", "kea_reservation", "kea_settings", "kea_subnet", "unbound_settings"]);
     expect(BATCH_KINDS).not.toContain("vlan");
   });
 

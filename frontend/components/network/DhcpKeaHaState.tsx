@@ -19,9 +19,11 @@ export type DhcpKeaHaStateProps = {
   onState?: (state: KeaHaState) => void;
   /** Cluster row: the other node of the pair, read from ITS log (the partner value of this node's own log is only as old as its last change). */
   partnerLive?: { name: string; state: KeaHaState | null };
+  /** A setup is saved on this firewall and not applied (1.46): the log describes the running Kea, not the saved setup, so the state is marked "not current". */
+  stale?: boolean;
 };
 
-export function DhcpKeaHaState({ hostId, nodeName, onState, partnerLive }: DhcpKeaHaStateProps) {
+export function DhcpKeaHaState({ hostId, nodeName, onState, partnerLive, stale }: DhcpKeaHaStateProps) {
   const { t, errorMessage } = useLanguage();
   const [data, setData] = useState<KeaHaState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -49,6 +51,11 @@ export function DhcpKeaHaState({ hostId, nodeName, onState, partnerLive }: DhcpK
   return (
     <div className="px-5 py-2" data-testid="kea-ha-state">
       <h3 className="text-sm font-semibold text-slate-700">{nodeName ? `${t("dhcp.kea.state.title")}: ${nodeName}` : t("dhcp.kea.state.title")}</h3>
+      {stale && (
+        <p role="status" className="mt-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900" data-testid="kea-ha-state-stale">
+          {t("dhcp.kea.state.stale")}
+        </p>
+      )}
       {error && (
         <p role="alert" className="pt-1 text-sm text-slate-700" data-testid="kea-ha-state-error">
           {error}
@@ -59,7 +66,7 @@ export function DhcpKeaHaState({ hostId, nodeName, onState, partnerLive }: DhcpK
       {data?.status === "unavailable" && <p className="pt-1 text-sm text-slate-700" data-testid="kea-ha-state-unavailable">{t("dhcp.kea.state.unavailable")}</p>}
       {data?.status === "ok" && (
         <>
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 pt-1 text-sm" data-testid="kea-ha-state-facts">
+          <dl className={`grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 pt-1 text-sm${stale ? " opacity-60" : ""}`} data-testid="kea-ha-state-facts">
             <dt className="text-slate-500">{t("dhcp.kea.state.node")}</dt>
             <dd>
               <Badge tone={WORD_TONE[data.state] ?? "neutral"}>{word(data.state)}</Badge>

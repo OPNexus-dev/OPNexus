@@ -21,16 +21,19 @@ import { api, ApiError, HostNetwork } from "@/lib/api";
 import {
   DnsAcl, DnsBlocklist, HostDns, SETTING_FLAGS, aliasesByOverride, isThrottledAnswer, isUnavailable, matchesHostRow, neverRead, sectionCounts, throttleRemaining,
 } from "@/lib/dns";
+import { WaitingArea, waitingForSync } from "@/lib/haSync";
 import { Plus, RefreshCw } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { DnsBlocklists } from "./DnsBlocklists";
+import { DnsCoreUsage } from "./DnsCoreUsage";
 import { DnsCsv } from "./DnsCsv";
 import { DnsDiagnose } from "./DnsDiagnose";
 import { DnsLiveDiag } from "./DnsLiveDiag";
 import { DnsUsageHistory } from "./DnsUsageHistory";
 import { DnsWritePanels } from "./DnsWritePanels";
 import { JumpChip, Note, OnOff, ReadErrorBadge, SectionCard, ageText, readErrorText, useNow } from "./DnsBits";
+import { HaSyncBanner } from "./HaSyncNow";
 import { Empty, TableProps, dash, objectActions } from "./shared";
 
 type LoadError = "forbidden" | "failed";
@@ -69,6 +72,21 @@ export function DnsPanel({ network, onChange, readOnly, reloadKey = 0 }: TablePr
       cancelled = true;
     };
   }, [hostId, fail]);
+
+  // 1.46: rows that wait for a sync nobody started (saving on the sync source starts none): a standing line with the button. The comparison reads both nodes of the
+  // cluster of this firewall (nothing for a single firewall), so it is asked in the background and never holds the page.
+  const [waiting, setWaiting] = useState<WaitingArea[]>([]);
+  const [waitingKey, setWaitingKey] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve()
+      .then(() => api.getNetworkDrift(hostId))
+      .then((d) => !cancelled && setWaiting(d.clusters.flatMap((c) => waitingForSync(c.differences, network.host_name)).filter((a) => a.item === "unbound")))
+      .catch(() => !cancelled && setWaiting([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [hostId, network.host_name, reloadKey, waitingKey]);
 
   // After a change on this page the alias lines would be up to 15 minutes old: read again (the server may answer from its copy, that is fine).
   const firstKey = useRef(reloadKey);
@@ -159,6 +177,7 @@ export function DnsPanel({ network, onChange, readOnly, reloadKey = 0 }: TablePr
           <JumpChip target="dns-acls" label={t("network.dns.chips.acls")} count={counts?.acls} />
           <JumpChip target="dns-blocklists" label={t("network.dns.chips.blocklists")} count={counts?.blocklists} />
           <JumpChip target="dns-settings" label={t("network.dns.chips.settings")} />
+          <JumpChip target="dns-core" label={t("network.dns.chips.core")} />
           <JumpChip target="dns-diagnose" label={t("network.dns.chips.diagnose")} />
         </div>
       </div>
@@ -167,6 +186,8 @@ export function DnsPanel({ network, onChange, readOnly, reloadKey = 0 }: TablePr
           {notice.text}
         </p>
       )}
+
+      <HaSyncBanner hostId={hostId} hostName={network.host_name} areas={waiting} readOnly={readOnly} onDone={() => setWaitingKey((n) => n + 1)} />
 
       <SectionCard
         id="dns-entries"
@@ -223,6 +244,7 @@ export function DnsPanel({ network, onChange, readOnly, reloadKey = 0 }: TablePr
           <SettingsCard dns={dns} />
         </>
       )}
+      <DnsCoreUsage hostId={hostId} reloadKey={reloadKey} />
       <DnsWritePanels {...slot} />
       <DnsCsv {...slot} />
       <DnsLiveDiag {...slot} />
@@ -325,7 +347,7 @@ function SettingsCard({ dns }: { dns: HostDns }) {
         <div className="border-t border-slate-200">
           <h3 className="px-5 pt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">{t("network.dns.dnsmasq")}</h3>
           <dl className={grid} data-testid="dns-dnsmasq">
-            <Setting label={t("network.dns.setting.enabled")}><OnOff value={dns.dnsmasq.enabled} /></Setting>
+            <Setting label={t("network.dns.setting.dnsmasq_enabled")}><OnOff value={dns.dnsmasq.enabled} /></Setting>
             <Setting label={t("network.dns.setting.port")}>{dns.dnsmasq.port ?? dash}</Setting>
             <Setting label={t("network.dns.setting.regdhcp")}><OnOff value={dns.dnsmasq.regdhcp} /></Setting>
             <Setting label={t("network.dns.setting.regdhcpstatic")}><OnOff value={dns.dnsmasq.regdhcpstatic} /></Setting>

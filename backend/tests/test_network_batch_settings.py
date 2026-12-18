@@ -326,6 +326,19 @@ async def test_a_saved_batch_that_nobody_applied_is_unfinished_after_an_hour(cli
     assert "network_batch_unfinished" in _codes(late["risks"])
 
 
+@pytest.mark.asyncio
+async def test_a_saved_batch_that_a_later_apply_put_live_does_not_warn_any_more(client, respx_mock, world, monkeypatch):
+    """1.46: the warning and the HA card ask the same criterion; a saved batch overtaken by a later Kea apply is live, not "unfinished"."""
+    host_id, fw = await _env(client, respx_mock, "fw-k209b")
+    await _go(client, host_id, [PEER_A, PEER_B, HA_ON], defer_apply=True)
+    monkeypatch.setattr(svc, "SAVED_PENDING_S", -1)
+    assert "network_batch_unfinished" in _codes((await _plan(client, host_id, [dns(1)]))["risks"]), "still pending: warns"
+    world["ha_on"] = True
+    await _go(client, host_id, [subnet()])          # an ordinary batch that reconfigures Kea applies the whole section
+    assert await _pending(host_id) is None
+    assert "network_batch_unfinished" not in _codes((await _plan(client, host_id, [dns(1)]))["risks"]), "the card does not know it any more, so the preview must not warn"
+
+
 # ── the HA assistant: the peers its own batch adds ──────────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
@@ -430,3 +443,27 @@ async def test_the_ha_card_answer_carries_the_saved_batch(client, respx_mock, wo
     await _go(client, host_id, [PEER_A, PEER_B, HA_ON], defer_apply=True, label="HA setup")
     body = (await client.get(f"/api/hosts/{host_id}/dhcp/ha")).json()
     assert body["saved_batch"]["label"] == "HA setup" and body["saved_batch"]["batch_id"] and body["saved_batch"]["saved_at"]
+
+
+@pytest.mark.asyncio
+async def test_the_cluster_answer_carries_the_saved_batch_of_each_node(client, respx_mock, world, monkeypatch):
+    """1.46: the state card in the cluster row is marked "not current" for a node with a saved, not applied setup."""
+    import uuid as _uuid
+    from app.database import SessionLocal
+    from app.models.host import OpnsenseHost
+    from app.schemas.dhcp import KeaHa
+    from app.services import kea_ha_cluster, kea_ha_service
+
+    async def read(host, **kw):
+        return kea_ha_service.KeaHaRead("ok", KeaHa(enabled=True, this_server_name_effective="fw-a", explicit_name=False))
+    monkeypatch.setattr(kea_ha_service, "read", read)
+    host_id, fw = await _env(client, respx_mock, "fw-k233")
+
+    async def nodes():
+        async with SessionLocal() as db:
+            host = await db.get(OpnsenseHost, _uuid.UUID(host_id))
+            return (await kea_ha_cluster.compare(db, "c", [host])).nodes
+    assert [n.saved_batch for n in await nodes()] == [None]
+    await _go(client, host_id, [PEER_A, PEER_B, HA_ON], defer_apply=True, label="HA setup")
+    (node,) = await nodes()
+    assert node.saved_batch is not None and node.saved_batch.label == "HA setup"

@@ -57,6 +57,27 @@ def test_the_network_deviation_object_is_translated_in_english():
     assert "object: DHCP-Bereich lan|198.51.100.41|198.51.100.245" in german
 
 
+def test_the_body_reads_like_a_message_not_like_a_dump(monkeypatch):
+    """Live test B F9: no 'message:' in front of the test sentence, no raw ids, lists as 'a, b', times readable, 'dienst' in English."""
+    uuid_ = "0f6d3d7e-2a52-4b3c-9d4e-5a1b2c3d4e5f"
+    _s, body = notification_delivery.render_message(_problem("host_offline", message="Dies ist eine Testbenachrichtigung von OPNexus."), "opened", "en")
+    assert body.splitlines()[2:] == ["This is a test notification from OPNexus."]
+    _s, german = notification_delivery.render_message(_problem("host_offline", message="Dies ist eine Testbenachrichtigung von OPNexus."), "opened", "de")
+    assert german.splitlines()[2:] == ["Dies ist eine Testbenachrichtigung von OPNexus."]
+    problem = _problem("carp_split_brain", host_id=uuid_, host_names=["test-fw-1", "test-fw-2"], cluster_name="ha", vhids=[1, 3], run_at="2026-12-06T16:30:00+02:00",
+                       stumm_beendet="Die Stummschaltung ist abgelaufen, das Problem ist weiterhin offen.", dienst="unbound", deployment_id="not-a-uuid")
+    _s, body = notification_delivery.render_message(problem, "opened", "en")
+    assert uuid_ not in body and "host_id" not in body
+    assert "host_names: test-fw-1, test-fw-2" in body and "vhids: 1, 3" in body and "['" not in body
+    assert "run_at: 2026-12-06 14:30 UTC" in body
+    assert "\nThe mute has ended and the problem is still open." in body and "mute_ended" not in body
+    assert "service: unbound" in body and "dienst" not in body
+    assert "deployment_id: not-a-uuid" in body                 # only a UUID under an id key is left out
+    assert problem.context["host_id"] == uuid_ and problem.context["host_names"] == ["test-fw-1", "test-fw-2"]   # the webhook's context is untouched
+    _s, german = notification_delivery.render_message(problem, "opened", "de")
+    assert "dienst: unbound" in german and "\nDie Stummschaltung ist abgelaufen" in german
+
+
 def test_language_follows_the_running_delivery():
     token = notification_i18n.set_current("en")
     try:

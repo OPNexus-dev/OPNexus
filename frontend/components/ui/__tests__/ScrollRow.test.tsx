@@ -44,4 +44,16 @@ describe("ScrollRow", () => {
     expect(fade).toHaveAttribute("aria-hidden", "true");
     expect(fade.className).toContain("pointer-events-none");
   });
+
+  it("writes the hint line only while content is cut off (live test B F13)", () => {
+    const { container, queryByTestId } = render(<ScrollRow hint="Scroll sideways"><a href="/a">A</a></ScrollRow>);
+    expect(queryByTestId("scroll-hint")).toBeNull();                    // everything fits: no line
+    const row = container.querySelector<HTMLElement>("div.overflow-x-auto")!;
+    setGeometry(row, { scrollWidth: 900, clientWidth: 300 });
+    act(() => { row.dispatchEvent(new Event("scroll")); });
+    expect(queryByTestId("scroll-hint")).toHaveTextContent("Scroll sideways");
+    setGeometry(row, { scrollWidth: 300, clientWidth: 300 });
+    act(() => { row.dispatchEvent(new Event("scroll")); });
+    expect(queryByTestId("scroll-hint")).toBeNull();
+  });
 });

@@ -19,13 +19,13 @@ ProblemType = Literal[
     "gateway_down", "resource_threshold", "service_down", "api_rights_missing", "server_disk",
     "rollout_paused", "rollout_start_failed",
     "ha_standby_down", "ha_replication_lag", "ha_slot_retention", "ha_sync_stale", "ha_split_brain", "ha_agent_down",
-    "approval_pending", "approvals_disabled",
+    "approval_pending", "approvals_disabled", "alarm_muted",
     "rule_review_due", "rule_expiring", "rule_expiry_problem",
     "network_batch_partial",
     "dhcp_pool_exhausted",
     "kea_ha_partner",
 ]
-ChannelType = Literal["ntfy", "gotify", "telegram", "teams", "matrix"]
+ChannelType = Literal["ntfy", "gotify", "telegram", "teams", "matrix", "slack", "pushover"]
 
 
 class NotificationSettingsRead(BaseModel):
@@ -183,6 +183,41 @@ class NotificationProblemRead(BaseModel):
     resolved_at: datetime | None
     last_notified_at: datetime | None
     resolved_notified_at: datetime | None
+    # 1.46: acknowledged by a person; muted = a running mute of its firewall covers it (set by the router, not stored on the row).
+    acknowledged_by: str | None = None
+    acknowledged_at: datetime | None = None
+    ack_note: str | None = None
+    muted_until: datetime | None = None
+    # False for the alarm types no mute and no acknowledgement holds back (notification_mute_service.NEVER_MUTED).
+    mutable: bool = True
+    # The firewall the problem is about (context host_id), if it names one: the page offers "mute this firewall" only then.
+    host_id: uuid.UUID | None = None
+
+
+class AckRequest(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+
+
+class MuteCreate(BaseModel):
+    host_id: uuid.UUID
+    # Required and limited: a mute always ends (at most 7 days).
+    hours: int = Field(ge=1, le=7 * 24)
+    # Empty = every alarm type that may be muted.
+    problem_types: list[ProblemType] = Field(default_factory=list, max_length=len(ProblemType.__args__))
+    reason: str | None = Field(default=None, max_length=300)
+
+
+class MuteRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    host_id: uuid.UUID
+    host_name: str | None = None
+    problem_types: list[str]
+    until: datetime
+    reason: str | None
+    created_by: str
+    created_at: datetime
 
 
 class TestNotificationRequest(BaseModel):
@@ -202,6 +237,10 @@ class NotificationChannelRead(BaseModel):
     secret_set: bool
     created_at: datetime
     updated_at: datetime
+    # The last failed delivery since the server started, until a later one succeeds (admins only; memory, see delivery_failures). The reason names the
+    # HTTP status or the kind of error, never the address or the token.
+    last_error: str | None = None
+    last_error_at: datetime | None = None
 
 
 def _channel_name(value: str | None) -> str | None:

@@ -6,7 +6,7 @@ OPNsense API secrets stay off the database entirely.
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -21,7 +21,7 @@ DEFAULT_SERVICE_WATCHLIST = (
     "unbound", "dnsmasq", "dhcpd", "dhcpd6", "kea-dhcp4", "kea-dhcp6", "ntpd", "openvpn", "wireguard", "strongswan",
 )
 
-CHANNEL_TYPES = ("ntfy", "gotify", "telegram", "teams", "matrix")
+CHANNEL_TYPES = ("ntfy", "gotify", "telegram", "teams", "matrix", "slack", "pushover")
 
 
 class NotificationSettings(Base):
@@ -134,6 +134,31 @@ class NotificationProblem(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     resolved_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Acknowledged (1.46): somebody is looking after it. Cleared when the problem is resolved or comes back. Does not touch
+    # detection; it only keeps a message about the same open problem from going out again (see notification_mute_service).
+    acknowledged_by: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ack_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # The "opened" message was held back by an acknowledgement or a mute (1.46). While last_notified_at is empty the problem is
+    # sent as soon as nothing holds it back any more; a "resolved" message for a problem nobody was told about is dropped.
+    suppressed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class NotificationMute(Base):
+    """A time-limited mute of the notifications about ONE firewall (1.46, migration 0047). ``problem_types`` empty = every kind that may be
+    muted (see notification_mute_service.NEVER_MUTED for the ones that never are). The problems are still detected and shown in the list,
+    marked as muted; only the messages stop. The rows go with their firewall."""
+
+    __tablename__ = "notification_mutes"
+    __table_args__ = (Index("ix_notification_mutes_host_id", "host_id"), Index("ix_notification_mutes_until", "until"))
+
+    id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    host_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("opnsense_hosts.id", ondelete="CASCADE"), nullable=False)
+    problem_types: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(150), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
 
 
 class NotificationChannel(Base):

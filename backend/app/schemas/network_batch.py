@@ -133,6 +133,7 @@ class NetworkBatchResult(BaseModel):
     verified: bool
     unverified_rows: list[int] = []
     duration_ms: int
+    ha_sync: list[dict] | None = None                           # 1.46: the sync items whose partner does not have this batch yet ([{item, receivers}])
 
 
 class NetworkBatchApplied(BaseModel):

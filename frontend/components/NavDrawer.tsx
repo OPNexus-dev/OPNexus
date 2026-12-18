@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
 import { IconButton } from "@/components/ui/IconButton";
 import { Logo } from "@/components/Logo";
+import { PresentationToggle } from "@/components/Presentation";
 import { approvalsNavItem, matchesNav, NavCount, navLabelKey, useVisibleNavGroups } from "@/components/Nav";
 import { useApprovalNav } from "@/lib/approvalNav";
 import { OPEN_COMMAND_PALETTE_EVENT } from "@/lib/events";
@@ -90,6 +91,7 @@ export function NavDrawer({
           <Search size={16} aria-hidden="true" />
           <span className="flex-1">{t("nav.searchShort")}</span>
         </button>
+        <PresentationToggle variant="row" />
         <nav aria-label={t("nav.mainNavigation")} className="flex-1 overflow-y-auto px-3 py-3">
           {groups.map((group) => {
             const items = group.items.filter((item) => !item.hideInNav);

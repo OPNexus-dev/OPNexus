@@ -12,6 +12,20 @@ export function riskParams(t: Translate, risk: NetworkRisk): Record<string, stri
     const name = t(key);
     params.service = name === key ? params.service : name;
   }
+  // The area whose last entries stay on the partner (hasync_last_entries_stay): the name of the comparison's section, not its id
+  if (risk.code === "hasync_last_entries_stay" && typeof params.what === "string") {
+    const key = `network.sections.${params.what}`;
+    const name = t(key);
+    params.what = name === key ? params.what : name;
+  }
+  // The sync items the config sync copies (hasync_copies_all): ids of OPNsense's list, shown by name; an id this list does not know stays as it is.
+  if ((risk.code === "hasync_copies_all" || risk.code === "hasync_copies_all_relay" || risk.code === "hasync_copies_all_dns") && typeof params.items === "string" && params.items) {
+    params.items = params.items.split(",").map((id) => id.trim()).filter(Boolean).map((id) => {
+      const key = `hasync.item.${id}`;
+      const name = t(key);
+      return name === key ? id : name;
+    }).join(", ");
+  }
   return params;
 }
 

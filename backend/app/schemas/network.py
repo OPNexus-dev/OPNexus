@@ -132,6 +132,9 @@ class NetDhcpRange(BaseModel):
     # dnsmasq: an entry marked "nosync" is meant to differ between the HA nodes; the HA sync leaves it alone.
     nosync: bool
     description: str
+    # 1.46 V4: the interface a constructor range (an IPv6 range given as a partial address) takes its prefix from, and its router advertisement modes (comma separated)
+    constructor: str = ""
+    ra_mode: str = ""
 
 
 class NetDnsForward(BaseModel):
@@ -172,8 +175,9 @@ class HostNetwork(BaseModel):
 class NetworkChangeRequest(BaseModel):
     kind: Literal["vlan", "vip", "gateway", "route", "interface", "dns_host", "dhcp_host", "kea_subnet", "kea_reservation",
                   "tunable", "cron_job", "syslog_destination", "gateway_group", "lagg", "bridge", "loopback", "gre", "gif", "vxlan", "dns_forward", "dns_dot", "dhcp_range",
-                  "kea_settings", "unbound_settings", "dnsmasq_settings",
-                  "dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "dns_dnsbl", "kea_peer"]
+                  "kea_settings", "kea_ctrl_agent", "unbound_settings", "dnsmasq_settings",
+                  "dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "dns_dnsbl", "kea_peer",
+                  "dhcrelay_relay", "dhcrelay_dest", "kea_ddns", "kea_subnet_ddns"]
     action: Literal["add", "set", "del"]
     # Goes into a URL path, so only plain identifiers.
     uuid: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.:-]{1,64}$")
@@ -233,3 +237,4 @@ class NetworkChangeResult(BaseModel):
     mismatches: list[str]
     backup_id: str
     live_check: DnsLiveCheck | None = None      # P2-12: only for a host override (A/AAAA); extra information, never part of `verified`
+    ha_sync: list[dict] | None = None           # 1.46: the sync items whose partner does not have this change yet ([{item, receivers}]); None: nothing to say

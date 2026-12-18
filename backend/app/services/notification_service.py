@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.notification import NotificationChannel, NotificationProblem, NotificationSettings
 from app.services import ha_checks, monitor_checks, notification_channels, notification_checks, notification_dedup, notification_delivery, notification_i18n
-from app.services import network_drift_service, notification_settings_service
+from app.services import delivery_failures, network_drift_service, notification_mute_service, notification_settings_service
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +61,7 @@ _CHECKS = [
     ("kea_ha_partner", ALWAYS, notification_checks.check_kea_ha_partner),   # 1.45 K4: a Kea HA node is cut off from its partner (its own switch is the setting kea_ha_alarm_enabled)
     ("approval_pending", "approval_requests_enabled", notification_checks.check_approval_pending),
     ("approvals_disabled", ALWAYS, notification_checks.check_approvals_disabled),   # a weakened duty is always announced (F2, 1.43)
+    ("alarm_muted", ALWAYS, notification_checks.check_alarm_mutes),   # P12 M-2: a mute was set or lifted (never held back itself)
     ("rule_review_due", "rule_lifecycle_enabled", notification_checks.check_rule_review_due),
     ("rule_expiring", "rule_lifecycle_enabled", notification_checks.check_rule_expiring),
     ("rule_expiry_problem", "rule_lifecycle_enabled", notification_checks.check_rule_expiry_problem),
@@ -68,7 +69,7 @@ _CHECKS = [
 
 # Event-like problems: when they drop out of the window nothing was "fixed", so no
 # "behoben" message goes out for them.
-_NO_RESOLVED_NOTICE = {"scheduled_maintenance_failed", "rollout_start_failed", "approvals_disabled", "network_batch_partial"}
+_NO_RESOLVED_NOTICE = {"scheduled_maintenance_failed", "rollout_start_failed", "approvals_disabled", "network_batch_partial", "alarm_muted"}
 
 
 # Delivery limits (1.29): a hanging channel must neither delay the others nor hold up the check loop.
@@ -77,7 +78,7 @@ DELIVERY_CYCLE_BUDGET_SECONDS = 90.0  # everything one check cycle sends, in tot
 DELIVERY_PARALLEL = 10             # targets served at the same time within a cycle
 
 
-async def _attempt(label: str, make_call, gate: asyncio.Semaphore | None = None, started: list | None = None) -> None:
+async def _attempt(label: str, make_call, gate: asyncio.Semaphore | None = None, started: list | None = None, channel_id=None) -> None:
     """One delivery target: its own timeout, its own failure — never an exception for the caller. Texts logged
     here come from NotificationDeliveryError (names the channel and the HTTP status, never the URL or token)."""
     try:
@@ -90,14 +91,22 @@ async def _attempt(label: str, make_call, gate: asyncio.Semaphore | None = None,
         finally:
             if gate is not None:
                 gate.release()
-    except notification_delivery.NotificationDeliveryError:
+        if channel_id is not None:
+            delivery_failures.record_success(channel_id)
+    except notification_delivery.NotificationDeliveryError as exc:
         logger.exception("%s delivery failed", label)
+        if channel_id is not None:
+            delivery_failures.record_failure(channel_id, str(exc))
     except asyncio.TimeoutError:
         logger.warning("%s delivery timed out after %.0f s", label, DELIVERY_TIMEOUT_SECONDS)
+        if channel_id is not None:
+            delivery_failures.record_failure(channel_id, "Zustellung fehlgeschlagen (Zeitüberschreitung)")
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # a broken target must not take the others down
         logger.warning("%s delivery failed unexpectedly (%s)", label, type(exc).__name__)
+        if channel_id is not None:
+            delivery_failures.record_failure(channel_id, f"Zustellung fehlgeschlagen ({type(exc).__name__})")
 
 
 def _closed_by_switch(problem: NotificationProblem) -> bool:
@@ -131,7 +140,7 @@ async def _deliver(
         calls.append(_attempt(f"Email for {where}", email, gate, started))
     for channel in channels:
         calls.append(_attempt(f"Channel {channel.name} ({channel.channel_type}) for {where}",
-                              lambda channel=channel: notification_channels.send(channel, problem, transition), gate, started))
+                              lambda channel=channel: notification_channels.send(channel, problem, transition), gate, started, getattr(channel, "id", None)))
     try:
         await asyncio.gather(*calls, return_exceptions=True)
     finally:
@@ -203,6 +212,15 @@ async def run_notification_checks(db: AsyncSession) -> dict:
         )
     )).all() if enabled_types else []
     pending += [(problem, "opened") for problem in undelivered if id(problem) not in already]
+    # Mutes (1.46): the ones that ran out are removed, and a problem that is still open under one of them is announced once more
+    # (with the note that the mute ended); then whatever a running mute or an acknowledgement holds back is taken out of the list.
+    # The problems stay in the list and in the database; only the messages are held back.
+    now = _now()
+    seen = {id(problem) for problem, _transition in pending}
+    ended = [p for p in await notification_mute_service.end_expired(db, now) if p.problem_type in enabled_types and id(p) not in seen]
+    pending += [(problem, "opened") for problem in ended]
+    mutes = await notification_mute_service.active_mutes(db, now)
+    pending = [(problem, transition) for problem, transition in pending if not notification_mute_service.hold_back(problem, transition, mutes, now)]
     # Delivered once all checks ran (and in parallel): a slow target no longer holds up the checks after it.
     # The language is a context variable: every delivery task is started inside _deliver_all and copies it.
     token = notification_i18n.set_current(await notification_i18n.effective_language(db, settings_row.language))

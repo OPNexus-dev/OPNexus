@@ -191,6 +191,37 @@ def test_a_full_window_is_marked_truncated():
     assert svc.normalise({"rows": many[:3], "total": 3}).truncated is False
 
 
+# ── 1.46 V0 (F-1): the log of the shared Kea service also holds the lines of kea-dhcp6 ──────────────────────────────────────────
+
+def _v6(row, **kw):
+    """The same line as written by the DHCPv6 daemon (derived from a live row: process name and logger tag changed)."""
+    return {**row, "process_name": "kea-dhcp6", "line": row["line"].replace("kea-dhcp4", "kea-dhcp6"), **kw}
+
+
+def test_the_lines_of_kea_dhcp6_do_not_move_the_dhcpv4_card():
+    """A DHCPv6 HA pair (set up in the OPNsense interface) writes HA_STATE_TRANSITION of its own. The v4 card keeps the v4 state, whatever is newer."""
+    v4 = _rows("kea_log_ha_states_primary")
+    clean = svc.normalise({"rows": v4, "total": len(v4)}, own_name="host-a")
+    newer = _v6(_transition("2026-12-14T23:30:00", "HOT-STANDBY", "PARTNER-DOWN", "UNDEFINED"))
+    dhcp6 = _v6(_row("2026-12-14T23:30:01", "HA_LOCAL_DHCP_DISABLE local DHCP service is disabled while the host-a is in the PARTNER-DOWN state"))
+    beats = [_v6(_hb("2026-12-14T23:30:%02d" % i)) for i in range(5)]
+    mixed = svc.normalise({"rows": [dhcp6, newer, *beats, *v4], "total": 0}, own_name="host-a")
+    assert (mixed.state, mixed.partner_state, mixed.changed_at, mixed.local_dhcp) == (clean.state, clean.partner_state, clean.changed_at, clean.local_dhcp) \
+        == ("hot-standby", "ready", "2026-12-14T22:44:01", "on")
+    assert mixed.partner_interrupted is False and [e.at for e in mixed.recent] == [e.at for e in clean.recent]
+
+
+def test_the_process_can_be_asked_for_and_a_row_without_a_process_name_is_judged_by_its_logger_tag():
+    row6 = _v6(_transition("2026-12-14T23:30:00", "READY", "HOT-STANDBY", "READY"))
+    assert svc.normalise(_answer(row6), own_name="host-a").state == "unknown"
+    assert svc.normalise(_answer(row6), own_name="host-a", process="kea-dhcp6").state == "hot-standby"
+    bare = {k: v for k, v in row6.items() if k != "process_name"}
+    assert svc.normalise(_answer(bare), own_name="host-a").state == "unknown"             # logger tag `[kea-dhcp6.ha-hooks...]`
+    assert svc.normalise(_answer(bare), own_name="host-a", process="kea-dhcp6").state == "hot-standby"
+    plain = {k: v for k, v in _transition("2026-12-14T23:30:00").items() if k != "process_name"}
+    assert svc.normalise(_answer({**plain, "line": plain["line"].replace("[kea-dhcp4.ha-hooks.0x4967b6ab1010] ", "")}), own_name="host-a").state == "hot-standby"   # neither: kept, as before
+
+
 # ── privacy: nothing of a client leaves, nothing of a line is kept ────────────────────────────────────────────────────────────
 
 def test_the_per_client_lines_are_dropped_on_the_spot():

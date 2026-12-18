@@ -42,6 +42,7 @@ import {
   ArrowLeftRight,
   ClipboardCheck,
   Copy,
+  Puzzle,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -57,6 +58,7 @@ import { ScrollRow } from "@/components/ui/ScrollRow";
 import { useBreakpoint } from "@/lib/useBreakpoint";
 import { OPEN_COMMAND_PALETTE_EVENT } from "@/lib/events";
 import { useLanguage } from "@/components/LanguageProvider";
+import { PresentationToggle } from "@/components/Presentation";
 
 export type NavItem = { href: string; label: string; icon: typeof Network; keywords?: string[]; /** Reachable by search and from the settings page, but not listed in the menus (docs/DESIGN-UI-2026-11.md E5). */ hideInNav?: boolean };
 export type NavGroup = { key: string; label: string; icon: typeof Network; items: NavItem[] };
@@ -142,6 +144,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { href: "/logs", label: "Logs", icon: ScrollText, keywords: ["Firewall-Logs", "Geblockt", "Blocked", "Top Ports"] },
       { href: "/security", label: "Sicherheitslage", icon: ShieldAlert, keywords: ["Compliance", "Härtung", "Score", "Regel-Hygiene", "Any-Any", "SSH", "Sicherheit", "Prüfung"] },
+      { href: "/plugins", label: "Plugins und IDS", icon: Puzzle, keywords: ["Plugin", "Plugins", "Pakete", "Suricata", "IDS", "IPS", "Einbruchserkennung", "Regelsätze", "Plugin-Inventar", "Plugin inventory", "Intrusion detection", "Rule sets", "HA-Vergleich", "Partner"] },
       { href: "/audit", label: "Audit", icon: History, keywords: ["Deploy-Historie", "Protokoll", "Verlauf", "Änderungsbericht", "Change report", "Stichtag"] },
     ],
   },
@@ -347,6 +350,7 @@ export function Nav() {
           <Search size={16} aria-hidden="true" />
           <span className="hidden text-xs text-slate-400 sm:inline">⌘K</span>
         </button>
+        {!compact && <PresentationToggle />}
         <button
           onClick={handleLogout}
           title={t("nav.logout")}
@@ -413,7 +417,7 @@ const NAV_PERMISSION: [string, string][] = [
   ["/rules", "policy.read"], ["/analysis", "policy.read"], ["/policy-hierarchy", "policy.read"], ["/groups", "policy.read"],
   ["/aliases", "policy.read"], ["/nat", "policy.read"],
   ["/ipsec", "vpn.read"], ["/openvpn", "vpn.read"], ["/wireguard", "vpn.read"],
-  ["/certificates", "certificates.read"], ["/logs", "logs.read"], ["/security", "security.read"], ["/audit", "audit.read"],
+  ["/certificates", "certificates.read"], ["/logs", "logs.read"], ["/security", "security.read"], ["/audit", "audit.read"], ["/plugins", "hosts.read"],
   ["/updates", "maintenance.read"], ["/rollouts", "maintenance.read"], ["/users", "users.read"], ["/config", "config.export"],
   ["/overlay", "settings.read"], ["/approvals", "approvals.read"], ["/blueprints", "policy.read"],
 ];

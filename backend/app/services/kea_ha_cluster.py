@@ -50,7 +50,9 @@ async def compare(db: AsyncSession, cluster_name: str, hosts: Sequence[OpnsenseH
     # ("only one Kea runs, HA is off" is the case `kea_ha.partner_not_running` is for).
     if any(r.ha is not None and r.ha.enabled for _, r in readings):
         readings = [(h, await kea_ha_service.with_runtime(h, r) if r.status == "ok" and r.ha is not None and not r.ha.enabled else r) for h, r in readings]
-    shown = [KeaHaClusterNode(host_id=str(h.id), host_name=h.name, status=r.status, kea_ha=r.ha) for h, r in readings]
+    from app.services import network_batch_service      # here, not on top: that module reads Kea HA state too
+    shown = [KeaHaClusterNode(host_id=str(h.id), host_name=h.name, status=r.status, kea_ha=r.ha,
+                              saved_batch=await network_batch_service.saved_pending(db, h) if r.status == "ok" else None) for h, r in readings]
     readings = [(h, r) for h, r in readings if r.status == "ok"]
     findings = []
     # HA is off on every node: no check applies, so the addresses of the nodes and the HA sync are not read at all

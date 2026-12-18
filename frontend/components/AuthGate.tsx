@@ -4,13 +4,16 @@ import { CommandPalette } from "@/components/CommandPalette";
 import { LoginInfoBanner } from "@/components/LoginInfoBanner";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { Nav } from "@/components/Nav";
+import { PresentationBanner, PresentationShortcut } from "@/components/Presentation";
 import { Button } from "@/components/ui/Button";
 import { api, ApiError } from "@/lib/api";
+import { forgetPresentationMap } from "@/lib/presentation";
+import { rememberAfterLogin } from "@/lib/wallboard";
 import { useLanguage } from "@/components/LanguageProvider";
 import { APP_CODENAME, APP_VERSION } from "@/lib/version";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useCallback, useEffect, useState } from "react";
 import { approvalsNavItem, blueprintsNavItem, matchesNav, navGroups, navLabelKey } from "@/components/Nav";
 
 /**
@@ -31,6 +34,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [unreachable, setUnreachable] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
+  // Signed out (or never signed in): the stand-ins of presentation mode go with the session, and the wallboard comes back after the sign-in.
+  const toLogin = useCallback(() => {
+    forgetPresentationMap();
+    rememberAfterLogin(pathname);
+    router.replace("/login");
+  }, [pathname, router]);
+
   useEffect(() => {
     if (pathname === "/login" || pathname === "/standby") return;
     let active = true;
@@ -40,17 +50,17 @@ export function AuthGate({ children }: { children: ReactNode }) {
         if (!active) return;
         setUnreachable(false);
         setAuthenticated(state.authenticated);
-        if (!state.authenticated) router.replace("/login");
+        if (!state.authenticated) toLogin();
       })
       .catch((err) => {
         if (!active) return;
         if (err instanceof ApiError && err.code === "NODE_STANDBY") return;                      // a standby sends the browser to /standby by itself
-        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) router.replace("/login");   // only the server's "no" ends the session
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) toLogin();   // only the server's "no" ends the session
         else setUnreachable(true);                                                                // anything else (network error, 5xx): keep the session, ask again
       })
       .finally(() => { if (active) setChecked(true); });
     return () => { active = false; };
-  }, [pathname, router, attempt]);
+  }, [pathname, toLogin, attempt]);
 
   // While the check cannot be made, ask again by itself (a short network change heals without a click).
   useEffect(() => {
@@ -63,7 +73,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   // the title (and its change) to know a navigation happened and where they are. A rendered
   // <title> is hoisted into <head> by React 19 and wins over the static metadata one.
   const item = [...navGroups.flatMap((g) => g.items), approvalsNavItem, blueprintsNavItem].find((i) => matchesNav(pathname, i.href));
-  const pageName = item ? t(navLabelKey(item.href)) : pathname === "/login" ? t("login.signIn") : pathname === "/standby" ? t("standby.title") : pathname?.startsWith("/about") ? t("settings.about") : null;
+  const pageName = item ? t(navLabelKey(item.href)) : pathname === "/login" ? t("login.signIn") : pathname === "/standby" ? t("standby.title") : pathname?.startsWith("/about") ? t("settings.about") : pathname === "/wallboard" ? t("wallboard.title") : null;
   const title = <title>{pageName ? pageName.includes("OPNexus") ? pageName : `${pageName} · OPNexus` : "OPNexus"}</title>;
 
   if (pathname === "/login" || pathname === "/standby") return <>{title}{children}</>;
@@ -81,9 +91,27 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
   if (!checked || !authenticated) return null;
 
+  // The wallboard (A14) is a full-screen page of its own: no menu, no search, no banners that could cover a tile. Signing in stays
+  // required (the check above); only the frame is left away. Presentation mode still shows its band, and its shortcut works.
+  if (pathname === "/wallboard") {
+    return (
+      <>
+        {title}
+        <PresentationShortcut />
+        {/* From lg up the page is exactly the screen high (no scrolling on a wall display; the presentation band takes its share); below that it scrolls as before. */}
+        <div className="lg:flex lg:h-dvh lg:flex-col lg:overflow-hidden">
+          <PresentationBanner />
+          <main id="main-content" tabIndex={-1} className="min-h-screen outline-none lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">{children}</main>
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
       {title}
+      <PresentationBanner />
+      <PresentationShortcut />
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-slate-900 focus:shadow-lg"

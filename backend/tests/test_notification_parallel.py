@@ -2,12 +2,13 @@
 import asyncio
 import logging
 import time
+import uuid
 from types import SimpleNamespace
 
 import pytest
 
 from app.models.notification import NotificationProblem, NotificationSettings
-from app.services import notification_channels, notification_delivery, notification_service
+from app.services import delivery_failures, notification_channels, notification_delivery, notification_service
 
 
 def _channel(name):
@@ -247,3 +248,33 @@ async def test_open_problem_that_was_never_delivered_is_sent_again_next_cycle(cl
     async with SessionLocal() as db:
         await notification_service.run_notification_checks(db)          # delivered once: quiet again
     assert sent == [["retry-me"], ["retry-me"], []]
+
+
+@pytest.mark.asyncio
+async def test_the_last_failure_of_a_channel_is_kept_until_a_delivery_succeeds(monkeypatch, fast_limits):
+    """Live test B F5: a failed delivery was only in the server log. The reason (never the address or the token) is kept per channel for the settings page."""
+    delivery_failures.clear()
+    bad = SimpleNamespace(id=uuid.uuid4(), name="bad", channel_type="ntfy")
+    boom = SimpleNamespace(id=uuid.uuid4(), name="boom", channel_type="ntfy")
+    slow = SimpleNamespace(id=uuid.uuid4(), name="slow", channel_type="ntfy")
+    state = {"bad_fails": True}
+
+    async def send(channel, problem, transition):
+        if channel.name == "bad" and state["bad_fails"]:
+            raise notification_delivery.NotificationDeliveryError("Kanal „bad“ (ntfy): Zustellung fehlgeschlagen (HTTP 500)")
+        if channel.name == "boom":
+            raise RuntimeError("https://ntfy.example/secret-topic exploded")
+        if channel.name == "slow":
+            await asyncio.sleep(60)
+
+    monkeypatch.setattr(notification_channels, "send", send)
+    await notification_service._deliver(_settings(), _problem(), "opened", [bad, boom, slow])
+    assert delivery_failures.last_failure(bad.id)[1] == "Zustellung fehlgeschlagen (HTTP 500)"        # without the channel's name: the page shows that itself
+    assert delivery_failures.last_failure(boom.id)[1] == "Zustellung fehlgeschlagen (RuntimeError)"    # by type only
+    assert delivery_failures.last_failure(slow.id)[1] == "Zustellung fehlgeschlagen (Zeitüberschreitung)"
+    assert "secret-topic" not in repr(delivery_failures._failures)
+    state["bad_fails"] = False
+    await notification_service._deliver(_settings(), _problem("h2"), "opened", [bad])
+    assert delivery_failures.last_failure(bad.id) is None                                               # a later success clears it
+    assert delivery_failures.last_failure(boom.id) is not None
+    delivery_failures.clear()

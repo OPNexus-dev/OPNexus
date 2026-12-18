@@ -141,6 +141,15 @@ async def compute(route: registry.Route, db: AsyncSession, obj, *, host: Opnsens
             raise api_error(502, ErrorCode.HOST_REQUEST_FAILED, host=obj.name) from exc
         return digest(ident, basis, _host_state(obj))
 
+    if kind == "dhcp_lease":
+        # The token covers the lease as it is now (address, interface, kind and a hash of the device): a request whose lease changed hands is outdated.
+        body = _payload_dict(payload)
+        try:
+            basis = (await registry.preview_of(route, db, obj, payload=body))["token"]
+        except OpnsenseAPIError as exc:
+            raise api_error(502, ErrorCode.HOST_REQUEST_FAILED, host=obj.name) from exc
+        return digest(ident, basis, _host_state(obj))
+
     if kind == "hierarchy_group":
         from app.services.policy_hierarchy_deploy_service import reassert_targets
         targets = await reassert_targets(db, obj)

@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     # ── Kea HA alarm (app/services/notification_checks.py, 1.45 K4) ──
     # "Kea HA: partner not reachable" opens when a node of a Kea HA pair has been cut off from its partner for this many minutes (by the lines of its own Kea log).
     kea_ha_alarm_enabled: bool = True
+    ha_auto_sync_clusters: list[str] = []      # 1.46: clusters whose changes OPNexus syncs to the partner itself (Settings > Operation); none by default
     kea_ha_alarm_minutes: int = 5
 
     # ── Name and address sampler (app/services/naming_sampler.py, P2-08) ──

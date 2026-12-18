@@ -67,6 +67,13 @@ def test_sync_items_and_target_read_the_answer_in_every_shape(answer, expected_i
     assert ha_sync_service.has_sync_target(answer) is expected_target
 
 
+def test_the_ids_of_relay_and_radvd_are_the_ids_of_the_firewalls_own_sync_list():
+    """1.46 V0: the two constants name items of the live list (fixture core_hasync_get_source); a typo would make every role "none"."""
+    live = set(fx.load("core_hasync_get_source")["hasync"]["syncitems"])
+    assert (ha_sync_service.DHCRELAY, ha_sync_service.RADVD) == ("dhcrelay", "radvd")
+    assert {ha_sync_service.DHCRELAY, ha_sync_service.RADVD, ha_sync_service.KEA, ha_sync_service.UNBOUND, ha_sync_service.DNSMASQ} <= live
+
+
 @pytest.mark.asyncio
 async def test_role_is_source_when_this_node_syncs_the_item(client, respx_mock):
     await _add(client, respx_mock, "fw-s1", A)

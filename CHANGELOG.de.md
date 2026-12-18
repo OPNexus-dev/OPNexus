@@ -37,6 +37,8 @@ ansteht): Florence, Geneva.
 
 ## [Unveröffentlicht]
 
+- **Lizenz: AGPL-3.0 statt PolyForm Shield.** Ab dem nächsten Release steht OPNexus unter der GNU Affero General Public License v3.0 (Open Source, von der OSI anerkannt). Weiterverkauf und der Einsatz durch Dienstleister für die Firewalls ihrer Kunden sind erlaubt; wer eine veränderte Version weitergibt oder über ein Netzwerk anbietet, muss den Quelltext der Änderungen unter derselben Lizenz anbieten. Die Versionen bis 1.45.x bleiben für alle, die sie erhalten haben, unter PolyForm Shield. Neu: `CONTRIBUTING.md` und eine Beitragsvereinbarung (`CLA.md`), damit Beiträge später weiterlizenziert werden können.
+
 - **Hostseite einer Rolle, die nur Hosts lesen darf.** Eine eigene Rolle mit `hosts.read`, aber ohne `policy.read`, sah auf *Hosts* „Deine Rolle enthält dieses Recht nicht“ statt ihrer Firewalls: Die Seite fragte die Hierarchie-Gruppen (nur eine Spalte und ein Formularfeld) zusammen mit der Hostliste ab, und deren Ablehnung ließ die ganze Seite scheitern. Ohne `policy.read` werden die Gruppen nicht mehr abgefragt.
 
 ## [1.43.1] "Edinburgh" — 2026-12-07

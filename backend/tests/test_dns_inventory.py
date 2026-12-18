@@ -179,7 +179,7 @@ async def test_a_refresh_reads_settings_and_dnsmasq_once_and_stores_the_whitelis
     calls = _mock(respx_mock)
     body = (await client.post(f"/api/hosts/{host_id}/dns/refresh")).json()
     assert body["source"] == "settings" and body["error"] is None and body["fetched_at"] and body["unavailable"] == []
-    assert body["settings"]["port"] == 53 and body["dnsmasq"] == {"enabled": True, "port": 53053, "regdhcp": False, "regdhcpstatic": False}
+    assert body["settings"]["port"] == 53 and body["dnsmasq"] == {"enabled": True, "port": 53053, "regdhcp": False, "regdhcpstatic": False, "interfaces": ["lan"], "no_dhcp_interfaces": []}
     assert (calls["settings"].call_count, calls["dnsmasq"].call_count, calls["hosts"].call_count) == (1, 1, 0)
     row = await _row(host_id)
     assert row.area == "dns" and row.error is None and row.data["settings"]["enabled"] is True
@@ -533,7 +533,9 @@ def test_the_dns_routes_are_all_in_the_table_and_only_refresh_is_a_post_that_rea
         # P2-12: the upstream state (infra cache) and the effective local data (can hold DHCP client names: hosts.leases)
         ("GET", "/api/hosts/{host_id}/dns/upstreams"): ("hosts.read", ""), ("GET", "/api/hosts/{host_id}/dns/localdata"): ("hosts.leases", ""),
         # P2-08: the numbers of the sampler (queries, cache hits), no personal data
-        ("GET", "/api/hosts/{host_id}/dns/usage"): ("hosts.read", "")}
+        ("GET", "/api/hosts/{host_id}/dns/usage"): ("hosts.read", ""),
+        # 1.46 S3-1/S3-2: who uses this firewall as DNS (a read) and the counter-test (a POST that only asks, like the other two tests)
+        ("GET", "/api/hosts/{host_id}/dns/core-usage"): ("hosts.read", ""), ("POST", "/api/hosts/{host_id}/dns/core-probe"): ("hosts.prepare", "")}
 
 
 def test_nothing_in_the_inventory_writes_to_a_firewall():

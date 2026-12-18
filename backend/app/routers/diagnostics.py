@@ -9,6 +9,7 @@ from app.database import get_db
 from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
 from app.services import diagnostics_service
+from app.services.dns_diagnostics import LOCAL_RESOLVER
 
 router = APIRouter(prefix="/hosts/{host_id}/diagnostics", tags=["diagnostics"])
 IpProto = Literal["inet", "inet6"]
@@ -65,4 +66,6 @@ async def portprobe(host_id: uuid.UUID, p: PortprobeRequest, db: AsyncSession = 
 
 @router.post("/dns")
 async def dns(host_id: uuid.UUID, p: DnsRequest, db: AsyncSession = Depends(get_db)):
-    return await diagnostics_service.dns_lookup(await _host(db, host_id), p.name, p.server)
+    # Without a server the firewall's own DNS service answers, as on the DNS page (1.46, LE-7): `drill` with no server picked one of the resolver list per record
+    # type (A from the upstream, AAAA from 127.0.0.1), so two lines of one answer came from different servers. The answer names the server of each type.
+    return await diagnostics_service.dns_lookup(await _host(db, host_id), p.name, p.server or LOCAL_RESOLVER)

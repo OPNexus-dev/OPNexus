@@ -278,6 +278,25 @@
    "type": "check"
   },
   {
+   "name": "cnames",
+   "type": "text",
+   "hint": "network.hint.dnsmasqNames"
+  },
+  {
+   "name": "aliases",
+   "type": "text",
+   "hint": "network.hint.dnsmasqNames"
+  },
+  {
+   "name": "set_tag",
+   "type": "select",
+   "label": "network.field.setTag"
+  },
+  {
+   "name": "comments",
+   "type": "text"
+  },
+  {
    "name": "descr",
    "type": "text"
   }
@@ -374,6 +393,40 @@
    "type": "multiselect",
    "label": "network.field.ownOptions",
    "hint": "network.hint.ownOptions"
+  },
+  {
+   "name": "interface",
+   "type": "select",
+   "hint": "network.hint.keaSubnetInterface"
+  },
+  {
+   "name": "match_code",
+   "type": "select"
+  },
+  {
+   "name": "match_encoding",
+   "type": "select"
+  },
+  {
+   "name": "match_data",
+   "type": "text"
+  },
+  {
+   "name": "allocator",
+   "type": "select",
+   "hint": "network.hint.keaAllocator"
+  },
+  {
+   "name": "option_data.v6_only_preferred",
+   "type": "text",
+   "hint": "network.hint.keaV6Only",
+   "pattern": "^[0-9]{1,10}$"
+  },
+  {
+   "name": "option_data.v4_dnr",
+   "type": "text",
+   "hint": "network.hint.keaDnr",
+   "pattern": "^[^\"\\n\\r]{0,255}$"
   }
  ],
  "kea_reservation": [
@@ -765,8 +818,68 @@
    "type": "text"
   },
   {
+   "name": "set_tag",
+   "type": "select",
+   "label": "network.field.setTag"
+  },
+  {
+   "name": "nosync",
+   "type": "check"
+  },
+  {
    "name": "description",
    "type": "text"
+  },
+  {
+   "name": "mode",
+   "type": "multiselect",
+   "label": "network.field.rangeMode",
+   "hint": "network.hint.rangeMode"
+  },
+  {
+   "name": "constructor",
+   "type": "select",
+   "group": "ipv6",
+   "hint": "network.hint.rangeConstructor"
+  },
+  {
+   "name": "prefix_len",
+   "type": "text",
+   "group": "ipv6",
+   "hint": "network.hint.rangePrefixLen",
+   "pattern": "^[0-9]{0,2}$"
+  },
+  {
+   "name": "ra_mode",
+   "type": "multiselect",
+   "group": "ra",
+   "hint": "network.hint.raMode"
+  },
+  {
+   "name": "ra_priority",
+   "type": "select",
+   "group": "ra"
+  },
+  {
+   "name": "ra_mtu",
+   "type": "text",
+   "group": "ra",
+   "hint": "network.hint.raMtu",
+   "pattern": "^[0-9]{0,5}$"
+  },
+  {
+   "name": "ra_interval",
+   "type": "text",
+   "group": "ra",
+   "hint": "network.hint.raInterval",
+   "pattern": "^[0-9]{0,4}$"
+  },
+  {
+   "name": "ra_router_lifetime",
+   "type": "text",
+   "group": "ra",
+   "hint": "network.hint.raLifetime",
+   "pattern": "^[0-9]{0,4}$"
   }
  ],
  "gif": [
@@ -912,6 +1025,11 @@
    "type": "text"
   },
   {
+   "name": "ipset",
+   "type": "select",
+   "hint": "network.hint.dnsmasqIpset"
+  },
+  {
    "name": "descr",
    "type": "text"
   }
@@ -919,112 +1037,493 @@
  "unbound_settings": [
   {
    "name": "general.dnssec",
-   "type": "check"
+   "type": "check",
+   "group": "general"
   },
   {
    "name": "general.regdhcp",
-   "type": "check"
+   "type": "check",
+   "group": "general"
   },
   {
    "name": "general.regdhcpstatic",
-   "type": "check"
+   "type": "check",
+   "group": "general"
   },
   {
    "name": "general.regdhcpdomain",
-   "type": "text"
+   "type": "text",
+   "group": "general"
+  },
+  {
+   "name": "general.stats",
+   "type": "check",
+   "group": "general"
+  },
+  {
+   "name": "general.dns64",
+   "type": "check",
+   "group": "general"
+  },
+  {
+   "name": "general.dns64prefix",
+   "type": "text",
+   "group": "general",
+   "hint": "network.hint.dnsDns64Prefix"
+  },
+  {
+   "name": "general.noarecords",
+   "type": "check",
+   "group": "general"
+  },
+  {
+   "name": "general.noreglladdr6",
+   "type": "check",
+   "group": "general"
+  },
+  {
+   "name": "general.noregrecords",
+   "type": "check",
+   "group": "general"
+  },
+  {
+   "name": "general.txtsupport",
+   "type": "check",
+   "group": "general"
+  },
+  {
+   "name": "general.cacheflush",
+   "type": "check",
+   "group": "general"
+  },
+  {
+   "name": "general.safesearch",
+   "type": "check",
+   "group": "general"
+  },
+  {
+   "name": "general.local_zone_type",
+   "type": "select",
+   "group": "general"
+  },
+  {
+   "name": "general.enable_wpad",
+   "type": "check",
+   "group": "general"
+  },
+  {
+   "name": "acls.default_action",
+   "type": "select",
+   "group": "general"
+  },
+  {
+   "name": "forwarding.enabled",
+   "type": "check",
+   "group": "general"
   },
   {
    "name": "advanced.hideidentity",
-   "type": "check"
+   "type": "check",
+   "group": "advanced"
   },
   {
    "name": "advanced.hideversion",
-   "type": "check"
+   "type": "check",
+   "group": "advanced"
   },
   {
    "name": "advanced.prefetch",
-   "type": "check"
+   "type": "check",
+   "group": "advanced"
   },
   {
    "name": "advanced.prefetchkey",
-   "type": "check"
+   "type": "check",
+   "group": "advanced"
   },
   {
    "name": "advanced.dnssecstripped",
-   "type": "check"
+   "type": "check",
+   "group": "advanced"
   },
   {
    "name": "advanced.privateaddress",
    "type": "text",
+   "group": "advanced",
    "hint": "network.hint.dnsPrivateAddress"
   },
   {
    "name": "advanced.privatedomain",
    "type": "text",
+   "group": "advanced",
    "hint": "network.hint.dnsList"
   },
   {
    "name": "advanced.insecuredomain",
    "type": "text",
+   "group": "advanced",
    "hint": "network.hint.dnsList"
   },
   {
    "name": "advanced.logqueries",
-   "type": "check"
+   "type": "check",
+   "group": "advanced"
   },
   {
    "name": "advanced.logreplies",
-   "type": "check"
+   "type": "check",
+   "group": "advanced"
   },
   {
-   "name": "acls.default_action",
-   "type": "select"
+   "name": "advanced.belownxdomain",
+   "type": "check",
+   "group": "advanced"
   },
   {
-   "name": "forwarding.enabled",
-   "type": "check"
+   "name": "advanced.aggressivensec",
+   "type": "check",
+   "group": "advanced"
+  },
+  {
+   "name": "advanced.qnameminstrict",
+   "type": "check",
+   "group": "advanced"
+  },
+  {
+   "name": "advanced.serveexpired",
+   "type": "check",
+   "group": "advanced"
+  },
+  {
+   "name": "advanced.serveexpiredreplyttl",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsSeconds",
+   "pattern": "^(0|[1-9][0-9]{0,9})$"
+  },
+  {
+   "name": "advanced.serveexpiredttl",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsServeExpiredTtl",
+   "pattern": "^(0|[1-9][0-9]{0,9})$"
+  },
+  {
+   "name": "advanced.serveexpiredttlreset",
+   "type": "check",
+   "group": "advanced"
+  },
+  {
+   "name": "advanced.serveexpiredclienttimeout",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsMillis",
+   "pattern": "^(0|[1-9][0-9]{0,9})$"
+  },
+  {
+   "name": "advanced.extendedstatistics",
+   "type": "check",
+   "group": "advanced"
+  },
+  {
+   "name": "advanced.logtagqueryreply",
+   "type": "check",
+   "group": "advanced"
+  },
+  {
+   "name": "advanced.logservfail",
+   "type": "check",
+   "group": "advanced"
+  },
+  {
+   "name": "advanced.loglocalactions",
+   "type": "check",
+   "group": "advanced"
+  },
+  {
+   "name": "advanced.logverbosity",
+   "type": "select",
+   "group": "advanced"
+  },
+  {
+   "name": "advanced.valloglevel",
+   "type": "select",
+   "group": "advanced"
+  },
+  {
+   "name": "advanced.msgcachesize",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsMemSize",
+   "pattern": "^[1-9][0-9]{0,9}[kKmMgG]?$"
+  },
+  {
+   "name": "advanced.rrsetcachesize",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsMemSize",
+   "pattern": "^[1-9][0-9]{0,9}[kKmMgG]?$"
+  },
+  {
+   "name": "advanced.outgoingnumtcp",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsTcpBuffers",
+   "pattern": "^([0-9]{1,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$"
+  },
+  {
+   "name": "advanced.incomingnumtcp",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsTcpBuffers",
+   "pattern": "^([0-9]{1,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$"
+  },
+  {
+   "name": "advanced.numqueriesperthread",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsNumQueries",
+   "pattern": "^([1-9][0-9]{0,5}|1000000)$"
+  },
+  {
+   "name": "advanced.outgoingrange",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsOutgoingRange",
+   "pattern": "^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$"
+  },
+  {
+   "name": "advanced.jostletimeout",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsMillis",
+   "pattern": "^(0|[1-9][0-9]{0,9})$"
+  },
+  {
+   "name": "advanced.discardtimeout",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsMillis",
+   "pattern": "^(0|[1-9][0-9]{0,9})$"
+  },
+  {
+   "name": "advanced.cachemaxttl",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsMaxTtl",
+   "pattern": "^[1-9][0-9]{0,9}$"
+  },
+  {
+   "name": "advanced.cachemaxnegativettl",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsSeconds",
+   "pattern": "^(0|[1-9][0-9]{0,9})$"
+  },
+  {
+   "name": "advanced.cacheminttl",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsSeconds",
+   "pattern": "^(0|[1-9][0-9]{0,9})$"
+  },
+  {
+   "name": "advanced.infrahostttl",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsSeconds",
+   "pattern": "^(0|[1-9][0-9]{0,9})$"
+  },
+  {
+   "name": "advanced.infrakeepprobing",
+   "type": "check",
+   "group": "advanced"
+  },
+  {
+   "name": "advanced.infracachenumhosts",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsInfraHosts",
+   "pattern": "^([1-9][0-9]{0,6}|10000000)$"
+  },
+  {
+   "name": "advanced.unwantedreplythreshold",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsUnwantedThreshold",
+   "pattern": "^(0|[1-9][0-9]{0,9})$"
   }
  ],
  "dnsmasq_settings": [
   {
    "name": "domain_needed",
-   "type": "check"
+   "type": "check",
+   "group": "general"
   },
   {
    "name": "no_private_reverse",
-   "type": "check"
+   "type": "check",
+   "group": "general"
   },
   {
    "name": "strict_order",
-   "type": "check"
+   "type": "check",
+   "group": "general"
   },
   {
    "name": "dnssec",
-   "type": "check"
+   "type": "check",
+   "group": "general"
   },
   {
    "name": "regdhcp",
-   "type": "check"
+   "type": "check",
+   "group": "general"
   },
   {
    "name": "regdhcpstatic",
-   "type": "check"
+   "type": "check",
+   "group": "general"
   },
   {
    "name": "regdhcpdomain",
-   "type": "text"
+   "type": "text",
+   "group": "general"
+  },
+  {
+   "name": "no_resolv",
+   "type": "check",
+   "group": "general"
+  },
+  {
+   "name": "no_hosts",
+   "type": "check",
+   "group": "general"
+  },
+  {
+   "name": "expand_hosts",
+   "type": "check",
+   "group": "general"
+  },
+  {
+   "name": "dhcpfirst",
+   "type": "check",
+   "group": "general"
+  },
+  {
+   "name": "log_queries",
+   "type": "check",
+   "group": "general"
+  },
+  {
+   "name": "strictbind",
+   "type": "check",
+   "group": "advanced"
+  },
+  {
+   "name": "dns_forward_max",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsmasqForwardMax",
+   "pattern": "^[1-9][0-9]{0,9}$"
+  },
+  {
+   "name": "cache_size",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsmasqCacheSize",
+   "pattern": "^([0-9]{1,7}|10000000)$"
+  },
+  {
+   "name": "local_ttl",
+   "type": "text",
+   "group": "advanced",
+   "hint": "network.hint.dnsSeconds",
+   "pattern": "^(0|[1-9][0-9]{0,9})$"
+  },
+  {
+   "name": "add_mac",
+   "type": "select",
+   "group": "advanced"
+  },
+  {
+   "name": "add_subnet",
+   "type": "check",
+   "group": "advanced"
+  },
+  {
+   "name": "strip_subnet",
+   "type": "check",
+   "group": "advanced"
+  },
+  {
+   "name": "no_ident",
+   "type": "check",
+   "group": "advanced"
   },
   {
    "name": "dhcp.domain",
-   "type": "text"
+   "type": "text",
+   "group": "dhcp"
   },
   {
    "name": "dhcp.authoritative",
-   "type": "check"
+   "type": "check",
+   "group": "dhcp"
   },
   {
    "name": "dhcp.fqdn",
-   "type": "check"
+   "type": "check",
+   "group": "dhcp"
+  },
+  {
+   "name": "dhcp.local",
+   "type": "check",
+   "group": "dhcp"
+  },
+  {
+   "name": "dhcp.lease_max",
+   "type": "text",
+   "group": "dhcp",
+   "hint": "network.hint.dnsmasqLeaseMax",
+   "pattern": "^[1-9][0-9]{0,9}$"
+  },
+  {
+   "name": "dhcp.default_fw_rules",
+   "type": "check",
+   "group": "dhcp"
+  },
+  {
+   "name": "dhcp.reply_delay",
+   "type": "text",
+   "group": "dhcp",
+   "hint": "network.hint.dnsmasqReplyDelay",
+   "pattern": "^([0-9]|[1-5][0-9]|60)$"
+  },
+  {
+   "name": "dhcp.enable_ra",
+   "type": "check",
+   "group": "dhcp"
+  },
+  {
+   "name": "dhcp.host_ping",
+   "type": "check",
+   "group": "dhcp"
+  },
+  {
+   "name": "dhcp.nosync",
+   "type": "check",
+   "group": "dhcp"
+  },
+  {
+   "name": "dhcp.log_dhcp",
+   "type": "check",
+   "group": "dhcp"
+  },
+  {
+   "name": "dhcp.log_quiet",
+   "type": "check",
+   "group": "dhcp"
   }
  ],
  "kea_option": [
@@ -1136,6 +1635,55 @@
    "label": "network.field.dhcpTagName"
   }
  ],
+ "dhcrelay_dest": [
+  {
+   "name": "name",
+   "type": "text"
+  },
+  {
+   "name": "server",
+   "type": "text",
+   "label": "network.field.relayServers",
+   "hint": "network.hint.relayServers"
+  }
+ ],
+ "dhcrelay_relay": [
+  {
+   "name": "enabled",
+   "type": "check"
+  },
+  {
+   "name": "interface",
+   "type": "select"
+  },
+  {
+   "name": "destination",
+   "type": "select",
+   "hint": "network.hint.relayDestination"
+  },
+  {
+   "name": "agent_info",
+   "type": "check",
+   "hint": "network.hint.relayAgentInfo"
+  },
+  {
+   "name": "circuit_id",
+   "type": "text",
+   "hint": "network.hint.relayCircuit",
+   "pattern": "^\\S{0,255}$"
+  },
+  {
+   "name": "remote_id",
+   "type": "text",
+   "hint": "network.hint.relayCircuit",
+   "pattern": "^\\S{0,255}$"
+  },
+  {
+   "name": "carp_depend_on",
+   "type": "select",
+   "hint": "network.hint.relayCarp"
+  }
+ ],
  "kea_settings": [
   {
    "name": "general.enabled",
@@ -1155,6 +1703,70 @@
    "name": "general.fwrules",
    "type": "check",
    "hint": "network.hint.keaFwrules"
+  },
+  {
+   "name": "general.dhcp_socket_type",
+   "type": "select",
+   "hint": "network.hint.keaSocketType"
+  },
+  {
+   "name": "general.compatibility",
+   "type": "multiselect",
+   "hint": "network.hint.keaCompat"
+  },
+  {
+   "name": "general.decline_probation_period",
+   "type": "text",
+   "hint": "network.hint.keaDefaultEmpty",
+   "pattern": "^[0-9]{0,10}$"
+  },
+  {
+   "name": "general.service_sockets_max_retries",
+   "type": "text",
+   "hint": "network.hint.keaDefaultEmpty",
+   "pattern": "^[0-9]{0,10}$"
+  },
+  {
+   "name": "general.service_sockets_retry_wait_time",
+   "type": "text",
+   "hint": "network.hint.keaDefaultEmpty",
+   "pattern": "^[0-9]{0,10}$"
+  },
+  {
+   "name": "lexpire.hold_reclaimed_time",
+   "type": "text",
+   "hint": "network.hint.keaDefaultEmpty",
+   "pattern": "^[0-9]{0,10}$"
+  },
+  {
+   "name": "lexpire.reclaim_timer_wait_time",
+   "type": "text",
+   "hint": "network.hint.keaDefaultEmpty",
+   "pattern": "^([1-9][0-9]{0,9})?$"
+  },
+  {
+   "name": "lexpire.flush_reclaimed_timer_wait_time",
+   "type": "text",
+   "hint": "network.hint.keaDefaultEmpty",
+   "pattern": "^[0-9]{0,10}$"
+  },
+  {
+   "name": "lexpire.max_reclaim_time",
+   "type": "text",
+   "hint": "network.hint.keaDefaultEmpty",
+   "pattern": "^[0-9]{0,10}$"
+  },
+  {
+   "name": "lexpire.max_reclaim_leases",
+   "type": "text",
+   "hint": "network.hint.keaDefaultEmpty",
+   "pattern": "^[0-9]{0,10}$"
+  },
+  {
+   "name": "lexpire.unwarned_reclaim_cycles",
+   "type": "text",
+   "hint": "network.hint.keaDefaultEmpty",
+   "pattern": "^[0-9]{0,10}$"
   },
   {
    "name": "ha.enabled",
@@ -1245,6 +1857,112 @@
    "type": "text",
    "hint": "network.hint.keaPeerUrl",
    "pattern": "^https?:\\/\\/[^\\s@]+$"
+  }
+ ],
+ "kea_ctrl_agent": [
+  {
+   "name": "general.enabled",
+   "type": "check",
+   "hint": "network.hint.keaCtrlAgent",
+   "label": "network.field.agentEnabled"
+  },
+  {
+   "name": "general.http_host",
+   "type": "text",
+   "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$"
+  },
+  {
+   "name": "general.http_port",
+   "type": "text",
+   "pattern": "^[0-9]{1,5}$"
+  }
+ ],
+ "kea_ddns": [
+  {
+   "name": "general.enabled",
+   "type": "check",
+   "label": "network.field.ddnsEnabled",
+   "hint": "network.hint.keaDdnsAgent"
+  },
+  {
+   "name": "general.server_ip",
+   "type": "text",
+   "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$"
+  },
+  {
+   "name": "general.server_port",
+   "type": "text",
+   "pattern": "^[0-9]{1,5}$"
+  }
+ ],
+ "kea_subnet_ddns": [
+  {
+   "name": "ddns_forward_zone",
+   "type": "text",
+   "hint": "network.hint.keaDdnsZone"
+  },
+  {
+   "name": "ddns_reverse_zone",
+   "type": "text"
+  },
+  {
+   "name": "ddns_qualifying_suffix",
+   "type": "text"
+  },
+  {
+   "name": "ddns_dns_server",
+   "type": "text",
+   "hint": "network.hint.keaDdnsServer"
+  },
+  {
+   "name": "ddns_dns_port",
+   "type": "text",
+   "pattern": "^[0-9]{1,5}$"
+  },
+  {
+   "name": "ddns_domain_key_name",
+   "type": "text",
+   "hint": "network.hint.keaDdnsKeyName"
+  },
+  {
+   "name": "ddns_domain_key_secret",
+   "type": "password",
+   "hint": "network.hint.keaDdnsSecret",
+   "setFlag": "ddns_domain_key_secret_set"
+  },
+  {
+   "name": "ddns_domain_key_algorithm",
+   "type": "select"
+  },
+  {
+   "name": "ddns_remove_key",
+   "type": "check",
+   "virtual": true,
+   "removes": [
+    "ddns_domain_key_name",
+    "ddns_domain_key_secret",
+    "ddns_domain_key_algorithm"
+   ],
+   "when": {
+    "field": "ddns_domain_key_secret_set",
+    "value": "1"
+   }
+  },
+  {
+   "name": "ddns_override_no_update",
+   "type": "check"
+  },
+  {
+   "name": "ddns_override_client_update",
+   "type": "check"
+  },
+  {
+   "name": "ddns_update_on_renew",
+   "type": "check"
+  },
+  {
+   "name": "ddns_conflict_resolution_mode",
+   "type": "select"
   }
  ]
 }

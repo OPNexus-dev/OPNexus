@@ -646,7 +646,7 @@ async def test_no_secret_reaches_the_plan_and_an_add_records_its_object_only_for
     _seed_a(fw)
     await _single(client, host_id, {"kind": "dns_host", "action": "set", "uuid": A, "fields": {"server": "192.0.2.99"}})
     assert "result_uuid" not in (await _final(host_id)).details
-    assert set(svc.BATCH_KINDS) - {"kea_settings", "unbound_settings", "dnsmasq_settings"} == {"dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "kea_peer"}      # P2-20 added kea_option, 1.45 K2 kea_peer
+    assert set(svc.BATCH_KINDS) - {"kea_settings", "kea_ctrl_agent", "unbound_settings", "dnsmasq_settings"} == {"dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "kea_peer"}      # P2-20 added kea_option, 1.45 K2 kea_peer
 
 
 # ── H1: the same entry is not taken back twice, and a re-created object is not duplicated ────────────────────────────────────────

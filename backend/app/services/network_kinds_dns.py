@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
 from app.services import backup_store, dns_inventory, ha_sync_service, opnsense_client
+from app.services import network_kinds_dns_settings as dns_settings
 from app.services.network_kinds_core import flatten, memoized, risk
 from app.services.opnsense_client import OpnsenseAPIError, OpnsenseForbiddenError
 
@@ -33,8 +34,9 @@ FIELDS: dict[str, set[str]] = {
     "dns_host_alias": {"enabled", "host", "hostname", "domain", "description"},
     # P2-16: an access list of Unbound: who may ask. `networks` is a comma separated list of networks (CIDR).
     "dns_acl": {"enabled", "name", "action", "networks", "description"},
-    # P2-16: dnsmasq forwards one domain to one resolver (Dnsmasq.xml domainoverrides.domainoverride). `ipset` is left out on purpose.
-    "dnsmasq_domain": {"domain", "ip", "port", "srcip", "descr"},
+    # P2-16: dnsmasq forwards one domain to one resolver (Dnsmasq.xml domainoverrides.domainoverride). 1.46 S2: `ipset` (the firewall alias that collects the addresses
+    # clients resolve for the domain; the uuid of an alias of type "external").
+    "dnsmasq_domain": {"domain", "ip", "port", "srcip", "descr", "ipset"},
     # Settings objects (P2-05, see network_kinds_core.SINGLETON_KINDS), whitelist = the dotted paths that may be sent. NEVER in them: the core switches
     # (`enabled`, `port`, `active_interface`, `outgoing_interface` of Unbound; `enable`, `port`, `dns_port`, `interface` of dnsmasq): the highest risk of
     # a DNS outage and no proven need (plan 1.44 Phase 2, P9). Live L-B1: a partial subtree keeps every field it does not name.
@@ -46,11 +48,15 @@ FIELDS: dict[str, set[str]] = {
         "advanced.hideidentity", "advanced.hideversion", "advanced.prefetch", "advanced.prefetchkey", "advanced.dnssecstripped",
         "advanced.privateaddress", "advanced.privatedomain", "advanced.insecuredomain", "advanced.logqueries", "advanced.logreplies",
         "acls.default_action", "forwarding.enabled",
+        # 1.46 S1: the other 40 (11 general, 29 advanced), see network_kinds_dns_settings. Still NOT in it: the four core switches.
+        *dns_settings.UNBOUND_FIELDS,
     },
     # The scalars of dnsmasq sit directly under the root (no section), so their "path" is the name; only `dhcp.*` is a section.
     "dnsmasq_settings": {
         "domain_needed", "no_private_reverse", "strict_order", "dnssec", "regdhcp", "regdhcpstatic", "regdhcpdomain",
         "dhcp.domain", "dhcp.authoritative", "dhcp.fqdn",
+        # 1.46 S2: 22 more, see network_kinds_dns_settings. Still NOT in it: `enable`, `port`, `dns_port`, `interface`, `dhcp.no_interface`.
+        *dns_settings.DNSMASQ_FIELDS,
     },
 }
 SECRET_FIELDS: dict[str, set[str]] = {}
@@ -75,8 +81,12 @@ DIGITS_ONLY = {("dns_host", "ttl"), ("dnsmasq_domain", "port"), ("dns_dnsbl", "c
 # entries, not by their sequence.
 LIST_FIELDS = {("dns_acl", "networks"), ("unbound_settings", "advanced.privateaddress"), ("unbound_settings", "advanced.privatedomain"),
                ("unbound_settings", "advanced.insecuredomain"),
+               # 1.46 S2: the extra names of a dnsmasq host (CNAME and alias records), read back in the firewall's own order
+               *dns_settings.NAME_LIST_FIELDS,
                # P2-20: the own options of a Kea subnet or reservation (a comma separated list of option ids; a migration batch sets several at once)
                ("kea_subnet", "option"), ("kea_reservation", "option"),
+               # 1.46 V4: the two list fields of a dnsmasq range (static; the RA modes), read back in the firewall's own order
+               ("dhcp_range", "mode"), ("dhcp_range", "ra_mode"),
                *(("dns_dnsbl", f) for f in ("type", "lists", "allowlists", "blocklists", "wildcards", "source_nets"))}
 # P2-18: the lists of a blocklist policy are longer than the 4000 characters of the other list fields: 200 entries of up to MAX_URL / MAX_DOMAIN characters.
 FIELD_CHARS: dict[tuple[str, str], int] = {("dns_dnsbl", f): 52000 for f in ("lists", "allowlists", "blocklists", "wildcards")}
@@ -254,7 +264,7 @@ _TYPE_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
 _PLAIN_HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
 # the fields of a policy that hold a comma separated list, and the entries they may hold
 DNSBL_LIST_FIELDS = ("type", "lists", "allowlists", "blocklists", "wildcards", "source_nets")
-NORMALISED_FIELDS = {("dns_dnsbl", f) for f in DNSBL_LIST_FIELDS}
+NORMALISED_FIELDS = {("dns_dnsbl", f) for f in DNSBL_LIST_FIELDS} | dns_settings.NAME_LIST_FIELDS
 
 
 def blocklist_url(text: str) -> bool:
@@ -312,6 +322,7 @@ def validate_dns(kind: str, sent: dict) -> None:
     Only the fields that are SENT are looked at: an edit of a description does not fail on a value the firewall already holds. Rules:
       switches 0 or 1; `acls.default_action` allow/deny/refuse; a dns_acl `action` one of ACL_ACTIONS; networks (ACL, private addresses) readable as networks, at most MAX_LIST_ENTRIES;
       domain fields and domain lists plain names; the `host` of an alias a plain id (the firewall judges whether it exists, preview reads the list)."""
+    dns_settings.validate(kind, sent)      # 1.46: the typed fields of the settings and of the dnsmasq objects (before the early return: `dhcp_range` is no DNS kind)
     if kind not in DNS_KINDS and kind not in NAME_ONLY_KINDS:
         return
     for name in sent:
@@ -999,7 +1010,8 @@ async def dns_context(db: AsyncSession, host: OpnsenseHost, kind: str, action: s
     inventory the change is judged against (the flow's own read)."""
     if kind in NAME_ONLY_KINDS:
         name = base_url_hostname(host)
-        return {"base_url_hostname": name, **({"dnsmasq_dns": await _dnsmasq_answers_dns(host)} if name else {})}
+        # `uuid` and `net` (1.46 S2): the CNAMEs of a host are judged against the names of the other hosts
+        return {"base_url_hostname": name, "uuid": uuid, "net": net, **({"dnsmasq_dns": await _dnsmasq_answers_dns(host)} if name else {})}
     if kind not in DNS_KINDS:
         return {}
     context: dict = {"base_url_hostname": base_url_hostname(host), "uuid": uuid, "net": net}
@@ -1007,7 +1019,9 @@ async def dns_context(db: AsyncSession, host: OpnsenseHost, kind: str, action: s
         context["alias_count"] = await _alias_count(host, uuid)
     if kind == "dns_host" and action in ("set", "del") and context["base_url_hostname"]:
         context["aliases"] = await _aliases_of(host, uuid)       # the alias names of an override are answered by it: changing it changes them (H2)
-    if kind == "dns_host_alias" and action != "del":
+    if kind == "dns_host_alias":
+        # also for a delete (1.46, H2): the preview of taking back an alias shows the parent it is removed from, and that was a bare uuid; a delete names no parent in
+        # ``fields``, so nothing is checked then, only the names are read
         context["dns_labels"] = {"host": await _ensure_alias_parent(host, fields.get("host") or None)}
     if kind in UNBOUND_KINDS:
         context["apply_right"] = await _unbound_apply_right(host)
@@ -1026,6 +1040,10 @@ async def dns_context(db: AsyncSession, host: OpnsenseHost, kind: str, action: s
         context["dnsbl_names"] = await _dnsbl_known_names(host, net)      # None = could not be read: judged strictly
         if context["base_url_hostname"]:
             context["own_address"] = await _own_address(host)
+    if kind == "dnsmasq_domain" and action != "del" and "ipset" in fields:
+        aliases = await _alias_names(host)
+        context["dns_labels"] = {"ipset": aliases or {}}      # the review names the alias (1.46 S2)
+        context["ipset_aliases"] = aliases                    # live fix F5: the same list tells whether the chosen alias exists (None = not readable: no verdict)
     if kind == "dnsmasq_domain" and net is not None:
         context["own_addresses"] = {a for a in (_ip_of(addr.address.split("/")[0]) for i in net.interfaces for addr in i.addresses) if a is not None} \
             | {ipaddress.ip_address("127.0.0.1"), ipaddress.ip_address("::1")}
@@ -1051,17 +1069,36 @@ async def _ensure_alias_parent(host: OpnsenseHost, parent: str | None) -> dict[s
     return {k: v for k, v in parents.items() if v}
 
 
+async def _alias_names(host: OpnsenseHost) -> dict[str, str] | None:
+    """{uuid: name} of the firewall aliases the domain override of dnsmasq may name (its own blank form lists them, ``ipset``: the model offers the aliases of type External,
+    except the system ones, ``Dnsmasq.xml`` `domainoverrides.domainoverride.ipset` filters); an empty dict = the list is readable and holds none; None when it cannot be read."""
+    try:
+        node = await opnsense_client.get_network_item(host, "dnsmasq_domain", None)
+    except OpnsenseAPIError:
+        return None
+    options = node.get("ipset") if isinstance(node, dict) else None
+    if isinstance(options, dict):
+        return {k: str(o.get("value", k)) for k, o in options.items() if k and isinstance(o, dict)}
+    return {} if options == [] else None      # an empty select arrives as `[]` (see flatten)
+
+
 def dns_change_labels(kind: str, changes: list[dict], context: dict) -> dict[str, dict[str, str]]:
-    """Names for ids in the ``changes`` of a preview (LBC-11): the parent override of a host alias is shown by its name, not by its uuid. Only ids that are known."""
-    names = (context.get("dns_labels") or {}).get("host") if kind == "dns_host_alias" else None
-    ids = {value for c in changes if c["field"] == "host" for value in (c["before"], c["after"]) if names and value in names}
-    return {"host": {i: names[i] for i in sorted(ids)}} if ids else {}
+    """Names for ids in the ``changes`` of a preview (LBC-11): the parent override of a host alias is shown by its name, not by its uuid, and the firewall alias
+    of a dnsmasq domain override likewise (1.46 S2). Only ids that are known."""
+    field = {"dns_host_alias": "host", "dnsmasq_domain": "ipset"}.get(kind)
+    names = (context.get("dns_labels") or {}).get(field) if field else None
+    ids = {value for c in changes if c["field"] == field for value in (c["before"], c["after"]) if names and value in names}
+    return {field: {i: names[i] for i in sorted(ids)}} if ids and field else {}
 
 
 def assess_dns(kind: str, action: str, before: dict, after: dict, context: dict, risks: list, warnings: list, blocks: list) -> None:
     """What a change of a DNS kind risks, appended to the three lists in the order the flow always had (nothing for another kind)."""
     if kind in NAME_ONLY_KINDS:
         _assess_name(kind, before, after, context, risks)
+        dns_settings.assess_object(kind, action, before, after, context, risks, warnings, blocks)      # 1.46 S2: CNAMEs and aliases of a dnsmasq host
+        return
+    if kind == "dhcp_range":
+        dns_settings.assess_object(kind, action, before, after, context, risks, warnings, blocks)      # 1.46 S2: the sync switch of a range (no other DNS rule applies)
         return
     if kind not in DNS_KINDS:
         return
@@ -1092,8 +1129,12 @@ def assess_dns(kind: str, action: str, before: dict, after: dict, context: dict,
         _assess_acl(kind, action, before, after, context, risks, warnings)
     if kind == "unbound_settings":
         _assess_unbound_settings(before, after, context, warnings, risks)
+        dns_settings.assess_unbound(before, after, risks, warnings, blocks)      # 1.46 S1
+    if kind == "dnsmasq_settings":
+        dns_settings.assess_dnsmasq(before, after, context, risks, warnings, blocks)      # 1.46 S2
     if kind == "dnsmasq_domain":
         _assess_dnsmasq_domain(action, before, after, context, warnings)
+        dns_settings.assess_object(kind, action, before, after, context, risks, warnings, blocks)      # 1.46 S2: the alias of a domain override
     if kind == "dns_dnsbl":
         _assess_dnsbl(action, before, after, context, risks, warnings)
     if not unbound:

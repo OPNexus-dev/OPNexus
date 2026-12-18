@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 REFRESH_SECONDS = 15
 _MAX_PEM = 65536
+_MAX_LIST = 200
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,9 @@ SPECS: list[Spec] = [
     Spec("opnsense_timeout", "operation", "float", "opnsense_timeout", "seconds", 5, 120),
     Spec("migration_backup_keep", "operation", "int", "migration_backup_keep", "count", 1, 50),
     Spec("capacity_warn_percent", "operation", "int", "capacity_warn_percent", "percent", 50, 99),
+    # 1.46: the HA pairs (cluster names) whose DNS, DHCP and Kea changes OPNexus carries to the partner itself right after they are applied on the sync source.
+    # Default: none. A list of names (kind "list"): the page offers one tick per cluster.
+    Spec("ha_auto_sync_clusters", "operation", "list", "ha_auto_sync_clusters"),
     # P2-08: the sampler of DHCP pool usage and Unbound sums (default on) and the fill level that raises the alarm `dhcp_pool_exhausted`
     Spec("naming_sampler_enabled", "monitoring", "bool", "naming_sampler_enabled"),
     Spec("dhcp_pool_alarm_percent", "monitoring", "int", "dhcp_pool_alarm_percent", "percent", 50, 99),
@@ -109,6 +113,8 @@ def from_server(spec: Spec) -> bool:
 
 def _default(spec: Spec) -> Any:
     raw = getattr(settings, spec.attr)
+    if spec.kind == "list":
+        return list(raw)
     if spec.kind in ("int", "float") and spec.scale != 1:
         return type(raw)(raw / spec.scale) if spec.kind == "float" else int(raw // spec.scale)
     return raw
@@ -154,6 +160,10 @@ def validate(spec: Spec, raw: Any) -> Any:
         if (spec.minimum is not None and number < spec.minimum) or (spec.maximum is not None and number > spec.maximum):
             raise SettingError(spec.key, f"Erlaubt ist {spec.minimum:g} bis {spec.maximum:g}")
         return number
+    if spec.kind == "list":
+        if not isinstance(raw, list) or len(raw) > _MAX_LIST or any(not isinstance(x, str) or not x.strip() or len(x) > 120 for x in raw):
+            raise SettingError(spec.key, "Bitte eine Liste von Namen angeben")
+        return sorted({x.strip() for x in raw})
     if not isinstance(raw, str):
         raise SettingError(spec.key, "Bitte Text angeben")
     text = raw.strip()

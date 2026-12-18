@@ -7,15 +7,21 @@ import type { HostNetwork } from "@/lib/api";
 import type { IscConfig, LeaseList, NetLease } from "@/lib/dhcp";
 import { forgetPermissions } from "@/lib/usePermissions";
 
+vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }));
+
 let held: string[];
 const getDhcpLeases = vi.fn();
 const getDhcpOverview = vi.fn();
+const previewKeaLeaseDelete = vi.fn((..._a: unknown[]) => new Promise(() => {}));   // 1.46 K6: the dialog asks for its preview when it opens; it never answers here
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: {
     me: () => Promise.resolve({ authenticated: true, role: "custom", permissions: held, read_only: true }),
     getDhcpLeases: (...a: unknown[]) => getDhcpLeases(...a),
     getDhcpOverview: (...a: unknown[]) => getDhcpOverview(...a),
+    previewKeaLeaseDelete: (...a: unknown[]) => previewKeaLeaseDelete(...a),
+    approvalSummary: () => Promise.resolve({ enabled: false, mode: "off", applies_to: "everyone", exempt: false, host_ids: [], open: 0, waiting_for_me: 0, mine_open: 0 }),
+    listApprovals: () => Promise.resolve([]),
     getDhcpUsage: () => Promise.resolve({ host_id: "h1", sampler_enabled: true, threshold_percent: 90, sampled_at: null, fresh: false, pools: [], leases_active: {} }),   // P2-08: the pool usage card only has to stay quiet here
     getKeaHa: () => Promise.resolve({ host_id: "h1", status: "ok", kea_ha: { enabled: false, this_server_name_effective: "", explicit_name: false, peers: [] }, findings: [] }),
     getDhcpChecks: () => Promise.resolve({ host_id: "h1", findings: [], backend: "dnsmasq", isc_status: "none", unavailable: [] }),   // WP-16: the checks card asks too
@@ -156,6 +162,50 @@ describe("LeasesCard: taking over a lease as a reservation (WP-18)", () => {
     render(<LeasesCard hostId="h1" />);
     await screen.findByText("host-a");
     expect(adopt()).toHaveLength(0);
+  });
+});
+
+describe("LeasesCard: forgetting a Kea lease (1.46 K6)", () => {
+  // a destructive row action sits in the "..." menu, never next to the main actions
+  const forget = () => {
+    for (const trigger of screen.queryAllByRole("button", { name: "common.moreActions" })) fireEvent.click(trigger);
+    return screen.queryAllByRole("menuitem", { name: /network.dhcp.leases.forget/ });
+  };
+  const keaLease = (over: Partial<NetLease> = {}) => lease({ backend: "kea", address: "192.0.2.77", hostname: "", ...over });
+
+  it("is offered for a Kea lease to an account that may operate, and opens the dialog for exactly that address", async () => {
+    held = ["hosts.leases", "hosts.operate"];
+    getDhcpLeases.mockResolvedValue(list([keaLease()]));
+    render(<LeasesCard hostId="h1" hostName="fw-a" readOnly={false} />);
+    await screen.findByText("192.0.2.77");
+    const items = forget();
+    expect(items).toHaveLength(1);
+    fireEvent.click(items[0]);
+    await screen.findByTestId("lease-forget-dialog");
+    expect(previewKeaLeaseDelete).toHaveBeenCalledWith("h1", "192.0.2.77");
+  });
+
+  it("is offered for none of: a dnsmasq or ISC lease, a read-only page, an account without hosts.operate, a card that does not know the firewall's name", async () => {
+    held = ["hosts.leases", "hosts.operate"];
+    getDhcpLeases.mockResolvedValue(list([lease({ address: "192.0.2.11" }), lease({ backend: "isc", address: "192.0.2.12" })]));
+    const first = render(<LeasesCard hostId="h1" hostName="fw-a" readOnly={false} />);
+    await screen.findByText("192.0.2.11");
+    expect(forget()).toHaveLength(0);
+    first.unmount();
+    getDhcpLeases.mockResolvedValue(list([keaLease()]));
+    const readOnly = render(<LeasesCard hostId="h1" hostName="fw-a" readOnly />);
+    await screen.findByText("192.0.2.77");
+    expect(forget()).toHaveLength(0);
+    readOnly.unmount();
+    const noName = render(<LeasesCard hostId="h1" readOnly={false} />);
+    await screen.findByText("192.0.2.77");
+    expect(forget()).toHaveLength(0);
+    noName.unmount();
+    held = ["hosts.leases"];
+    forgetPermissions();
+    render(<LeasesCard hostId="h1" hostName="fw-a" readOnly={false} />);
+    await screen.findByText("192.0.2.77");
+    expect(forget()).toHaveLength(0);
   });
 });
 

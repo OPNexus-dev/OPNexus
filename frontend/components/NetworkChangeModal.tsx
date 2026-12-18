@@ -7,6 +7,8 @@ import { FieldGroup, Input, Select } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useApproval } from "@/components/ApprovalRequestDialog";
+import { FieldSections } from "@/components/network/FieldSections";
+import { HaSyncNotice } from "@/components/network/HaSyncNow";
 import {
   api,
   NetworkAction,
@@ -59,11 +61,22 @@ function noEmptyList(values: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v === "[]" ? "" : v]));
 }
 
-function isLocked(f: FieldDef, values: Record<string, string>): boolean {
-  return !!f.lockedBy && values[f.lockedBy.field] === f.lockedBy.value;
+/** A switch of the dialog that removes other fields (1.46 V2a "Remove the key") is on and names this one. */
+function removedBySwitch(f: FieldDef, kind: NetworkKind, values: Record<string, string>): boolean {
+  return KIND_FIELDS[kind].some((v) => v.virtual && v.removes?.includes(f.name) && values[v.name] === "1");
+}
+
+function isLocked(f: FieldDef, values: Record<string, string>, kind: NetworkKind): boolean {
+  return (!!f.lockedBy && values[f.lockedBy.field] === f.lockedBy.value) || removedBySwitch(f, kind, values);
+}
+
+/** The note of a locked field: the key that is being removed, or the Kea option that overwrites the value. */
+function lockHint(f: FieldDef, kind: NetworkKind, values: Record<string, string>, t: (key: string) => string): string {
+  return removedBySwitch(f, kind, values) ? t("network.hint.keaDdnsKeyLocked") : t("network.hint.autocollectLocked");
 }
 
 function isVisible(f: FieldDef, values: Record<string, string>): boolean {
+  if (f.showIf && !f.showIf(values)) return false;
   if (!f.when) return true;
   const wanted = Array.isArray(f.when.value) ? f.when.value : [f.when.value];
   return wanted.includes(values[f.when.field] ?? "");
@@ -126,9 +139,14 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
 
   /** For an edit only the fields that really changed are sent. */
   function changedFields(): Record<string, string> {
-    const visible = KIND_FIELDS[kind].filter((f) => isVisible(f, values) && !isLocked(f, values));
+    const visible = KIND_FIELDS[kind].filter((f) => isVisible(f, values) && !isLocked(f, values, kind));
     const out: Record<string, string> = {};
     for (const f of visible) {
+      if (f.virtual) {
+        // a switch of the dialog is never sent itself; when it is on, the fields it removes go out empty (and nothing else of them)
+        if (values[f.name] === "1") for (const name of f.removes ?? []) out[name] = "";
+        continue;
+      }
       const current = values[f.name] ?? "";
       if (action === "set" && f.type !== "password" && current === (initial[f.name] ?? "")) continue;
       if (f.type === "password" && !current) continue;
@@ -181,7 +199,13 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
 
   // First visible field whose value the firewall would refuse (only fields the user typed into).
   const invalidField = KIND_FIELDS[kind].find(
-    (f) => f.pattern && isVisible(f, values) && (values[f.name] ?? "") !== "" && !f.pattern.test(values[f.name]),
+    (f) => (f.pattern || f.valid) && isVisible(f, values) && (values[f.name] ?? "") !== "" && !((f.pattern?.test(values[f.name]) ?? true) && (f.valid?.(values[f.name], values) ?? true)),
+  );
+  // A folded group of a settings form (Advanced) opens by itself when a preset, an undo or an edit lies inside it.
+  const openGroups = new Set<string>(
+    KIND_FIELDS[kind]
+      .filter((f) => f.group && (f.name in (preset ?? {}) || f.name in (override ?? {}) || (values[f.name] ?? "") !== (initial[f.name] ?? "")))
+      .map((f) => f.group as string),
   );
   const needsTypedHost = !!plan?.requires_acknowledgement;
   const canApply = !!plan && plan.can_execute && !busy && (!needsTypedHost || (acknowledged && typedHost === hostName));
@@ -189,9 +213,13 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
   const undo = onUndo && plan && result ? inverseChange(kind, action, uuid, result.uuid, plan.changes) : null;
   // The sync of a pair copies Unbound (not dnsmasq) to the partner: only then is a manual transfer pointless (F-DNS-3).
   const syncedUnbound = DNS_KINDS.has(kind) && !kind.startsWith("dnsmasq_") && plan?.ha_sync?.role === "source";
+  // The automatic sync is on for this pair (the server hints carry `auto` only then) and this firewall is the source of the item the change travels with.
+  const autoCarried = (result?.ha_sync ?? []).some((h) => h.auto !== undefined);
+  // The table behind the dialog is read again when the dialog is closed (live test H, F-H8c: it showed the old description for a moment after a change that was applied).
+  const finish = () => { if (result) onDone(); onClose(); };
 
   return (
-    <Modal title={t(`network.change.title.${action}`, { kind: t(`network.kinds.${kind}`) })} onClose={() => { if (!asking) onClose(); }}>
+    <Modal title={t(`network.change.title.${action}`, { kind: t(`network.kinds.${kind}`) })} onClose={() => { if (!asking) finish(); }}>
       <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         {undoOf && step !== "done" && <p className="text-xs font-medium text-slate-600" data-testid="network-undo-banner">{banner ?? t("network.change.undoBanner")}</p>}
@@ -205,13 +233,19 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
             }}
           >
             {!template && !error && <p className="text-sm text-slate-500">{t("common.loading")}</p>}
-            {template &&
-              KIND_FIELDS[kind]
-                .filter((f) => template[f.name] !== undefined && isVisible(f, values))
-                .map((f) => (
-                  <FieldGroup key={f.name} label={t(fieldLabelKey(kind, f.name))} hint={isLocked(f, values) ? t("network.hint.autocollectLocked") : f.hint ? t(f.hint) : undefined}>
+            {template && (
+              <FieldSections
+                fields={KIND_FIELDS[kind].filter((f) => (template[f.name] !== undefined || f.virtual) && isVisible(f, values))}
+                open={openGroups}
+                render={(f) => (
+                  <FieldGroup key={f.name} label={t(fieldLabelKey(kind, f.name))} hint={isLocked(f, values, kind) ? lockHint(f, kind, values, t) : f.hint ? t(f.hint) : undefined}>
                     {f.type === "select" ? (
-                      <Select disabled={isLocked(f, values)} value={values[f.name] ?? ""} onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}>
+                      <Select disabled={isLocked(f, values, kind)} value={values[f.name] ?? ""} onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}>
+                        {/* A blank form holds "" for a choice the firewall offers without an empty entry (the host override of an alias): the browser would show the first entry
+                            while the value stays empty. The empty state gets its own entry, so nothing looks chosen that is not (1.46, H2). */}
+                        {!(template[f.name].options ?? []).some((o) => o.value === (values[f.name] ?? "")) && (
+                          <option value={values[f.name] ?? ""} disabled={(values[f.name] ?? "") === ""}>{(values[f.name] ?? "") === "" ? t("network.change.pleaseChoose") : values[f.name]}</option>
+                        )}
                         {(template[f.name].options ?? []).map((o) => (
                           <option key={o.value} value={o.value}>{o.label || o.value}</option>
                         ))}
@@ -226,6 +260,7 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
                               <input
                                 type="checkbox"
                                 checked={chosen.includes(o.value)}
+                                disabled={!chosen.includes(o.value) && f.choiceAllowed ? !f.choiceAllowed(chosen, o.value) : false}
                                 onChange={(e) =>
                                   setValues({ ...values, [f.name]: (e.target.checked ? [...chosen, o.value] : chosen.filter((c) => c !== o.value)).join(",") })
                                 }
@@ -243,21 +278,30 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
                           checked={values[f.name] === "1"}
                           onChange={(e) => setValues({ ...values, [f.name]: e.target.checked ? "1" : "0" })}
                         />
-                        {f.name === "enabled" && kind !== "route" ? t("network.field.enabledGeneric") : t(`network.field.${f.name}Hint`)}
+                        {f.name === "enabled" && kind !== "route" ? t("network.field.enabledGeneric") : t(f.label ? `${f.label}Hint` : `network.field.${f.name}Hint`)}
                       </label>
                     ) : (
-                      <Input
-                        type={f.type === "password" ? "password" : "text"}
-                        autoComplete="off"
-                        disabled={isLocked(f, values)}
-                        className={isLocked(f, values) ? "bg-slate-100 text-slate-500" : undefined}
-                        value={values[f.name] ?? ""}
-                        placeholder={f.type === "password" && action === "set" ? t("network.change.keepUnchanged") : undefined}
-                        onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
-                      />
+                      <>
+                        <Input
+                          type={f.type === "password" ? "password" : "text"}
+                          autoComplete="off"
+                          disabled={isLocked(f, values, kind)}
+                          className={isLocked(f, values, kind) ? "bg-slate-100 text-slate-500" : undefined}
+                          value={values[f.name] ?? ""}
+                          placeholder={f.type === "password" && action === "set" && (!f.setFlag || values[f.setFlag] === "1") ? t("network.change.keepUnchanged") : undefined}
+                          onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
+                        />
+                        {f.setFlag && (
+                          <p className="mt-1 text-xs text-slate-500" data-testid={`secret-state-${f.name}`}>
+                            {t(values[f.setFlag] === "1" ? "network.change.secretSet" : "network.change.secretNotSet")}
+                          </p>
+                        )}
+                      </>
                     )}
                   </FieldGroup>
-                ))}
+                )}
+              />
+            )}
             {invalidField && <p role="alert" className="text-sm text-red-600">{t(invalidField.hint ?? "network.change.invalidValue")}</p>}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>
@@ -360,9 +404,12 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
                   ? t("network.change.keaNotRunning")
                   : result.mismatches.includes("dnsmasq_not_running")
                   ? t("network.change.dnsmasqNotRunning")
+                  : result.mismatches.includes("dhcrelay_not_running")
+                  ? t("network.change.dhcrelayNotRunning")
                   : t("network.change.mismatch", { fields: result.mismatches.join(", ") })}
               </p>
             )}
+            <HaSyncNotice hostId={hostId} hostName={hostName} hints={result.ha_sync} />
             <p className="text-xs text-slate-500">{t("network.change.backupId", { id: result.backup_id })}</p>
             {undo && (
               // The counter-change is a change like any other: it opens the dialog again (preview, risks, acknowledgement, approval).
@@ -374,11 +421,16 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
                 <Button type="button" variant="outline" onClick={() => onUndo?.(undo)}>{t("network.change.undo")}</Button>
               </div>
             )}
-            {action === "add" && peers && peers.length > 0 && onTransfer && syncedUnbound && (
+            {action === "add" && peers && peers.length > 0 && onTransfer && autoCarried && (
+              // The automatic sync is on for this pair and the partner is its sync target (live test H, F-H8b): the note above says what it did; a second write on the partner
+              // would be overwritten or blocked, so no transfer is offered and no "sync now" is suggested.
+              <p className="rounded-lg border border-slate-200 p-3 text-sm text-slate-600" data-testid="network-transfer-by-auto">{t("network.change.transferByAuto", { hosts: peers.map((p) => p.name).join(", ") })}</p>
+            )}
+            {action === "add" && peers && peers.length > 0 && onTransfer && syncedUnbound && !autoCarried && (
               // The sync of this pair copies Unbound to the partner itself; a second write there would be overwritten (F-DNS-3).
               <p className="rounded-lg border border-slate-200 p-3 text-sm text-slate-600">{t("network.change.transferBySync", { hosts: peers.map((p) => p.name).join(", ") })}</p>
             )}
-            {action === "add" && peers && peers.length > 0 && onTransfer && !syncedUnbound && (
+            {action === "add" && peers && peers.length > 0 && onTransfer && !syncedUnbound && !autoCarried && (
               <div className="space-y-2 rounded-lg border border-slate-200 p-3">
                 <p className="text-sm text-slate-600">{t("network.change.transferHint")}</p>
                 <div className="flex flex-wrap gap-2">
@@ -391,7 +443,7 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
               </div>
             )}
             <div className="flex justify-end">
-              <Button type="button" onClick={onClose}>{t("common.close")}</Button>
+              <Button type="button" onClick={finish}>{t("common.close")}</Button>
             </div>
           </div>
         )}

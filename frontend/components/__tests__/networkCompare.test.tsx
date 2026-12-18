@@ -26,7 +26,19 @@ describe("NetworkCompare", () => {
     render(<NetworkCompare />);
     const link = await screen.findByRole("link", { name: "network.compare.categories.dhcp_ranges" });
     expect(link).toHaveAttribute("href", "/network/dhcp");
-    expect(screen.getByText("lan|198.51.100.41|198.51.100.245")).toBeInTheDocument();
+    expect(screen.getByText("lan: network.compare.fmt.rangeTo")).toBeInTheDocument();      // the key is written out (F-H8a), not shown as `lan|...|...`
+    expect(tSpy).toHaveBeenCalledWith("network.compare.fmt.rangeTo", { start: "198.51.100.41", end: "198.51.100.245" });
+  });
+
+  it("writes the name, type and value of a DNS entry out instead of `192.0.2.152|True` and `name|A` (F-H8a)", async () => {
+    getNetworkDrift.mockResolvedValue({
+      clusters: [cluster([{ category: "dns_hosts", key: "h146d.example.com|A", status: "different", present_on: ["fw-a", "fw-b"], missing_from: [], signatures: { "fw-a": "192.0.2.152|True", "fw-b": "192.0.2.153|False" } }])],
+    });
+    render(<NetworkCompare />);
+    expect(await screen.findByText("h146d.example.com (network.compare.fmt.typeOf)")).toBeInTheDocument();
+    expect(screen.getByText("192.0.2.152")).toBeInTheDocument();
+    expect(screen.getByText("192.0.2.153 (network.compare.fmt.off)")).toBeInTheDocument();
+    expect(screen.queryByText(/\|True/)).not.toBeInTheDocument();
   });
 
   it("shows the DHCP service difference in words", async () => {

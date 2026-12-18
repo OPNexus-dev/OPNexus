@@ -23,7 +23,7 @@ from app.models.audit import AuditEvent
 from app.models.host import OpnsenseHost
 from app.models.user import AdminUser
 from app.services import approval_fingerprints as fp
-from app.services import approval_gate
+from app.services import approval_gate, dhcp_leases
 from app.services import approval_registry as registry
 from tests.approval_support import ADMIN_PERMISSIONS, caller, load_object, make_request, make_world, set_mode
 from tests.test_api_tokens import _bearer, _make
@@ -86,6 +86,7 @@ async def calls_of(client, world) -> dict[str, tuple[str, str, dict | None]]:
     out["network.execute"] = ("POST", f"/api/hosts/{world['net_host_id']}/network/changes", {**VLAN_ADD, "preview_token": ZERO, "acknowledge": False})
     out["network.batch_execute"] = ("POST", f"/api/hosts/{world['net_host_id']}/network/batches", {"items": [BATCH_ROW], "preview_token": ZERO, "acknowledge": False})
     out["ha_sync.restart"] = ("POST", f"/api/hosts/{world['net_host_id']}/ha-sync/restart", {"item": "kea", "preview_token": ZERO, "acknowledge": False})
+    out["dhcp_lease.delete"] = ("POST", f"/api/hosts/{world['net_host_id']}/dhcp/leases/delete", {"address": "192.0.2.10", "preview_token": ZERO, "acknowledge": False})
     for key, base, kind, suffix in (("certificates.push", "/api/certificates/managed", "certificate", "/push"), ("certificates.delete", "/api/certificates/managed", "certificate", ""),
                                     ("acme_accounts.push", "/api/acme/accounts", "acme_account", "/push"), ("acme_accounts.register", "/api/acme/accounts", "acme_account", "/register"),
                                     ("acme_accounts.delete", "/api/acme/accounts", "acme_account", ""), ("acme_requests.push", "/api/acme/certificates", "acme_request", "/push"),
@@ -130,12 +131,12 @@ async def _item_for(db, world, key, call, *, object_id=None) -> dict:
     route = registry.BY_KEY[key]
     method, url, body = call
     host = None
-    if route.kind in ("network", "network_batch", "rule_order", "ha_sync"):
+    if route.kind in ("network", "network_batch", "rule_order", "ha_sync", "dhcp_lease"):
         obj = await db.get(OpnsenseHost, uuid.UUID(world["order_host_id"] if route.kind == "rule_order" else world["net_host_id"]))
     else:
         obj = await load_object(key, object_id or world[route.kind], db)
         host = await db.get(OpnsenseHost, uuid.UUID(world["old_host_id"])) if route.action == "remove" else None
-    payload = body if route.kind in ("network", "network_batch", "rule_order", "ha_sync") else None
+    payload = body if route.kind in ("network", "network_batch", "rule_order", "ha_sync", "dhcp_lease") else None
     return {"object_kind": route.kind, "object_id": registry.object_id(route, obj), "action": route.action,
             "host_id": registry.item_host_id(route, obj, host), "fingerprint": await fp.compute(route, db, obj, host=host, payload=payload)}
 
@@ -153,6 +154,18 @@ async def claim_for(world, key, call, *, rule_ids=None) -> str:
     request_id = await make_request(route_key=key, items=items, status="approved", decided_by_id=await _approver_id(), decided_by_name="boss",
                                     requested_by_name="op", nonce=nonce)
     return f"{request_id}.{nonce}"
+
+
+@pytest.fixture(autouse=True)
+def _lease_preview(monkeypatch):
+    """The fingerprint of "forget a lease" reads the lease table through the preview (what it reads is pinned in test_kea_lease_delete): here only the gate
+    is looked at, so the preview answers a fixed token and the matrix world needs no lease table."""
+    from app.services import kea_lease_delete_service
+
+    async def fake(db, host, address):
+        return {"token": "l" * 64}
+
+    monkeypatch.setattr(kea_lease_delete_service, "preview", fake)
 
 
 @pytest.fixture
@@ -185,6 +198,7 @@ async def test_gated_routes_refuse_without_approval(client, respx_mock, key):
     call = (await calls_of(client, world))[key]
     await set_mode("all")
     for principal in ("session", "deploy", "admin"):
+        dhcp_leases._last_read.clear()          # the lease routes are throttled per account and firewall: three callers in a row must each reach the gate
         if principal == "session":
             before = len(respx_mock.calls)
             resp = await send(client, call)
@@ -193,6 +207,11 @@ async def test_gated_routes_refuse_without_approval(client, respx_mock, key):
             before = len(respx_mock.calls)
             async with _bearer(token) as bearer:
                 resp = await send(bearer, call)
+            if key == "dhcp_lease.delete" and principal == "deploy":
+                # forgetting a lease also needs hosts.leases (personal data, "secret": no token below scope admin holds it): refused before the gate, firewall untouched
+                assert resp.status_code == 403 and _code(resp) == "PERMISSION_MISSING", (key, principal, resp.status_code, resp.text[:300])
+                assert resp.json()["detail"]["params"]["permission"] == "hosts.leases" and len(respx_mock.calls) == before
+                continue
         assert not isinstance(resp, Exception), (key, principal, resp)
         assert resp.status_code == 409 and _code(resp) == "APPROVAL_REQUIRED", (key, principal, resp.status_code, resp.text[:300])
         params = resp.json()["detail"]["params"]

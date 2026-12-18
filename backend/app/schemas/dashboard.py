@@ -39,6 +39,9 @@ class ActivityItem(BaseModel):
     entity_name: str | None
     host_name: str | None
     message: str | None
+    # True when OPNexus itself finished the step without a person (a CARP handover that it confirmed by observing the roles): the list says "completed automatically"
+    # instead of "completed manually" (live test I, F-I5). Taken from the details of an "acknowledged" entry; False for everything else.
+    automatic: bool = False
 
 
 class DashboardSummary(BaseModel):

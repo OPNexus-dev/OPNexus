@@ -7,6 +7,7 @@ import { FieldGroup, Input } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useApproval } from "@/components/ApprovalRequestDialog";
+import { HaSyncNotice } from "@/components/network/HaSyncNow";
 import { api } from "@/lib/api";
 import {
   BatchGroup,
@@ -229,6 +230,7 @@ function BatchDialog({ hostId, hostName, request, lines, banner, onClose, onDone
             </p>
             {saved && <p className="text-sm text-slate-600" data-testid="batch-saved-hint">{t("network.batch.savedHint")}</p>}
             {!result.verified && <p className="text-sm text-amber-700">{t("network.batch.unverifiedRows", { rows: result.unverified_rows.map((i) => lines?.[i] ?? rowNumber(i)).join(", ") })}</p>}
+            <HaSyncNotice hostId={hostId} hostName={hostName} hints={result.ha_sync} />
             <p className="text-xs text-slate-500">{t("network.batch.doneRows", { count: String(result.rows.length), id: result.backup_id })}</p>
             <table className="w-full text-left text-sm" data-testid="batch-result-rows">
               <thead className="text-xs uppercase text-slate-500">

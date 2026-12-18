@@ -65,7 +65,7 @@ def _ctx() -> dict:
 
 def _can_request(route: registry.Route) -> bool:
     held = _ctx().get("permissions") or ()
-    return "approvals.request" in held and route.request_permission in held
+    return "approvals.request" in held and all(needed in held for needed in route.request_permissions)
 
 
 async def _refuse(route: registry.Route, db: AsyncSession, obj, required, *, entity: str | None) -> None:

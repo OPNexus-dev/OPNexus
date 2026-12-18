@@ -1,0 +1,121 @@
+[
+ {
+  "name": "auto: the setting is ignored (always on)",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "    return bool(host.cluster_name) and host.cluster_name in (runtime_settings.value(AUTO_SETTING) or [])",
+  "new": "    return bool(host.cluster_name)",
+  "tests": "tests/test_ha_auto_sync.py -k 'off_nothing or another_cluster'"
+ },
+ {
+  "name": "auto: any cluster name switches it on",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "and host.cluster_name in (runtime_settings.value(AUTO_SETTING) or [])",
+  "new": "and bool(runtime_settings.value(AUTO_SETTING))",
+  "tests": "tests/test_ha_auto_sync.py -k another_cluster"
+ },
+ {
+  "name": "auto: the approval duty is not asked",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "        if not await approval_gate.ensure_free_to_deploy(\"ha_sync.restart\", db, host):\n            return await _auto_skipped(host, item, \"approval\")",
+  "new": "        if False:\n            return await _auto_skipped(host, item, \"approval\")",
+  "tests": "tests/test_ha_auto_sync.py -k approval"
+ },
+ {
+  "name": "auto: a block of the preview is ignored",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "            if current[\"blocks\"]:\n                return await _auto_skipped(host, item, \"blocked\")",
+  "new": "            if False:\n                return await _auto_skipped(host, item, \"blocked\")",
+  "tests": "tests/test_ha_auto_sync.py -k block"
+ },
+ {
+  "name": "auto: the lease is not taken",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "        async with sync_lease(host):\n            current = await plan(db, host, item)",
+  "new": "        if True:\n            current = await plan(db, host, item)",
+  "tests": "tests/test_ha_auto_sync.py -k running"
+ },
+ {
+  "name": "auto: the audit entry is not marked automatic",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "        details[\"auto\"] = True      # started by OPNexus itself",
+  "new": "        pass      # started by OPNexus itself",
+  "tests": "tests/test_ha_auto_sync.py -k 'carried_over_and_the_answer'"
+ },
+ {
+  "name": "auto: a skipped sync leaves no audit entry",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "    if audit:\n        await audit_service.persist(",
+  "new": "    if False:\n        await audit_service.persist(",
+  "tests": "tests/test_ha_auto_sync.py -k 'maintenance or running or approval'"
+ },
+ {
+  "name": "auto: an error is raised instead of told",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "        return await _auto_skipped(host, item, \"error\")",
+  "new": "        raise",
+  "tests": "tests/test_ha_auto_sync.py -k unexpected"
+ },
+ {
+  "name": "auto: a failed start is told as skipped (and audited twice)",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "        if code in AUTO_AUDITED_ALREADY:\n            return {\"status\": \"failed\", \"reason\": code}",
+  "new": "        if False:\n            return {\"status\": \"failed\", \"reason\": code}",
+  "tests": "tests/test_ha_auto_sync.py -k 'backup_that_fails or times_out'"
+ },
+ {
+  "name": "auto: the risks are not acknowledged",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "current[\"token\"], True, [r[\"code\"] for r in current[\"risks\"]], auto=True)",
+  "new": "current[\"token\"], False, None, auto=True)",
+  "tests": "tests/test_ha_auto_sync.py -k carried_over_and_the_answer"
+ },
+ {
+  "name": "auto: the hints are returned without the outcome",
+  "file": "app/services/ha_sync_restart_service.py",
+  "old": "    return [{**hint, \"auto\": await _auto_one(db, host, hint[\"item\"])} for hint in hints]",
+  "new": "    return hints",
+  "tests": "tests/test_ha_auto_sync.py -k carried_over_and_the_answer"
+ },
+ {
+  "name": "route: an unverified change is carried over",
+  "file": "app/routers/network.py",
+  "old": "    if result.get(\"status\") == \"applied\" and result.get(\"verified\"):",
+  "new": "    if True:",
+  "tests": "tests/test_ha_auto_sync.py -k 'not_applied_and_verified'"
+ },
+ {
+  "name": "route: carried over without the verified flag",
+  "file": "app/routers/network.py",
+  "old": "result.get(\"status\") == \"applied\" and result.get(\"verified\")",
+  "new": "result.get(\"status\") == \"applied\"",
+  "tests": "tests/test_ha_auto_sync.py -k 'not_applied_and_verified'"
+ },
+ {
+  "name": "batch: a saved batch is carried over",
+  "file": "app/routers/network_batch.py",
+  "old": "            if result.get(\"status\") == \"applied\":      # with the cluster",
+  "new": "            if True:      # with the cluster",
+  "tests": "tests/test_ha_auto_sync.py -k batch"
+ },
+ {
+  "name": "setting: a string is accepted as list",
+  "file": "app/runtime_settings.py",
+  "old": "if not isinstance(raw, list) or len(raw) > _MAX_LIST",
+  "new": "if len(raw) > _MAX_LIST",
+  "tests": "tests/test_ha_auto_sync.py -k 'cleaned_and_sorted or saved_shown'"
+ },
+ {
+  "name": "setting: the list is not sorted and cleaned",
+  "file": "app/runtime_settings.py",
+  "old": "return sorted({x.strip() for x in raw})",
+  "new": "return list(raw)",
+  "tests": "tests/test_ha_auto_sync.py -k cleaned_and_sorted"
+ },
+ {
+  "name": "setting: default is not empty",
+  "file": "app/config.py",
+  "old": "ha_auto_sync_clusters: list[str] = []",
+  "new": "ha_auto_sync_clusters: list[str] = [\"pair-1\"]",
+  "tests": "tests/test_ha_auto_sync.py -k 'off_for_every_cluster or with_the_setting_off'"
+ }
+]

@@ -1,0 +1,58 @@
+[
+ {
+  "name": "an Unbound core switch becomes writable",
+  "file": "app/services/network_kinds_dns_settings.py",
+  "old": "    \"general.stats\": _BOOL, \"general.dns64\": _BOOL,",
+  "new": "    \"general.stats\": _BOOL, \"general.enabled\": _BOOL, \"general.dns64\": _BOOL,",
+  "tests": "tests/test_dns_settings_s1s2.py -k \"core or literal or list_is\""
+ },
+ {
+  "name": "a dnsmasq core switch becomes writable",
+  "file": "app/services/network_kinds_dns_settings.py",
+  "old": "    \"dhcp.local\": _BOOL,",
+  "new": "    \"dhcp.local\": _BOOL, \"dhcp.no_interface\": Spec(\"option\", options=(\"lan\", \"wan\")),",
+  "tests": "tests/test_dns_settings_s1s2.py -k \"core or literal or list_is\""
+ },
+ {
+  "name": "a number with a leading zero or beyond 32 bits is accepted",
+  "file": "app/services/network_kinds_dns_settings.py",
+  "old": "_INTEGER = re.compile(r\"0|[1-9][0-9]{0,9}\")",
+  "new": "_INTEGER = re.compile(r\"[0-9]+\")",
+  "tests": "tests/test_dns_settings_s1s2.py -k \"bad_value\""
+ },
+ {
+  "name": "a minimum cache time above the maximum is no longer a block",
+  "file": "app/services/network_kinds_dns_settings.py",
+  "old": "and minimum is not None and maximum is not None and minimum > maximum:",
+  "new": "and minimum is not None and maximum is not None and minimum > maximum and False:",
+  "tests": "tests/test_dns_settings_s1s2.py -k \"unbound_rules or inverted\""
+ },
+ {
+  "name": "the nosync note is lost on the sync source",
+  "file": "app/services/network_kinds_dns_settings.py",
+  "old": "    if changed(\"dhcp.nosync\") and sync is not None and sync.role in (\"source\", \"receiver\"):",
+  "new": "    if changed(\"dhcp.nosync\") and sync is not None and sync.role in (\"receiver\",):",
+  "tests": "tests/test_dns_settings_s1s2.py -k \"nosync\""
+ },
+ {
+  "name": "a CNAME that is the name of another host is not blocked",
+  "file": "app/services/network_kinds_dns_settings.py",
+  "old": "            if overlap:",
+  "new": "            if overlap and False:",
+  "tests": "tests/test_dns_settings_s1s2.py -k \"cname\""
+ },
+ {
+  "name": "a select that PHP sends as a list is not read by position",
+  "file": "app/services/network_kinds_core.py",
+  "old": "        return {str(i): o for i, o in enumerate(value)}",
+  "new": "        return value",
+  "tests": "tests/test_dns_settings_s1s2.py -k \"list or end_to_end or read_back\""
+ },
+ {
+  "name": "log_dhcp together with log_quiet is no longer a block",
+  "file": "app/services/network_kinds_dns_settings.py",
+  "old": "        blocks.append(risk(\"dnsmasq_log_exclusive\"))",
+  "new": "        pass",
+  "tests": "tests/test_dns_settings_s1s2.py -k \"log_dhcp or dnsmasq_rules\""
+ }
+]

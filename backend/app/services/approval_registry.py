@@ -47,6 +47,12 @@ class Route:
     ack: frozenset = frozenset()   # acknowledgements (body or query): taken out when asking, given by the approver
     bulk: bool = False             # the body carries a list of items, each its own object ...
     item_route: str | None = None  # ... checked and bound as this single route (a bulk deploy of rules: "rules.deploy")
+    extra_permission: str | None = None  # a second right that asking for it AND reading the request need (1.46 P12 M-1: "hosts.leases", personal data)
+
+    @property
+    def request_permissions(self) -> tuple[str, ...]:
+        """Every right the requester must hold (besides ``approvals.request``)."""
+        return (self.request_permission, self.extra_permission) if self.extra_permission else (self.request_permission,)
 
     @property
     def host_scoped(self) -> bool:
@@ -104,6 +110,9 @@ ROUTES: tuple[Route, ...] = tuple(
         # 1.45 K3: trigger OPNsense's own config sync now (restarts the partner's Kea). `item` is the sync item (fixed list), the token is that of its preview.
         _r("ha_sync.restart", "POST", "/api/hosts/{host_id}/ha-sync/restart", "ha_sync", "restart", _H, None, "host_id",
            body={"item", "preview_token", "acknowledge", "acknowledged_risks"}, ack={"acknowledged_risks", "acknowledge"}),
+        # 1.46 K6: forget one Kea lease (`kea/leases4/delLease`). `address` is the lease; the token is that of its preview. Not undoable.
+        _r("dhcp_lease.delete", "POST", "/api/hosts/{host_id}/dhcp/leases/delete", "dhcp_lease", "delete", _H, None, "host_id",
+           body={"address", "preview_token", "acknowledge", "acknowledged_risks"}, ack={"acknowledged_risks", "acknowledge"}, extra_permission="hosts.leases"),
     ]
 )
 # file:line and name of each handler (the def line, as of the code this register was written against; the test checks file and name)
@@ -149,6 +158,7 @@ _HANDLERS: dict[str, tuple[str, int, str]] = {
     "network.execute": ("routers/network.py", 50, "execute_change"),
     "network.batch_execute": ("routers/network_batch.py", 73, "execute_batch"),
     "ha_sync.restart": ("routers/ha_sync.py", 42, "execute_restart"),
+    "dhcp_lease.delete": ("routers/dhcp_lease_delete.py", 54, "execute_delete"),
 }
 ROUTES = tuple(replace(r, source=f"{_HANDLERS[r.key][0]}:{_HANDLERS[r.key][1]} {_HANDLERS[r.key][2]}") for r in ROUTES)
 BY_KEY: dict[str, Route] = {r.key: r for r in ROUTES}
@@ -288,8 +298,8 @@ KINDS: dict[str, Kind] = {k.name: k for k in (
     _kind("hierarchy_group", "app.models.policy_hierarchy_group:PolicyHierarchyGroup"),
 )}
 # The kinds whose object is the firewall itself (no object id; the path names the firewall): a network change, a batch of them, a move of a rule,
-# the trigger of the config sync (1.45 K3).
-HOST_KINDS = frozenset({"network", "network_batch", "rule_order", "ha_sync"})
+# the trigger of the config sync (1.45 K3), forgetting one Kea lease (1.46 K6).
+HOST_KINDS = frozenset({"network", "network_batch", "rule_order", "ha_sync", "dhcp_lease"})
 POLICY_KINDS = frozenset(k for k, v in KINDS.items() if v.preview)    # the eight with a preview token (and a deployment row per firewall)
 CERT_KINDS = frozenset({"certificate", "acme_account", "acme_request"})
 
@@ -405,7 +415,11 @@ async def preview_of(route: Route, db: AsyncSession, obj, *, host: OpnsenseHost 
     if route.kind == "ha_sync":
         from app.services import ha_sync_restart_service
         body = payload if isinstance(payload, dict) else payload.model_dump()
-        return await ha_sync_restart_service.preview(db, obj, body.get("item") or "kea")
+        return await ha_sync_restart_service.preview(db, obj, body.get("item") or "kea", with_pending=False)      # the token and the sync pair only: the pending list is a read of both nodes
+    if route.kind == "dhcp_lease":
+        from app.services import kea_lease_delete_service
+        body = payload if isinstance(payload, dict) else payload.model_dump()
+        return await kea_lease_delete_service.preview(db, obj, body["address"])
     return {"object": object_name(obj) if route.kind not in ("rule_order",) else None,
             "hosts": [h.name for h in await affected_hosts(route, db, obj, host=host, payload=payload)]}
 
@@ -418,6 +432,9 @@ def summary_of(route: Route, obj, host: OpnsenseHost | None = None, payload: Any
     if route.kind == "network" and payload is not None:
         body = payload if isinstance(payload, dict) else payload.model_dump()
         params.update({"object": body.get("kind"), "change": body.get("action")})
+    if route.kind == "dhcp_lease" and payload is not None:
+        body = payload if isinstance(payload, dict) else payload.model_dump()
+        params.update({"address": str(body.get("address") or "")[:15]})
     if route.kind == "network_batch" and payload is not None:
         body = payload if isinstance(payload, dict) else payload.model_dump()
         params.update({"count": len(body.get("items") or []), "source": body.get("source") or "api", "label": (body.get("label") or "")[:120]})

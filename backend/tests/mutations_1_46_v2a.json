@@ -1,0 +1,170 @@
+[
+ {
+  "name": "the TSIG secret is no longer declared as a secret",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "SECRET_FIELDS: dict[str, set[str]] = {\"kea_subnet_ddns\": {kea_ddns_guard.SECRET}}",
+  "new": "SECRET_FIELDS: dict[str, set[str]] = {}",
+  "tests": "tests/test_kea_ddns.py -k \"shows_the_secret_nowhere or declared_as_a_secret or approval_request or token_covers\""
+ },
+ {
+  "name": "the client no longer blanks the secret of the firewall's answer",
+  "file": "app/services/opnsense_client.py",
+  "old": "            out[field] = \"\"",
+  "new": "            pass",
+  "tests": "tests/test_kea_ddns.py -k \"masks_the_secret or item_route or shows_the_secret_nowhere\""
+ },
+ {
+  "name": "an error text of the firewall keeps the secret it echoes",
+  "file": "app/services/network_change_service.py",
+  "old": "secrets = [fields[name] for name in SECRET_FIELDS.get(kind, ()) if fields.get(name)]",
+  "new": "secrets = []",
+  "tests": "tests/test_kea_ddns.py -k \"error_text_of_the_firewall or read_that_fails\""
+ },
+ {
+  "name": "the replaced secret no longer says that there was one",
+  "file": "app/services/network_change_service.py",
+  "old": "was = \"(gesetzt)\" if before.get(network_kinds_dhcp.SECRET_FLAGS.get(key, \"\")) == \"1\" else None",
+  "new": "was = None",
+  "tests": "tests/test_kea_ddns.py -k \"shows_the_secret_nowhere or removing_the_key\""
+ },
+ {
+  "name": "a removed key is not kept in the history as removed",
+  "file": "app/services/network_change_service.py",
+  "old": "keep_empty = kind in network_kinds_dhcp.CLEARABLE_SECRETS",
+  "new": "keep_empty = False",
+  "tests": "tests/test_kea_ddns.py -k \"removing_the_key or removed_key_cannot\""
+ },
+ {
+  "name": "the read-back no longer checks that the secret was stored",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "if kind == \"kea_subnet_ddns\" and kea_ddns_guard.SECRET in sent:",
+  "new": "if False:",
+  "tests": "tests/test_kea_ddns.py -k \"secret_the_firewall_did_not_keep\""
+ },
+ {
+  "name": "the DDNS agent may listen beyond loopback",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "if opened and not kea_ctrl_agent_guard.is_loopback(address):",
+  "new": "if False:",
+  "tests": "tests/test_kea_ddns.py -k \"beyond_loopback or already_open or pure_assessments\""
+ },
+ {
+  "name": "a hand-written Kea DDNS configuration is no longer a block",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "if ctx.get(\"manual\") is True:",
+  "new": "if False:",
+  "tests": "tests/test_kea_ddns.py -k \"hand_written or pure_assessments\""
+ },
+ {
+  "name": "the port of a running resolver is no risk for the agent",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "if after.get(ENABLED, \"\") == \"1\" and (after.get(SERVER_PORT, \"\") != before.get(SERVER_PORT, \"\") or before.get(ENABLED, \"\") != \"1\"):",
+  "new": "if False:",
+  "tests": "tests/test_kea_ddns.py -k \"port_of_a_running_resolver or stays_off\""
+ },
+ {
+  "name": "the resolver of the firewall is accepted as the DNS server",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "if target is not None and (target.is_loopback or target in (ctx.get(\"own\") or {})):",
+  "new": "if False:",
+  "tests": "tests/test_kea_ddns.py -k \"resolver_of_the_firewall or edit_that_leaves_the_server\""
+ },
+ {
+  "name": "a name list that nobody registers is reported as lost",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "and _registering(resolvers) is not False:",
+  "new": "and True:",
+  "tests": "tests/test_kea_ddns.py -k \"loss_of_names_depends\""
+ },
+ {
+  "name": "a reservation without a host name is counted as a lost name",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "if known and r.subnet == known.subnet and r.hostname.strip() and r.ip_address.strip())",
+  "new": "if known and r.subnet == known.subnet and r.ip_address.strip())",
+  "tests": "tests/test_kea_ddns.py -k \"no_reservation_with_a_name\""
+ },
+ {
+  "name": "a server that was set before is reported as newly set",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "and (bool(server_before) != bool(server_after))",
+  "new": "and True",
+  "tests": "tests/test_kea_ddns.py -k \"no_reservation_with_a_name or names_come_back or set_before\""
+ },
+ {
+  "name": "the names that come back are not announced",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "warnings.append(_risk(\"kea_ddns_static_names_return\", count=ctx[\"static_names\"]))",
+  "new": "pass",
+  "tests": "tests/test_kea_ddns.py -k \"names_come_back\""
+ },
+ {
+  "name": "the subnet itself counts as a user of its key name",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "if row[\"key_name\"] == wanted and not (family == \"v4\" and row[\"uuid\"] == uuid)]",
+  "new": "if row[\"key_name\"] == wanted]",
+  "tests": "tests/test_kea_ddns.py -k \"other_subnets_use or subnet_itself\""
+ },
+ {
+  "name": "a key name used elsewhere is no risk",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "if users and after.get(KEY_NAME, \"\").strip() and after.get(KEY_NAME) != before.get(KEY_NAME):",
+  "new": "if False:",
+  "tests": "tests/test_kea_ddns.py -k \"other_subnets_use or dhcpv6_list\""
+ },
+ {
+  "name": "an agent that is off gives no warning",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "if server_after and sent & {SERVER, FORWARD_ZONE} and ctx.get(\"agent_enabled\") is False:",
+  "new": "if False:",
+  "tests": "tests/test_kea_ddns.py -k \"agent_is_off\""
+ },
+ {
+  "name": "an unforwarded zone gives no warning",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "if unbound and unbound[\"enabled\"] and sent & {FORWARD_ZONE, REVERSE_ZONE}:",
+  "new": "if False:",
+  "tests": "tests/test_kea_ddns.py -k \"does_not_forward\""
+ },
+ {
+  "name": "zone and DNS server need not come together",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "if concerns(FORWARD_ZONE, SERVER) and bool(zone) != bool(server):",
+  "new": "if False:",
+  "tests": "tests/test_kea_ddns.py -k \"wrong_or_incomplete\""
+ },
+ {
+  "name": "key name and secret need not come together",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "if bool(key_name) != has_secret:",
+  "new": "if False:",
+  "tests": "tests/test_kea_ddns.py -k \"wrong_or_incomplete or name_removed_while\""
+ },
+ {
+  "name": "any text passes as Base64",
+  "file": "app/services/kea_ddns_guard.py",
+  "old": "return base64.b64encode(raw).decode(\"ascii\") == value",
+  "new": "return True",
+  "tests": "tests/test_kea_ddns.py -k \"wrong_or_incomplete or pure_assessments\""
+ },
+ {
+  "name": "the DDNS kind can be added or deleted",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "ALLOWED_ACTIONS: dict[str, frozenset[str]] = {\"kea_subnet_ddns\": frozenset({\"set\"})}",
+  "new": "ALLOWED_ACTIONS: dict[str, frozenset[str]] = {}",
+  "tests": "tests/test_kea_ddns.py -k \"only_a_set or edit_only_kind_outside\""
+ },
+ {
+  "name": "a subnet delete no longer counts the DDNS fields",
+  "file": "app/services/kea_subnet_guard.py",
+  "old": "if ctx.get(\"ddns\"):",
+  "new": "if False:",
+  "tests": "tests/test_kea_ddns.py -k \"deleting_a_subnet\""
+ },
+ {
+  "name": "the receiver of the Kea sync is not blocked for the subnet DDNS kind",
+  "file": "app/services/network_kinds_dhcp.py",
+  "old": "\"kea_ddns\": \"kea\", \"kea_subnet_ddns\": \"kea\"}",
+  "new": "\"kea_ddns\": \"kea\"}",
+  "tests": "tests/test_kea_ddns.py -k \"receiver_of_the_kea_sync\""
+ }
+]

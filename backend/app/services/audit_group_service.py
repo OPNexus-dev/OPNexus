@@ -17,7 +17,7 @@ BUSINESS = 50
 COMMENT_LIMIT = 300
 # The request step names an operation by the last word of the path ("restart"); a step that names the operation itself wins for the action of the row
 # (1.45 rc2, F-F: the sync of the Kea configuration to the partner read "Restart . kea-dhcp").
-OWN_ACTIONS = ("ha_sync.restart",)
+OWN_ACTIONS = ("ha_sync.restart", "lease.delete")
 
 
 @dataclass
@@ -65,6 +65,13 @@ def summarize(correlation_id: str, steps: list[Step]) -> dict:
     own = next((s for s in steps if s.action in OWN_ACTIONS), None)
     # (the request step of such an operation names the firewall by its id: that is no second object)
     entities = {s.entity_id or s.entity_name for s in steps if (s.entity_id or s.entity_name) and (own is None or s.action in OWN_ACTIONS)}
+    # A batch of network changes (1.46): its steps name the firewall (the request step: the host id from the path), the batch itself and one row event per
+    # written object. Counting all of them showed "and 4 more" for a batch of 3 rows. The count of such an operation is the number of rows that were
+    # written, the same number the preview calls "writes"; ``batch_rows`` tells the list to say "3 rows" instead of "and N more".
+    batch_rows = None
+    if any(s.kind == "network_batch" for s in steps):
+        batch_rows = len({s.entity_id or s.entity_name for s in steps if s.kind == "network" and (s.entity_id or s.entity_name)})
+        entities = set(range(max(1, batch_rows)))
     comment = next((s.comment for s in steps if s.comment), None)
     # Entity: the first step that names one (the HTTP request often only knows the id).
     named = next((s for s in steps if s.entity_name), first)
@@ -78,6 +85,7 @@ def summarize(correlation_id: str, steps: list[Step]) -> dict:
         "entity_id": named.entity_id or first.entity_id,
         "entity_name": named.entity_name,
         "entities": len(entities),
+        "batch_rows": batch_rows,
         "hosts": hosts,
         "result": result.status,
         "message": None if is_http_message(result.message) else result.message,

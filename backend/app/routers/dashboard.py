@@ -277,6 +277,7 @@ async def summary(request: Request, db: AsyncSession = Depends(get_db)):
         ActivityItem(
             id=row.id, created_at=row.created_at, actor=row.actor, kind=row.kind, action=row.action,
             status=row.status, entity_name=row.entity_name, host_name=row.host_name, message=row.message,
+            automatic=row.status == "acknowledged" and isinstance(row.details, dict) and row.details.get("automatic") is True,
         )
         for row in activity_rows
     ]

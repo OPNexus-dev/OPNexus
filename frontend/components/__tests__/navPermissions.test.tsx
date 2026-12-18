@@ -31,12 +31,13 @@ describe("menu follows the permissions of the signed-in account (R29b)", () => {
     expect(navPermission("/rules")).toBe("policy.read");
     expect(navPermission("/ipsec")).toBe("vpn.read");
     expect(navPermission("/certificates")).toBe("certificates.read");
+    expect(navPermission("/plugins")).toBe("hosts.read");
     const keys = result.current.map((g) => g.key);
     expect(keys).not.toContain("policy");
     expect(keys).not.toContain("vpn");
     expect(keys).not.toContain("certificates");
     const monitoring = result.current.find((g) => g.key === "monitoring");
-    expect(monitoring?.items.map((i) => i.href)).toEqual(["/logs", "/audit"]);      // not /security: no security.read
+    expect(monitoring?.items.map((i) => i.href)).toEqual(["/logs", "/plugins", "/audit"]);      // not /security: no security.read; /plugins (1.46) needs hosts.read
     expect(hrefs(result.current)).toContain("/hosts");
     expect(hrefs(result.current)).toContain("/dashboard");                          // GET /api/dashboard needs hosts.read
     expect(hrefs(result.current)).not.toContain("/updates");

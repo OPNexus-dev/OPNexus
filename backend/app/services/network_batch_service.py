@@ -48,7 +48,7 @@ from app.services.text_clean import has_hidden
 BATCH_TABLE_KINDS = frozenset({"dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "kea_peer"})
 # 1.45 K2: a settings object (ONE per firewall: no uuid, only "set") is a row of a batch, the LAST rows (after every table row: it may turn on what the table rows
 # made), at most one per kind, and no row refers to it. Every guard of the single change (`kea_blocked_by_isc`, the HA rules, the ISC check) judges the row itself.
-BATCH_SETTINGS_KINDS = frozenset({"kea_settings", "unbound_settings", "dnsmasq_settings"})
+BATCH_SETTINGS_KINDS = frozenset({"kea_settings", "kea_ctrl_agent", "unbound_settings", "dnsmasq_settings"})
 BATCH_KINDS = BATCH_TABLE_KINDS | BATCH_SETTINGS_KINDS
 # (kind, field) -> kind of the object the field points to. Only these pairs are ever resolved from "$ref:<row>"; in any other field the text is literal.
 REF_FIELDS = {("kea_reservation", "subnet"): "kea_subnet", ("kea_subnet", "option"): "kea_option"}
@@ -616,17 +616,49 @@ def _inside(network, address_text: str) -> bool:
         return False
 
 
+def _pending_saved(events: list[AuditEvent]) -> list[AuditEvent]:
+    """THE criterion of "a batch that was saved (``defer_apply``) and is not applied since": the last end row of its batch says "saved" and it names Kea,
+    and no later applied batch or single change has reconfigured Kea (the reconfigure applies the whole section, so the saved rows are live then and
+    nothing is pending). The HA card (``saved_pending``) and the warning of the next preview (``_unfinished``) both ask this one function, so the card and
+    the warning cannot disagree. ``events`` are the ``network_batch`` and ``network`` rows of one firewall."""
+    last: dict[str, AuditEvent] = {}
+    for event in events:
+        if event.kind == "network_batch" and event.status in TERMINAL and event.entity_id:
+            last[event.entity_id] = event
+    pending = []
+    for saved in last.values():
+        if saved.status != "saved" or "kea" not in ((saved.details or {}).get("services") or []):
+            continue
+
+        def reconfigured_kea(e: AuditEvent) -> bool:
+            if e.created_at <= saved.created_at or e.status not in ("applied", "unverified"):
+                return False
+            if e.kind == "network_batch":
+                return "kea" in ((e.details or {}).get("services") or [])
+            return str(e.action or "").startswith("kea_") and (e.details or {}).get("batch_id") != saved.entity_id
+        if not any(reconfigured_kea(e) for e in events):
+            pending.append(saved)
+    return pending
+
+
+async def _batch_events(db: AsyncSession, host: OpnsenseHost) -> list[AuditEvent]:
+    since = datetime.now(timezone.utc) - timedelta(days=UNFINISHED_DAYS)
+    return list((await db.scalars(select(AuditEvent).where(AuditEvent.kind.in_(("network_batch", "network")), AuditEvent.host_id == str(host.id),
+                                                           AuditEvent.created_at >= since).order_by(AuditEvent.created_at, AuditEvent.id))).all())
+
+
 async def _unfinished(host: OpnsenseHost) -> dict | None:
     """The last batch of this firewall (7 days) that ended half-way, or has not ended long after it started: it left objects the firewall will
-    apply with the next apply of that service."""
-    since = datetime.now(timezone.utc) - timedelta(days=UNFINISHED_DAYS)
+    apply with the next apply of that service. A batch that was only saved counts once it is still pending in the sense of ``_pending_saved`` (the
+    criterion of the HA card) for ``SAVED_PENDING_S``; one that a later apply has put live, or that was applied itself, does not warn."""
     async with SessionLocal() as db:
-        events = (await db.scalars(select(AuditEvent).where(AuditEvent.kind == "network_batch", AuditEvent.host_id == str(host.id),
-                                                            AuditEvent.created_at >= since).order_by(AuditEvent.created_at))).all()
+        events = await _batch_events(db, host)
+    batch_events = [e for e in events if e.kind == "network_batch"]
+    pending_ids = {e.entity_id for e in _pending_saved(events)}
     ended: dict[str, str] = {}
     ended_at: dict[str, datetime] = {}
     started: dict[str, AuditEvent] = {}
-    for event in events:
+    for event in batch_events:
         if event.status in TERMINAL:
             ended[event.entity_id] = event.status
             ended_at[event.entity_id] = event.created_at
@@ -636,7 +668,7 @@ async def _unfinished(host: OpnsenseHost) -> dict | None:
     found = None
     for batch_id, event in started.items():
         status = ended.get(batch_id)
-        stale_save = status == "saved" and now - ended_at[batch_id] > timedelta(seconds=SAVED_PENDING_S)
+        stale_save = status == "saved" and batch_id in pending_ids and now - ended_at[batch_id] > timedelta(seconds=SAVED_PENDING_S)
         if status in BAD_ENDS or stale_save or (status is None and now - event.created_at > timedelta(seconds=INTERRUPTED_AFTER)):
             found = {"batch_id": batch_id, "services": ", ".join((event.details or {}).get("services") or []) or "-"}
     return found
@@ -644,29 +676,13 @@ async def _unfinished(host: OpnsenseHost) -> dict | None:
 
 async def saved_pending(db: AsyncSession, host: OpnsenseHost) -> dict | None:
     """The newest batch of this firewall (7 days) that was SAVED (``defer_apply``) and not applied since: its rows are in the configuration, the service has
-    not been told. The HA card shows it ("saved, not applied yet"), so a half-finished Kea HA setup does not look like "HA on". A later applied batch or single
-    change that reconfigured Kea has put the saved rows live as well (the reconfigure applies the whole section): then nothing is pending. Reads the history
-    only; no firewall is asked and nothing is written. ``{"batch_id", "saved_at", "label"}`` or None."""
-    since = datetime.now(timezone.utc) - timedelta(days=UNFINISHED_DAYS)
-    events = (await db.scalars(select(AuditEvent).where(AuditEvent.kind.in_(("network_batch", "network")), AuditEvent.host_id == str(host.id),
-                                                        AuditEvent.created_at >= since).order_by(AuditEvent.created_at, AuditEvent.id))).all()
-    last: dict[str, AuditEvent] = {}
-    for event in events:
-        if event.kind == "network_batch" and event.status in TERMINAL and event.entity_id:
-            last[event.entity_id] = event
-    saved = [e for e in last.values() if e.status == "saved" and "kea" in ((e.details or {}).get("services") or [])]
-    if not saved:
+    not been told. The HA card shows it ("saved, not applied yet"), so a half-finished Kea HA setup does not look like "HA on". The criterion is
+    ``_pending_saved`` (shared with the warning of the preview). Reads the history only; no firewall is asked and nothing is written.
+    ``{"batch_id", "saved_at", "label"}`` or None."""
+    pending = _pending_saved(await _batch_events(db, host))
+    if not pending:
         return None
-    newest = max(saved, key=lambda e: (e.created_at, str(e.id)))
-
-    def reconfigured_kea(e: AuditEvent) -> bool:
-        if e.created_at <= newest.created_at or e.status not in ("applied", "unverified"):
-            return False
-        if e.kind == "network_batch":
-            return "kea" in ((e.details or {}).get("services") or [])
-        return str(e.action or "").startswith("kea_") and (e.details or {}).get("batch_id") != newest.entity_id
-    if any(reconfigured_kea(e) for e in events):
-        return None
+    newest = max(pending, key=lambda e: (e.created_at, str(e.id)))
     return {"batch_id": str(newest.entity_id), "saved_at": newest.created_at, "label": (newest.entity_name or "")[:255]}
 
 
@@ -902,7 +918,7 @@ async def _same_as(host: OpnsenseHost, kind: str, uuid: str | None, expected: di
         actual = flatten(kind, await opnsense_client.get_network_item(host, kind, uuid))
     except OpnsenseAPIError:
         return False
-    return not ncs._matches(expected, actual, ncs.SECRET_FIELDS.get(kind, set()))
+    return not ncs._matches(expected, actual, ncs.SECRET_FIELDS.get(kind, set()), kind)      # 1.46 V4: a list field (ra_mode) is the same in any order
 
 
 async def _reconcile(host: OpnsenseHost, run: dict, row: dict, send: dict) -> tuple[str, str | None, list[str]]:

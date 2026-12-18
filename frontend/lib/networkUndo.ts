@@ -22,7 +22,8 @@ export interface UndoChange {
 /** The kinds of the DNS and DHCP strand: only these can be undone here (B9). Other kinds wire the network and have their own care. */
 export const UNDO_KINDS: ReadonlySet<NetworkKind> = new Set<NetworkKind>([
   "dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag",
-  "dns_host_alias", "dns_acl", "dnsmasq_domain", "unbound_settings", "dnsmasq_settings", "kea_settings", "kea_peer",
+  "dns_host_alias", "dns_acl", "dnsmasq_domain", "unbound_settings", "dnsmasq_settings", "kea_settings", "kea_peer", "kea_ctrl_agent", "kea_ddns",
+  "dhcrelay_relay", "dhcrelay_dest",      // 1.46 V3a: not part of a batch (D6), but taken back one change at a time
 ]);
 
 /**

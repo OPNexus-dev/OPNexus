@@ -8,6 +8,7 @@ import { HostResourceUsage } from "@/components/HostResourceUsage";
 import { HostGateways } from "@/components/GatewayStatus";
 import { HostCapacity } from "@/components/HostCapacity";
 import { HostServices } from "@/components/HostServices";
+import { HostAlarms } from "@/components/HostAlarms";
 import { RestoreWizard } from "@/components/RestoreWizard";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -426,6 +427,8 @@ export default function HostDetailPage() {
           </ScrollCard>
 
           <HostServices host={host} />
+
+          <HostAlarms host={host} />
 
           <HostVariables host={host} />
 

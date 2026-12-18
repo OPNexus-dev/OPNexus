@@ -157,10 +157,10 @@ def test_only_the_listed_kinds_may_be_batched(kind):
     assert _reason(svc.validate_request, {"kind": kind, "action": "add", "fields": {}})["reason"] == "kind_not_allowed"
 
 
-def test_the_batch_kinds_are_an_explicit_list_of_nine_tables_and_three_settings_without_secrets():
+def test_the_batch_kinds_are_an_explicit_list_of_nine_tables_and_four_settings_without_secrets():
     assert svc.BATCH_TABLE_KINDS == {"dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "kea_peer"}      # P2-20 kea_option, 1.45 K2 kea_peer
-    assert svc.BATCH_SETTINGS_KINDS == {"kea_settings", "unbound_settings", "dnsmasq_settings"}                                                                     # 1.45 K2
-    assert svc.BATCH_KINDS == svc.BATCH_TABLE_KINDS | svc.BATCH_SETTINGS_KINDS and len(svc.BATCH_KINDS) == 12
+    assert svc.BATCH_SETTINGS_KINDS == {"kea_settings", "kea_ctrl_agent", "unbound_settings", "dnsmasq_settings"}                                                       # 1.45 K2, 1.46 K5
+    assert svc.BATCH_KINDS == svc.BATCH_TABLE_KINDS | svc.BATCH_SETTINGS_KINDS and len(svc.BATCH_KINDS) == 13
     from app.services import network_change_service as ncs
     assert not any(ncs.SECRET_FIELDS.get(kind) or ncs.SENSITIVE_FIELDS.get(kind) for kind in svc.BATCH_KINDS)
 

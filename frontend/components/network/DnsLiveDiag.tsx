@@ -50,6 +50,7 @@ function Upstreams({ hostId, active, failed, reloadKey }: { hostId: string; acti
       {data?.status === "none" && <p className="px-5 py-2 text-sm text-slate-600">{t("network.dns.live.upstreams.none")}</p>}
       {data?.status === "unavailable" && <p className="px-5 py-2 text-sm text-slate-700">{t("network.dns.live.upstreams.unavailable")}</p>}
       {data?.status === "ok" && (
+        <div className="overflow-x-auto" data-testid="dns-upstreams-scroll">
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-xs text-slate-500">
@@ -76,6 +77,7 @@ function Upstreams({ hostId, active, failed, reloadKey }: { hostId: string; acti
             ))}
           </tbody>
         </table>
+        </div>
       )}
       <p className="px-5 pb-2 pt-1 text-xs text-slate-500">{t("network.dns.live.upstreams.hint")}</p>
     </div>
@@ -132,6 +134,7 @@ function LocalData({ hostId }: { hostId: string }) {
       {data && data.rows.length === 0 && <p className="px-5 py-2 text-sm text-slate-600">{t("network.dns.live.local.none")}</p>}
       {data && data.rows.length > 0 && (
         <>
+          <div className="overflow-x-auto" data-testid="dns-localdata-scroll">
           <table className="w-full text-sm">
             <tbody>
               {data.rows.map((r, i) => (
@@ -143,6 +146,7 @@ function LocalData({ hostId }: { hostId: string }) {
               ))}
             </tbody>
           </table>
+          </div>
           {data.truncated && <p className="px-5 py-2 text-xs text-slate-500">{t("network.dns.live.local.truncated", { shown: data.rows.length, total: data.total })}</p>}
         </>
       )}

@@ -7,7 +7,7 @@ Zentrale Verwaltung mehrerer [OPNsense](https://opnsense.org)-Firewalls: Regeln,
 
 ![Zentrale Firewall-Regeln](docs/screenshots/readme-rules-de.webp)
 
-> **Stand:** `1.45.0` ist die aktuelle stabile Version. Entwickelt und getestet wurde gegen echte OPNsense-Instanzen; eine frische Installation aus dem Release-Bundle sowie Updates und Rollbacks sind durchgängig geprüft. Ecken und Kanten bitte melden.
+> **Stand:** `1.46.1` ist die aktuelle stabile Version. Entwickelt und getestet wurde gegen echte OPNsense-Instanzen; eine frische Installation aus dem Release-Bundle sowie Updates und Rollbacks sind durchgängig geprüft. Ecken und Kanten bitte melden.
 
 ## Funktionen
 
@@ -90,11 +90,15 @@ Die Oberfläche läuft dann unter `http://localhost:3100`.
 
 ## Datenschutz
 
-OPNexus wird selbst betrieben und hat keine Telemetrie. Es verbindet sich nur mit deinen Firewalls und mit Benachrichtigungszielen, die du selbst einrichtest. Der optionale Hinweis auf neue Versionen (Schalter unter Einstellungen › OPNexus aktualisieren, oder `UPDATE_CHECK_URL` in der `.env`) ist **aus**, solange du ihn nicht einschaltest; eingeschaltet geht höchstens alle 12 Stunden ein einfaches `GET` mit dem User-Agent `OPNexus/<Version>` hinaus — ohne Instanz- oder Nutzerdaten.
+OPNexus wird selbst betrieben und hat keine Telemetrie. Auf deinen Firewalls wird nichts installiert (kein Agent, kein Plugin), und das Produkt sendet nichts nach Hause. Es verbindet sich nur mit deinen Firewalls und mit Zielen, die du selbst einrichtest, etwa Benachrichtigungskanälen, einem externen Heartbeat-Überwacher, Sicherungs- und Audit-Zielen oder einem Single-Sign-on-Anbieter. Beim Aktualisieren lädt `opnexus update` die Images aus der Registry. Der optionale Hinweis auf neue Versionen (Schalter unter Einstellungen › OPNexus aktualisieren, oder `UPDATE_CHECK_URL` in der `.env`) ist **aus**, solange du ihn nicht einschaltest. Eingeschaltet geht standardmäßig höchstens alle 12 Stunden ein einfaches `GET` mit dem User-Agent `OPNexus/<Version>` hinaus (der Abstand ist einstellbar; nach einem Fehler wartet OPNexus mindestens 15 Minuten, bevor es wieder fragt), ohne Instanz- oder Nutzerdaten.
+
+Das gilt für das Produkt. Die Website opnexus.dev misst ihre Reichweite mit Cloudflare Web Analytics, ohne Cookies; siehe ihre [Datenschutzerklärung](https://opnexus.dev/datenschutz).
 
 ## Lizenz
 
-OPNexus ist **quelloffen einsehbar (source-available)** unter der [PolyForm Shield License 1.0.0](LICENSE) — es ist *keine* Open-Source-Software im Sinne der OSI. Du darfst den Code herunterladen, lesen, verändern und nutzen, auch in einem Unternehmen für die eigenen Firewalls. Nicht erlaubt ist, damit ein konkurrierendes Produkt anzubieten (etwa Weiterverkauf oder Betrieb als gehosteter Dienst). Maßgeblich ist der Lizenztext.
+OPNexus ist freie Open-Source-Software unter der [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). Du darfst es herunterladen, lesen, verändern, nutzen und weiterverkaufen — auch in einem Unternehmen für die eigenen Firewalls und als Dienstleister für die Firewalls deiner Kunden. Wenn du eine veränderte Version weitergibst oder anderen über ein Netzwerk zur Verfügung stellst (etwa als gehosteten Dienst), musst du ihnen den Quelltext deiner Änderungen unter derselben Lizenz anbieten. Unverändert genutzt oder nur für das eigene Personal angepasst entsteht diese Pflicht nicht. Maßgeblich ist der Lizenztext.
+
+Die Versionen bis einschließlich 1.45.x wurden unter der PolyForm Shield License 1.0.0 veröffentlicht; Kopien, die du schon hast, bleiben unter den Bedingungen, mit denen du sie bekommen hast. Beiträge sind willkommen — siehe [CONTRIBUTING.md](CONTRIBUTING.md) und das [CLA](CLA.md). Passt die AGPL nicht zu deinem Einsatz, schreib an **hello@opnexus.dev** wegen anderer Lizenzbedingungen.
 
 ## Sicherheit
 

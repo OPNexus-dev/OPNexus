@@ -25,6 +25,8 @@ CONCURRENCY = 8
 # What can refer to a thing: (kind of the user, the fields that hold the reference, the fields that name the user in a message, first non-empty).
 USERS: dict[str, tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...]] = {
     "kea_option": (("kea_subnet", ("option",), ("subnet",)), ("kea_reservation", ("option",), ("ip_address", "hostname"))),
+    # 1.46 V3a: a destination is used by the relays that name it in `destination` (the firewall's own delete check is SafeDelete: a bare error; said first here)
+    "dhcrelay_dest": (("dhcrelay_relay", ("destination",), ("interface",)),),
     "dnsmasq_tag": (("dnsmasq_option", ("tag", "set_tag"), ("description", "option")), ("dnsmasq_boot", ("tag",), ("filename",)),
                     ("dhcp_range", ("set_tag",), ("start_addr",)), ("dhcp_host", ("set_tag",), ("host", "ip"))),
 }

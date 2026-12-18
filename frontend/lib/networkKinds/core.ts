@@ -17,13 +17,32 @@ export interface FieldDef {
   pattern?: RegExp;
   // Greyed out (and not sent) while another field has this value: the firewall would overwrite it anyway (Kea "collect options automatically").
   lockedBy?: { field: string; value: string };
+  // Settings forms with many fields (1.46 S1/S2): the section the field is shown under. "advanced" starts folded; a form without any `group` is one flat list.
+  // A field without a group in a form that has groups is listed first, with no heading (1.46 V4: the plain fields of a DHCP range, then its IPv6 and RA sections).
+  group?: FieldGroupName;
+  // Shown only while this holds for the form's values (1.46 V4: the IPv6 fields of a range appear when the start address holds a colon). A hidden field is not sent.
+  showIf?: (values: Record<string, string>) => boolean;
+  // A value the firewall would take but OPNexus refuses (the bounds of the router advertisements come from RFCs, not from the firewall's model): the hint is the message.
+  valid?: (value: string, values: Record<string, string>) => boolean;
+  // For a multiselect: whether this option can be chosen together with the ones chosen now (the RA modes combine only in a few ways); a box that cannot is greyed out.
+  choiceAllowed?: (chosen: string[], option: string) => boolean;
+  // A password field that has a read-only flag next to it (the firewall never sends the secret itself): the name of the field that is "1" while a secret is stored. The dialog
+  // shows "stored / not stored" from it and never fills the field (1.46 V2a).
+  setFlag?: string;
+  // A field that is not a setting of the firewall but a switch of the dialog: it is never sent itself. While it is "1", the fields named in `removes` are locked and sent as "" (1.46 V2a: "Remove the key").
+  virtual?: boolean;
+  removes?: string[];
 }
+
+export type FieldGroupName = "general" | "advanced" | "dhcp" | "ipv6" | "ra";
+/** The groups that start folded (a person who opens the form for a common switch does not have to scroll past 30 expert settings). */
+export const FOLDED_GROUPS: ReadonlySet<FieldGroupName> = new Set<FieldGroupName>(["advanced"]);
 
 /** The kinds of Unbound (dns.ts) and of the DHCP services (dhcp.ts); every other kind is a "core" kind. Keep in step with NetworkKind (lib/api.ts). */
 export type DnsKind = "dns_host" | "dns_forward" | "dns_dot" | "dns_host_alias" | "dns_acl" | "dnsmasq_domain" | "unbound_settings" | "dnsmasq_settings" | "dns_dnsbl";
-export type DhcpKind = "dhcp_host" | "kea_subnet" | "kea_reservation" | "dhcp_range" | "kea_option" | "dnsmasq_option" | "dnsmasq_boot" | "dnsmasq_tag" | "kea_settings" | "kea_peer";
+export type DhcpKind = "dhcp_host" | "kea_subnet" | "kea_reservation" | "dhcp_range" | "kea_option" | "dnsmasq_option" | "dnsmasq_boot" | "dnsmasq_tag" | "kea_settings" | "kea_peer" | "kea_ctrl_agent" | "dhcrelay_relay" | "dhcrelay_dest" | "kea_ddns" | "kea_subnet_ddns";
 /** The settings objects (one per firewall, only "set", no uuid; the fields are dotted paths such as "general.dnssec"). Same set as SINGLETON_KINDS in the backend. */
-export const SETTINGS_KINDS: ReadonlySet<string> = new Set(["unbound_settings", "dnsmasq_settings", "kea_settings"]);
+export const SETTINGS_KINDS: ReadonlySet<string> = new Set(["unbound_settings", "dnsmasq_settings", "kea_settings", "kea_ctrl_agent", "kea_ddns"]);
 export type CoreKind = Exclude<NetworkKind, DnsKind | DhcpKind>;
 
 export const CORE_KIND_FIELDS: Record<CoreKind, FieldDef[]> = {

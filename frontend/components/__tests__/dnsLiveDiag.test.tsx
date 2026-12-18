@@ -57,6 +57,14 @@ describe("DnsLiveDiag upstreams", () => {
     expect(rows[1]).not.toHaveTextContent("network.dns.live.upstreams.dotNotSeen");     // only a DoT server gets the hint
   });
 
+  it("keeps the wide table inside a scrolling frame, so a narrow phone does not get a sideways page (LE-6, live test B F12)", async () => {
+    getDnsUpstreams.mockResolvedValue(upstreams());
+    render(<DnsLiveDiag {...props} />);
+    const [row] = await screen.findAllByTestId("dns-upstream");
+    expect(row.closest("table")?.parentElement).toBe(screen.getByTestId("dns-upstreams-scroll"));
+    expect(screen.getByTestId("dns-upstreams-scroll").className).toContain("overflow-x-auto");
+  });
+
   it("shows a server that never answers as no answer, with the number of timed-out queries (LE-1)", async () => {
     getDnsUpstreams.mockResolvedValue(upstreams({ rows: [{ address: "192.0.2.53", kind: "forward", domain: "", known: true, state: "timeout", timeouts: 3, rtt_ms: 376, ttl_s: 120 }] }));
     render(<DnsLiveDiag {...props} />);

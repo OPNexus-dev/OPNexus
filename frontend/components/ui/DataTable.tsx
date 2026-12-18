@@ -43,6 +43,8 @@ export interface DataTableProps<T> {
   selection?: { selected: ReadonlySet<string>; onChange: (next: Set<string>) => void; rowLabel: (row: T) => string; selectAllLabel?: string };
   /** What a phone shows: "cards" (object lists, default), "list" (compact two-line list for masses of data), "scroll" (the table itself, for comparisons). */
   mobile?: "cards" | "list" | "scroll";
+  /** A line under the table that says it scrolls sideways, shown only while columns are cut off (comparison tables, `mobile="scroll"`). */
+  scrollHint?: string;
   empty?: ReactNode;
   sort?: Sort | null;
   onSortChange?: (sort: Sort | null) => void;
@@ -81,7 +83,7 @@ export function sortRows<T>(rows: T[], columns: Column<T>[], sort: Sort | null |
 }
 
 export function DataTable<T>({
-  rows, rowKey, columns, label, actions, visibleActions = 2, selection, mobile = "cards", empty, sort, onSortChange, sortMode = "client", rowClassName, currentKey, rowHeader = true, detail, bare = false,
+  rows, rowKey, columns, label, actions, visibleActions = 2, selection, mobile = "cards", empty, sort, onSortChange, sortMode = "client", rowClassName, currentKey, rowHeader = true, detail, bare = false, scrollHint,
 }: DataTableProps<T>) {
   const { t, locale } = useLanguage();
   const breakpoint = useBreakpoint();
@@ -239,7 +241,7 @@ export function DataTable<T>({
 
   return (
     <div className={clsx("bg-white", !bare && "overflow-hidden rounded-2xl border border-slate-200 shadow-sm")}>
-      <ScrollRow layout="block" label={label} fadeFrom="from-[rgb(var(--surface))]" className={bare ? undefined : "rounded-2xl"}>
+      <ScrollRow layout="block" label={label} hint={scrollHint} fadeFrom="from-[rgb(var(--surface))]" className={bare ? undefined : "rounded-2xl"}>
         <table className="w-full text-left text-sm">
           <caption className="sr-only">{label}</caption>
           <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">

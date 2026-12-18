@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { Copy, History, Pencil, Trash2 } from "lucide-react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -158,5 +159,61 @@ describe("RowActions", () => {
     render(<RowActions actions={[{ key: "edit", label: "Edit", icon: Pencil, disabled: true, onSelect: onEdit }]} />);
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(onEdit).not.toHaveBeenCalled();
+  });
+});
+
+
+// Live test J, F-J5: "More actions" did not open on a plain click in the browser test (focus and Enter worked). Here the click is a real pointer sequence (move, down, up, click) in
+// a table row, with the tooltip that opens on hover: the menu opens and stays. What a browser can add is a scroll event AFTER the click (it scrolled the button into view first):
+// that must not close a menu whose button did not move.
+describe("ActionMenu with a real pointer", () => {
+  const row = (extra?: React.ReactNode) => render(
+    <table><tbody><tr><td>host</td><td><RowActions actions={[{ key: "edit", label: "Edit", icon: Pencil, onSelect: () => {} }, { key: "history", label: "History", icon: History, onSelect: () => {} },
+      { key: "copy", label: "Clone", icon: Copy, onSelect: () => {} }, { key: "delete", label: "Delete", icon: Trash2, tone: "danger", onSelect: () => {} }]} />{extra}</td></tr></tbody></table>,
+  );
+  const rect = (left: number, top: number) => ({ left, top, right: left + 32, bottom: top + 32, width: 32, height: 32, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+
+  it("opens on a click with the pointer, with the tooltip open, and is still open afterwards", async () => {
+    const user = userEvent.setup();
+    row();
+    const button = screen.getByRole("button", { name: "common.moreActions" });
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Clone", "Delete"]);      // the first two actions are icon buttons of the row
+  });
+
+  it("a second click closes it, a click elsewhere closes it, and it opens again", async () => {
+    const user = userEvent.setup();
+    row(<p>elsewhere</p>);
+    const button = screen.getByRole("button", { name: "common.moreActions" });
+    await user.click(button);
+    await user.click(button);
+    expect(screen.queryByRole("menu")).toBeNull();
+    await user.click(button);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    await user.click(screen.getByText("elsewhere"));
+    expect(screen.queryByRole("menu")).toBeNull();
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("a scroll event that leaves the button where it was does not close the menu, one that moves the button does", async () => {
+    const user = userEvent.setup();
+    row();
+    const button = screen.getByRole("button", { name: "common.moreActions" });
+    let place = rect(100, 200);
+    vi.spyOn(button, "getBoundingClientRect").mockImplementation(() => place);
+    await user.click(button);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    fireEvent.scroll(window);      // the browser reports the scroll it did to bring the button into view: the button is where it was
+    fireEvent.scroll(document.body, { target: { scrollTop: 5 } });
+    window.dispatchEvent(new Event("resize"));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    place = rect(100, 150);      // the page really scrolled: the button moved, the menu would float away from it
+    fireEvent.scroll(window);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });

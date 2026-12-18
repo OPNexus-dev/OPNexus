@@ -41,7 +41,7 @@ from app.models.host import OpnsenseHost
 from app.models.user import AdminUser
 from app.services import approval_executor as executor
 from app.services import approval_fingerprints as fingerprints
-from app.services import approval_gate, approval_policy, approval_secret_store, audit_service, permission_service, redaction
+from app.services import approval_gate, approval_policy, approval_secret_store, audit_service, dhcp_leases, permission_service, redaction
 from app.services import approval_registry as registry
 from app.services.opnsense_client import OpnsenseAPIError
 
@@ -54,6 +54,7 @@ BODY_LIMIT = 200_000                            # characters of the stored body:
 APPROVED_TIMEOUT = timedelta(minutes=60)        # a request that stays "approved" this long: the process died in the call (4.4)
 SWEEP_EVERY = 30.0                              # seconds between two sweeps (the loop calling it runs every 10)
 STALE_CHECKS_PER_SWEEP = 100
+LEASE_REQUEST_SECONDS = 5                       # asking for approval of a lease deletion reads the lease table: at most this often per account and firewall
 
 # What may be read of a request: the read right of the area its call belongs to (the register names the write right).
 _READ_OF = {"policy.write": "policy.read", "vpn.write": "vpn.read", "certificates.write": "certificates.read", "hosts.prepare": "hosts.read"}
@@ -72,6 +73,16 @@ def read_permission(route: registry.Route) -> str:
     return _READ_OF.get(route.request_permission, "approvals.read")
 
 
+def read_permissions(route: registry.Route) -> tuple[str, ...]:
+    """Every right needed to see a request of this route: the read right of its area, and the extra right of the call (a lease: ``hosts.leases``,
+    because the stored picture names the address, the interface and the subnet of a device, P12 M-1)."""
+    return (read_permission(route), *([route.extra_permission] if route.extra_permission else []))
+
+
+def may_read(route: registry.Route, held) -> bool:
+    return all(needed in held for needed in read_permissions(route))
+
+
 _ROUTE_PERMISSION: dict[str, str | None] = {}
 
 
@@ -84,7 +95,7 @@ def decide_permission(route: registry.Route) -> str | None:
 
 def readable_route_keys(held) -> list[str]:
     """The register keys whose requests the caller may see (the read right of the area; ``approvals.read`` is checked by the route table)."""
-    return [r.key for r in registry.ROUTES if read_permission(r) in held]
+    return [r.key for r in registry.ROUTES if may_read(r, held)]
 
 
 @contextmanager
@@ -272,6 +283,12 @@ def _clean_call(route: registry.Route, query: dict | None, body: dict | None, co
         except (ValidationError, TypeError):
             raise _bad("body") from None
         clean.setdefault("item", "kea")
+    elif route.kind == "dhcp_lease":
+        from app.schemas.kea_lease import KeaLeaseDeleteRequest
+        try:
+            KeaLeaseDeleteRequest(**{k: clean[k] for k in ("address",) if k in clean})
+        except (ValidationError, TypeError):
+            raise _bad("body") from None
     elif route.kind == "rule_order":
         from app.schemas.rule_order import MoveRequest
         try:
@@ -314,7 +331,7 @@ async def _preflight(db: AsyncSession, t: Target, body: dict | None) -> dict:
     given = (body or {}).get("preview_token") if not route.bulk else None
     if given is not None and plan.get("token") not in (None, given):
         raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
-    if route.kind in ("network", "network_batch", "ha_sync"):
+    if route.kind in ("network", "network_batch", "ha_sync", "dhcp_lease"):
         if plan.get("blocks"):
             raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=", ".join(sorted({b["code"] for b in plan["blocks"]})))
         if route.kind == "network_batch" and plan.get("token") is None:
@@ -368,7 +385,7 @@ async def create(db: AsyncSession, *, user: AdminUser, held, token_id: uuid.UUID
     if matched is None:
         raise _bad("path")
     route, params = matched
-    for needed in ("approvals.request", route.request_permission):
+    for needed in ("approvals.request", *route.request_permissions):
         if needed not in held:
             raise api_error(403, ErrorCode.APPROVAL_PERMISSION_MISSING, permission=needed)
     comment = comment.strip()
@@ -398,6 +415,12 @@ async def create(db: AsyncSession, *, user: AdminUser, held, token_id: uuid.UUID
         found = await _find_open(db, early)
         if found is not None:
             raise api_error(409, ErrorCode.APPROVAL_ALREADY_OPEN, id=str(found))
+    if route.kind == "dhcp_lease":
+        # P12 M-1: the preflight reads the whole lease table twice (picture and fingerprint): the same per-account allowance as the preview route
+        # (its own key, so that "preview, then ask for approval" is not refused by the preview's claim).
+        wait = dhcp_leases.claim(targets[0].obj.id, "lease_delete_request", LEASE_REQUEST_SECONDS, account=str(user.id))
+        if wait:
+            raise api_error(429, ErrorCode.DHCP_LEASES_THROTTLED, wait=wait)
     with registry.batch_preview_memo(display=True):     # a batch preview is read once for the picture AND the fingerprint
         plans = [await _preflight(db, t, body if not route.bulk else None) for t in targets]
         if route.bulk:   # the tokens the requester saw, per rule
@@ -501,7 +524,7 @@ async def requester_problem(db: AsyncSession, row: ApprovalRequest, route: regis
     if row.requested_via_token_id is not None and await db.get(ApiToken, row.requested_via_token_id) is None:
         return "token_revoked", "token_revoked"
     held = await permission_service.role_permissions(db, account.role)
-    if "approvals.request" not in held or route.request_permission not in held:
+    if "approvals.request" not in held or any(needed not in held for needed in route.request_permissions):
         return "requester_lost_right", "requester_changed"
     return None
 
@@ -681,7 +704,7 @@ async def withdraw_after_role_change(db: AsyncSession, user_id: uuid.UUID, new_p
         lost = []
         for row in rows:
             route = registry.BY_KEY.get(row.route_key)
-            if route is None or "approvals.request" not in new_permissions or route.request_permission not in new_permissions:
+            if route is None or "approvals.request" not in new_permissions or any(needed not in new_permissions for needed in route.request_permissions):
                 lost.append(row)
         return len(await _withdraw_rows(db, lost, "requester_changed"))
 
@@ -741,7 +764,7 @@ async def sweep(db: AsyncSession, *, force: bool = False) -> dict:
 
 def can_read(row: ApprovalRequest, held) -> bool:
     route = registry.BY_KEY.get(row.route_key)
-    return route is not None and read_permission(route) in held
+    return route is not None and may_read(route, held)
 
 
 async def items_of(db: AsyncSession, row: ApprovalRequest) -> list[ApprovalItem]:
