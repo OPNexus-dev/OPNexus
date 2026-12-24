@@ -25,7 +25,9 @@ describe("NavDrawer", () => {
     expect(dialog).toHaveAttribute("aria-modal", "true");
     const links = within(dialog).getAllByRole("link");
     const expected = navGroups.flatMap((g) => g.items).filter((i) => !i.hideInNav).length;
-    expect(links).toHaveLength(expected);
+    expect(links).toHaveLength(expected + 1);                         // + the link to the documentation in the footer (U3b)
+    const docs = links.find((l) => l.getAttribute("href")?.startsWith("https://docs.opnexus.dev"));
+    expect(docs).toHaveAttribute("target", "_blank");
     expect(within(dialog).getAllByRole("heading", { level: 2 })).toHaveLength(navGroups.length);
   });
 

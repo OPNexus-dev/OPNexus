@@ -10,8 +10,13 @@ from app import permissions
 from app.database import get_db
 from app.models.alias import FirewallAlias
 from app.models.host import OpnsenseHost
+from app.models.ids_profile import IdsProfile
 from app.models.ipsec_tunnel import IpsecTunnel
 from app.models.managed_certificate import ManagedCertificate
+from app.models.category import FirewallCategory
+from app.models.fleet_job import FleetJob
+from app.models.fw_account import FwAccount, FwGroup
+from app.models.npt import NptRule
 from app.models.one_to_one import OneToOneRule
 from app.models.openvpn_instance import OpenVpnInstance
 from app.models.outbound_nat import OutboundNatRule
@@ -50,6 +55,9 @@ CATEGORY_PERMISSION = {
     "groups": "policy.read",
     "policy-hierarchy": "policy.read",
     "dns": "hosts.read",   # host overrides come from the cache of the DNS page (network_inventory), whose routes need hosts.read
+    "plugin-jobs": "maintenance.read",   # 1.47 B-4: the page of the plugin jobs (GET /api/plugin-jobs); not for the assistant (MCP_SEARCH_CATEGORIES)
+    "ids": "hosts.read",   # IDS/IPS profiles: the pages under /ids read with hosts.read (route_permissions.py)
+    "accounts": "hosts.accounts",   # 1.47 B-2a: names of firewall users and groups are personal data (not offered to MCP: the tool lists its own categories)
     "addresses": "hosts.read",   # P2-11: addresses from the DHCP/DNS caches; never a MAC address or an ISC assignment here (see _search_addresses)
 }
 
@@ -108,6 +116,22 @@ async def _search_models(
     return [to_hit(row) for _, row, to_hit in scored[:limit]]
 
 
+async def _search_plugin_jobs(db: AsyncSession, q: str, limit: int, request: Request) -> list[SearchHit]:
+    """Plugin jobs by the name of the plugin (the newest hundred jobs; the plugin sits in a JSON field, so it is matched here)."""
+    if not permissions.has(request, CATEGORY_PERMISSION["plugin-jobs"]):
+        return []
+    jobs = (await db.scalars(select(FleetJob).where(FleetJob.kind.like("plugin_%")).order_by(FleetJob.created_at.desc()).limit(100))).all()
+    scored = [(_match_score((job.subject or {}).get("plugin"), q), job) for job in jobs]
+    scored = sorted((item for item in scored if item[0] > 0), key=lambda item: item[0], reverse=True)[:limit]
+    return [
+        SearchHit(
+            category="plugin-jobs", id=str(job.id), title=str((job.subject or {}).get("plugin")),
+            subtitle=f"{job.kind.removeprefix('plugin_')} · {job.status}", href=f"/plugins?tab=jobs&job={job.id}",
+        )
+        for _, job in scored
+    ]
+
+
 def _dns_hit(host: OpnsenseHost, override: DnsOverride, q: str) -> tuple[int, tuple[str, str, str], SearchHit] | None:
     """The hit of one host override (or None): the name that matches best is the title, an alias name when it matches better than the
     override's own name. Searched: the names, the target (address, or the mail server of an MX), the description. Never the text of a TXT
@@ -148,6 +172,20 @@ async def _search_dns(db: AsyncSession, q: str, limit: int, category: str, reque
     ]
     found.sort(key=lambda item: (-item[0], item[1]))
     return [hit for _, _, hit in found[:limit]]
+
+
+async def _search_accounts(db: AsyncSession, q: str, limit: int, category: str, request) -> list[SearchHit]:
+    """1.47 B-2a: only the NAMES of the firewall accounts and groups (never an e-mail address, a comment or a key)."""
+    return await _search_models(
+        db,
+        [
+            (FwAccount, [FwAccount.username, FwAccount.full_name], FwAccount.updated_at.desc(),
+             lambda a: SearchHit(category="accounts", id=str(a.id), title=a.username, subtitle=a.full_name or None, href=f"/accounts/{a.id}")),
+            (FwGroup, [FwGroup.name], FwGroup.updated_at.desc(),
+             lambda g: SearchHit(category="accounts", id=str(g.id), title=g.name, subtitle=None, href="/accounts/groups")),
+        ],
+        q, limit, category, request,
+    )
 
 
 async def _search_addresses(db: AsyncSession, q: str, limit: int, category: str, request: Request) -> list[SearchHit]:
@@ -243,6 +281,18 @@ async def search(
                     href=f"/aliases?alias={a.id}",
                 ),
             ),
+            (
+                FirewallCategory,
+                [FirewallCategory.name],
+                FirewallCategory.updated_at.desc(),
+                lambda c: SearchHit(
+                    category="aliases",
+                    id=str(c.id),
+                    title=c.name,
+                    subtitle="Category",
+                    href=f"/categories?category={c.id}",
+                ),
+            ),
         ],
         q,
         limit,
@@ -275,6 +325,18 @@ async def search(
                     title=r.description or f"{r.source_net} ↔ {r.external}",
                     subtitle="1:1 NAT",
                     href=f"/nat?type=one-to-one&rule={r.id}",
+                ),
+            ),
+            (
+                NptRule,
+                [NptRule.description, NptRule.source_net, NptRule.destination_net],
+                NptRule.updated_at.desc(),
+                lambda r: SearchHit(
+                    category="nat",
+                    id=str(r.id),
+                    title=r.description or f"{r.source_net} → {r.destination_net or r.trackif}",
+                    subtitle="NPTv6",
+                    href=f"/nat?type=npt&rule={r.id}",
                 ),
             ),
             (
@@ -408,6 +470,28 @@ async def search(
         request,
     )
 
+    hits += await _search_models(
+        db,
+        [
+            (
+                IdsProfile,
+                [IdsProfile.name, IdsProfile.description],
+                IdsProfile.updated_at.desc(),
+                lambda p: SearchHit(
+                    category="ids",
+                    id=str(p.id),
+                    title=p.name,
+                    subtitle="IDS/IPS",
+                    href=f"/ids/profiles/{p.id}",
+                ),
+            ),
+        ],
+        q,
+        limit,
+        "ids",
+        request,
+    )
+
     hits += await _search_dns(
         db,
         q,
@@ -416,7 +500,13 @@ async def search(
         request,
     )
 
+    if wanted is None or "plugin-jobs" in wanted:
+        hits += await _search_plugin_jobs(db, q, limit, request)
+
     if wanted is None or "addresses" in wanted:
         hits += await _search_addresses(db, q, limit, "addresses", request)
+
+    if wanted is None or "accounts" in wanted:
+        hits += await _search_accounts(db, q, limit, "accounts", request)
 
     return hits if wanted is None else [h for h in hits if h.category in wanted]

@@ -7,6 +7,8 @@ from pydantic import ValidationError
 
 from app.config_code import schema
 from app.schemas.alias import AliasCreate
+from app.schemas.category import CategoryCreate
+from app.schemas.npt import NptCreate
 from app.schemas.one_to_one import OneToOneCreate
 from app.schemas.outbound_nat import OutboundNatCreate
 from app.schemas.policy_hierarchy import PolicyHierarchyRuleCreate
@@ -15,12 +17,14 @@ from app.schemas.rule import RuleCreate
 
 # (file model, API model, fields that exist only on one side)
 PAIRS = [
-    (schema.RuleDoc, RuleCreate, {"key", "targets"}, {"target_host_ids", "target_group_ids"}),
+    (schema.RuleDoc, RuleCreate, {"key", "targets", "categories"}, {"target_host_ids", "target_group_ids", "category_ids"}),
     (schema.PortForwardDoc, PortForwardCreate, {"key", "targets"}, {"target_host_ids", "target_group_ids", "policy_hierarchy_group_id"}),
     (schema.OneToOneDoc, OneToOneCreate, {"key", "targets"}, {"target_host_ids", "target_group_ids", "policy_hierarchy_group_id"}),
+    (schema.NptDoc, NptCreate, {"key", "targets"}, {"target_host_ids", "target_group_ids", "policy_hierarchy_group_id"}),
     (schema.OutboundNatDoc, OutboundNatCreate, {"key", "targets"}, {"target_host_ids", "target_group_ids", "policy_hierarchy_group_id"}),
     (schema.HierarchyRuleDoc, PolicyHierarchyRuleCreate, {"key", "group"}, {"hierarchy_group_id"}),
-    (schema.AliasDoc, AliasCreate, {"entries", "targets"}, {"content", "target_host_ids", "target_group_ids", "policy_hierarchy_group_id"}),
+    (schema.CategoryDoc, CategoryCreate, {"targets"}, {"target_host_ids", "target_group_ids"}),
+    (schema.AliasDoc, AliasCreate, {"entries", "targets", "categories"}, {"content", "target_host_ids", "target_group_ids", "policy_hierarchy_group_id", "category_ids"}),
 ]
 
 

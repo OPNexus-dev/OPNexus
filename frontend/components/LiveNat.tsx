@@ -6,7 +6,7 @@ import { Select } from "@/components/ui/Field";
 import { Button } from "@/components/ui/Button";
 import { useLanguage } from "@/components/LanguageProvider";
 
-export function LiveNat({kind}: {kind: "port-forward" | "outbound-nat" | "one-to-one"}) {
+export function LiveNat({kind}: {kind: "port-forward" | "outbound-nat" | "one-to-one" | "npt"}) {
   const {t, errorMessage} = useLanguage();
   const [hosts, setHosts] = useState<Host[]>([]);
   const [hostId, setHostId] = useState("");
@@ -17,7 +17,7 @@ export function LiveNat({kind}: {kind: "port-forward" | "outbound-nat" | "one-to
   useEffect(() => {
     let active = true;
     setData(null); setError("");
-    if (hostId) (kind === "one-to-one" ? api.getLiveOneToOne(hostId) : kind === "outbound-nat" ? api.getLiveOutboundNat(hostId) : api.getLivePortForward(hostId)).then(d => {if (active) setData(d);}).catch(e => {if (active) setError(errorMessage(e));});
+    if (hostId) (kind === "npt" ? api.getLiveNpt(hostId) : kind === "one-to-one" ? api.getLiveOneToOne(hostId) : kind === "outbound-nat" ? api.getLiveOutboundNat(hostId) : api.getLivePortForward(hostId)).then(d => {if (active) setData(d);}).catch(e => {if (active) setError(errorMessage(e));});
     return () => {active = false;};
   }, [hostId, kind, reload, errorMessage]);
   const show = (value: unknown) => value == null ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value);

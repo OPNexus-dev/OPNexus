@@ -25,16 +25,20 @@ describe("rules page write buttons follow policy.write (R29b)", () => {
   it("a role that can only look has no usable New rule / Adopt buttons", async () => {
     held = ["hosts.read", "policy.read"];
     render(<RulesPage />);
-    const create = await screen.findByRole("button", { name: /rules\.new/ });
-    await waitFor(() => expect(create).toBeDisabled());
+    await screen.findByRole("button", { name: /rules\.new/ });
+    // the lock wraps the button once the rights are known (a new element), so it is looked up again
+    await waitFor(() => expect(screen.getByRole("button", { name: /rules\.new/ })).toBeDisabled());
+    expect(screen.getAllByRole("group").length).toBeGreaterThan(0);       // the lock with the reason (U4 U1)
     expect(screen.getByRole("button", { name: /rules\.adopt\.button/ })).toBeDisabled();
   });
 
   it("a role that may prepare other things, but not policy, is held back as well", async () => {
     held = ["hosts.read", "policy.read", "hosts.prepare", "vpn.write"];
     render(<RulesPage />);
-    const create = await screen.findByRole("button", { name: /rules\.new/ });
-    await waitFor(() => expect(create).toBeDisabled());
+    await screen.findByRole("button", { name: /rules\.new/ });
+    // the lock wraps the button once the rights are known (a new element), so it is looked up again
+    await waitFor(() => expect(screen.getByRole("button", { name: /rules\.new/ })).toBeDisabled());
+    expect(screen.getAllByRole("group").length).toBeGreaterThan(0);       // the lock with the reason (U4 U1)
   });
 
   it("policy.write enables them", async () => {

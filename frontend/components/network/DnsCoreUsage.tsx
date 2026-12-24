@@ -220,13 +220,21 @@ export function DnsCoreUsage({ hostId, reloadKey = 0 }: { hostId: string; reload
     setProbeError(null);
   }, [hostId, reloadKey]);
 
+  // After a change on the page the server must not answer from its short cache (it would still describe the state before the change).
+  const seenKey = useRef(reloadKey);
+  const changed = useRef(false);
+  useEffect(() => {
+    if (seenKey.current !== reloadKey) { seenKey.current = reloadKey; changed.current = true; }
+  }, [reloadKey]);
+
   async function calculate(fresh: boolean) {
     const id = hostId;
+    if (changed.current) fresh = true;
     setLoading(true);
     setError(null);
     try {
       const next = await api.getDnsCoreUsage(id, fresh);
-      if (host.current === id) setUsage(next);
+      if (host.current === id) { setUsage(next); changed.current = false; }
     } catch (e) {
       if (host.current === id) setError(errorMessage(e, `${PREFIX}.loadFailed`));
     } finally {
@@ -269,14 +277,14 @@ export function DnsCoreUsage({ hostId, reloadKey = 0 }: { hostId: string; reload
         </div>
       }
     >
-      <div className="border-b border-slate-200 bg-slate-50 px-5 py-3 text-sm text-slate-700" data-testid="dnscore-limits">
-        <p className="font-medium">{t(`${PREFIX}.limits.lead`)}</p>
+      <details className="border-b border-slate-200 bg-slate-50 px-5 py-3 text-sm text-slate-700" data-testid="dnscore-limits">
+        <summary className="cursor-pointer text-sm font-medium">{t(`${PREFIX}.limits.lead`)}</summary>
         <ul className="mt-1 list-disc space-y-0.5 pl-5">
           {(usage?.not_seen ?? ["clients_routed", "clients_fixed", "vpn_push", "firewalls_unmanaged", "isc6_kea6", "vip_nobind", "opnexus_resolver", "service_state"]).map((code) => (
             <li key={code}>{t(`${PREFIX}.notSeen.${code}`)}</li>
           ))}
         </ul>
-      </div>
+      </details>
       {error && <Note tone="warning" testId="dnscore-error">{error}</Note>}
       {!usage && !error && !loading && <Note testId="dnscore-hint">{t(`${PREFIX}.hint`)}</Note>}
       {usage && (

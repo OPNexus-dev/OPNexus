@@ -1,5 +1,6 @@
 import "@/test/viewport";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lang, run, runItem } from "@/test/blueprints";
 
@@ -244,5 +245,41 @@ describe("done", () => {
     expect(screen.getByText("Guest rule")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "WireGuard" })).toHaveAttribute("href", "/wireguard");
     expect(screen.getByRole("link", { name: "blueprints.done.openHost" })).toHaveAttribute("href", "/hosts/h1");
+  });
+});
+
+describe("RV15a M8: a slow poll does not overwrite the answer of an action", () => {
+  it("a poll asked before 'Confirm' that answers after it is dropped: no confirm button comes back", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const deadline = new Date(Date.now() + 120_000).toISOString();
+    const waiting = run({ status: "awaiting_confirm", items, confirm_deadline: deadline, firewall_reachable: true });
+    let finishPoll: (r: ReturnType<typeof run>) => void = () => {};
+    m.getBlueprintRun.mockReturnValueOnce(new Promise((r) => { finishPoll = r; }));
+    m.confirmBlueprintRun.mockResolvedValue(run({ status: "running", items }));
+    m.advanceBlueprintRun.mockReturnValue(new Promise(() => {}));      // the run goes on; nothing answers during this test
+    m.me.mockResolvedValue({ authenticated: true, username: "admin", permissions: ALL });
+    function Parent() {
+      const [current, setCurrent] = useState(waiting);
+      return <BlueprintRolloutStep run={current} windowSeconds={180} onRun={setCurrent} />;
+    }
+    render(<Parent />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });      // the poll is on its way (it reads the firewalls live: slow)
+    expect(m.getBlueprintRun).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /blueprints.rollout.confirm$/ }));
+    await waitFor(() => expect(m.confirmBlueprintRun).toHaveBeenCalledWith("run1"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /blueprints.rollout.confirm$/ })).toBeNull());
+    await act(async () => { finishPoll(waiting); });          // the old answer: still "awaiting_confirm"
+    expect(screen.queryByRole("button", { name: /blueprints.rollout.confirm$/ })).toBeNull();
+    expect(screen.getAllByText("blueprints.status.running").length).toBeGreaterThan(0);
+  });
+
+  it("no poll is started while an action of the page is running", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    m.confirmBlueprintRun.mockReturnValue(new Promise(() => {}));
+    show(run({ status: "awaiting_confirm", items, confirm_deadline: new Date(Date.now() + 120_000).toISOString() }));
+    fireEvent.click(await screen.findByRole("button", { name: /blueprints.rollout.confirm$/ }));
+    await waitFor(() => expect(m.confirmBlueprintRun).toHaveBeenCalled());
+    await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+    expect(m.getBlueprintRun).not.toHaveBeenCalled();
   });
 });

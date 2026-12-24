@@ -9,7 +9,7 @@ import { NetworkObjectSection, ObjectChange } from "@/components/NetworkObjectSe
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { FieldGroup, Input } from "@/components/ui/Field";
+import { FieldGroup, Input, Select } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
@@ -19,6 +19,8 @@ import { HostDiagnostics } from "@/components/HostDiagnostics";
 import { HardDrive, Plus, Trash2 } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { WriteLock, WriteLockNote } from "@/components/ui/WriteLock";
+import { useRequestSeq } from "@/lib/useRequestSeq";
 
 const HOST_KEY = "opnexus-network-host"; // shared with the network pages: one firewall stays selected
 const KIND_BY_TAB: Record<string, NetworkKind> = { tunables: "tunable", cron: "cron_job", syslog: "syslog_destination" };
@@ -42,7 +44,8 @@ export default function HostSystemPage() {
         setHosts(list);
         let remembered = "";
         try { remembered = sessionStorage.getItem(HOST_KEY) ?? ""; } catch { /* storage may be blocked */ }
-        setHostId(list.find((h) => h.id === remembered)?.id ?? list[0]?.id ?? "");
+        // A firewall is chosen on purpose (U-T2 F7): the remembered one, or the only one there is. With several and none remembered nothing is preselected, so a click on a row never writes to a firewall nobody meant.
+        setHostId(list.find((h) => h.id === remembered)?.id ?? (list.length === 1 ? list[0].id : ""));
       })
       .catch((e) => setError(errorMessage(e, "network.loadFailed")));
   }, [errorMessage]);
@@ -65,24 +68,26 @@ export default function HostSystemPage() {
         actions={hosts ? (
           <label className="flex items-center gap-2 text-sm text-slate-600">
             {t("network.host")}
-            <select
+            <Select
               value={hostId}
               onChange={(e) => {
                 setHostId(e.target.value);
                 try { sessionStorage.setItem(HOST_KEY, e.target.value); } catch { /* ignore */ }
               }}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+              className="!min-h-0 !w-auto !py-1.5"
             >
+              {!hostId && <option value="">{t("hostsystem.chooseHost")}</option>}
               {hosts.map((h) => (
                 <option key={h.id} value={h.id}>{h.name}</option>
               ))}
-            </select>
+            </Select>
           </label>
         ) : undefined}
       />
 
+      <WriteLockNote permission="hosts.operate" what={t("permissionLock.what.hostsystem")} />
       {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
-      {!hostId && !error && <Skeleton className="h-48 w-full" />}
+      {!hostId && !error && (hosts ? <p role="status" className="text-sm text-slate-600" data-testid="hostsystem-choose-host">{t("hostsystem.chooseHostHint")}</p> : <Skeleton className="h-48 w-full" />)}
       {hostId && (
         <Card className="overflow-hidden">
           {kind ? (
@@ -95,9 +100,9 @@ export default function HostSystemPage() {
               onChange={setChange}
             />
           ) : section === "diagnostics" ? (
-            <HostDiagnostics hostId={hostId} readOnly={readOnly} />
+            <HostDiagnostics key={hostId} hostId={hostId} readOnly={readOnly} />
           ) : (
-            <Snapshots hostId={hostId} readOnly={readOnly} />
+            <Snapshots key={hostId} hostId={hostId} readOnly={readOnly} />
           )}
         </Card>
       )}
@@ -110,6 +115,7 @@ export default function HostSystemPage() {
           action={change.action}
           uuid={change.uuid}
           preset={change.preset}
+          subject={change.subject}
           onClose={() => setChange(null)}
           onDone={() => setReloadKey((k) => k + 1)}
         />
@@ -130,9 +136,12 @@ function Snapshots({ hostId, readOnly }: { hostId: string; readOnly: boolean }) 
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const begin = useRequestSeq();
   function load() {
+    const current = begin();
     setData(null);
-    api.listSnapshots(hostId).then(setData).catch((e) => setError(errorMessage(e, "network.loadFailed")));
+    setError(null);
+    api.listSnapshots(hostId).then((d) => { if (current()) setData(d); }).catch((e) => { if (current()) setError(errorMessage(e, "network.loadFailed")); });
   }
   useEffect(load, [hostId]); // eslint-disable-line react-hooks/exhaustive-deps
 

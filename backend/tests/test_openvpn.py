@@ -168,3 +168,30 @@ async def test_edit_can_leave_tls_key_material_unchanged(client, respx_mock):
     body = resp.json()
     assert body["description"] == "Renamed instance"
     assert body["tls_key_material_set"] is True
+
+
+@pytest.mark.asyncio
+async def test_empty_tls_key_material_means_nothing_given(client, respx_mock):
+    # RV6 B1 pattern: "" from a form box that was not filled in is not a 422.
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    resp = await client.post("/api/openvpn/instances", json=_instance_payload([host["id"]], tls_key_material=""))
+    assert resp.status_code == 201, resp.text
+    instance = resp.json()
+    assert instance["tls_key_material_set"] is False
+    edit = _instance_payload([host["id"]], description="Renamed", tls_key_material="")
+    edit["expected_updated_at"] = instance["updated_at"]
+    assert (await client.put(f"/api/openvpn/instances/{instance['id']}", json=edit)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_blank_tls_key_material_is_nothing_given(client, respx_mock):
+    # RV7 B2: a key of only spaces is not key material: not stored, not counted as set, the roll-out stays blocked.
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    resp = await client.post("/api/openvpn/instances", json=_instance_payload([host["id"]], tls_key_enabled=True, tls_key_material="  \n "))
+    assert resp.status_code == 201, resp.text
+    instance = resp.json()
+    assert instance["tls_key_material_set"] is False
+    plan = (await client.get(f"/api/openvpn/instances/{instance['id']}/preview")).json()
+    assert plan["can_deploy"] is False

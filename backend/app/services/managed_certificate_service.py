@@ -91,6 +91,24 @@ def build_payload(cert: ManagedCertificate) -> dict:
     }
 
 
+def is_in_sync(cert: ManagedCertificate) -> bool:
+    """The firewall holds exactly what is stored here (the last push succeeded and nothing was edited since)."""
+    return cert.status == "success" and cert.last_payload == build_payload(cert)
+
+
+def mark_in_sync(cert: ManagedCertificate) -> ManagedCertificate:
+    """Answers carry ``in_sync`` (computed, not stored): the page disables Push when there is nothing to push."""
+    cert.in_sync = is_in_sync(cert)      # type: ignore[attr-defined]
+    return cert
+
+
+def reset_status_after_edit(cert: ManagedCertificate) -> None:
+    """An edit that changes what would be pushed makes the old outcome (green "rolled out" or red error text) stale: back to draft."""
+    if cert.status in ("success", "error") and not is_in_sync(cert):
+        cert.status = "draft"
+        cert.message = None
+
+
 async def push_certificate(db: AsyncSession, cert: ManagedCertificate, host: OpnsenseHost) -> ManagedCertificate:
     payload = build_payload(cert)
     if cert.status == "success" and cert.last_payload == payload:
@@ -100,7 +118,8 @@ async def push_certificate(db: AsyncSession, cert: ManagedCertificate, host: Opn
         cert.message = None
         cert.deployed_at = _now()
         await db.commit()
-        return cert
+        cert.nothing_to_change = True      # type: ignore[attr-defined]
+        return mark_in_sync(cert)
 
     wire = {k: v for k, v in payload.items() if k != "private_key_hash"}
     if cert.action == "import" and cert.private_key_set:
@@ -126,7 +145,7 @@ async def push_certificate(db: AsyncSession, cert: ManagedCertificate, host: Opn
     cert.last_payload = payload
     cert.deployed_at = _now()
     await db.commit()
-    return cert
+    return mark_in_sync(cert)
 
 
 async def delete_certificate(db: AsyncSession, cert: ManagedCertificate, host: OpnsenseHost | None) -> None:

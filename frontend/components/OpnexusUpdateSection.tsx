@@ -3,13 +3,14 @@
 import { Badge, badgeToneClasses } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConflictNotice } from "@/components/ui/ConflictNotice";
-import { FieldGroup, Input } from "@/components/ui/Field";
+import { FieldGroup, Input, InputWithActions } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { api, UpdateCheckSettings, UpdaterStatus } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useEditConflict } from "@/lib/editConflict";
+import { useUnsavedGuard } from "@/lib/unsavedGuard";
 import { useCan } from "@/lib/usePermissions";
 import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import clsx from "clsx";
@@ -24,13 +25,18 @@ function FeedSettings({ onSaved }: { onSaved: () => void }) {
   const toast = useToast();
   const [feed, setFeed] = useState<UpdateCheckSettings | null>(null);
   const [url, setUrl] = useState("");
+  const [enabled, setEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
   const { conflict, capture, clear } = useEditConflict();
+  // Like every other card: the checkbox is part of the form and saved with the Save button (U3b UX8).
+  const dirty = !!feed && !feed.managed_by_server && (enabled !== feed.enabled || url.trim() !== feed.feed_url);
+  useUnsavedGuard(dirty);
 
   useEffect(() => {
     api.updateCheck().then((next) => {
       setFeed(next);
       setUrl(next.feed_url);
+      setEnabled(next.enabled);
     }).catch(() => setFeed(null));
   }, []);
 
@@ -43,6 +49,7 @@ function FeedSettings({ onSaved }: { onSaved: () => void }) {
       clear();
       setFeed(next);
       setUrl(next.feed_url);
+      setEnabled(next.enabled);
       toast.show(t("settings.update.feedSaved"), "success");
       onSaved();
     } catch (e) {
@@ -68,21 +75,23 @@ function FeedSettings({ onSaved }: { onSaved: () => void }) {
           <label className="flex items-center gap-2">
             <input
               type="checkbox"
-              checked={feed.enabled}
+              checked={enabled}
               disabled={saving}
-              onChange={(e) => void save({ enabled: e.target.checked })}
+              onChange={(e) => setEnabled(e.target.checked)}
             />
             {t("settings.update.feedToggle")}
           </label>
           <FieldGroup label={t("settings.update.feedUrl")}>
-            <div className="flex gap-2">
-              <Input value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" spellCheck={false} />
-              <Button variant="secondary" disabled={saving || url.trim() === feed.feed_url} onClick={() => void save({ feed_url: url })}>
-                {t("settings.update.feedSave")}
-              </Button>
-            </div>
+            <InputWithActions
+              input={<Input value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" spellCheck={false} />}
+              actions={
+                <Button variant="secondary" disabled={saving || !dirty} onClick={() => void save({ ...(enabled !== feed.enabled ? { enabled } : {}), ...(url.trim() !== feed.feed_url ? { feed_url: url } : {}) })}>
+                  {t("settings.update.feedSave")}
+                </Button>
+              }
+            />
           </FieldGroup>
-          {conflict && <ConflictNotice conflict={conflict} onReload={async () => { const next = await api.updateCheck(); clear(); setFeed(next); setUrl(next.feed_url); }} />}
+          {conflict && <ConflictNotice conflict={conflict} onReload={async () => { const next = await api.updateCheck(); clear(); setFeed(next); setUrl(next.feed_url); setEnabled(next.enabled); }} />}
         </>
       )}
     </div>

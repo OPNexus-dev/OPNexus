@@ -34,6 +34,9 @@ HEX64_RE = re.compile(r"\b[0-9a-f]{64}\b")
 CONFIG_KEY_RE = re.compile(r"\b[a-z][a-z0-9]{0,5}-[0-9a-f]{12}\b")
 DATETIME_RE = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?([+-]\d\d:\d\d|Z)?")
 SKIP_TABLES = {"admin_users", "auth_sessions", "user_sessions", "login_attempts"}
+# Fields that 1.47 (B-1b) ADDED to the answers and rows of rules and aliases (categories). The record below was taken before they existed; everything else - the
+# answers, the calls to the firewall, the audit entries, every other column and row - must still be byte for byte what it was.
+ADDED_KEYS = {"categories_managed", "category_ids"}
 VOLATILE_COLUMNS = {"duration_ms", "duration", "latency_ms", "created_at", "updated_at", "revert_deadline", "last_login_at", "last_seen_at"}
 
 
@@ -228,7 +231,7 @@ def _host_key(item):
 
 def norm(value, labels, key=None):
     if isinstance(value, dict):
-        return {k: norm(v, labels, k) for k, v in sorted(value.items()) if k not in VOLATILE_COLUMNS}
+        return {k: norm(v, labels, k) for k, v in sorted(value.items()) if k not in VOLATILE_COLUMNS and k not in ADDED_KEYS}
     if isinstance(value, (list, tuple)):
         items = [norm(v, labels, key) for v in value]
         # The order in which a list names several firewalls follows their (random) ids: it is not part of the behaviour.
@@ -450,11 +453,20 @@ def _load_golden():
     return json.loads(GOLDEN.read_text()) if GOLDEN.exists() else {}
 
 
+def _without_created(record):
+    """RV18b O1: the audit entry of a deploy that created the object on the firewall carries ``created: true`` (new after the golden record was taken; it changes nothing on
+    the deploy path itself). The flag is checked in tests/test_aliases.py; here it is left out so that the record still proves the path is unchanged."""
+    for row in (record.get("tables") or {}).get("audit_events") or []:
+        if isinstance(row.get("details"), dict):
+            row["details"].pop("created", None)
+    return record
+
+
 @pytest.mark.parametrize("name,key", cases())
 @pytest.mark.asyncio
 async def test_the_deploy_path_is_unchanged(client, respx_mock, monkeypatch, name, key):
     record = await run_case(client, respx_mock, monkeypatch, name, key)
-    record = json.loads(json.dumps(record, default=str))
+    record = _without_created(json.loads(json.dumps(record, default=str)))
     if RECORD:
         golden = _load_golden()
         golden[f"{name}/{key}"] = record
@@ -526,7 +538,7 @@ def _raises_plain(exc):
 @pytest.mark.parametrize("key", BULK_CASES)
 @pytest.mark.asyncio
 async def test_the_bulk_deploy_is_unchanged(client, respx_mock, monkeypatch, key):
-    record = json.loads(json.dumps(await run_bulk(client, respx_mock, monkeypatch, key), default=str))
+    record = _without_created(json.loads(json.dumps(await run_bulk(client, respx_mock, monkeypatch, key), default=str)))
     if RECORD:
         golden = _load_golden()
         golden[f"bulk/{key}"] = record

@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 
 from app.models.config_key import CONFIG_KEY_RE
+from app.schemas import _checks
 from app.services.variables_service import NAME_RE as VARIABLE_NAME_RE, VALUE_RE as VARIABLE_VALUE_RE
 
 SCHEMA_VERSION = 1
@@ -47,7 +48,7 @@ def _port(value):
 
 
 Text = Annotated[str, AfterValidator(_clean)]
-Key = Annotated[str, StringConstraints(pattern=CONFIG_KEY_RE.pattern), AfterValidator(_clean)]
+Key = Annotated[str, StringConstraints(pattern=CONFIG_KEY_RE.pattern.replace("\\Z", "$")), AfterValidator(_clean)]
 Description = Annotated[str, Field(max_length=255), AfterValidator(_clean_text)]
 RuleDescription = Annotated[str, Field(min_length=1, max_length=255), AfterValidator(_clean_text)]
 GroupDescription = Annotated[str, Field(max_length=2000), AfterValidator(_clean_text)]
@@ -58,8 +59,28 @@ PortText = Annotated[str, Field(max_length=32), AfterValidator(_clean_value)]
 Port = Annotated[PortText | None, BeforeValidator(_port)]
 GroupName = Annotated[str, Field(min_length=1, max_length=120), AfterValidator(_clean)]
 HostName = Annotated[str, Field(min_length=1, max_length=120), AfterValidator(_clean)]
-AliasName = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_]+$")]
+AliasName = Annotated[str, Field(min_length=1, max_length=256, pattern=_checks.ALIAS_NAME_PATTERN)]      # the same as AliasCreate.name (RV18b N1)
 AliasEntry = Annotated[str, Field(min_length=1, max_length=MAX_SCALAR), AfterValidator(_clean_value)]
+
+def _category_name(value: str) -> str:
+    """The name rules of a category (Category.xml: no comma), on top of the identity rules of every name."""
+    if "," in value:
+        raise ValueError("comma_in_name")
+    return value
+
+
+def _category_color(value: str) -> str:
+    if value and not re.fullmatch(r"[0-9a-fA-F]{6}", value):
+        raise ValueError("bad_color")
+    return value.lower()
+
+
+CategoryName = Annotated[str, Field(min_length=1, max_length=64), AfterValidator(_clean), AfterValidator(_category_name)]
+CategoryColor = Annotated[str, AfterValidator(_category_color)]       # no length limit before the check: it would answer "at most 6 characters" instead of the hint (live finding 4)
+
+NptPrefix = Annotated[str, Field(min_length=1, max_length=64), AfterValidator(_clean_value)]
+NptPrefixOptional = Annotated[str, Field(max_length=64), AfterValidator(_clean_value)]
+NptTrackIf = Annotated[str, Field(max_length=64), AfterValidator(_clean_value)]
 
 IpProtocol = Literal["inet", "inet6"]
 
@@ -90,12 +111,22 @@ class HierarchyGroupDoc(_Doc):
     hosts: list[HostName] = Field(default_factory=list)
 
 
+class CategoryDoc(_Doc):
+    """A firewall category (1.47): its identity is the name, like an alias. The colour is six hex digits (any case, stored in lower case) or empty."""
+    name: CategoryName
+    color: CategoryColor = ""
+    targets: Targets = Field(default_factory=Targets)
+
+
 class AliasDoc(_Doc):
     name: AliasName
     type: Literal["host", "network", "port", "networkgroup", "mac", "asn"] = "host"
     description: Description = ""
     enabled: bool = True
     entries: list[AliasEntry] = Field(default_factory=list)
+    # Category names (1.47, B-1b). Missing/null = OPNexus does not manage the categories of this alias (categories set by hand on the firewall stay);
+    # a list - also an empty one, "none" - = OPNexus owns the field. Every name must be a category of this file or of OPNexus.
+    categories: list[CategoryName] | None = None
     targets: TargetsWithHierarchy = Field(default_factory=TargetsWithHierarchy)
 
 
@@ -114,6 +145,8 @@ class RuleDoc(_Doc):
     enabled: bool = True
     log: bool = False
     placement: Literal["end", "top"] = "end"
+    # Category names (1.47, B-1b): null = not managed by OPNexus, a list (also empty) = managed. See AliasDoc.categories.
+    categories: list[CategoryName] | None = None
     targets: Targets = Field(default_factory=Targets)
 
 
@@ -145,6 +178,19 @@ class OneToOneDoc(_Doc):
     source_not: bool = False
     destination_not: bool = False
     natreflection: Literal["", "enable", "disable"] = ""
+    log: bool = False
+    enabled: bool = True
+    targets: TargetsWithHierarchy = Field(default_factory=TargetsWithHierarchy)
+
+
+class NptDoc(_Doc):
+    """NPTv6 (1.47): the prefix rules (IPv6, same length, track interface or external prefix) are checked by the planner (plan._check_api_model)."""
+    key: Key
+    description: RuleDescription
+    interface: Interface
+    source_net: NptPrefix
+    destination_net: NptPrefixOptional = ""
+    trackif: NptTrackIf = ""
     log: bool = False
     enabled: bool = True
     targets: TargetsWithHierarchy = Field(default_factory=TargetsWithHierarchy)
@@ -207,10 +253,12 @@ class ConfigDoc(_Doc):
     opnexus_config: Literal[1]
     device_groups: list[DeviceGroupDoc] | None = None
     policy_hierarchy_groups: list[HierarchyGroupDoc] | None = None
+    categories: list[CategoryDoc] | None = None
     aliases: list[AliasDoc] | None = None
     rules: list[RuleDoc] | None = None
     port_forwards: list[PortForwardDoc] | None = None
     one_to_one: list[OneToOneDoc] | None = None
+    npt: list[NptDoc] | None = None
     outbound_nat: list[OutboundNatDoc] | None = None
     policy_hierarchy_rules: list[HierarchyRuleDoc] | None = None
     variables: dict[HostName, dict[VariableName, VariableValue]] | None = None
@@ -220,10 +268,12 @@ class ConfigDoc(_Doc):
 KINDS = (
     "device_groups",
     "policy_hierarchy_groups",
+    "categories",
     "aliases",
     "rules",
     "port_forwards",
     "one_to_one",
+    "npt",
     "outbound_nat",
     "policy_hierarchy_rules",
     "variables",

@@ -37,7 +37,7 @@ describe("menu follows the permissions of the signed-in account (R29b)", () => {
     expect(keys).not.toContain("vpn");
     expect(keys).not.toContain("certificates");
     const monitoring = result.current.find((g) => g.key === "monitoring");
-    expect(monitoring?.items.map((i) => i.href)).toEqual(["/logs", "/plugins", "/audit"]);      // not /security: no security.read; /plugins (1.46) needs hosts.read
+    expect(monitoring?.items.map((i) => i.href)).toEqual(["/logs", "/plugins", "/ids", "/audit"]);      // not /security: no security.read; /plugins (1.46) needs hosts.read
     expect(hrefs(result.current)).toContain("/hosts");
     expect(hrefs(result.current)).toContain("/dashboard");                          // GET /api/dashboard needs hosts.read
     expect(hrefs(result.current)).not.toContain("/updates");
@@ -50,7 +50,7 @@ describe("menu follows the permissions of the signed-in account (R29b)", () => {
     const { result } = renderHook(() => useVisibleNavGroups());
     await waitFor(() => expect(result.current.length).toBeLessThan(navGroups.length));
     expect(result.current.map((g) => g.key)).toEqual(["vpn", "system"]);            // system keeps Settings and API tokens: own account, every role
-    expect(result.current.find((g) => g.key === "vpn")?.items).toHaveLength(3);
+    expect(result.current.find((g) => g.key === "vpn")?.items).toHaveLength(4);
   });
 
   it("an account that holds every permission sees every page", async () => {

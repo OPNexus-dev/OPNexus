@@ -67,11 +67,14 @@ beforeEach(() => {
 const renderIt = () => render(<DnsCoreUsage hostId="h1" />);
 
 describe("DnsCoreUsage: before the calculation", () => {
-  it("reads nothing on its own, shows the hint and the limits at once", () => {
+  it("reads nothing on its own, shows the hint and has the limits one click away (folded, not gone)", () => {
     renderIt();
     expect(getDnsCoreUsage).not.toHaveBeenCalled();
     expect(screen.getByTestId("dnscore-hint")).toBeInTheDocument();
     const limits = screen.getByTestId("dnscore-limits");
+    expect(limits.tagName).toBe("DETAILS");
+    expect(limits).not.toHaveAttribute("open");
+    expect(within(limits).getByText("network.dnsCore.limits.lead")).toBeInTheDocument();
     for (const code of ["clients_routed", "vpn_push", "firewalls_unmanaged", "service_state"]) {
       expect(within(limits).getByText(`network.dnsCore.notSeen.${code}`)).toBeInTheDocument();
     }
@@ -95,6 +98,18 @@ describe("DnsCoreUsage: the calculation", () => {
     renderIt();
     fireEvent.click(screen.getByTestId("dnscore-calc"));
     await screen.findByTestId("dnscore-result");
+    fireEvent.click(screen.getByTestId("dnscore-calc"));
+    await waitFor(() => expect(getDnsCoreUsage).toHaveBeenLastCalledWith("h1", true));
+  });
+
+  it("after a change on the page the next calculation is fresh, even though the result was cleared", async () => {
+    getDnsCoreUsage.mockResolvedValue(usage());
+    const view = render(<DnsCoreUsage hostId="h1" reloadKey={0} />);
+    fireEvent.click(screen.getByTestId("dnscore-calc"));
+    await screen.findByTestId("dnscore-result");
+    expect(getDnsCoreUsage).toHaveBeenLastCalledWith("h1", false);
+    view.rerender(<DnsCoreUsage hostId="h1" reloadKey={1} />);
+    await waitFor(() => expect(screen.queryByTestId("dnscore-result")).toBeNull());
     fireEvent.click(screen.getByTestId("dnscore-calc"));
     await waitFor(() => expect(getDnsCoreUsage).toHaveBeenLastCalledWith("h1", true));
   });

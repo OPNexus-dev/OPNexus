@@ -176,7 +176,7 @@ def preview(rule: PolicyHierarchyRule, all_groups: list[PolicyHierarchyGroup]) -
                          "changes": []})
     warnings = []
     if blocked:
-        warnings.append("Offene Bestätigung oder fehlgeschlagener Rollback: Push gesperrt.")
+        warnings.append("Offene Bestätigung oder fehlgeschlagener Rollback: Ausrollen gesperrt.")
     if any(r["action"] == "retained" for r in rows):
         warnings.append("Frühere Ziele behalten ihre Regel, bis du sie hier gezielt entfernst. Diese Löschung hat keinen automatischen Rollback.")
     if any(r["action"] == "not_applicable" for r in rows):
@@ -184,7 +184,7 @@ def preview(rule: PolicyHierarchyRule, all_groups: list[PolicyHierarchyGroup]) -
     if any(r["action"] == "disabled" for r in rows):
         warnings.append("Deaktivierte Hosts werden übersprungen.")
     if any(d.status == "error" for d in rule.deployments):
-        warnings.append("Vorheriger Push fehlgeschlagen. Vor erneutem Push den Firewall-Stand prüfen.")
+        warnings.append("Vorheriges Ausrollen fehlgeschlagen. Vor erneutem Ausrollen den Firewall-Stand prüfen.")
     state = {"snapshot": snapshot(rule), "rows": rows,
              "hosts": [(str(h.id), h.base_url, h.enabled, h.verify_tls) for h in hosts],
              "deployments": sorted([(str(d.host_id), d.opnsense_policy_hierarchy_uuid, d.last_payload, d.previous_payload,
@@ -192,7 +192,7 @@ def preview(rule: PolicyHierarchyRule, all_groups: list[PolicyHierarchyGroup]) -
     token = hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
     return {"token": token, "hosts": rows, "warnings": warnings,
             "can_deploy": not blocked and any(r["action"] in ("create", "update") for r in rows),
-            "basis": "Zuletzt von OPNexus gespeicherter Deploy-Stand; kein Live-Abgleich."}
+            "basis": "Zuletzt von OPNexus gespeicherter Rollout-Stand; kein Live-Abgleich."}
 
 
 def workflow(rule: PolicyHierarchyRule, deployments, all_groups: list[PolicyHierarchyGroup]):

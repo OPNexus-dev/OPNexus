@@ -155,3 +155,62 @@ async def test_edit_can_leave_secrets_unchanged(client, respx_mock):
     assert body["server_name"] == "fw1-wg0-renamed"
     assert body["server_private_key_set"] is True
     assert body["peer_psk_set"] is True
+
+
+@pytest.mark.asyncio
+async def test_empty_psk_is_accepted_as_no_psk_on_create_and_edit(client, respx_mock):
+    # RV6 B1: the web form sends "" for a box that was not filled in; that means "nothing given", not a 422.
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    resp = await client.post("/api/wireguard/tunnels", json=_tunnel_payload([host["id"]], peer_psk_material=""))
+    assert resp.status_code == 201, resp.text
+    tunnel = resp.json()
+    assert tunnel["peer_psk_set"] is False
+
+    edit = _tunnel_payload([host["id"]], server_private_key="", peer_psk_material="")
+    edit["expected_updated_at"] = tunnel["updated_at"]
+    resp = await client.put(f"/api/wireguard/tunnels/{tunnel['id']}", json=edit)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["server_private_key_set"] is True and resp.json()["peer_psk_set"] is False
+
+
+@pytest.mark.asyncio
+async def test_empty_required_secret_names_the_field_in_a_code(client):
+    # No pydantic text ("String should have at least 1 character"): a code the page translates, with the field named.
+    resp = await client.post("/api/wireguard/tunnels", json=_tunnel_payload([], server_private_key=""))
+    assert resp.status_code == 422
+    assert resp.json() == {"detail": {"code": "SECRET_FIELD_REQUIRED", "params": {"field": "server_private_key"}}}
+
+
+@pytest.mark.asyncio
+async def test_missing_required_secret_names_the_field_too(client):
+    # RV7 B1: the page leaves an empty box out of the request, so the server sees a missing field, not an empty string.
+    payload = _tunnel_payload([])
+    del payload["server_private_key"]
+    resp = await client.post("/api/wireguard/tunnels", json=payload)
+    assert resp.status_code == 422
+    assert resp.json() == {"detail": {"code": "SECRET_FIELD_REQUIRED", "params": {"field": "server_private_key"}}}
+
+
+@pytest.mark.asyncio
+async def test_blank_private_key_is_refused_like_an_empty_one_and_a_blank_psk_is_nothing(client, respx_mock):
+    # RV7 B2: a key of only spaces is not a key (it used to be stored and counted as "set").
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    for blank in ("   ", "\t\n ", " "):
+        resp = await client.post("/api/wireguard/tunnels", json=_tunnel_payload([host["id"]], server_private_key=blank))
+        assert resp.status_code == 422
+        assert resp.json() == {"detail": {"code": "SECRET_FIELD_REQUIRED", "params": {"field": "server_private_key"}}}
+    resp = await client.post("/api/wireguard/tunnels", json=_tunnel_payload([host["id"]], peer_psk_enabled=True, peer_psk_material="   "))
+    assert resp.status_code == 201, resp.text
+    tunnel = resp.json()
+    assert tunnel["peer_psk_set"] is False
+    # edit: a blank key means "unchanged", it never replaces the stored key and never flips a flag
+    edit = _tunnel_payload([host["id"]], peer_psk_enabled=True, server_private_key="   ", peer_psk_material="  ")
+    edit["expected_updated_at"] = tunnel["updated_at"]
+    resp = await client.put(f"/api/wireguard/tunnels/{tunnel['id']}", json=edit)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["server_private_key_set"] is True and resp.json()["peer_psk_set"] is False
+    # the roll-out stays blocked while the PSK is missing
+    plan = (await client.get(f"/api/wireguard/tunnels/{tunnel['id']}/preview")).json()
+    assert plan["can_deploy"] is False

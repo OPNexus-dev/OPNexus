@@ -15,6 +15,10 @@ from app.models.backup_settings import BackupSettings
 from app.models.compliance_result import ComplianceResult
 from app.models.host import OpnsenseHost
 from app.models.host_operation import HostOperation
+from app.models.category import CategoryDeployment
+from app.models.fw_account import FwAccountDeployment, FwGroupDeployment
+from app.models.npt import NptDeployment
+from app.models.ids_profile import IdsProfileDeployment
 from app.models.one_to_one_deployment import OneToOneDeployment
 from app.models.outbound_nat_deployment import OutboundNatDeployment
 from app.models.port_forward_deployment import PortForwardDeployment
@@ -35,6 +39,11 @@ _DEPLOYMENT_MODELS = [
     ("port_forward", PortForwardDeployment, "port_forward_id"),
     ("outbound_nat", OutboundNatDeployment, "outbound_nat_id"),
     ("one_to_one", OneToOneDeployment, "one_to_one_id"),
+    ("npt", NptDeployment, "npt_id"),
+    ("category", CategoryDeployment, "category_id"),
+    ("ids_profile", IdsProfileDeployment, "profile_id"),
+    ("fw_group", FwGroupDeployment, "fw_group_id"),
+    ("fw_account", FwAccountDeployment, "fw_account_id"),
 ]
 
 
@@ -119,7 +128,7 @@ async def check_rule_drift(db: AsyncSession) -> dict[str, dict]:
     return problems
 
 
-_NAT_TYPE_LABELS = {"port_forward": "Port-Forward", "one_to_one": "1:1-NAT", "outbound_nat": "Outbound-NAT"}
+_NAT_TYPE_LABELS = {"port_forward": "Port-Forward", "one_to_one": "1:1-NAT", "npt": "NPTv6", "outbound_nat": "Outbound-NAT"}
 
 
 async def check_nat_drift(db: AsyncSession) -> dict[str, dict]:
@@ -360,6 +369,22 @@ async def check_maintenance_unknown(db: AsyncSession) -> dict[str, dict]:
     return problems
 
 
+async def check_fleet_jobs(db: AsyncSession) -> dict[str, dict]:
+    """Open while a plugin job stands still for a human: paused (a firewall failed, a wave ended, the plan wants a look) or an item whose
+    outcome is unclear / that could not be taken back. Key = job id. It shares the switch of the unclear maintenance result."""
+    from app.models.fleet_job import FleetJob, FleetJobItem
+    from app.services import fleet_job_runner as runner
+    problems: dict[str, dict] = {}
+    for job in (await db.scalars(select(FleetJob).where(FleetJob.status == "paused"))).all():
+        items = (await db.scalars(select(FleetJobItem).where(FleetJobItem.job_id == job.id))).all()
+        attention = sorted(i.host_name for i in items if i.status in runner.ATTENTION)
+        problems[str(job.id)] = {
+            "job_id": str(job.id), "plugin": (job.subject or {}).get("plugin"), "action": job.kind,
+            "reason": job.pause_reason, "host_names": attention or sorted(i.host_name for i in items if i.status in runner.OPEN)[:8],
+        }
+    return problems
+
+
 async def check_carp_auto_revert_failed(db: AsyncSession) -> dict[str, dict]:
     from app.models.carp_maintenance_window import CarpMaintenanceWindow
 
@@ -427,6 +452,26 @@ async def check_backup_offsite(db: AsyncSession) -> dict[str, dict]:
     if cfg is None or not cfg.offsite_enabled or not cfg.last_offsite_error:
         return {}
     return {"offsite": {"message": cfg.last_offsite_error}}
+
+
+async def check_git_export_failed(db: AsyncSession) -> dict[str, dict]:
+    """1.47 A-11: one problem per firewall that the Git export could not write (key: the firewall id), one for a run that could not start ("run") and one
+    for a push that failed ("push"). Only while the export is on. The context holds a fixed sentence per error code: never a value, an address or git's own text."""
+    from app.models.git_export import GitExportSettings, GitExportState
+    from app.services import git_export_service as ge
+    cfg = await db.get(GitExportSettings, 1)
+    if cfg is None or not cfg.enabled:
+        return {}
+    problems: dict[str, dict] = {}
+    hosts = {h.id: h for h in await _enabled_hosts(db)}
+    for state in (await db.scalars(select(GitExportState))).all():
+        host = hosts.get(state.host_id)
+        if host is not None and state.last_error:
+            problems[str(host.id)] = {"host_id": str(host.id), "host_name": host.name, "message": ge.MESSAGES_DE.get(state.last_error, ge.MESSAGES_DE["commit_failed"])}
+    for key, code in (("run", cfg.last_error), ("push", cfg.last_push_error)):
+        if code:
+            problems[key] = {"host_name": None, "message": ge.MESSAGES_DE.get(code, ge.MESSAGES_DE["push_failed"])}
+    return problems
 
 
 async def check_compliance(db: AsyncSession) -> dict[str, dict]:
@@ -577,7 +622,7 @@ async def annotate_approval_outcomes(db: AsyncSession, resolved) -> None:
 
 async def check_approvals_disabled(db: AsyncSession) -> dict[str, dict]:
     """Event: somebody switched the approval duty off or made it weaker (the audit entry ``approval_settings``/``edit`` with a non-empty
-    ``details.weakened``: switched_off, mode_lowered, hosts_removed, non_approvers, self_approval; entries from before that list existed
+    ``details.weakened``: switched_off, mode_lowered, hosts_removed, areas_removed (with the area keys in ``details.areas_removed``), non_approvers, self_approval; entries from before that list existed
     count when ``changes.mode.new == "off"``). Reported for 3 days after the entry and then closed without a "resolved" message
     (notification_service._NO_RESOLVED_NOTICE). Not behind the switch of the approval messages: whoever can mute those must not be
     able to weaken the duty unseen (F2)."""
@@ -600,6 +645,7 @@ async def check_approvals_disabled(db: AsyncSession) -> dict[str, dict]:
             "withdrawn": len(details.get("withdrawn") or []) or None,
             "weakened": weakened,
             "switched_off": "switched_off" in weakened,
+            **({"areas_removed": [a for a in details.get("areas_removed") or [] if isinstance(a, str)][:20]} if "areas_removed" in weakened else {}),
         }
     return problems
 
@@ -791,6 +837,36 @@ async def check_network_batch_problems(db: AsyncSession) -> dict[str, dict]:
 
 
 
+# ── A tunable damaged the API of a firewall and could not be taken back (1.47 B-5) ─────────────────────────────────────────────────
+SETTING_API_WINDOW = timedelta(days=14)
+_SETTING_API_HINT = ("Die API der Firewall antwortet nach einer Tunable-Änderung nicht mehr richtig und OPNexus konnte sie nicht zurücknehmen. "
+                     "An der Konsole: System ▸ Einstellungen ▸ Tunables, die Zeile des Tunables löschen (oder den alten Wert eintragen) und anwenden, oder "
+                     "'sysctl <Name>=<alter Wert>' ausführen. Die Sicherung vor der Änderung steht in OPNexus.")
+
+
+async def check_setting_api_damaged(db: AsyncSession) -> dict[str, dict]:
+    """One problem per tunable change of the last 14 days whose automatic way back failed (``revert_failed`` in the change history, tunable_health). It stays open until
+    a LATER change of the same firewall went through (the API answers again), so a firewall that is fixed at the console and then used is closed by itself.
+    Key: the id of the history entry. Context: where and what, never a value of the firewall."""
+    from app.models.audit import AuditEvent
+    now = datetime.now(timezone.utc)
+    failed = (await db.scalars(select(AuditEvent).where(
+        AuditEvent.kind == "network", AuditEvent.status == "revert_failed", AuditEvent.action.like("tunable.%"),
+        AuditEvent.created_at >= now - SETTING_API_WINDOW).order_by(AuditEvent.created_at))).all()
+    problems: dict[str, dict] = {}
+    for event in failed:
+        later = await db.scalar(select(AuditEvent.id).where(
+            AuditEvent.kind == "network", AuditEvent.host_id == event.host_id, AuditEvent.created_at > event.created_at,
+            AuditEvent.status.in_(("applied", "unverified", "reverted_unhealthy"))).limit(1))
+        if later is not None:
+            continue
+        details = event.details or {}
+        name = (details.get("after") or {}).get("tunable") or (details.get("before") or {}).get("tunable") or event.entity_name      # the history's entity name is the description when there is one
+        problems[str(event.id)] = {"host_id": event.host_id, "host_name": event.host_name, "tunable": name, "backup_id": details.get("backup_id"),
+                                   "hinweis": _SETTING_API_HINT}
+    return problems
+
+
 # ── DHCP pool full (1.44 Phase 2, P2-08) ────────────────────────────────────────────────────────────────────────────────────────────
 DHCP_POOL_WINDOW = timedelta(hours=6)      # how far back the samples are looked at (a firewall that is silent for longer no longer holds an alarm open)
 DHCP_POOL_FRESH = timedelta(minutes=20)    # a pool with a sample this young is "current" (the sampler runs every five minutes)
@@ -878,4 +954,96 @@ async def check_kea_ha_partner(db: AsyncSession) -> dict[str, dict]:
                 "seit": f"{state.interrupted_since} (Firewall-Zeit)", "dauer_min": (state.interrupted_seconds or 0) // 60,
                 "schwelle_min": limit // 60, "hinweis": _KEA_HA_HINT,
             }
+    return problems
+
+
+# ── Configuration baseline (1.47, A-4) ───────────────────────────────────────────────────────────────────────────────────────────
+
+async def check_baseline_drift(db: AsyncSession) -> dict[str, dict]:
+    """One problem per firewall and deviation state: the key is ``<host id>|g<generation>`` (``baseline_drift_service`` raises the generation only when a
+    deviation shows up that the previous state did not have, so the same deviation is reported once, not every night, and a new one is reported again). The
+    areas that count are those at or above the alarm level (setting, default medium) that were not received from the HA partner by sync. A baseline file that
+    is missing or changed is a deviation of its own (level high). While a firewall cannot be judged (backup unreadable or too old, firewall switched off in
+    OPNexus) an open alarm stays as it is. The context holds levels, counts and generalised paths, never a value, a name or a path with a key."""
+    from app.models.config_baseline import ConfigBaseline
+    from app.services import baseline_drift_service as bd
+    problems = Problems()
+    hosts = {h.id: h for h in (await db.scalars(select(OpnsenseHost))).all()}
+    states = await bd.list_states(db)
+    threshold = bd.alarm_threshold()
+    active = {b.id: b for b in (await db.scalars(select(ConfigBaseline).where(ConfigBaseline.active.is_(True)))).all()}
+    for host_id, row in states.items():
+        host = hosts.get(host_id)
+        if host is None:
+            continue
+        if not host.enabled or row.state in bd.KEEPS_ALARM:
+            problems.preserve_prefixes.add(f"{host_id}|")          # nothing can be judged now: neither open nor close
+            continue
+        if row.state == bd.INTEGRITY:
+            sections, code = [], "baseline_integrity"
+        elif row.state == bd.DRIFT:
+            sections, code = bd.counting(row, threshold), "drift"
+            if not sections:
+                continue
+        else:
+            continue
+        baseline = active.get(row.baseline_id)
+        partner = (row.ha or {}).get("partner")
+        equal = [s for s in sections if s.get("partner_equal")]
+        problems[f"{host_id}|g{row.generation}"] = {
+            "host_id": str(host_id), "host_name": host.name, "code": code,
+            "severity": "high" if code == "baseline_integrity" else max((s["severity"] for s in sections), key=_level_rank),
+            "reason": row.code if code == "baseline_integrity" else None,
+            "sections": [{k: s.get(k) for k in ("area", "severity", "changed", "added", "removed", "reordered", "rekeyed", "truncated", "paths")} for s in sections],
+            "synced_to": partner if partner and equal and row.sync_source else None,
+            "same_on": partner if partner and equal and not row.sync_source else None,
+            "baseline_id": str(row.baseline_id) if row.baseline_id else None,
+            "baseline_approved_at": baseline.approved_at.isoformat(timespec="seconds") if baseline is not None else None,
+            "baseline_approved_by": baseline.approved_by if baseline is not None else None,
+            "compared_at": row.compared_at.isoformat(timespec="seconds") if row.compared_at else None,
+            "generation": row.generation,
+        }
+    return problems
+
+
+def _level_rank(level: str) -> int:
+    from app.services import baseline_severity
+    return baseline_severity.rank(level)
+
+
+async def annotate_baseline_outcomes(db: AsyncSession, resolved, opened) -> list:
+    """The ``baseline_drift`` problems that just closed: each gets the reason (``fixed``, ``rebaselined``, ``baseline_ended``, ``host_removed``) that the
+    "resolved" message names. A problem that was only replaced by a NEWER state of the same firewall (one just opened for it) is not "fixed": it is dropped from
+    the returned list, so no "resolved" message goes out for it (the new message tells the story). Returns what is still to be announced as resolved."""
+    from app.services import baseline_drift_service as bd
+    now_open = {p.context.get("host_id") for p in opened if p.context}
+    kept = []
+    for problem in resolved:
+        context = problem.context or {}
+        if context.get("host_id") in now_open:
+            problem.resolved_notified_at = datetime.now(timezone.utc)
+            continue
+        try:
+            host_id = uuid.UUID(str(context.get("host_id")))
+        except ValueError:
+            host_id = None
+        reason = await bd.resolution_of(db, host_id, context.get("baseline_id"))
+        problem.context = {**context, "resolution": reason}
+        kept.append(problem)
+    return kept
+
+
+# ── Scheduled reports (1.47, A-8) ────────────────────────────────────────────────────────────────────────────────────────────────
+
+async def check_report_not_sent(db: AsyncSession) -> dict[str, dict]:
+    """One problem per schedule whose last send did not happen (skipped: the planning account lost a right or the target is gone; failed: the mail could not
+    be sent). It closes by itself when a later send succeeds, when the schedule is switched off or deleted; it is an event, so no "resolved" message goes out
+    (notification_service._NO_RESOLVED_NOTICE). The context holds the name, the kind and a reason code, never a recipient or a row of the report."""
+    from app.services import report_schedule_service
+    problems: dict[str, dict] = {}
+    for sched in await report_schedule_service.problems(db):
+        problems[str(sched.id)] = {
+            "schedule_id": str(sched.id), "name": sched.name, "report_kind": sched.kind, "status": sched.last_status,
+            "reason": (sched.last_detail or {}).get("reason"), "at": sched.last_run_at.isoformat(timespec="seconds") if sched.last_run_at else None,
+        }
     return problems

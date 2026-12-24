@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ErrorCode, api_error
 from app.database import get_db
-from app.services import approval_gate, checked_deploy
+from app.services import approval_gate, checked_deploy, firewall_twin_service
 from app.models.policy import PolicyHierarchyRuleRevision
 from app.models.policy_hierarchy_group import PolicyHierarchyGroup
 from app.models.policy_hierarchy_rule import PolicyHierarchyRule
@@ -264,6 +264,15 @@ async def rule_management_check(rule_id: uuid.UUID, action: Literal["deploy", "r
     all_groups = await _load_all_groups(db)
     hosts = variables_service.applicable_hosts(_payload_for, rule, [h for h in effective_hosts(rule, all_groups) if h.enabled])
     return await rule_management_guard_service.check_hierarchy_rule(db, rule, hosts)
+
+
+@router.get("/rules/{rule_id}/firewall-twins")
+async def rule_firewall_twins(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Read-only hint next to the preview (RV30): the targets without a deployment of this rule that hold a rule of the same description already (a hierarchy rule cannot be linked to it). Reads the firewalls, writes nothing."""
+    rule = await _load_rule(db, rule_id)
+    all_groups = await _load_all_groups(db)
+    hosts = variables_service.applicable_hosts(_payload_for, rule, [h for h in effective_hosts(rule, all_groups) if h.enabled])
+    return await firewall_twin_service.twins("hierarchy_rule", rule, hosts)
 
 
 @router.delete("/rules/{rule_id}", status_code=204)

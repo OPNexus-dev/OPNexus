@@ -10,6 +10,7 @@ import { useLanguage } from "@/components/LanguageProvider";
 import { AdoptLinkChoice } from "@/components/AdoptLinkChoice";
 import { AdoptAllResult, AdoptKind, api, Host, UnmanagedObject } from "@/lib/api";
 import { useEffect, useMemo, useState } from "react";
+import { useRequestSeq } from "@/lib/useRequestSeq";
 
 interface Props {
   kind: AdoptKind;
@@ -23,6 +24,8 @@ const TITLE_KEY: Record<AdoptKind, string> = {
   "port-forward": "adopt.title.portForward",
   "one-to-one": "adopt.title.oneToOne",
   "outbound-nat": "adopt.title.outboundNat",
+  npt: "adopt.title.npt",
+  categories: "adopt.title.categories",
 };
 
 // The alias types OPNexus manages (the others only show OPNsense's own English label).
@@ -56,13 +59,16 @@ export function AdoptObjectsModal({ kind, hosts, onClose, onAdopted }: Props) {
   const [result, setResult] = useState<AdoptAllResult | null>(null);
   const [confirming, setConfirming] = useState(false);
 
+  const begin = useRequestSeq();      // an old answer must not land under the firewall chosen now (RV15a M12)
   function load(id: string) {
+    const current = begin();
     setItems(null);
     setError(null);
     api
       .listUnmanagedObjects(kind, id)
-      .then(setItems)
+      .then((list) => { if (current()) setItems(list); })
       .catch((e) => {
+        if (!current()) return;
         setItems([]);
         setError(errorMessage(e, "adopt.loadFailed"));
       });
@@ -100,6 +106,10 @@ export function AdoptObjectsModal({ kind, hosts, onClose, onAdopted }: Props) {
         return `${i.interface_label} · ${i.protocol} ${endpoint(i.source, i.source_port)} → ${endpoint(i.destination, i.destination_port)} ⇒ ${endpoint(i.target, i.target_port)}`;
       case "one-to-one":
         return `${i.interface_label} · ${i.type.toUpperCase()} · ${i.source} ⇄ ${i.external}${i.destination && i.destination !== "any" ? ` · ${t("adopt.towards", { destination: i.destination })}` : ""}`;
+      case "categories":
+        return i.color ? `#${i.color}` : t("categories.colorNone");
+      case "npt":
+        return `${i.interface_label} · ${i.source} → ${i.destination || (i.trackif ? t("nat.npt.trackShort", { interface: i.trackif }) : t("nat.npt.interfaceAddress"))}`;
       case "outbound-nat":
         return `${i.interface_label} · ${i.protocol} ${endpoint(i.source, i.source_port)} → ${endpoint(i.destination, i.destination_port)} ⇒ ${i.target ? endpoint(i.target, i.target_port) : t("adopt.interfaceAddress")}`;
     }
@@ -108,8 +118,10 @@ export function AdoptObjectsModal({ kind, hosts, onClose, onAdopted }: Props) {
   async function adopt(item: UnmanagedObject, linkTo?: string, role?: string) {
     setBusy(item.uuid);
     try {
-      await api.adoptObject(kind, hostId, item.uuid, linkTo, role);
-      toast.show(t(linkTo ? "adopt.linked" : "adopt.adopted", { name: item.title }), "success");
+      const done = await api.adoptObject(kind, hostId, item.uuid, linkTo, role);
+      const kept = linkTo ? [] : done.kept ?? [];
+      toast.show(kept.length ? t("adopt.adoptedKept", { name: item.title, fields: kept.map((field) => t(`adopt.keptFields.${field}`)).join(", ") })
+        : t(linkTo ? "adopt.linked" : "adopt.adopted", { name: item.title }), "success");
       onAdopted();
       load(hostId);
     } catch (e) {
@@ -144,7 +156,7 @@ export function AdoptObjectsModal({ kind, hosts, onClose, onAdopted }: Props) {
   }
 
   return (
-    <Modal title={t(TITLE_KEY[kind])} onClose={onClose}>
+    <Modal title={t(TITLE_KEY[kind])} onClose={onClose} confirmDiscard={false}>
       <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
         <p className="text-sm text-slate-600">{t("adopt.intro")}</p>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -210,6 +222,7 @@ export function AdoptObjectsModal({ kind, hosts, onClose, onAdopted }: Props) {
                     <p className="mt-1 whitespace-pre-line break-all font-mono text-xs text-slate-500">{item.info.content}</p>
                   )}
                   {kind === "aliases" && item.info.description && <p className="mt-1 text-xs text-slate-500">{item.info.description}</p>}
+                  {kind === "aliases" && item.info.categories && <p className="mt-1 text-xs text-slate-500">{t("categoryAssign.adopted", { names: item.info.categories })}</p>}
                 </div>
                 {item.linkable ? (
                   <Badge tone="info">{t("adopt.link.badge")}</Badge>

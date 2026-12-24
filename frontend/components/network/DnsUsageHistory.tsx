@@ -5,6 +5,7 @@
 // is asked. Nothing at all until there is a sample (the live tiles above it show the current sums).
 import { useLanguage } from "@/components/LanguageProvider";
 import { Badge } from "@/components/ui/Badge";
+import { Card } from "@/components/ui/Card";
 import { Sparkline } from "@/components/ui/Sparkline";
 import { api } from "@/lib/api";
 import { DnsUsage, querySeries } from "@/lib/naming";
@@ -38,7 +39,7 @@ export function DnsUsageHistory({ hostId, reloadKey = 0 }: { hostId: string; rel
   const series = querySeries(data.points);
   const ratio = data.hit_ratio === null ? null : (data.hit_ratio * 100).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   return (
-    <section className="px-5 py-4" data-testid="dns-usage">
+    <Card id="dns-usage" data-testid="dns-usage" className="mb-4 scroll-mt-4 overflow-hidden px-5 py-4">
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("network.dns.usage.title")}</h3>
         {!data.fresh && <Badge tone="warning">{t("network.dns.usage.stale")}</Badge>}
@@ -49,6 +50,6 @@ export function DnsUsageHistory({ hostId, reloadKey = 0 }: { hostId: string; rel
         <p className="text-sm text-slate-500" data-testid="dns-usage-few">{t("network.dns.usage.few")}</p>
       )}
       {ratio !== null && <p className="pt-2 text-xs text-slate-500" data-testid="dns-usage-ratio">{t("network.dns.usage.ratio", { percent: ratio })}</p>}
-    </section>
+    </Card>
   );
 }

@@ -35,6 +35,7 @@ _CHECKS = [
     ("rule_drift", "rule_drift_enabled", notification_checks.check_rule_drift),
     ("revert_failed", "revert_failed_enabled", notification_checks.check_revert_failed),
     ("maintenance_unknown", "maintenance_unknown_enabled", notification_checks.check_maintenance_unknown),
+    ("fleet_job_attention", "maintenance_unknown_enabled", notification_checks.check_fleet_jobs),
     ("carp_split_brain", "carp_health_enabled", notification_checks.check_carp_health),
     ("nat_drift", "nat_drift_enabled", notification_checks.check_nat_drift),
     ("network_drift", "network_drift_enabled", notification_checks.check_network_drift),
@@ -58,6 +59,7 @@ _CHECKS = [
     ("ha_agent_down", "ha_alerts_enabled", ha_checks.check_agent_down),
     ("network_batch_partial", "revert_failed_enabled", notification_checks.check_network_batch_problems),   # P2-06: a batch that did not end cleanly
     ("dhcp_pool_exhausted", ALWAYS, notification_checks.check_dhcp_pool_exhausted),   # P2-08: a DHCP pool is full (the sampler setting is its switch)
+    ("setting_api_damaged", ALWAYS, notification_checks.check_setting_api_damaged),   # 1.47 B-5: a tunable broke the API and could not be taken back (never held back)
     ("kea_ha_partner", ALWAYS, notification_checks.check_kea_ha_partner),   # 1.45 K4: a Kea HA node is cut off from its partner (its own switch is the setting kea_ha_alarm_enabled)
     ("approval_pending", "approval_requests_enabled", notification_checks.check_approval_pending),
     ("approvals_disabled", ALWAYS, notification_checks.check_approvals_disabled),   # a weakened duty is always announced (F2, 1.43)
@@ -65,11 +67,14 @@ _CHECKS = [
     ("rule_review_due", "rule_lifecycle_enabled", notification_checks.check_rule_review_due),
     ("rule_expiring", "rule_lifecycle_enabled", notification_checks.check_rule_expiring),
     ("rule_expiry_problem", "rule_lifecycle_enabled", notification_checks.check_rule_expiry_problem),
+    ("baseline_drift", "baseline_drift_enabled", notification_checks.check_baseline_drift),   # 1.47 A-4: one alarm per firewall and deviation state
+    ("git_export_failed", "backup_failed_enabled", notification_checks.check_git_export_failed),   # 1.47 A-11: a firewall was not exported (or the push failed)
+    ("report_not_sent", "report_problems_enabled", notification_checks.check_report_not_sent),   # 1.47 A-8: a scheduled report was skipped or failed
 ]
 
 # Event-like problems: when they drop out of the window nothing was "fixed", so no
 # "behoben" message goes out for them.
-_NO_RESOLVED_NOTICE = {"scheduled_maintenance_failed", "rollout_start_failed", "approvals_disabled", "network_batch_partial", "alarm_muted"}
+_NO_RESOLVED_NOTICE = {"scheduled_maintenance_failed", "rollout_start_failed", "approvals_disabled", "network_batch_partial", "alarm_muted", "report_not_sent"}
 
 
 # Delivery limits (1.29): a hanging channel must neither delay the others nor hold up the check loop.
@@ -172,13 +177,34 @@ async def _deliver_all(settings_row: NotificationSettings, pending: list[tuple[N
             logger.warning("Notification delivery failed unexpectedly (%s)", type(task.exception()).__name__)
 
 
-async def run_notification_checks(db: AsyncSession) -> dict:
+_RUN_LOCKS: dict[int, asyncio.Lock] = {}
+
+
+def _run_lock() -> asyncio.Lock:
+    """One run at a time per event loop: the poll loop and a check started by something else (``only=``) would otherwise open the same problem twice
+    (``uq_notification_problem_key``). Kept per loop because every test brings its own."""
+    loop_id = id(asyncio.get_running_loop())
+    if loop_id not in _RUN_LOCKS:
+        _RUN_LOCKS.clear()
+        _RUN_LOCKS[loop_id] = asyncio.Lock()
+    return _RUN_LOCKS[loop_id]
+
+
+async def run_notification_checks(db: AsyncSession, only: frozenset[str] | None = None) -> dict:
+    """Runs the checks (all, or only the problem types in ``only``), opens/closes problems and delivers the transitions. Runs never overlap."""
+    async with _run_lock():
+        return await _run_notification_checks(db, only)
+
+
+async def _run_notification_checks(db: AsyncSession, only: frozenset[str] | None) -> dict:
     settings_row = await notification_settings_service.get_settings(db)
     result = {"opened": 0, "resolved": 0}
     channels = await notification_channels.enabled_channels(db)
     pending: list[tuple[NotificationProblem, str]] = []
 
     for problem_type, enabled_flag, check_fn in _CHECKS:
+        if only is not None and problem_type not in only:
+            continue
         if not _enabled(settings_row, enabled_flag):
             # Deliberately leaves any already-open problems of this type
             # untouched rather than auto-resolving them — disabling a
@@ -198,12 +224,14 @@ async def run_notification_checks(db: AsyncSession) -> dict:
         opened, resolved = await notification_dedup.diff_and_update(db, problem_type, current)
         if problem_type == "approval_pending":
             await notification_checks.annotate_approval_outcomes(db, resolved)  # the "resolved" text names the outcome
+        if problem_type == "baseline_drift":
+            resolved = await notification_checks.annotate_baseline_outcomes(db, resolved, opened)  # names why it closed; a replaced state gets no "resolved"
         pending += [(problem, "opened") for problem in opened] + [(problem, "resolved") for problem in resolved]
         result["opened"] += len(opened)
         result["resolved"] += len(resolved)
 
     # Open problems that no target was ever tried for (an earlier cycle ran out of time) are sent now.
-    enabled_types = [t for t, flag, _fn in _CHECKS if _enabled(settings_row, flag)]
+    enabled_types = [t for t, flag, _fn in _CHECKS if _enabled(settings_row, flag) and (only is None or t in only)]
     already = {id(problem) for problem, _transition in pending}
     undelivered = (await db.scalars(
         select(NotificationProblem).where(

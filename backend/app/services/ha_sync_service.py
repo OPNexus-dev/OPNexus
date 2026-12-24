@@ -45,6 +45,21 @@ KEA = "kea"                  # Kea DHCP
 # RADVD is only known here for now: OPNexus does not write radvd.
 DHCRELAY = "dhcrelay"        # DHCP relay
 RADVD = "radvd"              # Router advertisements
+# 1.47 B-6: the item "NAT" (id `nat`: sections nat, Filter.snatrules, Filter.npt, Filter.onetoone, opnsense/core pf.inc; NPTv6 is part of it from 24.7 on).
+NAT = "nat"
+# 1.47 B-1a: the item "Firewall Categories" (id `categories`, section OPNsense.Firewall.Category) is SEPARATE from "Firewall Rules" (`rules`) and "Aliases" (`aliases`):
+# a pair can sync rules and aliases without the categories they point at (live on the lab firewalls, P2 3.1).
+CATEGORIES = "categories"
+RULES = "rules"
+ALIASES = "aliases"
+# 1.47 B-3: the item "Intrusion Detection" (id `suricata`, section OPNsense.IDS: settings, rule set switches, policies, user rules; the downloaded rule files are NOT synced).
+SURICATA = "suricata"
+# 1.47 B-5: the items "System Tunables" (id `sysctl`) and "System logging" (id `syslog-ng`; NOT `syslog`, that is "Netflow / Insight"), live on the lab firewalls (P2 3.5/5).
+# The sync copies the whole section: after it the receiver holds the rows (and their ids) of the source.
+SYSCTL = "sysctl"
+SYSLOG = "syslog-ng"
+# 1.47 B-2a: the item "Users and Groups" (id `users`, sections system.user and system.group): it copies the accounts WITH their password hashes, API keys and SSH keys.
+USERS = "users"
 
 
 @dataclass(frozen=True)

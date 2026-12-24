@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from app.schemas._secrets import SECRET_FIELDS
 from fastapi.openapi.utils import get_openapi
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -26,6 +27,16 @@ from app.routers import approvals as approvals_router
 from app.routers import auth, hosts, logs, rules, groups, aliases, port_forward, search as search_router, users as users_router, tokens as tokens_router, metrics as metrics_router, mcp as mcp_router, compliance as compliance_router, audit_export as audit_export_router, backups as backups_router, oidc as oidc_router, governance as governance_router, overlay as overlay_router, variables as variables_router
 from app.routers import one_to_one
 from app.services.one_to_one_deploy_service import sweep_expired_one_to_one_deployments
+from app.routers import ids_profiles, npt
+from app.services import ids_observe_service, ids_rollout_service
+from app.services.ids_profile_deploy_service import sweep_expired_ids_deployments
+from app.services.npt_deploy_service import sweep_expired_npt_deployments
+from app.routers import categories as categories_router
+from app.routers import fw_accounts as fw_accounts_router
+from app.routers import fw_account_secrets as fw_account_secrets_router
+from app.routers import fw_groups as fw_groups_router
+from app.services.fw_account_deploy_service import sweep_expired_fw_account_deployments, sweep_expired_fw_group_deployments
+from app.services.category_deploy_service import sweep_expired_category_deployments
 from app.routers import outbound_nat
 from app.services.outbound_nat_deploy_service import sweep_expired_outbound_nat_deployments
 from app.services import auth_service, audit_service
@@ -50,7 +61,16 @@ from app.routers import network_drift as network_drift_router
 from app.routers import dns as dns_router
 from app.routers import dhcp as dhcp_router
 from app.routers import plugin_inventory as plugin_inventory_router
+from app.routers import plugin_jobs as plugin_jobs_router
+from app.routers import setting_rollouts as setting_rollouts_router
+from app.routers import ids_rollouts as ids_rollouts_router
 from app.routers import addresses as addresses_router
+from app.routers import fleet_settings as fleet_settings_router
+from app.routers import baselines as baselines_router
+from app.routers import git_export as git_export_router
+from app.routers import report_schedules as report_schedules_router
+from app.routers import baseline_fix as baseline_fix_router
+from app.routers import dashboard_layout as dashboard_layout_router
 from app.routers import dhcp_migration as dhcp_migration_router
 from app.routers import ha_sync as ha_sync_router
 from app.routers import dhcp_lease_delete as dhcp_lease_delete_router
@@ -79,11 +99,14 @@ from app.routers import rule_lifecycle as rule_lifecycle_router
 from app.routers import config_code as config_code_router
 from app.routers import gui_access as gui_access_router
 from app.services import scheduled_maintenance_service
+from app.services import firmware_log_service
+from app.services import fleet_job_runner
+from app.services import setting_rollout_service
 from app.services import rollout_engine
 from app.services import compliance_service
 from app.services import audit_export_service
 from app.services import overlay_service, variables_service
-from app.services import backup_schedule_service
+from app.services import backup_schedule_service, baseline_drift_service, git_export_service, report_schedule_service
 from app.services import carp_event_service, carp_maintenance_window_service
 from app.services import rule_history_service
 from app.services import rule_cleanup_service
@@ -164,6 +187,41 @@ async def _deploy_revert_sweep_loop():
             logger.exception("1:1 NAT deploy-revert sweep failed")
         try:
             async with SessionLocal() as db:
+                reverted = await sweep_expired_npt_deployments(db)
+            if reverted:
+                logger.info("Auto-reverted %d unconfirmed NPTv6 deployment(s)", len(reverted))
+        except Exception:
+            logger.exception("NPTv6 deploy-revert sweep failed")
+        try:
+            async with SessionLocal() as db:
+                reverted = await sweep_expired_category_deployments(db)
+            if reverted:
+                logger.info("Auto-reverted %d unconfirmed category deployment(s)", len(reverted))
+        except Exception:
+            logger.exception("Category deploy-revert sweep failed")
+        try:
+            async with SessionLocal() as db:
+                reverted = await sweep_expired_ids_deployments(db)
+            if reverted:
+                logger.info("Auto-reverted %d unconfirmed IDS/IPS deployment(s)", len(reverted))
+        except Exception:
+            logger.exception("IDS/IPS deploy-revert sweep failed")
+        try:
+            async with SessionLocal() as db:
+                reverted = await sweep_expired_fw_account_deployments(db)       # the accounts before the groups: an account may stay on a firewall only while its group is there
+            if reverted:
+                logger.info("Auto-reverted %d unconfirmed firewall account deployment(s)", len(reverted))
+        except Exception:
+            logger.exception("Firewall account deploy-revert sweep failed")
+        try:
+            async with SessionLocal() as db:
+                reverted = await sweep_expired_fw_group_deployments(db)
+            if reverted:
+                logger.info("Auto-reverted %d unconfirmed firewall group deployment(s)", len(reverted))
+        except Exception:
+            logger.exception("Firewall group deploy-revert sweep failed")
+        try:
+            async with SessionLocal() as db:
                 reverted = await carp_maintenance_window_service.sweep_expired(db)
             if reverted:
                 logger.info("CARP auto-revert: %d window(s) processed", len(reverted))
@@ -185,6 +243,13 @@ async def _deploy_revert_sweep_loop():
             logger.exception("Rule-cleanup revert sweep failed")
         try:
             async with SessionLocal() as db:
+                reverted = await setting_rollout_service.sweep_expired(db)
+            if reverted:
+                logger.info("Settings roll-out: %d wave(s) nobody confirmed were taken back", len(reverted))
+        except Exception:
+            logger.exception("Settings roll-out revert sweep failed")
+        try:
+            async with SessionLocal() as db:
                 reverted = await rule_order_service.sweep_expired_order_changes(db)
             if reverted:
                 logger.info("Rule order: %d unconfirmed move(s) rolled back automatically", len(reverted))
@@ -197,6 +262,12 @@ async def _deploy_revert_sweep_loop():
                 logger.info("Approval requests swept: %s", swept)
         except Exception:
             logger.exception("Approval sweep failed")
+        try:
+            # RV25: what an automatic revert just did is written into the requests of that object every round (10 s), not only on a read or in the 30 s sweep above
+            async with SessionLocal() as db:
+                await approval_service.settle_executed(db)
+        except Exception:
+            logger.exception("Approval settle after the revert sweeps failed")
         await asyncio.sleep(_SWEEP_INTERVAL_SECONDS)
 
 
@@ -339,6 +410,42 @@ async def _scheduled_maintenance_poll_loop():
         await asyncio.sleep(_RUNNING_MAINTENANCE_POLL_SECONDS if in_progress else _SCHEDULED_MAINTENANCE_POLL_SECONDS)
 
 
+_FIRMWARE_LOG_IDLE_SECONDS = 60
+_FIRMWARE_LOG_BUSY_SECONDS = 5
+
+
+async def _firmware_log_loop():
+    """Copies the log of a firmware update that OPNexus started while it runs (1.47, B-8, services/firmware_log_service.py): the firewall keeps
+    only the log of its last firmware action. Idle (no open run) it only asks the database once a minute; leader only."""
+    while True:
+        await leader.checkpoint()
+        open_runs = 0
+        try:
+            async with SessionLocal() as db:
+                open_runs = await firmware_log_service.poll_open_runs(db)
+        except Exception:
+            logger.exception("Firmware log poll failed")
+        await asyncio.sleep(_FIRMWARE_LOG_BUSY_SECONDS if open_runs else _FIRMWARE_LOG_IDLE_SECONDS)
+
+
+_FLEET_JOBS_IDLE_SECONDS = 30
+_FLEET_JOBS_BUSY_SECONDS = 5
+
+
+async def _fleet_jobs_loop():
+    """Carries out the fleet jobs (1.47, B-4, services/fleet_job_runner.py): every running job takes ONE step per round (one firewall, one phase). Idle (no running job) it
+    only asks the database every 30 s; with a running job it comes back after 5 s. Leader only: after a takeover the new leader goes on from the rows."""
+    while True:
+        await leader.checkpoint()
+        running = 0
+        try:
+            async with SessionLocal() as db:
+                running = await fleet_job_runner.advance(db, wait=False)
+        except Exception:
+            logger.exception("Fleet job poll failed")
+        await fleet_job_runner.sleep(_FLEET_JOBS_BUSY_SECONDS if running else _FLEET_JOBS_IDLE_SECONDS)
+
+
 _COMPLIANCE_FIRST_RUN_SECONDS = 120
 _COMPLIANCE_INTERVAL_SECONDS = 6 * 3600
 
@@ -390,7 +497,36 @@ async def _backup_poll_loop():
                 logger.info("Scheduled backups: %s", result)
         except Exception:
             logger.exception("Scheduled backups failed")
+        await _baseline_compare_step()
+        await _git_export_step()
         await asyncio.sleep(_BACKUP_POLL_SECONDS)
+
+
+async def _baseline_compare_step():
+    """1.47 A-4: right after the backups, each firewall's configuration baseline is compared with its newest backup (only where something changed).
+    A session and a try of its own: a failing comparison never holds a backup back, and it runs only here, on the leader."""
+    try:
+        async with SessionLocal() as db:
+            result = await baseline_drift_service.run_due(db)
+        if result["compared"] or result["errors"] or result["skipped"]:
+            logger.info("Baseline comparison: %s", result)
+        if result["compared"] or result["errors"]:
+            await baseline_drift_service.check_alarm_now()   # the alarm follows the state written just now
+    except Exception:
+        logger.exception("Baseline comparison failed")
+
+
+async def _git_export_step():
+    """1.47 A-11: after the backups (and the baseline comparison) the normalised, secret-free configuration of each firewall goes into the Git repository, and
+    on to the remote if one is set. Nothing happens while the export is switched off (the default). A session and a try of its own: a failing export never
+    holds a backup back; it runs only here, on the leader."""
+    try:
+        async with SessionLocal() as db:
+            result = await git_export_service.run(db)
+        if result["committed"] or result["failed"] or result["push_error"]:
+            logger.info("Git export: %s", result)
+    except Exception:
+        logger.exception("Git export failed")
 
 
 _RULE_OBSERVE_FIRST_RUN_SECONDS = 150
@@ -486,6 +622,44 @@ async def _naming_sampler_loop():
         await asyncio.sleep(_NAMING_SAMPLER_INTERVAL_SECONDS)
 
 
+_REPORT_SCHEDULE_POLL_SECONDS = 60
+
+
+async def _report_schedule_loop():
+    """Thirteenth background loop (1.47, A-8): sends the scheduled reports that are due (services/report_schedule_service.py). Runs only on the leader (leader gate
+    "report-schedules"), so in a high-availability pair only on the active node. A due slot is claimed in the database before anything is sent (no double send after a
+    restart or a takeover); a send that was cut off in the middle is closed as failed and reported. A minute is plenty: a report is planned for an hour of the day."""
+    await asyncio.sleep(45)
+    while True:
+        await leader.checkpoint()
+        try:
+            async with SessionLocal() as db:
+                await report_schedule_service.recover_interrupted(db)
+                result = await report_schedule_service.run_due(db)
+            if result["due"]:
+                logger.info("Scheduled reports: %s", result)
+        except Exception:
+            logger.exception("Scheduled reports round failed")
+        await asyncio.sleep(_REPORT_SCHEDULE_POLL_SECONDS)
+
+
+_IDS_OBSERVE_INTERVAL_SECONDS = 10
+
+
+async def _ids_observe_loop():
+    """The check after an IDS/IPS rollout (services/ids_observe_service.py): every 10 s one round for every deployment whose check is running. Leader only
+    (gate "ids-observe"); idle (nothing running) it only asks the database."""
+    while True:
+        await leader.checkpoint()
+        try:
+            async with SessionLocal() as db:
+                await ids_observe_service.run_pending_observations(db)
+                await ids_rollout_service.reconcile(db)
+        except Exception:
+            logger.exception("IDS/IPS observation round failed")
+        await asyncio.sleep(_IDS_OBSERVE_INTERVAL_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     conflicts = settings.gui_origin_conflicts()
@@ -525,6 +699,8 @@ async def lifespan(app: FastAPI):
         "log-ingest": _log_ingest_poll_loop,
         "resources": _resource_poll_loop,
         "scheduled-maintenance": _scheduled_maintenance_poll_loop,
+        "firmware-log": _firmware_log_loop,
+        "fleet-jobs": _fleet_jobs_loop,
         "compliance": _compliance_poll_loop,
         "audit-export": _audit_export_poll_loop,
         "backups": _backup_poll_loop,
@@ -532,6 +708,8 @@ async def lifespan(app: FastAPI):
         "rule-lifecycle": _rule_lifecycle_loop,
         "network-inventory": _network_inventory_loop,
         "naming-sampler": _naming_sampler_loop,
+        "report-schedules": _report_schedule_loop,
+        "ids-observe": _ids_observe_loop,
     })
     gate_task = asyncio.create_task(leader.gate.run(), name="leader-gate")
     settings_task = asyncio.create_task(runtime_settings.refresh_loop(), name="runtime-settings")
@@ -584,6 +762,17 @@ async def _safe_validation_error(request: Request, exc: RequestValidationError):
     `ctx`) back — for password/key/PSK fields that puts the secret into
     responses that browsers, proxies and error telemetry may record. Only
     where the problem is and what it is are returned."""
+    # An alias name with a character OPNsense does not allow (a hyphen is the usual one) is answered with an error code the page translates,
+    # not with the English text of the pattern check.
+    if request.url.path.startswith("/api/aliases") and any(
+            tuple(err.get("loc", ()))[-1:] == ("name",) and err.get("type") == "string_pattern_mismatch" for err in exc.errors()):
+        return JSONResponse(status_code=422, content={"detail": {"code": ErrorCode.ALIAS_NAME_INVALID.value, "params": {}}})
+    # A required key (WireGuard private key, IPsec pre-shared key) left empty names the field, not the English text of the length check.
+    if request.url.path.startswith(("/api/wireguard", "/api/ipsec", "/api/openvpn")):
+        for err in exc.errors():
+            field = (tuple(err.get("loc", ()))[-1:] or (None,))[0]
+            if err.get("type") in ("string_too_short", "missing") and field in SECRET_FIELDS:
+                return JSONResponse(status_code=422, content={"detail": {"code": ErrorCode.SECRET_FIELD_REQUIRED.value, "params": {"field": field}}})
     return JSONResponse(
         status_code=422,
         content={"detail": [{"loc": list(err.get("loc", ())), "msg": err.get("msg", ""), "type": err.get("type", "")} for err in exc.errors()]},
@@ -677,6 +866,16 @@ async def health():
 
 app.include_router(one_to_one.router, prefix="/api")
 
+app.include_router(npt.router, prefix="/api")
+app.include_router(ids_profiles.router, prefix="/api")
+app.include_router(ids_profiles.hosts_router, prefix="/api")      # 1.47 B-3b: load the rules of one firewall now
+
+app.include_router(categories_router.router, prefix="/api")
+app.include_router(fw_accounts_router.router, prefix="/api")
+app.include_router(fw_account_secrets_router.router, prefix="/api")
+app.include_router(fw_accounts_router.host_router, prefix="/api")
+app.include_router(fw_groups_router.router, prefix="/api")
+
 app.include_router(outbound_nat.router, prefix="/api")
 
 app.include_router(audit.router, prefix="/api")
@@ -727,8 +926,18 @@ app.include_router(network_drift_router.router, prefix="/api")
 app.include_router(dns_router.router, prefix="/api")      # 1.44 DNS strand: no routes yet (WP-00)
 app.include_router(dhcp_router.router, prefix="/api")     # 1.44 DHCP strand: no routes yet (WP-00)
 app.include_router(plugin_inventory_router.router, prefix="/api")      # 1.46 P2: plugin inventory + IDS status, read only
+app.include_router(plugin_jobs_router.router, prefix="/api")           # 1.47 B-4: install / remove / lock / unlock plugins (fleet jobs)
+app.include_router(plugin_jobs_router.catalogue_router, prefix="/api")
+app.include_router(ids_rollouts_router.router, prefix="/api")      # 1.47 B-3b: an IDS/IPS profile to several firewalls, in waves, canary first
+app.include_router(setting_rollouts_router.router, prefix="/api")      # 1.47 A-13: a tunable or log target from the fleet matrix to many firewalls, in waves
 # 1.44 phase 2 (P2-00): empty routers, one per package that brings routes of its own; the routes come with the package.
 app.include_router(addresses_router.router, prefix="/api")
+app.include_router(report_schedules_router.router, prefix="/api")      # 1.47 A-8: scheduled reports by e-mail (schedules, send now, summary for the dashboard card)
+app.include_router(baseline_fix_router.router, prefix="/api")      # 1.47 A-12: fix a deviation from the baseline (plan, preview, fix, confirm)
+app.include_router(baselines_router.router, prefix="/api")      # 1.47 A-5: configuration baselines (overview, comparison on request, set / end); changes OPNexus's own record only
+app.include_router(git_export_router.router, prefix="/api")      # 1.47 A-11: Git export of the backups (settings, status, export now); admin only
+app.include_router(dashboard_layout_router.router, prefix="/api")    # 1.47 A-15: the dashboard layout of the account and the defaults per role / for everybody
+app.include_router(fleet_settings_router.router, prefix="/api")      # 1.47 A-7: the fleet settings matrix from the stored configurations, read only
 app.include_router(dhcp_migration_router.router, prefix="/api")
 app.include_router(network_batch_router.router, prefix="/api")
 app.include_router(ha_sync_router.router, prefix="/api")      # 1.45 K3: trigger the native config sync now
@@ -742,6 +951,7 @@ app.include_router(maintenance_windows_router.router, prefix="/api")
 app.include_router(rollouts_router.router, prefix="/api")
 app.include_router(blueprints_router.router, prefix="/api")
 app.include_router(blueprint_runs_router.router, prefix="/api")
+app.include_router(maintenance.fleet_router, prefix="/api")
 app.include_router(rule_analysis_router.router, prefix="/api")
 app.include_router(rule_cleanup_router.router, prefix="/api")
 app.include_router(config_code_router.router, prefix="/api")

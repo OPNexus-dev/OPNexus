@@ -19,8 +19,10 @@ from app.config_code import plan as planner
 from app.config_code.export import canonical
 from app.config_code.loader import Parsed
 from app.models.alias import FirewallAlias
+from app.models.category import CategoryRevision, FirewallCategory
 from app.models.host import OpnsenseHost
 from app.models.host_variable import HostVariable
+from app.models.npt import NptRevision, NptRule
 from app.models.one_to_one import OneToOneRule
 from app.models.outbound_nat import OutboundNatRule
 from app.models.policy import (AliasRevision, DeviceGroup, OneToOneRevision, OutboundNatRevision,
@@ -33,8 +35,8 @@ from app.services import audit_service
 
 NOTE = "Import (Konfiguration als Code)"
 AUDIT_KIND = {
-    "device_groups": "group", "policy_hierarchy_groups": "policy_hierarchy_group", "aliases": "alias", "rules": "rule",
-    "port_forwards": "port_forward", "one_to_one": "one_to_one", "outbound_nat": "outbound_nat",
+    "device_groups": "group", "policy_hierarchy_groups": "policy_hierarchy_group", "categories": "category", "aliases": "alias", "rules": "rule",
+    "port_forwards": "port_forward", "one_to_one": "one_to_one", "npt": "npt", "outbound_nat": "outbound_nat",
     "policy_hierarchy_rules": "policy_hierarchy", "variables": "variable",
 }
 
@@ -64,6 +66,9 @@ def _revision_writer(kind: str):
     if kind == "rules":
         from app.services.policy_service import snapshot
         return RuleRevision, "rule_id", snapshot
+    if kind == "categories":
+        from app.services.category_policy_service import snapshot
+        return CategoryRevision, "category_id", snapshot
     if kind == "aliases":
         from app.services.alias_policy_service import snapshot
         return AliasRevision, "alias_id", snapshot
@@ -73,6 +78,9 @@ def _revision_writer(kind: str):
     if kind == "one_to_one":
         from app.services.one_to_one_policy_service import snapshot
         return OneToOneRevision, "one_to_one_id", snapshot
+    if kind == "npt":
+        from app.services.npt_policy_service import snapshot
+        return NptRevision, "npt_id", snapshot
     if kind == "outbound_nat":
         from app.services.outbound_nat_policy_service import snapshot
         return OutboundNatRevision, "outbound_nat_id", snapshot
@@ -80,9 +88,10 @@ def _revision_writer(kind: str):
     return PolicyHierarchyRuleRevision, "policy_hierarchy_id", snapshot
 
 
-MODELS = {"aliases": FirewallAlias, "rules": FirewallRule, "port_forwards": PortForwardRule, "one_to_one": OneToOneRule,
+MODELS = {"categories": FirewallCategory, "aliases": FirewallAlias, "rules": FirewallRule, "port_forwards": PortForwardRule, "one_to_one": OneToOneRule, "npt": NptRule,
           "outbound_nat": OutboundNatRule, "policy_hierarchy_rules": PolicyHierarchyRule}
 SCALARS = {
+    "categories": ("name", "color"),
     "aliases": ("name", "type", "description", "enabled"),
     "rules": ("description", "interface", "direction", "ipprotocol", "protocol", "action", "source_net", "source_port",
               "destination_net", "destination_port", "enabled", "log", "placement"),
@@ -90,6 +99,7 @@ SCALARS = {
                       "destination_port", "target", "local_port", "natreflection", "enabled"),
     "one_to_one": ("description", "interface", "type", "external", "source_net", "destination_net", "source_not",
                    "destination_not", "natreflection", "log", "enabled"),
+    "npt": ("description", "interface", "source_net", "destination_net", "trackif", "log", "enabled"),
     "outbound_nat": ("description", "interface", "ipprotocol", "protocol", "source_net", "source_port", "destination_net",
                      "destination_port", "source_not", "destination_not", "target", "target_port", "enabled"),
     "policy_hierarchy_rules": ("rulebase", "description", "interface", "direction", "ipprotocol", "protocol", "action",
@@ -116,7 +126,7 @@ class _Writer:
             if kind != "policy_hierarchy_rules":
                 options += [selectinload(model.targets), selectinload(model.groups)]
             rows = (await db.execute(select(model).options(*options))).scalars().all()
-            self.rows[kind] = {(r.name if kind == "aliases" else r.config_key): r for r in rows}
+            self.rows[kind] = {(r.name if kind in planner.NAME_KINDS else r.config_key): r for r in rows}
 
     def items(self, kind: str, *actions: str) -> list[planner.Item]:
         return [i for i in self.plan.items if i.kind == kind and i.action in actions]
@@ -163,8 +173,9 @@ class _Writer:
             after = item.after
             row = self.rows[kind].get(item.key)
             if row is None:
-                row = model(targets=[], groups=[]) if kind != "policy_hierarchy_rules" else model()
-                if kind != "aliases":
+                row = (model(targets=[], groups=[], **({"categories": []} if kind in ("aliases", "rules") else {}))
+                       if kind != "policy_hierarchy_rules" else model())
+                if kind not in planner.NAME_KINDS:
                     row.config_key = item.key
                 self.db.add(row)
                 self.rows[kind][item.key] = row
@@ -174,6 +185,9 @@ class _Writer:
                 setattr(row, name, after[name])
             if kind == "aliases":
                 row.content = "\n".join(after["entries"])
+            if kind in ("aliases", "rules"):     # None = OPNexus does not manage them; the categories were applied before (the section comes first)
+                row.categories_managed = after["categories"] is not None
+                row.categories = [self.rows["categories"][name] for name in after["categories"] or []]
             if kind == "policy_hierarchy_rules":
                 row.hierarchy_group_id = self.hierarchy[after["group"]].id
             else:
@@ -185,7 +199,7 @@ class _Writer:
             row.updated_at = self.now  # also for target-only changes: invalidates optimistic edits open in the UI
             await self.db.flush()
             self.db.add(revision_model(**{fk: row.id}, note=NOTE, snapshot=snapshot(row)))
-            self.event(item, row.id, row.name if kind == "aliases" else row.description)
+            self.event(item, row.id, row.name if kind in planner.NAME_KINDS else row.description)
 
     async def hierarchy_positions(self) -> None:
         """sequence = rank for every rule in a list the file touches (contiguous 0..n-1, same order as the plan)."""
@@ -226,12 +240,12 @@ class _Writer:
 
     # -- deletions -------------------------------------------------------------------------------------------------------
     async def deletions(self) -> None:
-        for kind in ("policy_hierarchy_rules", "outbound_nat", "one_to_one", "port_forwards", "rules", "aliases"):
+        for kind in ("policy_hierarchy_rules", "outbound_nat", "npt", "one_to_one", "port_forwards", "rules", "aliases", "categories"):
             for item in self.items(kind, "delete"):
                 row = self.rows[kind][item.key]
                 if row.deployments:  # the planner blocks this; never undeploy from here
                     raise RuntimeError(f"{kind} {item.key}: delete with deployments")
-                self.event(item, row.id, row.name if kind == "aliases" else row.description)
+                self.event(item, row.id, row.name if kind in planner.NAME_KINDS else row.description)
                 await self.db.delete(row)
         await self.db.flush()
         for item in self.items("device_groups", "delete"):
@@ -295,7 +309,7 @@ async def apply_config(db: AsyncSession, parsed: Parsed, prune: bool, token: str
     await writer.load()
     await writer.hierarchy_groups()
     await writer.device_groups()
-    for kind in ("aliases", "rules", "port_forwards", "one_to_one", "outbound_nat", "policy_hierarchy_rules"):
+    for kind in ("categories", "aliases", "rules", "port_forwards", "one_to_one", "npt", "outbound_nat", "policy_hierarchy_rules"):
         if kind in plan.touched:
             await writer.objects(kind)
     await writer.hierarchy_positions()

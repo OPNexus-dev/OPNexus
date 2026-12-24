@@ -13,6 +13,7 @@ import { useEditConflict } from "@/lib/editConflict";
 import { announceRuleLifecycle, DEFAULT_CONFIG } from "@/lib/ruleLifecycle";
 import { useCan } from "@/lib/usePermissions";
 import { useDirty } from "@/lib/useDirty";
+import { useUnsavedGuard } from "@/lib/unsavedGuard";
 import { announceVersion, useVersionSync } from "@/lib/versionSync";
 
 /** The allowed ranges (the server checks the same: routers/governance.py LIFECYCLE_RANGES). */
@@ -46,11 +47,14 @@ export function RuleLifecycleSettingsSection() {
   const [reviewWarn, setReviewWarn] = useState(String(DEFAULT_CONFIG.reviewWarnDays));
   const [expiryWarn, setExpiryWarn] = useState(String(DEFAULT_CONFIG.expiryWarnDays));
   // The duty switches and the cleanup lists write the same governance object: follow their version, or this save would be refused after theirs.
-  useVersionSync("governance", cfg?.version, (version) => setCfg((c) => (c ? { ...c, version } : c)));
+  // The version lives in a state of its own: replacing `cfg` would make the form take what is typed so far as the new "saved" state (Save would grey out).
+  const [version, setVersion] = useState<string | undefined>(undefined);
+  useVersionSync("governance", version, setVersion);
 
   const apply = useCallback((data: GovernanceSettings) => {
     clear();
     setCfg(data);
+    setVersion(data.version);
     setEnabled(!!data.rule_lifecycle_enabled);
     setReviewInterval(String(data.rule_review_interval_days ?? DEFAULT_CONFIG.reviewIntervalDays));
     setReviewWarn(String(data.rule_review_warn_days ?? DEFAULT_CONFIG.reviewWarnDays));
@@ -71,6 +75,7 @@ export function RuleLifecycleSettingsSection() {
   const valid = inRange(reviewInterval, LIFECYCLE_RANGES.interval) && inRange(reviewWarn, LIFECYCLE_RANGES.reviewWarn) && inRange(expiryWarn, LIFECYCLE_RANGES.expiryWarn);
   const payload = { enabled, reviewInterval, reviewWarn, expiryWarn };
   const dirty = useDirty(payload, cfg);
+  useUnsavedGuard(dirty);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -80,9 +85,9 @@ export function RuleLifecycleSettingsSection() {
     try {
       const saved = await api.saveRuleLifecycleSettings({
         rule_lifecycle_enabled: enabled, rule_review_interval_days: Number(reviewInterval), rule_review_warn_days: Number(reviewWarn), rule_expiry_warn_days: Number(expiryWarn),
-        ...(cfg.version ? { expected_version: cfg.version } : {}),
+        ...(version ? { expected_version: version } : {}),
       });
-      announceVersion("governance", cfg.version, saved.version);
+      announceVersion("governance", version, saved.version);
       apply(saved);
       announceRuleLifecycle(saved);
       toast.show(t("ruleLifecycle.settings.saved"), "success");
@@ -112,12 +117,12 @@ export function RuleLifecycleSettingsSection() {
       {!cfg && !error && <Loading>{t("common.loading")}</Loading>}
       {cfg && (
         <form onSubmit={save} className="space-y-4">
-          <div className="space-y-1">
+          <div className="flex items-center gap-2">
             <label className="flex items-center gap-2 text-sm font-medium">
               <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
               {t("ruleLifecycle.settings.enable")}
             </label>
-            <p className="text-xs text-slate-500">{t("ruleLifecycle.settings.enableHint")}</p>
+            <InfoTip text={t("ruleLifecycle.settings.enableHint")} size={13} />
           </div>
           {enabled && (
             <div className="space-y-4">

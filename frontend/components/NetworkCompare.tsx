@@ -12,6 +12,7 @@ import { HaSyncBanner } from "@/components/network/HaSyncNow";
 import { KeaHaClusterRow } from "@/components/network/KeaHaClusterRow";
 import { formatKey, formatSignature } from "@/lib/driftDisplay";
 import { waitingForSync } from "@/lib/haSync";
+import { compareHref } from "@/lib/networkSubpages";
 import { CheckCircle2, Layers } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -120,7 +121,7 @@ export function NetworkCompare({ readOnly = false }: { readOnly?: boolean }) {
                 {
                   key: "category", header: t("network.compare.category"), priority: "primary", isTitle: true,
                   cell: (d) => (
-                    <Link className="text-brand-600 hover:underline" href={`/network/${CATEGORY_TAB[d.category] ?? "interfaces"}`}>
+                    <Link className="text-brand-600 hover:underline" href={compareHref(d.category, CATEGORY_TAB[d.category] ?? "interfaces")}>
                       {t(`network.compare.categories.${d.category}`)}
                     </Link>
                   ),
@@ -137,7 +138,7 @@ export function NetworkCompare({ readOnly = false }: { readOnly?: boolean }) {
               ]}
             />
           )}
-          <KeaHaClusterRow cluster={c.name} />
+          <KeaHaClusterRow cluster={c.name} reloadKey={again} />
         </Card>
       ))}
     </div>

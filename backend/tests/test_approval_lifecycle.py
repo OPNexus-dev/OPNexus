@@ -249,7 +249,8 @@ async def test_list_filters_and_summary(client, op, world, respx_mock):
     assert [r["id"] for r in by_object] == [second["id"]]
     assert (await client.get("/api/approvals?limit=1")).json()[0]["id"] == third["id"]
     s = (await client.get("/api/approvals/summary")).json()
-    assert s == {"enabled": True, "mode": "all", "applies_to": "everyone", "exempt": False, "host_ids": [], "open": 2, "waiting_for_me": 1, "mine_open": 1}
+    assert s == {"enabled": True, "mode": "all", "applies_to": "everyone", "exempt": False, "host_ids": [],
+                 "areas": ["policy", "vpn", "certificates", "network", "accounts", "system", "plugins", "ids"], "open": 2, "waiting_for_me": 1, "mine_open": 1}
     s = (await op.get("/api/approvals/summary")).json()
     assert s["open"] == 2 and s["mine_open"] == 1 and s["waiting_for_me"] == 0
 

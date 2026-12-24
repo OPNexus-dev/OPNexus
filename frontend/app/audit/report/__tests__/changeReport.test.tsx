@@ -18,6 +18,7 @@ vi.mock("@/lib/api", () => ({
   },
 }));
 
+import { setViewport } from "@/test/viewport";
 import ChangeReportPage from "../page";
 
 const lastQuery = () => auditChanges.mock.calls[auditChanges.mock.calls.length - 1][0] as Record<string, unknown>;
@@ -105,5 +106,29 @@ describe("Change report page", () => {
     expect(await screen.findByText("audit.report.needDate")).toBeInTheDocument();
     expect(auditChanges.mock.calls.length).toBe(calls);
     expect(screen.queryByText(/Rule a/)).toBeNull();
+  });
+
+  it("R-C C3: on a phone the operation is the title of the card and a long unbroken name wraps instead of pushing the page wide", async () => {
+    setViewport(390);
+    const long = 'Send - =HYPERLINK("http://example.com/very/long/unbroken/name/that/does/not/fit","x")';
+    auditChanges = vi.fn(() => Promise.resolve(report({ items: [op("a", { entity_name: long })] })));
+    render(<ChangeReportPage />);
+    const name = await screen.findByText(new RegExp("HYPERLINK"));
+    // the card title and every wrapper up to it may shrink and break anywhere (overflow-wrap: break-word would not lower the minimum width)
+    expect(name.className).toContain("[overflow-wrap:anywhere]");
+    const card = name.closest("li") as HTMLElement;
+    const title = name.closest("div.min-w-0.flex-1 > div > div") as HTMLElement | null;
+    expect(title?.className ?? "").toContain("[overflow-wrap:anywhere]");
+    // the time is a detail line of the card, not a badge beside the title
+    expect(card.querySelector("dl")?.textContent).toContain("audit.col.time");
+    setViewport(1280);
+  });
+
+  it("RV38: a firewall name stays on one line (also on paper), only the count behind it may wrap", async () => {
+    auditChanges = vi.fn(() => Promise.resolve(report({ items: [op("a", { hosts: [{ id: "h1", name: "test-fw-3" }] }), op("b", { hosts: [{ id: "h1", name: "test-fw-3" }, { id: "h2", name: "fw2" }] })] })));
+    render(<ChangeReportPage />);
+    const names = await screen.findAllByText("test-fw-3");
+    expect(names).toHaveLength(2);
+    for (const n of names) expect(n.className).toContain("whitespace-nowrap");
   });
 });

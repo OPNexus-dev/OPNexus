@@ -18,7 +18,7 @@ from app.routers.auth import _set_session_cookie, client_ip, current_user
 from app.config import settings
 from app.schemas.oidc import OidcSettingsRead, OidcSettingsUpdate, RoleMapping
 from app.security_middleware import _origin_allowed
-from app.services import approval_policy, auth_service, edit_version, notification_secret_store, oidc_service, permission_service
+from app.services import approval_policy, auth_service, edit_version, notification_secret_store, oidc_service, permission_service, secret_target_guard
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +138,9 @@ def _with_version(cfg) -> OidcSettingsRead:
 async def update(payload: OidcSettingsUpdate, request: Request, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
     cfg = await oidc_service.get_settings(db)
     await edit_version.check(db, payload.expected_version, oidc_service.version_of(cfg), "settings", "oidc")
+    secret_target_guard.refuse_kept_secret(
+        "oidc", target_changed=payload.issuer is not None and bool(payload.issuer.strip()) and not secret_target_guard.same_url(payload.issuer, cfg.issuer),
+        secret_stored=cfg.client_secret_set, typed=bool(payload.client_secret), cleared=payload.clear_client_secret)
     for field in ("enabled", "display_name", "issuer", "client_id", "scopes", "groups_claim"):
         value = getattr(payload, field)
         if value is not None:

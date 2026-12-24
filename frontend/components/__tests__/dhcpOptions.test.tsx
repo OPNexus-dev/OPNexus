@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { DhcpKeaPeers } from "@/components/network/DhcpKeaPeers";
 import { DhcpOptions } from "@/components/network/DhcpOptions";
 import type { HostNetwork } from "@/lib/api";
 import type { DhcpServices } from "@/lib/dhcp";
@@ -20,7 +21,7 @@ const kinds = () => screen.queryAllByTestId(/^section-/).map((e) => e.getAttribu
 describe("DhcpOptions", () => {
   it("lists the options of Kea, and the options, boot entries and tags of dnsmasq, when both are installed", () => {
     render(<DhcpOptions {...props(services(true, true))} />);
-    expect(kinds()).toEqual(["section-kea_option", "section-kea_peer", "section-dnsmasq_option", "section-dnsmasq_boot", "section-dnsmasq_tag"]);
+    expect(kinds()).toEqual(["section-kea_option", "section-dnsmasq_option", "section-dnsmasq_boot", "section-dnsmasq_tag"]);
     expect(screen.getByTestId("section-kea_option")).toHaveAttribute("data-reload", "3");
   });
 
@@ -29,7 +30,7 @@ describe("DhcpOptions", () => {
     expect(kinds()).toEqual(["section-dnsmasq_option", "section-dnsmasq_boot", "section-dnsmasq_tag"]);
     first.unmount();
     const second = render(<DhcpOptions {...props(services(false, true))} />);
-    expect(kinds()).toEqual(["section-kea_option", "section-kea_peer"]);
+    expect(kinds()).toEqual(["section-kea_option"]);
     second.unmount();
     const third = render(<DhcpOptions {...props(services(false, false))} />);
     expect(third.container).toBeEmptyDOMElement();
@@ -41,9 +42,10 @@ describe("DhcpOptions", () => {
     expect(screen.getByTestId("section-kea_option")).toBeInTheDocument();
   });
 
-  it("explains the peers of Kea under their list, and only there", () => {
+  it("has no list of the Kea HA peers any more: it moved to High availability (1.47, A-16), where the HA card is", () => {
     render(<DhcpOptions {...props(services(true, true))} />);
-    expect(screen.getAllByTestId("dhcp-kea-peer-hint")).toHaveLength(1);
+    expect(screen.queryByTestId("section-kea_peer")).toBeNull();
+    expect(screen.queryByTestId("dhcp-kea-peer-hint")).toBeNull();
   });
 
   it("passes read only through, so a reader gets no buttons", () => {
@@ -53,6 +55,27 @@ describe("DhcpOptions", () => {
 
   it("shows lists for unknown state (services not loaded yet)", () => {
     render(<DhcpOptions {...props(null)} />);
-    expect(kinds()).toHaveLength(5);
+    expect(kinds()).toHaveLength(4);
+  });
+});
+
+describe("DhcpKeaPeers (the list of the HA peers, on High availability since 1.47)", () => {
+  it("lists the peers of Kea and explains them under the list, once", () => {
+    render(<DhcpKeaPeers {...props(services(true, true))} />);
+    expect(screen.getByTestId("section-kea_peer")).toHaveAttribute("data-reload", "3");
+    expect(screen.getAllByTestId("dhcp-kea-peer-hint")).toHaveLength(1);
+  });
+
+  it("has nothing for a firewall without Kea, and still shows the list while the services are not known yet", () => {
+    const without = render(<DhcpKeaPeers {...props(services(true, false))} />);
+    expect(without.container).toBeEmptyDOMElement();
+    without.unmount();
+    render(<DhcpKeaPeers {...props(null)} />);
+    expect(screen.getByTestId("section-kea_peer")).toBeInTheDocument();
+  });
+
+  it("passes read only through", () => {
+    render(<DhcpKeaPeers {...props(services(false, true), { readOnly: true })} />);
+    expect(screen.getByTestId("section-kea_peer")).toHaveAttribute("data-readonly", "true");
   });
 });

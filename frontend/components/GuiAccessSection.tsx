@@ -10,6 +10,7 @@ import { api, GuiAccessSettings } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useEditConflict } from "@/lib/editConflict";
 import { useDirty } from "@/lib/useDirty";
+import { useUnsavedGuard } from "@/lib/unsavedGuard";
 import { useEffect, useState } from "react";
 
 /** Switch and limits for opening a firewall's own web interface through OPNexus. Admin only: renders nothing for other roles. */
@@ -27,6 +28,8 @@ export function GuiAccessSection() {
   const [slotCount, setSlotCount] = useState(4);
 
   const dirty = useDirty({ enabled, idle, absolute, slotCount }, cfg);
+
+  useUnsavedGuard(dirty);
 
   function apply(data: GuiAccessSettings) {
     clear();
@@ -92,15 +95,15 @@ export function GuiAccessSection() {
         <fieldset disabled={!cfg} className="grid gap-3 sm:grid-cols-3">
           <label className="block text-sm">
             <span className="mb-1 flex items-center gap-1 font-medium text-slate-700">{t("guiAccess.idle")}<InfoTip text={t("guiAccess.idleTip")} /></span>
-            <Input type="number" min={1} max={240} value={Number.isNaN(idle) ? "" : idle} onChange={(e) => setIdle(Number(e.target.value))} aria-invalid={!idleOk || !orderOk} />
+            <Input type="number" aria-label={t("guiAccess.idle")} min={1} max={240} value={Number.isNaN(idle) ? "" : idle} onChange={(e) => setIdle(Number(e.target.value))} aria-invalid={!idleOk || !orderOk} />
           </label>
           <label className="block text-sm">
             <span className="mb-1 flex items-center gap-1 font-medium text-slate-700">{t("guiAccess.absolute")}<InfoTip text={t("guiAccess.absoluteTip")} /></span>
-            <Input type="number" min={5} max={720} value={Number.isNaN(absolute) ? "" : absolute} onChange={(e) => setAbsolute(Number(e.target.value))} aria-invalid={!absoluteOk || !orderOk} />
+            <Input type="number" aria-label={t("guiAccess.absolute")} min={5} max={720} value={Number.isNaN(absolute) ? "" : absolute} onChange={(e) => setAbsolute(Number(e.target.value))} aria-invalid={!absoluteOk || !orderOk} />
           </label>
           <label className="block text-sm">
             <span className="mb-1 flex items-center gap-1 font-medium text-slate-700">{t("guiAccess.slotCount")}<InfoTip text={t("guiAccess.slotCountTip")} /></span>
-            <Input type="number" min={1} max={4} value={Number.isNaN(slotCount) ? "" : slotCount} onChange={(e) => setSlotCount(Number(e.target.value))} aria-invalid={!slotsOk} />
+            <Input type="number" aria-label={t("guiAccess.slotCount")} min={1} max={4} value={Number.isNaN(slotCount) ? "" : slotCount} onChange={(e) => setSlotCount(Number(e.target.value))} aria-invalid={!slotsOk} />
           </label>
         </fieldset>
         {!orderOk && <p role="alert" className="text-sm text-red-600">{t("guiAccess.orderError")}</p>}

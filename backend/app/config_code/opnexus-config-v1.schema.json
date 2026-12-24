@@ -4,9 +4,9 @@
       "additionalProperties": false,
       "properties": {
         "name": {
-          "maxLength": 64,
+          "maxLength": 256,
           "minLength": 1,
-          "pattern": "^[A-Za-z0-9_]+$",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,31}$",
           "title": "Name",
           "type": "string"
         },
@@ -43,6 +43,23 @@
           "title": "Entries",
           "type": "array"
         },
+        "categories": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Categories"
+        },
         "targets": {
           "$ref": "#/$defs/TargetsWithHierarchy"
         }
@@ -51,6 +68,31 @@
         "name"
       ],
       "title": "AliasDoc",
+      "type": "object"
+    },
+    "CategoryDoc": {
+      "additionalProperties": false,
+      "description": "A firewall category (1.47): its identity is the name, like an alias. The colour is six hex digits (any case, stored in lower case) or empty.",
+      "properties": {
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "color": {
+          "default": "",
+          "title": "Color",
+          "type": "string"
+        },
+        "targets": {
+          "$ref": "#/$defs/Targets"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "CategoryDoc",
       "type": "object"
     },
     "DeviceGroupDoc": {
@@ -252,6 +294,68 @@
         "interface"
       ],
       "title": "HierarchyRuleDoc",
+      "type": "object"
+    },
+    "NptDoc": {
+      "additionalProperties": false,
+      "description": "NPTv6 (1.47): the prefix rules (IPv6, same length, track interface or external prefix) are checked by the planner (plan._check_api_model).",
+      "properties": {
+        "key": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+          "title": "Key",
+          "type": "string"
+        },
+        "description": {
+          "maxLength": 255,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "interface": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Interface",
+          "type": "string"
+        },
+        "source_net": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Source Net",
+          "type": "string"
+        },
+        "destination_net": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Destination Net",
+          "type": "string"
+        },
+        "trackif": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Trackif",
+          "type": "string"
+        },
+        "log": {
+          "default": false,
+          "title": "Log",
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "targets": {
+          "$ref": "#/$defs/TargetsWithHierarchy"
+        }
+      },
+      "required": [
+        "key",
+        "description",
+        "interface",
+        "source_net"
+      ],
+      "title": "NptDoc",
       "type": "object"
     },
     "OneToOneDoc": {
@@ -705,6 +809,23 @@
           "title": "Placement",
           "type": "string"
         },
+        "categories": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Categories"
+        },
         "targets": {
           "$ref": "#/$defs/Targets"
         }
@@ -820,6 +941,21 @@
       "default": null,
       "title": "Policy Hierarchy Groups"
     },
+    "categories": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/CategoryDoc"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Categories"
+    },
     "aliases": {
       "anyOf": [
         {
@@ -879,6 +1015,21 @@
       ],
       "default": null,
       "title": "One To One"
+    },
+    "npt": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/NptDoc"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Npt"
     },
     "outbound_nat": {
       "anyOf": [

@@ -27,8 +27,8 @@ from app.models.host import OpnsenseHost
 from app.models.rule import FirewallRule
 from app.models.rule_deployment import RuleDeployment
 from app.services.audit_service import tracked_rollback
-from app.services import opnsense_client, variables_service
-from app.services.deploy_flow import push_to_host
+from app.services import category_wire, opnsense_client, variables_service
+from app.services.deploy_flow import push_to_host, reassert_push
 from app.services.opnsense_client import OpnsenseAmbiguousError, OpnsenseAPIError
 
 
@@ -47,6 +47,7 @@ def _base_payload(rule: FirewallRule) -> dict:
         # Not sent to the firewall (opnsense_client strips it); part of the payload so that a changed placement shows up
         # in the preview, makes the deploy a real change and is remembered in last_payload.
         payload["placement"] = "top"
+    payload.update(category_wire.payload_part(rule))   # only while the rule manages its categories; the central ids, translated per firewall when written
     return payload
 
 
@@ -91,11 +92,12 @@ async def _deploy_to_host(db: AsyncSession, rule: FirewallRule, host: OpnsenseHo
     written: dict[str, str] = {}
 
     async def write(uuid_):
+        wire, _ = await category_wire.wire_payload(db, host, payload)      # the category UUIDs of THIS firewall; the payload itself stays central
         if uuid_:
-            await opnsense_client.set_rule(host, uuid_, payload)
+            await opnsense_client.set_rule(host, uuid_, wire)
             written["uuid"] = uuid_
             return uuid_
-        result = await opnsense_client.add_rule(host, payload)
+        result = await opnsense_client.add_rule(host, wire)
         new_uuid = result.get("uuid") if isinstance(result, dict) else None
         if not new_uuid:
             raise OpnsenseAmbiguousError("Firewall hat keine Regel-UUID zurückgegeben; Stand manuell prüfen")
@@ -161,6 +163,21 @@ async def place_on_top(host: OpnsenseHost, rule_uuid: str) -> None:
                     and not _truthy(r.get("is_automatic"))), key=order)
     if own is None or not first or str(first[0]["uuid"]).lower() != rule_uuid.lower():
         raise OpnsenseAPIError("Regel konnte nicht an die erste Stelle verschoben werden")
+
+
+
+async def reassert_to_host(db: AsyncSession, obj: FirewallRule, host: OpnsenseHost) -> tuple[RuleDeployment, bool]:
+    """1.47 A-12: puts the state OPNexus last rolled out back on THIS firewall after it was changed by hand there. ``(deployment, written)``; nothing is
+    written when the firewall already says the same. Not ``_deploy_to_host``: that one skips the write when ``last_payload`` equals what it would send,
+    and it would take a revert back to ``last_payload``; here the revert goes back to what the firewall had (see ``deploy_flow.reassert_push``).
+    The checks in front of the push (maintenance, management path, sync receiver) are those of ``checked_deploy.reassert_checked``."""
+    existing = await db.scalar(select(RuleDeployment).where(RuleDeployment.rule_id == obj.id, RuleDeployment.host_id == host.id))
+    async def set_item(uuid_, payload):
+        wire, _ = await category_wire.wire_payload(db, host, payload)      # B-1b: the central category ids become the UUIDs of THIS firewall (nothing changes without the key)
+        return await opnsense_client.set_rule(host, uuid_, wire)
+
+    return await reassert_push(
+        db, kind="rule", existing=existing, uuid_attr="opnsense_rule_uuid", host=host, set_item=set_item, apply=lambda: opnsense_client.apply(host))
 
 
 async def deploy_rule(db: AsyncSession, rule: FirewallRule, hosts: list[OpnsenseHost], *, reassert_hierarchy: bool = True) -> list[RuleDeployment]:
@@ -261,11 +278,13 @@ async def revert_deployment(db: AsyncSession, deployment: RuleDeployment) -> boo
                 await opnsense_client.apply(host)
             await db.delete(deployment)
         else:
-            await opnsense_client.set_rule(host, deployment.opnsense_rule_uuid, deployment.previous_payload)
+            # A category that has gone from the firewall since is left out (a label never fails a rollback) and named in the message.
+            wire, missing = await category_wire.wire_payload(db, host, deployment.previous_payload, lenient=True)
+            await opnsense_client.set_rule(host, deployment.opnsense_rule_uuid, wire)
             await opnsense_client.apply(host)
             deployment.last_payload = deployment.previous_payload
             deployment.status = "reverted"
-            deployment.message = None
+            deployment.message = f"Zurückgenommen ohne die Kategorie {', '.join(missing)} (nicht mehr auf der Firewall)" if missing else None
             deployment.revert_deadline = None
         return True
     except OpnsenseAPIError as exc:

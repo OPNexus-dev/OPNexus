@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import select
 
 from app.database import SessionLocal
+from app.models.alias_deployment import AliasDeployment
 from app.models.audit import AuditEvent
 from app.models.host import OpnsenseHost
 from app.models.rule_deployment import RuleDeployment
@@ -152,6 +153,9 @@ async def test_an_acknowledged_alias_deploy_is_recorded_and_a_harmless_one_is_no
     _own(monkeypatch)
     host = await _create_host(client, "fw-a", FW)
     risky = await _alias(client, host["id"], "10.20.30.99")                               # drops the admin PC
+    async with SessionLocal() as db:      # RV30: rolled out to this firewall already (its own ADMINS is this one); a first deploy would meet a same-named alias with other content
+        db.add(AliasDeployment(alias_id=uuid.UUID(risky["id"]), host_id=uuid.UUID(host["id"]), status="success", opnsense_alias_uuid="alias-1", last_payload={"name": "ADMINS"}))
+        await db.commit()
     token = (await client.get(f"/api/aliases/{risky['id']}/preview")).json()["token"]
     assert (await client.post(f"/api/aliases/{risky['id']}/deploy", json={"preview_token": token, "acknowledge_management_risk": True})).status_code == 200
     assert len(_alias_pushed(respx_mock)) == 1

@@ -1,6 +1,7 @@
 "use client";
 
-import { Host, Rule, RuleUsage } from "@/lib/api";
+import { FirewallCategory, Host, Rule, RuleUsage } from "@/lib/api";
+import { CategoryTags } from "@/components/CategoryTags";
 import { ActionBadge, DeploymentIcon } from "@/components/RuleBits";
 import { LifecycleBadges } from "@/components/RuleLifecycleBits";
 import { WorkflowBadge } from "@/components/WorkflowBadge";
@@ -32,14 +33,18 @@ const endpoint = (net: string, port: string | null) => (port ? `${net}:${port}` 
  * The compact list of the rules page: one row per rule on a desktop and tablet, one card per rule on a phone (DataTable), with when it last matched
  * something. Sorting is done by the page (`sort` is controlled), so the order also applies to the cards view and the bulk selection.
  */
-export function RulesTable({ rules, hostsById, usage, selected, onSelectionChange, sort, onSortChange, secondsLeft, confirmingId, readOnly, cursorId, lifecycle,
+export function RulesTable({ rules, hostsById, usage, selected, onSelectionChange, sort, onSortChange, secondsLeft, confirmingId, readOnly, removing = [], canDeploy = true, cursorId, lifecycle, categories,
   onEdit, onPreview, onHistory, onDuplicate, onDelete, onConfirm }: {
   rules: Rule[]; hostsById: Map<string, Host>; usage: Map<string, RuleUsage>; selected: Set<string>;
   onSelectionChange: (next: Set<string>) => void; sort: SortState; onSortChange: (sort: SortState | null) => void;
-  secondsLeft: (deadline: string) => number; confirmingId: string | null; readOnly: boolean;
+  secondsLeft: (deadline: string) => number; confirmingId: string | null; readOnly: boolean; /** Rules whose delete is running: their delete action is off (RV15a N5). */ removing?: string[];
+  /** The account may roll changes out (policy.deploy): without it the row action "Review & roll out" is greyed out (the page says why). */
+  canDeploy?: boolean;
   /** The row the keyboard cursor stands on (j/k), if any. */
   cursorId?: string | null;
   lifecycle?: LifecycleListProps | null;
+  /** B-1b: the central categories by id, to show the small coloured tags of a rule; without them the list is as it was. */
+  categories?: Map<string, FirewallCategory>;
   onEdit: (rule: Rule) => void; onPreview: (rule: Rule) => void; onHistory: (rule: Rule) => void; onDuplicate: (rule: Rule) => void;
   onDelete: (id: string) => void; onConfirm: (id: string) => void;
 }) {
@@ -86,6 +91,7 @@ export function RulesTable({ rules, hostsById, usage, selected, onSelectionChang
               {rule.interface} · {rule.direction === "in" ? t("rules.dirIn") : t("rules.dirOut")} · {rule.protocol} · {t("rules.table.col.targets")} {rule.workflow_counts.active_targets}/{rule.workflow_counts.targets}
               {!rule.enabled ? t("rules.disabledSuffix") : ""}
             </span>
+            {categories && <CategoryTags ids={rule.category_ids} categories={categories} className="mt-1" />}
             {lifecycle && <LifecycleBadges lifecycle={rule.lifecycle} config={lifecycle.config} />}
           </>
         );
@@ -96,7 +102,9 @@ export function RulesTable({ rules, hostsById, usage, selected, onSelectionChang
     {
       key: "state", header: t("rules.table.col.state"), priority: "high",
       cell: (rule) => {
-        const pending = rule.deployments.some((d) => d.status === "pending");
+        const waiting = rule.deployments.filter((d) => d.status === "pending");
+        const pending = waiting.some((d) => !d.revert_deadline || secondsLeft(d.revert_deadline) > 0);   // a window that ran out is not confirmable: the server takes the change back
+        const ranOut = waiting.length > 0 && !pending;
         return (
           <div className="flex flex-wrap items-center gap-1.5 [&_span]:whitespace-nowrap">
             <WorkflowBadge state={rule.workflow_state} />
@@ -111,6 +119,7 @@ export function RulesTable({ rules, hostsById, usage, selected, onSelectionChang
                 <ShieldCheck size={13} />{t("rules.table.confirmShort")}
               </Button>
             )}
+            {ranOut && <span className="text-xs font-medium text-amber-800">{t("rules.windowRanOut")}</span>}
           </div>
         );
       },
@@ -141,7 +150,7 @@ export function RulesTable({ rules, hostsById, usage, selected, onSelectionChang
         const locked = rule.deployments.some((d) => ["pending", "revert_failed"].includes(d.status));
         return [
           { key: "edit", label: t("rules.edit"), icon: Pencil, onSelect: () => onEdit(rule), disabled: readOnly || locked },
-          { key: "deploy", label: t("rules.reviewPush"), icon: Rocket, onSelect: () => onPreview(rule), disabled: readOnly },
+          { key: "deploy", label: t("rules.reviewPush"), icon: Rocket, onSelect: () => onPreview(rule), disabled: readOnly || !canDeploy },
           { key: "history", label: t("rules.historyTitle"), icon: History, onSelect: () => onHistory(rule) },
           { key: "duplicate", label: t("rules.duplicateTitle"), icon: Copy, onSelect: () => onDuplicate(rule), disabled: readOnly },
           ...(lifecycle ? [
@@ -149,7 +158,7 @@ export function RulesTable({ rules, hostsById, usage, selected, onSelectionChang
             { key: "lifecycle", label: t("ruleLifecycle.rowAction.open"), icon: CalendarClock, onSelect: () => lifecycle.onOpen(rule) },
             { key: "recertify", label: t("ruleLifecycle.rowAction.recertify"), icon: CalendarCheck, onSelect: () => lifecycle.onRecertify(rule), disabled: !lifecycle.canRecertify },
           ] : []),
-          { key: "delete", label: t("rules.delete"), icon: Trash2, tone: "danger", onSelect: () => onDelete(rule.id), disabled: readOnly },
+          { key: "delete", label: t("rules.delete"), icon: Trash2, tone: "danger", onSelect: () => onDelete(rule.id), disabled: readOnly || removing.includes(rule.id) },
         ];
       }}
     />

@@ -47,6 +47,12 @@ Evidence (OPNsense core master, src/opnsense/mvc/app/…, read 2026-10-20, and l
 * 1:1 NAT — OneToOneController::searchRuleAction (flat keys), model Filter.xml onetoone.rule:
   enabled, log, interface, type (binat/nat), source_net/source_not, destination_net/destination_not,
   external, natreflection ""/enable/disable, description. All of these are managed by OPNexus.
+* NPTv6 (1.47) — NptController::searchRuleAction, model Filter.xml npt.rule: enabled, log, interface, source_net (internal prefix), destination_net
+  (external prefix), trackif, description (+ sequence, categories, which OPNexus never sends). Up to OPNsense 25.7 the search answers only
+  enabled, sequence, source_net, destination_net, trackif and description: npt_service.list_rules completes interface and log from getRule.
+* Categories (1.47) — CategoryController::searchItemAction, model Category.xml: uuid, name (unique, no comma), color (six hex digits or empty),
+  auto (1: OPNsense made it from a rule and deletes it again when nothing uses it, so it is not adopted: rolling out a central category of the same
+  name takes it over and clears the flag). The identity is the name, as with aliases.
 * Outbound NAT — SourceNatController::searchRuleAction returns the configured rules ONLY when the
   global mode (filter.settings.nat.snat_mode) is hybrid or advanced; in automatic/disabled mode the
   manual rules do not show up at all, so adopting is refused up front (outbound_nat_mode.py) instead
@@ -65,6 +71,8 @@ from app.errors import ErrorCode, api_error
 from app.models.alias import FirewallAlias
 from app.models.alias_deployment import AliasDeployment
 from app.models.host import OpnsenseHost
+from app.models.category import CategoryDeployment, FirewallCategory
+from app.models.npt import NptDeployment, NptRule
 from app.models.one_to_one import OneToOneRule
 from app.models.one_to_one_deployment import OneToOneDeployment
 from app.models.outbound_nat import OutboundNatRule
@@ -73,18 +81,20 @@ from app.models.port_forward import PortForwardRule
 from app.models.port_forward_deployment import PortForwardDeployment
 from app.schemas.alias import AliasType
 from app.services import alias_deploy_service, alias_policy_service
+from app.services import category_deploy_service, category_policy_service, category_service
+from app.services import npt_deploy_service, npt_policy_service, npt_prefix, npt_service
 from app.services import one_to_one_deploy_service, one_to_one_policy_service
 from app.services import opnsense_client, outbound_nat_deploy_service, outbound_nat_policy_service
 from app.services import port_forward_deploy_service, port_forward_policy_service
-from app.services import adopt_link_service
-from app.services.adopt_common import NotAdoptable, NotFoundOnHost, clean, interface_role_for, on, roles_matching
+from app.services import adopt_link_service, category_adopt_service
+from app.services.adopt_common import NotAdoptable, NotFoundOnHost, clean, interface_role_for, kept_fields, on, roles_matching
 from app.services.nat_live_service import split_rows
 from app.services.outbound_nat_mode import host_mode
 
 ADOPT_NOTE = "Von Firewall übernommen"
 ADOPT_MESSAGE = "Von der Firewall übernommen"
 
-ALIAS_NAME = re.compile(r"^[A-Za-z0-9_]+$")  # schemas/alias.py AliasCreate.name
+ALIAS_NAME = re.compile(r"^[A-Za-z0-9_]+\Z")  # adopting copies what the firewall holds: stays lenient (RV18b N1: AliasCreate.name is stricter, for new aliases only)
 ALIAS_TYPES = frozenset(get_args(AliasType))
 ALIAS_CONTENT_MAX = 8000  # schemas/alias.py AliasCreate.content
 # OPNsense's own aliases that are not user objects (Firewall/Alias.php: bogons & co. are `external`
@@ -101,6 +111,8 @@ class Entry:
     bulk: bool = False  # not adoptable alone yet, but adoptable in the same run (its references come first)
     matches: list = field(default_factory=list)  # central objects equal to the live object (link candidates)
     similar: list = field(default_factory=list)  # same name/description but different content (hint only)
+    categories: list[str] = field(default_factory=list)  # aliases: the categories the live alias carries (names)
+    categories_kept: bool = False  # ... and they cannot be matched to central ones, so they stay as they are on the firewall
 
     @property
     def linkable(self) -> bool:
@@ -165,8 +177,7 @@ def _port(value) -> str | None:
     return clean(value) or None
 
 
-def _kept(row: dict, keys: tuple[str, ...]) -> list[str]:
-    return [key for key in keys if clean(row.get(key)) not in ("", "0")]
+_kept = kept_fields
 
 
 def _fetch_nat(search) -> Callable[[OpnsenseHost], Awaitable[list[dict]]]:
@@ -350,6 +361,84 @@ def _o2o_info(row: dict) -> dict[str, str]:
     }
 
 
+# ── NPTv6 ────────────────────────────────────────────────────────────────
+
+async def _fetch_npt(host: OpnsenseHost) -> list[dict]:
+    return await npt_service.list_rules(host)
+
+
+def _npt_check(row: dict, ctx: dict) -> tuple[list[str], dict[str, str]]:
+    reasons = []
+    if not _single_interface(row):
+        reasons.append("interface_not_single")
+    if not clean(row.get("source_net")):
+        reasons.append("incomplete")
+    if not clean(row.get("description")):
+        reasons.append("no_description")
+    if clean(row.get("trackif")) and clean(row.get("destination_net")):
+        reasons.append("trackif_and_destination")       # the firewall refuses this combination; a hand-edited config.xml may hold it
+    elif not npt_prefix._lengths_match(clean(row.get("source_net")), clean(row.get("destination_net"))):     # noqa: SLF001
+        reasons.append("prefix_length_mismatch")
+    if _too_long(NptRule, _npt_build(row)):
+        reasons.append("value_too_long")
+    return reasons, {}
+
+
+def _npt_build(row: dict) -> dict:
+    source, destination = clean(row.get("source_net")), clean(row.get("destination_net"))
+    return {
+        "description": clean(row.get("description")),
+        "interface": clean(row.get("interface")),
+        "source_net": npt_prefix.normalise(source) or source,
+        "destination_net": (npt_prefix.normalise(destination) or destination) if destination else "",
+        "trackif": clean(row.get("trackif")),
+        "enabled": on(row.get("enabled")),
+        "log": on(row.get("log")),
+    }
+
+
+def _npt_info(row: dict) -> dict[str, str]:
+    return {
+        "interface_label": clean(row.get("%interface")) or clean(row.get("interface")),
+        "source": clean(row.get("source_net")),
+        "destination": clean(row.get("destination_net")),
+        "trackif": clean(row.get("%trackif")) or clean(row.get("trackif")),
+    }
+
+
+# ── categories ───────────────────────────────────────────────────────────
+
+async def _fetch_categories(host: OpnsenseHost) -> list[dict]:
+    return [{**row, "enabled": "1"} for row in await category_service.list_live(host)]
+
+
+async def _category_context(db: AsyncSession, rows: list[dict]) -> dict:
+    names = set((await db.scalars(select(FirewallCategory.name))).all())
+    return {"central_names": names, "central_lower": {n.lower() for n in names}}
+
+
+def _category_build(row: dict) -> dict:
+    return {"name": clean(row.get("name")), "color": clean(row.get("color")).lstrip("#").lower()}
+
+
+def _category_check(row: dict, ctx: dict) -> tuple[list[str], dict[str, str]]:
+    reasons = []
+    name = clean(row.get("name"))
+    if name in ctx["central_names"]:
+        reasons.append("name_exists")
+    elif name.lower() in ctx["central_lower"]:
+        reasons.append("name_conflict_case")        # the same name in another spelling is central already: two would confuse on the firewall
+    if row.get("auto") in (True, "1", 1):
+        reasons.append("auto_category")
+    if _too_long(FirewallCategory, _category_build(row)):
+        reasons.append("value_too_long")
+    return reasons, {}
+
+
+def _category_info(row: dict) -> dict[str, str]:
+    return {"color": clean(row.get("color")), "auto": "1" if row.get("auto") in (True, "1", 1) else "0"}
+
+
 # ── outbound NAT ─────────────────────────────────────────────────────────
 
 async def _fetch_outbound(host: OpnsenseHost) -> list[dict]:
@@ -431,6 +520,20 @@ KINDS: dict[str, Kind] = {
         payload=one_to_one_deploy_service._build_payload, revision=one_to_one_policy_service.revision,
         kept=lambda row: _kept(row, ("categories",)),
     ),
+    "npt": Kind(
+        key="npt", model=NptRule, deployment=NptDeployment, fk="npt_id",
+        uuid_attr="opnsense_npt_uuid", fetch=_fetch_npt,
+        check=_npt_check, title=lambda row: clean(row.get("description")), info=_npt_info, build=_npt_build,
+        payload=npt_deploy_service._build_payload, revision=npt_policy_service.revision,
+        kept=lambda row: ["sequence"] * bool(clean(row.get("sequence"))) + _kept(row, ("categories",)),
+    ),
+    "category": Kind(
+        key="category", model=FirewallCategory, deployment=CategoryDeployment, fk="category_id",
+        uuid_attr="opnsense_category_uuid", fetch=_fetch_categories,
+        check=_category_check, title=lambda row: clean(row.get("name")), info=_category_info, build=_category_build,
+        payload=category_deploy_service._build_payload, revision=category_policy_service.revision,
+        context=_category_context, identity="name",
+    ),
     "outbound_nat": Kind(
         key="outbound_nat", model=OutboundNatRule, deployment=OutboundNatDeployment, fk="outbound_nat_id",
         uuid_attr="opnsense_outbound_nat_uuid", fetch=_fetch_outbound,
@@ -490,14 +593,20 @@ async def _plan(db: AsyncSession, kind: Kind, host: OpnsenseHost) -> tuple[list[
     managed = await _managed_uuids(db, kind, host)
     ctx = await kind.context(db, rows) if kind.context else {}
     central = await adopt_link_service.load_central(db, kind.link_spec)
+    category_names = await category_adopt_service.central_names(db) if kind.key == "alias" else set()
     entries = []
     for row in rows:
         if clean(row.get("uuid")) in managed:
             continue
         reasons, details = kind.check(row, ctx)
         entry = Entry(row, list(reasons), dict(details))
+        if kind.key == "alias":
+            entry.categories = category_adopt_service.names_of(row)
+            entry.categories_kept = category_adopt_service.kept_for(row, category_names)
         if reasons != ["system"]:
             entry.matches, entry.similar = adopt_link_service.find(central, kind.link_spec, host, kind.build(row))
+            if kind.key == "alias":
+                entry.matches, entry.similar = category_adopt_service.refine(entry.matches, entry.similar, row)    # an exact twin with other categories is only a hint
         entries.append(entry)
     if kind.refs:
         order = _resolve_references(kind, entries, rows, managed, ctx)
@@ -538,8 +647,8 @@ def _describe(kind: Kind, entry: Entry, action: str | None = None) -> dict:
         "bulk_adoptable": not entry.reasons or entry.bulk,
         "reasons": entry.reasons,
         "reason_details": entry.details,
-        "kept": kind.kept(entry.row),
-        "info": kind.info(entry.row),
+        "kept": kind.kept(entry.row) + (["categories"] if entry.categories_kept else []),
+        "info": {**kind.info(entry.row), **({"categories": ", ".join(entry.categories)} if entry.categories else {})},
     }
 
 
@@ -555,7 +664,8 @@ async def list_unmanaged(db: AsyncSession, kind_key: str, host: OpnsenseHost) ->
 
 
 def _create(db: AsyncSession, kind: Kind, host: OpnsenseHost, entry: Entry):
-    obj = kind.model(**kind.build(entry.row), targets=[host], groups=[])
+    extra = {"categories": []} if kind.key == "alias" else {}      # a loaded (empty) collection: the categories are set on it right after
+    obj = kind.model(**kind.build(entry.row), targets=[host], groups=[], **extra)
     db.add(obj)
     return obj
 
@@ -591,13 +701,21 @@ async def adopt(db: AsyncSession, kind_key: str, host: OpnsenseHost, remote_uuid
     if link_to is not None:
         if not set(entry.reasons) <= LINK_TOLERATED:
             raise NotAdoptable(entry.reasons, entry.details)
-        obj = await adopt_link_service.link(db, kind.link_spec, host, link_to, remote_uuid, kind.build(entry.row))
+        target = await db.get(kind.model, link_to) if kind.key == "alias" else None
+        extra = category_adopt_service.link_diff(target, entry.row) if target is not None else []
+        obj = await adopt_link_service.link(db, kind.link_spec, host, link_to, remote_uuid, kind.build(entry.row), extra_diff=extra)
+        if kind.key == "alias":
+            await category_adopt_service.register_linked(db, host, obj, entry.row)
         return obj
     if entry.reasons:
         raise NotAdoptable(entry.reasons, entry.details)
     obj = _create(db, kind, host, entry)
+    obj.adopt_kept = kind.kept(entry.row)       # not stored: the answer of the adoption names what stays as it is on the firewall (routers/adopt_routes.py)
+    if kind.key == "alias":
+        if await category_adopt_service.attach(db, host, obj, entry.row) == "kept":     # the categories it carries, matched by name; nothing is written to the firewall
+            obj.adopt_kept = [*obj.adopt_kept, "categories"]
     if interface_role:
-        if kind.key == "alias":
+        if kind.key in ("alias", "category"):
             raise NotAdoptable(["role_not_applicable"])
         obj.interface = interface_role_for(host, interface_role, clean(entry.row.get("interface")))
     await _record(db, kind, host, obj, remote_uuid)
@@ -617,13 +735,18 @@ async def adopt_all(db: AsyncSession, kind_key: str, host: OpnsenseHost, link_ex
     for entry in entries:  # linked first: their names are central already, so nested aliases can refer to them
         action, target = actions.get(entry.uuid, ("skip", None))
         if action == "link":
-            obj = await adopt_link_service.link(db, kind.link_spec, host, target.id, entry.uuid, kind.build(entry.row))
+            extra = category_adopt_service.link_diff(target, entry.row) if kind.key == "alias" else []
+            obj = await adopt_link_service.link(db, kind.link_spec, host, target.id, entry.uuid, kind.build(entry.row), extra_diff=extra)
+            if kind.key == "alias":
+                await category_adopt_service.register_linked(db, host, obj, entry.row)
             adopted.append({"uuid": entry.uuid, "title": kind.title(entry.row), "id": obj.id, "linked": True})
             done.add(entry.uuid)
     for entry in order:
         if actions.get(entry.uuid, ("skip", None))[0] != "new":
             continue
         obj = _create(db, kind, host, entry)
+        if kind.key == "alias":
+            await category_adopt_service.attach(db, host, obj, entry.row)
         await _record(db, kind, host, obj, entry.uuid)
         adopted.append({"uuid": entry.uuid, "title": kind.title(entry.row), "id": obj.id, "linked": False})
         done.add(entry.uuid)

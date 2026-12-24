@@ -9,22 +9,24 @@ import { Spinner } from "@/components/ui/Spinner";
 import { api, Host, NatLiveRow } from "@/lib/api";
 import { groupHostsByCluster } from "@/lib/clusters";
 import { useLanguage } from "@/components/LanguageProvider";
-import { Network, X } from "lucide-react";
-import Link from "next/link";
+import { Button } from "@/components/ui/Button";
+import { Network, RefreshCw, X } from "lucide-react";
+import { SoloHosts } from "@/components/SoloHosts";
 import { useEffect, useState } from "react";
 
-// Mirrored in backend/app/services/nat_drift_service.py — keep these three
+// Mirrored in backend/app/services/nat_drift_service.py — keep these four
 // fingerprint functions in exact sync, field-for-field, with their backend
 // counterparts (field names verified against OPNsense core source, see
 // that module's docstring: Port Forward uses "descr" and dotted
 // "source.network"/"destination.network" keys, One-to-One/Outbound NAT use
 // flat "description"/"source_net"/"destination_net").
-type NatType = "port_forward" | "one_to_one" | "outbound_nat";
+type NatType = "port_forward" | "one_to_one" | "npt" | "outbound_nat";
 
-const NAT_TYPES: { key: NatType; label: string; fetch: (hostId: string) => Promise<NatLiveRow[]> }[] = [
-  { key: "port_forward", label: "Port Forward", fetch: async (id) => (await api.getHostPortForwards(id)).rules },
-  { key: "one_to_one", label: "1:1 NAT", fetch: async (id) => (await api.getHostOneToOne(id)).rules },
-  { key: "outbound_nat", label: "Outbound NAT", fetch: async (id) => (await api.getHostOutboundNat(id)).rules },
+const NAT_TYPES: { key: NatType; fetch: (hostId: string) => Promise<NatLiveRow[]> }[] = [
+  { key: "port_forward", fetch: async (id) => (await api.getHostPortForwards(id)).rules },
+  { key: "one_to_one", fetch: async (id) => (await api.getHostOneToOne(id)).rules },
+  { key: "npt", fetch: async (id) => (await api.getHostNpt(id)).rules },
+  { key: "outbound_nat", fetch: async (id) => (await api.getHostOutboundNat(id)).rules },
 ];
 
 function fingerprint(natType: NatType, row: NatLiveRow): string {
@@ -37,6 +39,9 @@ function fingerprint(natType: NatType, row: NatLiveRow): string {
   }
   if (natType === "one_to_one") {
     return [get("description"), get("interface"), get("type"), get("source_net"), get("destination_net"), get("external")].join("|");
+  }
+  if (natType === "npt") {
+    return [get("description"), get("interface"), get("source_net"), get("destination_net"), get("trackif")].join("|");
   }
   return [
     get("description"), get("interface"), get("protocol"), get("source_net"), get("source_port"),
@@ -58,6 +63,8 @@ interface TypeState {
   loading: boolean;
   total: number;
   driftedRows: DriftRow[];
+  /** Firewalls that did not answer: the comparison says nothing about them (never "no differences"). */
+  unreachable: Host[];
 }
 
 interface ClusterState {
@@ -73,6 +80,7 @@ async function computeTypeDrift(natType: NatType, fetchFn: (id: string) => Promi
     })
   );
   const reachable = perHost.filter((r): r is { host: Host; rows: NatLiveRow[] } => r.rows !== null);
+  const unreachable = perHost.filter((r) => r.rows === null).map((r) => r.host);
   const byFingerprint = new Map<string, { sample: NatLiveRow; presentOn: Set<string> }>();
   for (const { host, rows } of reachable) {
     for (const row of rows) {
@@ -83,18 +91,23 @@ async function computeTypeDrift(natType: NatType, fetchFn: (id: string) => Promi
     }
   }
   const all = Array.from(byFingerprint.entries()).map(([fp, entry]) => ({ fingerprint: fp, sample: entry.sample, presentOn: entry.presentOn }));
-  return { loading: false, total: all.length, driftedRows: all.filter((row) => row.presentOn.size < reachable.length) };
+  return { loading: false, total: all.length, driftedRows: all.filter((row) => row.presentOn.size < reachable.length), unreachable };
 }
 
 export function LiveNatDrift() {
-  const { t, errorMessage } = useLanguage();
+  const { t, errorMessage, locale } = useLanguage();
   const [clusterStates, setClusterStates] = useState<Record<string, ClusterState> | null>(null);
+  const [reload, setReload] = useState(0);
+  const [readAt, setReadAt] = useState<Date | null>(null);
   const [ungrouped, setUngrouped] = useState<Host[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
+    setReadAt(null);
     api.listHosts()
       .then((hosts) => {
+        if (!active) return;
         const { clusters, ungrouped: solo } = groupHostsByCluster(hosts);
         setUngrouped(solo);
 
@@ -102,24 +115,29 @@ export function LiveNatDrift() {
         for (const [clusterName, clusterHosts] of Object.entries(clusters)) {
           initial[clusterName] = {
             hosts: clusterHosts,
-            byType: Object.fromEntries(NAT_TYPES.map((t) => [t.key, { loading: true, total: 0, driftedRows: [] }])) as unknown as Record<NatType, TypeState>,
+            byType: Object.fromEntries(NAT_TYPES.map((t) => [t.key, { loading: true, total: 0, driftedRows: [], unreachable: [] }])) as unknown as Record<NatType, TypeState>,
           };
         }
         setClusterStates(initial);
 
+        const all: Promise<void>[] = [];
         for (const [clusterName, clusterHosts] of Object.entries(clusters)) {
           for (const natType of NAT_TYPES) {
-            computeTypeDrift(natType.key, natType.fetch, clusterHosts).then((result) => {
+            all.push(computeTypeDrift(natType.key, natType.fetch, clusterHosts).then((result) => {
+              if (!active) return;
               setClusterStates((prev) => prev && {
                 ...prev,
                 [clusterName]: { ...prev[clusterName], byType: { ...prev[clusterName].byType, [natType.key]: result } },
               });
-            });
+            }));
           }
         }
+        void Promise.all(all).then(() => { if (active) setReadAt(new Date()); });
       })
-      .catch((e) => setError(errorMessage(e, "drift.loadNatFailed")));
-  }, []);
+      .catch((e) => { if (active) setError(errorMessage(e, "drift.loadNatFailed")); });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reload]);
 
   if (error) return <p className="text-sm text-red-600">{error}</p>;
   if (!clusterStates) return <LiveNatDriftSkeleton />;
@@ -128,6 +146,10 @@ export function LiveNatDrift() {
 
   return (
     <div className="space-y-8">
+      <div className="flex items-center justify-end gap-3 text-xs text-slate-500">
+        {readAt && <span data-testid="drift-read-at">{t("drift.readAt", { time: readAt.toLocaleTimeString(locale) })}</span>}
+        <Button variant="ghost" onClick={() => setReload((n) => n + 1)} disabled={!readAt}><RefreshCw size={14} />{t("rules.local.refresh")}</Button>
+      </div>
       {clusterEntries.length === 0 && ungrouped.length === 0 && (
         <EmptyState icon={Network} title={t("drift.noHosts")} />
       )}
@@ -140,22 +162,25 @@ export function LiveNatDrift() {
             return (
               <div key={natType.key} className="mb-5">
                 <div className="mb-1 flex items-baseline gap-2">
-                  <h4 className="font-medium text-slate-700">{natType.label}</h4>
+                  <h4 className="font-medium text-slate-700">{t(`nat.tab.${natType.key}`)}</h4>
                   {state.loading ? (
                     <span className="flex items-center gap-1.5 text-sm text-slate-400">
                       <Spinner size={13} /> {t("drift.comparing")}
                     </span>
                   ) : (
                     <span className="text-sm text-slate-500">
-                      {t("drift.natIdentical", { same: state.total - state.driftedRows.length, total: state.total })}
+                      {state.total === 0 ? t("drift.natNone") : t(state.unreachable.length > 0 ? "drift.identicalPartial" : "drift.natIdentical", { same: state.total - state.driftedRows.length, total: state.total })}
                       {state.driftedRows.length > 0 && t("drift.someDiffer", { count: state.driftedRows.length })}
                     </span>
                   )}
                 </div>
+                {!state.loading && state.unreachable.length > 0 && (
+                  <p role="alert" className="mb-1 text-sm text-red-600" data-testid="drift-unreachable">{t("drift.unreachable", { hosts: state.unreachable.map((h) => h.name).join(", ") })}</p>
+                )}
                 {state.loading ? (
                   <Skeleton className="h-10 w-full" />
                 ) : state.driftedRows.length === 0 ? (
-                  <p className="text-sm text-emerald-600">{t("drift.noDiffs")}</p>
+                  state.unreachable.length === 0 && state.total > 0 && <p className="text-sm text-emerald-600">{t("drift.noDiffs")}</p>
                 ) : (
                   <ScrollCard>
                     <table className="w-full text-left text-sm">
@@ -173,7 +198,7 @@ export function LiveNatDrift() {
                             <td className="px-5 py-3 font-mono text-slate-900">{describe(natType.key, row.sample, t("liveNat.noDescription"))}</td>
                             {cluster.hosts.map((host) => (
                               <td key={host.id} className="px-5 py-3">
-                                {row.presentOn.has(host.id) ? "✓" : <X size={16} className="text-red-400" />}
+                                {state.unreachable.some((h) => h.id === host.id) ? <span className="text-slate-400" title={t("drift.unknownCell")}>?</span> : row.presentOn.has(host.id) ? "✓" : <X size={16} className="text-red-400" />}
                               </td>
                             ))}
                           </tr>
@@ -191,13 +216,7 @@ export function LiveNatDrift() {
       {ungrouped.length > 0 && (
         <div>
           <h3 className="mb-3 flex items-center gap-2 text-lg font-semibold text-slate-900">{t("drift.noCluster")}<InfoTip text={t("drift.noClusterNatHint")} /></h3>
-          <div className="flex flex-wrap gap-2">
-            {ungrouped.map((host) => (
-              <Link key={host.id} href={`/hosts/${host.id}`} className="rounded-full bg-slate-100 px-3 py-1 text-sm text-sky-700 hover:bg-slate-200">
-                {host.name}
-              </Link>
-            ))}
-          </div>
+          <SoloHosts hosts={ungrouped} />
         </div>
       )}
     </div>

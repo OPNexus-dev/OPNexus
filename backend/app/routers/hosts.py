@@ -3,6 +3,10 @@ import uuid
 from app.errors import ErrorCode, api_error
 from app.services import edit_version
 from app.models.port_forward_deployment import PortForwardDeployment
+from app.models.npt import NptDeployment
+from app.models.ids_profile import IdsProfileDeployment
+from app.models.category import CategoryDeployment
+from app.models.fw_account import FwAccountDeployment, FwGroupDeployment
 from app.models.one_to_one_deployment import OneToOneDeployment
 from app.models.outbound_nat_deployment import OutboundNatDeployment
 
@@ -30,7 +34,7 @@ from app.schemas.host import AliasOption, FirmwareInfo, HostBackup, HostCa, Host
 from app.services import backup_store, opnsense_client, opnsense_secret_store, tls_pin_service
 from app.services.alias_service import get_aliases
 from app.services.firmware_service import get_firmware_info
-from app.services.host_status_service import get_statuses
+from app.services.host_status_service import get_statuses, get_statuses_bounded
 from app.services.interface_service import get_interfaces, get_protocols
 from app.services.live_certificates_service import get_live_cas, get_live_certificates
 from app.services.live_rules_service import get_live_rules
@@ -62,7 +66,7 @@ def _to_read(host: OpnsenseHost, info: dict) -> HostRead:
         name=host.name,
         base_url=host.base_url,
         verify_tls=host.verify_tls,
-        tls_pinned=bool(host.tls_ca_pem),
+        tls_pinned=bool(host.tls_ca_pem) and host.verify_tls,       # a pin of a connection that is not checked does not protect anything
         tls_fingerprint=tls_pin_service.fingerprint_of(host.tls_ca_pem),
         enabled=host.enabled,
         cluster_name=host.cluster_name,
@@ -71,6 +75,7 @@ def _to_read(host: OpnsenseHost, info: dict) -> HostRead:
         status=info.get("status", "offline"),
         carp_status=info.get("carp_status"),
         status_detail=info.get("status_detail"),
+        carp_maintenance_mode=bool(info.get("carp_maintenance_mode")),
     )
 
 
@@ -85,7 +90,8 @@ async def _get_host_or_404(db: AsyncSession, host_id: uuid.UUID) -> OpnsenseHost
 async def list_hosts(db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(OpnsenseHost).order_by(OpnsenseHost.name))
     hosts = result.scalars().all()
-    statuses = await get_statuses(hosts)
+    # Never waits long for one dead firewall (RV19 F-A3): a firewall that has not answered after about a second keeps its last known state, or reads "unknown".
+    statuses = await get_statuses_bounded(hosts)
     return [_to_read(host, statuses.get(host.id, {})) for host in hosts]
 
 
@@ -207,6 +213,8 @@ async def update_host(host_id: uuid.UUID, payload: HostUpdate, request: Request,
         host.base_url = payload.base_url
     if payload.verify_tls is not None:
         host.verify_tls = payload.verify_tls
+        if not payload.verify_tls and not payload.tls_ca_pem:
+            host.tls_ca_pem = None       # a pin of a connection that is not checked is a pin that does nothing (the client ignores it): it must not look like one, nor count as one
     if payload.clear_tls_pin:
         host.tls_ca_pem = None
     elif payload.tls_ca_pem:
@@ -251,6 +259,9 @@ async def delete_host(host_id: uuid.UUID, request: Request, confirm_name: str = 
     await ensure_no_open_cleanup(db, [host])
     from app.services.blueprint_service import ensure_host_free   # an open set-up run from a blueprint holds the host (R20)
     await ensure_host_free(db, host_id)
+    from app.services import fleet_job_runner   # a plugin job step that is under way (or unresolved) holds the host (1.47, B-4)
+    if await fleet_job_runner.host_in_any_job(db, host_id):
+        raise api_error(409, ErrorCode.PLUGIN_JOB_HOST_BUSY, hosts=host.name)
     # Both deployment tables FK to opnsense_hosts with ondelete=CASCADE, so
     # deleting the host would silently drop OPNexus's only record of what
     # it pushed there — the rule/alias itself stays live on the actual
@@ -261,9 +272,16 @@ async def delete_host(host_id: uuid.UUID, request: Request, confirm_name: str = 
         raise api_error(409, ErrorCode.HOST_HAT_NOCH_AKTIVE_REGEL_DEPLOYMENTS_DIESE_ZUERST_0BF41721)
     if await db.scalar(select(AliasDeployment.id).where(AliasDeployment.host_id == host_id).limit(1)):
         raise api_error(409, ErrorCode.HOST_HAT_NOCH_AKTIVE_ALIAS_DEPLOYMENTS_DIESE_ZUERST_F4A3ED46)
-    for deployment_model in (PortForwardDeployment, OneToOneDeployment, OutboundNatDeployment):
+    if await db.scalar(select(IdsProfileDeployment.id).where(IdsProfileDeployment.host_id == host_id).limit(1)):
+        raise api_error(409, ErrorCode.HOST_HAT_NOCH_IDS_PROFIL)
+    for deployment_model in (PortForwardDeployment, OneToOneDeployment, OutboundNatDeployment, NptDeployment):
         if await db.scalar(select(deployment_model.id).where(deployment_model.host_id == host_id).limit(1)):
             raise api_error(409, ErrorCode.HOST_HAT_NOCH_NAT_DEPLOYMENTS_DIESE_ZUERST_GEZIELT_0C2A9E85)
+    if await db.scalar(select(CategoryDeployment.id).where(CategoryDeployment.host_id == host_id).limit(1)):
+        raise api_error(409, ErrorCode.HOST_HAT_NOCH_KATEGORIE_DEPLOYMENTS)
+    for deployment_model in (FwAccountDeployment, FwGroupDeployment):          # 1.47 B-2a: the accounts would stay on the firewall, untracked (and the way back lost)
+        if await db.scalar(select(deployment_model.id).where(deployment_model.host_id == host_id).limit(1)):
+            raise api_error(409, ErrorCode.HOST_HAT_NOCH_FIREWALL_KONTEN)
     if await db.scalar(select(PolicyHierarchyRuleDeployment.id).where(PolicyHierarchyRuleDeployment.host_id == host_id).limit(1)):
         raise api_error(409, ErrorCode.HOST_HAT_NOCH_AKTIVE_POLICY_HIERARCHIE_DEPLOYMENTS_DIESE_ADD78845)
     # VPN tunnels, certificates and ACME objects likewise cascade away with the host

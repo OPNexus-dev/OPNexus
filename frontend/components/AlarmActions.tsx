@@ -6,6 +6,7 @@ import { Input, Select } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/components/LanguageProvider";
+import { InfoTip } from "@/components/ui/Tooltip";
 import { api, NotificationProblem } from "@/lib/api";
 import { alarmMarks, canMute, DEFAULT_MUTE_HOURS, MUTE_HOURS, whenText } from "@/lib/alarms";
 import { useCan } from "@/lib/usePermissions";
@@ -108,7 +109,10 @@ export function MuteDialog({ hostId, hostName, problemType, onClose, onDone }: {
   return (
     <Modal title={t("alarms.muteTitle", { name: hostName })} onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
-        <p className="text-sm text-slate-600">{t("alarms.muteIntro")}</p>
+        <p className="text-sm text-slate-600">
+          {t("alarms.muteIntro")}
+          <InfoTip text={t("alarms.neverMuted")} size={13} className="ml-1 align-middle" />
+        </p>
         <label className="block text-sm">
           <span className="mb-1 block font-medium text-slate-700">{t("alarms.duration")}</span>
           <Select value={hours} onChange={(e) => setHours(Number(e.target.value))}>
@@ -128,7 +132,6 @@ export function MuteDialog({ hostId, hostName, problemType, onClose, onDone }: {
           <span className="mb-1 block font-medium text-slate-700">{t("alarms.reason")}</span>
           <Input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder={t("alarms.reasonPlaceholder")} />
         </label>
-        <p className="text-xs text-slate-500">{t("alarms.neverMuted")}</p>
         {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
         <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
           <Button type="button" variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>

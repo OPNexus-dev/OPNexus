@@ -10,6 +10,7 @@ import { useLanguage } from "@/components/LanguageProvider";
 import { api, SystemSetting } from "@/lib/api";
 import { useEditConflict } from "@/lib/editConflict";
 import { useCan } from "@/lib/usePermissions";
+import { useUnsavedGuard } from "@/lib/unsavedGuard";
 import { RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -70,6 +71,8 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
     return value !== (item.value === null ? "" : String(item.value));
   }
 
+  useUnsavedGuard((items ?? []).some(changed));
+
   async function save(values: Record<string, number | string | boolean | string[] | null>, label: string) {
     setSaving(label);
     setError("");
@@ -93,11 +96,18 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
     if (Object.keys(values).length) void save(values, group);
   }
 
+  /** Stored in the interface AND different from the built-in value: a value that was saved but equals its default is nothing the badge should call "changed" (RV19). */
+  function differsFromDefault(item: SystemSetting): boolean {
+    if (item.source !== "ui") return false;
+    if (item.kind === "secret_url" || item.kind === "pem") return true;
+    return JSON.stringify(item.value ?? null) !== JSON.stringify(item.default ?? null);
+  }
+
   function sourceBadge(item: SystemSetting) {
     if (item.source === "server") {
       return <Badge tone="warning">{t("settings.system.fromServer", { env: item.env ?? "" })}</Badge>;
     }
-    if (item.source === "ui") return <Badge tone="info">{t("settings.system.changed")}</Badge>;
+    if (differsFromDefault(item)) return <Badge tone="info">{t("settings.system.changed")}</Badge>;
     return null;
   }
 
@@ -107,7 +117,7 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
     const locked = readOnly || item.source === "server";
     const value = draft[item.key] ?? "";
     const set = (v: string) => setDraft((d) => ({ ...d, [item.key]: v }));
-    const reset = item.source === "ui" && !readOnly && (
+    const reset = differsFromDefault(item) && !readOnly && (
       <Button
         variant="ghost"
         type="button"
@@ -217,6 +227,7 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
         <div className="flex items-center gap-2">
           <Input
             type="number"
+            aria-label={label}
             min={item.min ?? undefined}
             max={item.max ?? undefined}
             step={item.kind === "float" ? 0.5 : 1}

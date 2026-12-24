@@ -9,6 +9,7 @@ import { HostGateways } from "@/components/GatewayStatus";
 import { HostCapacity } from "@/components/HostCapacity";
 import { HostServices } from "@/components/HostServices";
 import { HostAlarms } from "@/components/HostAlarms";
+import { HostBaselineLink } from "@/components/baselines/HostBaselineLink";
 import { RestoreWizard } from "@/components/RestoreWizard";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -20,6 +21,7 @@ import { ArrowLeft, Download, ExternalLink, GitCompare, RotateCcw, ShieldCheck, 
 import { OpenFirewallUi } from "@/components/OpenFirewallUi";
 import { HostVariables } from "@/components/HostVariables";
 import { BlueprintRunHint } from "@/components/BlueprintHostBits";
+import { BackupComparePicker } from "@/components/BackupComparePicker";
 import { BackupDiffModal } from "@/components/BackupDiffModal";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -27,13 +29,19 @@ import { Collapsible } from "@/components/ui/Collapsible";
 import { useEffect, useState } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useCan } from "@/lib/usePermissions";
+import { useToast } from "@/components/ui/Toast";
+import { PermissionLock, useMissingPermission } from "@/components/ui/PermissionLock";
+import { permissionLabel } from "@/lib/permissionLabel";
 
 export default function HostDetailPage() {
   const { t, ts, errorMessage, locale } = useLanguage();
   const { id } = useParams<{ id: string }>();
+  const toast = useToast();
   // The raw config.xml contains secrets: its download is admin-only on the server too.
   const readOnly = !useCan("hosts.manage");
-  const [diffTarget, setDiffTarget] = useState<{ older: string; newer: string } | null>(null);
+  const lackPrepare = useMissingPermission("hosts.prepare");      // backing up and restoring prepare a change of the firewall: locked with the reason, not a 403 after the click
+  const [comparing, setComparing] = useState(false);
+  const [diffTarget, setDiffTarget] = useState<{ older: string; newer: string; chosen?: boolean } | null>(null);
   const [host, setHost] = useState<Host | null>(null);
   const [rules, setRules] = useState<Rule[] | null>(null);
   const [liveRules, setLiveRules] = useState<LiveRule[] | null>(null);
@@ -44,6 +52,7 @@ export default function HostDetailPage() {
   const [backups, setBackups] = useState<HostBackup[] | null>(null);
   const [backupsError, setBackupsError] = useState<string | null>(null);
   const [triggeringBackup, setTriggeringBackup] = useState(false);
+  const [maintenanceKey, setMaintenanceKey] = useState(0);
   const [restoreTarget, setRestoreTarget] = useState<string | null>(null);
   const [restoreHistory, setRestoreHistory] = useState<RestoreOperation[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,6 +86,8 @@ export default function HostDetailPage() {
     try {
       const created = await api.triggerHostBackup(id);
       setBackups((prev) => [created, ...(prev ?? [])]);
+      setMaintenanceKey((k) => k + 1);      // the open maintenance panel may have said "update needs a backup": read it again
+      toast.show(t("hostDetail.backupDone"), "success");      // the new row is far below the button: say it worked (RV7)
     } catch (e) {
       setBackupsError(errorMessage(e, "hostDetail.backupFailed"));
     } finally {
@@ -155,7 +166,7 @@ export default function HostDetailPage() {
 
           <HostCapacity host={host} />
 
-          <HostMaintenance host={host} />
+          <HostMaintenance host={host} reloadKey={maintenanceKey} onHostChanged={() => { api.getHost(id).then(setHost).catch(() => {}); }} />
 
           <h2 className="mb-3 text-lg font-semibold text-slate-900">{t("hostDetail.managedRules")}</h2>
           <ScrollCard className="mb-8">
@@ -368,11 +379,18 @@ export default function HostDetailPage() {
           </Collapsible>
 
           <div className="mb-3 mt-8 flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-slate-900">{t("hostDetail.backups")}</h2>
-            <Button onClick={handleTriggerBackup} disabled={triggeringBackup}>
-              {triggeringBackup && <Spinner size={14} />}
-              {t("hostDetail.backupNow")}
-            </Button>
+            <h2 className="flex flex-wrap items-baseline gap-x-4 text-lg font-semibold text-slate-900">{t("hostDetail.backups")} <HostBaselineLink hostId={id} /></h2>
+            <div className="flex flex-wrap items-center gap-2">
+              {backups && backups.length > 1 && (
+                <Button variant="outline" onClick={() => setComparing(true)}><GitCompare size={14} />{t("hostDetail.compare")}</Button>
+              )}
+              <PermissionLock missing={lackPrepare} text={t("hostDetail.lockBackup", { name: permissionLabel(t, "hosts.prepare") })}>
+                <Button onClick={handleTriggerBackup} disabled={triggeringBackup || !!lackPrepare}>
+                  {triggeringBackup && <Spinner size={14} />}
+                  {t("hostDetail.backupNow")}
+                </Button>
+              </PermissionLock>
+            </div>
           </div>
           <ScrollCard>
             {backupsError && <p className="px-5 py-4 text-sm text-red-600">{backupsError}</p>}
@@ -413,10 +431,12 @@ export default function HostDetailPage() {
                             <span className="hidden sm:inline">{t("hostDetail.download")}</span>
                           </Button>
                         )}
-                        <Button variant="ghost" className="!px-2 sm:!px-3.5" title={t("hostDetail.restore")} aria-label={t("hostDetail.restore")} onClick={() => setRestoreTarget(backup.id)}>
-                          <RotateCcw size={14} />
-                          <span className="hidden sm:inline">{t("hostDetail.restore")}</span>
-                        </Button>
+                        <PermissionLock missing={lackPrepare} text={t("hostDetail.lockRestore", { name: permissionLabel(t, "hosts.prepare") })}>
+                          <Button variant="ghost" className="!px-2 sm:!px-3.5" title={t("hostDetail.restore")} aria-label={t("hostDetail.restore")} disabled={!!lackPrepare} onClick={() => setRestoreTarget(backup.id)}>
+                            <RotateCcw size={14} />
+                            <span className="hidden sm:inline">{t("hostDetail.restore")}</span>
+                          </Button>
+                        </PermissionLock>
                         </div>
                       </td>
                     </tr>
@@ -463,7 +483,8 @@ export default function HostDetailPage() {
           )}
         </>
       )}
-      {diffTarget && host && <BackupDiffModal hostId={host.id} older={diffTarget.older} newer={diffTarget.newer} onClose={() => setDiffTarget(null)} />}
+      {comparing && backups && <BackupComparePicker backups={backups} onClose={() => setComparing(false)} onCompare={(older, newer) => { setComparing(false); setDiffTarget({ older, newer, chosen: true }); }} />}
+      {diffTarget && host && <BackupDiffModal hostId={host.id} older={diffTarget.older} newer={diffTarget.newer} chosen={diffTarget.chosen} onClose={() => setDiffTarget(null)} />}
       {restoreTarget && (
         <RestoreWizard
           hostId={id}

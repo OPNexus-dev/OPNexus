@@ -283,9 +283,11 @@ async def _write_config(db: AsyncSession, host: OpnsenseHost, payloads: dict, de
     it's known so a later retry (after a partial failure) updates rather
     than duplicates. Raises OpnsenseAPIError uncaught on the first
     failure — the caller decides what that means for `deployment.status`."""
+    server_written_now = False
     if deployment.opnsense_server_uuid:
         await opnsense_client.set_wireguard_server(host, deployment.opnsense_server_uuid, payloads["server"])
     else:
+        server_written_now = True
         result = await opnsense_client.add_wireguard_server(host, payloads["server"])
         deployment.opnsense_server_uuid = result.get("uuid") if isinstance(result, dict) else None
         if not deployment.opnsense_server_uuid:
@@ -299,14 +301,21 @@ async def _write_config(db: AsyncSession, host: OpnsenseHost, payloads: dict, de
     # no-op-redeploy detection on the next deploy.
     peer_wire = {**payloads["peer"], "servers": deployment.opnsense_server_uuid}
 
-    if deployment.opnsense_peer_uuid:
-        await opnsense_client.set_wireguard_peer(host, deployment.opnsense_peer_uuid, peer_wire)
-    else:
-        result = await opnsense_client.add_wireguard_peer(host, peer_wire)
-        deployment.opnsense_peer_uuid = result.get("uuid") if isinstance(result, dict) else None
-        if not deployment.opnsense_peer_uuid:
-            raise OpnsenseAPIError("Firewall hat keine Peer-UUID zurückgegeben; Stand manuell prüfen")
-        await checkpoint(db)  # the UUID is durable before the next remote call
+    try:
+        if deployment.opnsense_peer_uuid:
+            await opnsense_client.set_wireguard_peer(host, deployment.opnsense_peer_uuid, peer_wire)
+        else:
+            result = await opnsense_client.add_wireguard_peer(host, peer_wire)
+            deployment.opnsense_peer_uuid = result.get("uuid") if isinstance(result, dict) else None
+            if not deployment.opnsense_peer_uuid:
+                raise OpnsenseAPIError("Firewall hat keine Peer-UUID zurückgegeben; Stand manuell prüfen")
+            await checkpoint(db)  # the UUID is durable before the next remote call
+    except OpnsenseAPIError as exc:
+        if not server_written_now:
+            raise
+        # RV30 (audit 7): the server instance written a moment ago stays on the firewall (its UUID is kept, so a new roll-out continues with it instead of writing a second
+        # one). Say so, so nobody looks for it in vain: removing it here could take a peer with it that the firewall did write although its answer was lost.
+        raise type(exc)(f"{exc} — Die WireGuard-Server-Instanz wurde zuvor schon auf der Firewall angelegt und bleibt dort; ein erneutes Ausrollen macht mit ihr weiter.") from exc
 
 
 async def _deploy_to_host(db: AsyncSession, tunnel: WireguardTunnel, host: OpnsenseHost) -> WireguardTunnelDeployment:

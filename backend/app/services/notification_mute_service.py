@@ -37,9 +37,9 @@ MUTE_REASON_LIMIT = 300
 # could not be taken back is the one thing nobody may miss; network_batch_partial: a batch change that stopped half way (the same class, and the
 # same switch as revert_failed); maintenance_unknown: a firmware step in an unknown state; carp_split_brain / ha_split_brain: two masters;
 # approvals_disabled: the four-eyes duty was weakened (its check is ALWAYS on for the same reason, F2 1.43); alarm_muted: the message that a
-# mute was set or lifted must never be held back by a mute (P12 M-2). kea_ha_partner stays mutable on purpose (a partner that is taken down for work).
+# mute was set or lifted must never be held back by a mute (P12 M-2); setting_api_damaged: a tunable broke the API of a firewall and could not be taken back (1.47 B-5). kea_ha_partner stays mutable on purpose (a partner that is taken down for work).
 NEVER_MUTED = frozenset({"revert_failed", "carp_auto_revert_failed", "carp_split_brain", "ha_split_brain", "approvals_disabled",
-                         "network_batch_partial", "maintenance_unknown", "alarm_muted"})
+                         "network_batch_partial", "maintenance_unknown", "alarm_muted", "setting_api_damaged"})
 
 # Context key added to the message of a problem whose mute has just ended (key and text, German source and English, are in notification_i18n).
 MUTE_ENDED_KEY = notification_i18n.MUTE_ENDED_KEY

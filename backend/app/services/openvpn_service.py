@@ -103,9 +103,9 @@ def preview(instance):
     if any(r["action"] == "disabled" for r in rows):
         warnings.append("Deaktivierte Hosts werden übersprungen.")
     if any(r["action"] == "missing_cert" for r in rows):
-        warnings.append("Für mindestens einen Ziel-Host fehlt eine Zertifikat-/CA-Auswahl. Dieser Host wird beim Push mit einem Fehler übersprungen.")
+        warnings.append("Für mindestens einen Ziel-Host fehlt eine Zertifikat-/CA-Auswahl. Dieser Host wird beim Ausrollen mit einem Fehler übersprungen.")
     if any(d.status == "error" for d in instance.deployments):
-        warnings.append("Vorheriger Push fehlgeschlagen. Vor erneutem Push den Firewall-Stand prüfen.")
+        warnings.append("Vorheriges Ausrollen fehlgeschlagen. Vor erneutem Ausrollen den Firewall-Stand prüfen.")
     if instance.tls_key_enabled and not instance.tls_key_material_set:
         warnings.append("TLS-Hardening (tls-auth/tls-crypt) ist aktiviert, aber es wurde noch kein Schlüsselmaterial hinterlegt.")
     blocked = instance.tls_key_enabled and not instance.tls_key_material_set
@@ -124,7 +124,7 @@ def preview(instance):
     return {
         "token": token, "hosts": rows, "warnings": warnings,
         "can_deploy": not blocked and any(r["action"] in ("create", "update") for r in rows),
-        "basis": "Zuletzt von OPNexus gespeicherter Deploy-Stand; kein Live-Abgleich.",
+        "basis": "Zuletzt von OPNexus gespeicherter Rollout-Stand; kein Live-Abgleich.",
     }
 
 

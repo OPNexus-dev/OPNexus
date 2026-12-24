@@ -14,7 +14,8 @@
 //                              list of the instance's firewalls is read once per session before the first answer is shown, so names in free text are known too)
 //   clusters     cluster-NN   (cluster_name fields and cluster objects)
 //   devices      device-NN    (the `hostname` of a lease, a reservation or a host override: replaced in its own field only, never searched for in free text)
-//   accounts     user-NN      (fields such as username, actor, created_by)
+//   accounts     user-NN      (fields such as username, actor, created_by; firewall accounts also full_name, the name of a firewall user in the fleet, adopt and live answers)
+//   groups       group-NN     (the name of a firewall group: central groups, live groups, adopt rows)
 //   personal ids id-NN        (client_id, chat_id, room_id, duid ...: they hold a MAC address, a phone-bound chat or a room of a person)
 //
 // Help, not a guarantee: free text is only scanned for these patterns and for the names learned so far. Nothing here can find a customer
@@ -80,13 +81,14 @@ interface MaskState {
   fqdn: Table;
   host: Table;               // lower-case name -> fw-NN
   user: Table;               // lower-case account or e-mail -> user-NN / user-NN@example.net
+  group: Table;              // lower-case firewall group name -> group-NN
   cluster: Table;            // lower-case cluster name -> cluster-NN
   device: Table;             // lower-case lease / reservation host name -> device-NN
   opaque: Table;             // a personal identifier (client id, chat id, room id) -> id-NN
 }
 
 function emptyState(): MaskState {
-  return { v4: {}, v6p: {}, v6a: {}, v6n: {}, ll: {}, mac: {}, fqdn: {}, host: {}, user: {}, cluster: {}, device: {}, opaque: {} };
+  return { v4: {}, v6p: {}, v6a: {}, v6n: {}, ll: {}, mac: {}, fqdn: {}, host: {}, user: {}, group: {}, cluster: {}, device: {}, opaque: {} };
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -142,7 +144,7 @@ function looksLikeDomain(domain: string): boolean {
 
 const SYSTEM_ACTORS = new Set(["system", "scheduler", "opnexus", "auto", "automatic", "-"]);
 // Fields that hold an account or an e-mail address (whole value is replaced) and fields that hold a firewall name.
-const USER_KEYS = /^(username|user_name|user|actor|email|e_mail|created_by|updated_by|requested_by|requester|approver|approved_by|decided_by|rejected_by|acknowledged_by|started_by|owner|author|reviewer|operator|last_login_user|performed_by|changed_by|deployed_by|cancelled_by)$/i;
+const USER_KEYS = /^(username|user_name|user|actor|email|e_mail|created_by|updated_by|requested_by|requester|approver|approved_by|decided_by|rejected_by|acknowledged_by|started_by|owner|author|reviewer|operator|last_login_user|performed_by|changed_by|deployed_by|cancelled_by|full_name|password_set_by|management_account|administrators|administrators_before)$/i;
 const HOST_KEYS = /^(host_name|firewall_name|node_name|peer_name|partner_name|cluster_host|host_label)$/i;
 // A cluster name (a customer's name often is in it), the `hostname` of a device (lease, reservation, override) and the identifiers of a person or a device.
 const CLUSTER_KEYS = /^cluster_name$/i;
@@ -197,6 +199,16 @@ function isClusterObject(o: Record<string, unknown>): boolean {
   return typeof o.name === "string" && !isHostObject(o) && (Array.isArray(o.hosts) || Array.isArray(o.members) || Array.isArray(o.host_ids));
 }
 
+/** A firewall account or group (1.47, B-2a) is recognised by the shape of the object: a user row of the fleet, the adopt view or the live read (`central_id` or `full_access` and `management`),
+ *  a group by its source networks or its member count. Its `name` is then a person's login or a group of people, not a host. */
+function fwNameKind(o: Record<string, unknown>): "account" | "group" | null {
+  if (typeof o.name !== "string" || typeof o.base_url === "string") return null;
+  if ("source_networks" in o) return "group";
+  if ("central_id" in o) return typeof o.members === "number" ? "group" : "account";
+  if ("full_access" in o && "management" in o) return "account";
+  return null;
+}
+
 export class Masker {
   private state: MaskState;
   private names: string[] = [];            // learned names (MIN_LEARNED_NAME characters, no default name), for free text
@@ -205,7 +217,7 @@ export class Masker {
 
   constructor(state?: Partial<MaskState>) {
     this.state = { ...emptyState(), ...(state ?? {}) };
-    for (const key of [...Object.keys(this.state.host), ...Object.keys(this.state.user), ...Object.keys(this.state.cluster)]) this.remember(key);
+    for (const key of [...Object.keys(this.state.host), ...Object.keys(this.state.user), ...Object.keys(this.state.group), ...Object.keys(this.state.cluster)]) this.remember(key);
   }
 
   exportState(): MaskState {
@@ -342,6 +354,18 @@ export class Masker {
     return `${link.slice(0, at)}?${new URLSearchParams(pairs).toString()}${hash < 0 ? "" : link.slice(hash)}`;
   }
 
+  /** The name of a firewall group, whole value (learned for free text like an account name). */
+  maskGroupName(name: string): string {
+    const key = name.trim().toLowerCase();
+    if (!key) return name;
+    if (!(key in this.state.group)) {
+      this.state.group[key] = `group-${pad(count(this.state.group) + 1)}`;
+      this.remember(key);
+      this.dirty = true;
+    }
+    return this.state.group[key];
+  }
+
   /** An account name or an e-mail address, whole value. System actors stay as they are. */
   maskUser(name: string): string {
     const key = name.trim().toLowerCase();
@@ -377,7 +401,7 @@ export class Masker {
       if (groups.v4) return lead + this.maskV4(groups.v4);
       if (groups.name) {
         const key = groups.name.toLowerCase();
-        return lead + (this.state.host[key] ?? this.state.user[key] ?? this.state.cluster[key] ?? groups.name);
+        return lead + (this.state.host[key] ?? this.state.user[key] ?? this.state.group[key] ?? this.state.cluster[key] ?? groups.name);
       }
       if (groups.fqdn) return looksLikeDomain(groups.fqdn) ? lead + this.maskDomain(groups.fqdn) : whole;
       return whole;
@@ -406,6 +430,11 @@ export class Masker {
       const o = value as Record<string, unknown>;
       if (isHostObject(o) || (ctx.listItem && typeof o.name === "string")) this.maskHostName(o.name as string);
       else if (isClusterObject(o)) this.maskClusterName(o.name as string);
+      else {
+        const fw = fwNameKind(o);
+        if (fw === "group") this.maskGroupName(o.name as string);
+        else if (fw === "account") this.maskUser(o.name as string);
+      }
       this.learnEntity(o);
       for (const [k, v] of Object.entries(o)) this.learn(v, k, { parent: key, hostList: hostListKey(k, o) });
     }
@@ -443,12 +472,17 @@ export class Masker {
       const isHost = isHostObject(o) || (ctx.listItem === true && typeof o.name === "string");
       const isCluster = !isHost && isClusterObject(o);
       const entity = typeof o.entity_name === "string" ? o.kind : undefined;
+      const fwKind = !isHost && !isCluster ? fwNameKind(o) : null;
       const out: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(o)) {
         let masked = memo.get(k);
         if (masked === undefined) { masked = this.maskText(k); memo.set(k, masked); }
         if (k === "entity_name" && typeof v === "string" && (entity === "host" || entity === "user")) {
           out[masked] = entity === "host" ? this.maskHostName(v) : this.maskUser(v);
+          continue;
+        }
+        if (k === "name" && fwKind && typeof v === "string") {
+          out[masked] = fwKind === "group" ? this.maskGroupName(v) : this.maskUser(v);
           continue;
         }
         out[masked] = this.maskWalk(v, k, isHost, isCluster, memo, { parent: key, hostList: hostListKey(k, o) });

@@ -10,6 +10,7 @@ import { Tooltip } from "@/components/ui/Tooltip";
 import { api, RuleHistory, RuleHistoryChange, RuleHistoryEvent } from "@/lib/api";
 import { History } from "lucide-react";
 import { useEffect, useState } from "react";
+import { reviewValue } from "@/lib/reviewValue";
 
 /** One firewall on which the rule exists, with the rule's id there (ids differ between firewalls). */
 export interface HistoryTarget { hostId: string; hostName: string; uuid: string; }
@@ -33,6 +34,7 @@ function useOptionalText() {
 }
 
 function ChangeList({ changes }: { changes: RuleHistoryChange[] }) {
+  const { t } = useLanguage();
   const optional = useOptionalText();
   if (changes.length === 0) return null;
   return (
@@ -41,9 +43,9 @@ function ChangeList({ changes }: { changes: RuleHistoryChange[] }) {
         <li key={change.field} className="break-words">
           <span className="font-medium text-slate-700">{optional(`ruleHistory.field.${change.field}`, change.field)}</span>
           {": "}
-          <span className="font-mono text-slate-500 line-through decoration-slate-300">{shorten(change.before)}</span>
+          <span className="font-mono text-slate-500 line-through decoration-slate-300">{reviewValue(t, change.field, change.before, shorten(change.before))}</span>
           {" → "}
-          <span className="font-mono text-slate-800">{shorten(change.after)}</span>
+          <span className="font-mono text-slate-800">{reviewValue(t, change.field, change.after, shorten(change.after))}</span>
         </li>
       ))}
     </ul>
@@ -51,7 +53,7 @@ function ChangeList({ changes }: { changes: RuleHistoryChange[] }) {
 }
 
 function EventRow({ event }: { event: RuleHistoryEvent }) {
-  const { t, locale } = useLanguage();
+  const { t, ts, locale } = useLanguage();
   const optional = useOptionalText();
   const label = event.source === "observed"
     ? optional(`ruleHistory.kind.${event.kind}`, event.kind)
@@ -71,8 +73,8 @@ function EventRow({ event }: { event: RuleHistoryEvent }) {
         <time dateTime={event.at} className="text-xs text-slate-500">{new Date(event.at).toLocaleString(locale)}</time>
         {event.actor && <span className="text-xs text-slate-500">{t("ruleHistory.by", { actor: event.actor })}</span>}
       </div>
-      {event.note && <p className="mt-1 text-sm text-slate-600">{event.note}</p>}
-      {event.message && <p className="mt-1 break-words text-xs text-slate-500">{event.message}</p>}
+      {event.note && <p className="mt-1 text-sm text-slate-600">{ts(event.note)}</p>}
+      {event.message && <p className="mt-1 break-words text-xs text-slate-500">{ts(event.message)}</p>}
       {showChanges && <ChangeList changes={event.changes} />}
     </li>
   );
@@ -98,7 +100,7 @@ export function RuleHistoryModal({ title, targets, onClose }: { title: string; t
   }, [target?.hostId, target?.uuid]);
 
   return (
-    <Modal title={t("ruleHistory.title", { rule: title })} onClose={onClose} wide>
+    <Modal title={t("ruleHistory.title", { rule: title })} onClose={onClose} wide confirmDiscard={false}>
       {targets.length > 1 && (
         <div className="mb-3">
           <label htmlFor="rule-history-host" className="mb-1 block text-sm font-medium text-slate-700">{t("ruleHistory.host")}</label>

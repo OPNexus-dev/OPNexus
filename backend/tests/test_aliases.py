@@ -199,3 +199,77 @@ async def test_rule_deploy_blocked_while_referenced_alias_unconfirmed(client: As
     resp = await client.post(f"/api/rules/{rule_id}/deploy")
     assert resp.status_code == 200, resp.text
     assert add.call_count == 1
+
+
+# ── 1.47 live test B, findings 6 and 7 ─────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_an_alias_name_with_a_hyphen_is_refused_with_a_code_the_page_translates(client: AsyncClient, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    for bad in ("opnexus-test-drift", "with space", "umlaut_ä"):
+        resp = await client.post("/api/aliases", json=_alias_payload([host["id"]], name=bad))
+        assert resp.status_code == 422, bad
+        assert resp.json() == {"detail": {"code": "ALIAS_NAME_INVALID", "params": {}}}, bad      # no English pattern text, nothing of the input echoed
+    created = (await client.post("/api/aliases", json=_alias_payload([host["id"]], name="ok_name_1"))).json()
+    edit = await client.put(f"/api/aliases/{created['id']}", json=_alias_payload([host["id"]], name="no-hyphen", expected_updated_at=created["updated_at"]))
+    assert edit.status_code == 422 and edit.json()["detail"]["code"] == "ALIAS_NAME_INVALID"
+    # other input errors keep their usual list
+    too_long = await client.post("/api/aliases", json=_alias_payload([host["id"]], name="a" * 300))
+    assert too_long.status_code == 422 and isinstance(too_long.json()["detail"], list)      # the bare length limit of the field (other input errors keep their list)
+
+
+@pytest.mark.asyncio
+async def test_an_alias_name_that_opnsense_refuses_is_refused_at_save_with_the_named_sentence(client: AsyncClient, respx_mock):
+    """RV18b N1: OPNsense: "The name must start with a letter or single underscore, be less than 32 characters and only consist of alphanumeric characters or underscores"."""
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    for bad in ("1web", "9", "a" * 33, "a" * 65, "-web"):
+        resp = await client.post("/api/aliases", json=_alias_payload([host["id"]], name=bad))
+        assert resp.status_code == 422, bad
+        assert resp.json() == {"detail": {"code": "ALIAS_NAME_INVALID", "params": {}}}, bad
+    for good in ("_1web", "web1", "a" * 32):
+        assert (await client.post("/api/aliases", json=_alias_payload([host["id"]], name=good))).status_code == 201, good
+    created = (await client.post("/api/aliases", json=_alias_payload([host["id"]], name="ok_one"))).json()
+    edit = await client.put(f"/api/aliases/{created['id']}", json=_alias_payload([host["id"]], name="2web", expected_updated_at=created["updated_at"]))
+    assert edit.status_code == 422 and edit.json()["detail"]["code"] == "ALIAS_NAME_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_one_deploy_writes_one_pending_audit_entry_per_firewall(client: AsyncClient, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    alias_id = (await client.post("/api/aliases", json=_alias_payload([host["id"]]))).json()["id"]
+    _mock_alias_push(respx_mock, "https://fw1.test")
+    assert (await client.post(f"/api/aliases/{alias_id}/deploy")).status_code == 200
+
+    def pending(items):
+        return [e for e in items if e["kind"] == "alias" and e["action"] == "deploy" and e["status"] == "pending"]
+    items = (await client.get("/api/audit", params={"entity_id": alias_id, "limit": 200})).json()["items"]
+    entries = pending(items)
+    assert len(entries) == 1
+    details = entries[0]["details"]
+    assert details["remote_uuid"] == "alias-uuid-1" and details["after_payload"]["name"] == "Web_Backends"      # the entry keeps what it carried
+    assert details["requested_payload"]["name"] == "Web_Backends" and details["revert_deadline"]
+    assert details.get("created") is True      # RV18b O1: the first deploy created the alias on the firewall, the view lists what was created
+
+
+@pytest.mark.asyncio
+async def test_the_redeploy_of_a_changed_alias_is_one_entry(client: AsyncClient, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    created = (await client.post("/api/aliases", json=_alias_payload([host["id"]]))).json()
+    alias_id = created["id"]
+    _mock_alias_push(respx_mock, "https://fw1.test")
+    respx_mock.post("https://fw1.test/api/firewall/alias/setItem/alias-uuid-1").mock(return_value=httpx.Response(200, json={"result": "saved"}))
+    assert (await client.post(f"/api/aliases/{alias_id}/deploy")).status_code == 200
+    assert (await client.post(f"/api/aliases/{alias_id}/confirm")).status_code == 200
+    current = (await client.get("/api/aliases")).json()[0]
+    edited = await client.put(f"/api/aliases/{alias_id}", json=_alias_payload([host["id"]], content="10.0.1.99", expected_updated_at=current["updated_at"]))
+    assert edited.status_code == 200, edited.text
+    assert (await client.post(f"/api/aliases/{alias_id}/deploy")).status_code == 200
+    items = (await client.get("/api/audit", params={"entity_id": alias_id, "limit": 200})).json()["items"]
+    second = [e for e in items if e["kind"] == "alias" and e["action"] == "deploy" and e["status"] == "pending" and "10.0.1.99" in str(e["details"].get("after_payload"))]
+    assert len(second) == 1
+    assert second[0]["details"]["remote_uuid"] == "alias-uuid-1" and second[0]["details"]["revert_deadline"]
+    assert "created" not in second[0]["details"]      # RV18b O1: a change of an existing alias is not a creation

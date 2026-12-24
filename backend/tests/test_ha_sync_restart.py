@@ -88,6 +88,17 @@ def _codes(plan, part):
     return [x["code"] for x in plan[part]]
 
 
+# ── RV30: who may copy? (the button of the page is shown on the source only) ───────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_the_role_says_source_on_the_source_and_receiver_on_the_receiver(client, respx_mock):
+    a, b = await _pair(client, respx_mock)
+    assert (await client.get(f"/api/hosts/{a}/ha-sync/role", params={"item": "kea"})).json()["role"] == "source"
+    receiver = (await client.get(f"/api/hosts/{b}/ha-sync/role", params={"item": "kea"})).json()
+    assert receiver["role"] == "receiver" and receiver["source_host"] == "fw-a"
+    assert (await client.get(f"/api/hosts/{a}/ha-sync/role", params={"item": "nonsense"})).status_code == 422
+
+
 # ── the preview ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
@@ -139,6 +150,23 @@ async def test_the_copies_all_warning_names_every_other_ticked_item(client, resp
     _firewall(respx_mock)
     plan = (await _preview(client, a)).json()
     assert _codes(plan, "warnings") == ["hasync_copies_all"] and plan["warnings"][0]["params"]["items"] == "nat, rules"
+
+
+@pytest.mark.asyncio
+async def test_a_sync_that_carries_the_firewall_accounts_needs_an_extra_acknowledgement(client, respx_mock):
+    """1.47 B-2a: with "Users and groups" ticked the sync also copies the accounts (hashes, API keys) to the partner: a risk of its own, next to the restart risk."""
+    a, _b = await _pair(client, respx_mock, _source(kea=True, users=True))
+    _firewall(respx_mock)
+    plan = (await _preview(client, a)).json()
+    assert _codes(plan, "risks") == ["hasync_partner_restarts", "hasync_copies_accounts"]
+    assert plan["risks"][1]["params"] == {"receivers": plan["receivers"][0]} and plan["requires_acknowledgement"] is True and plan["can_execute"] is True
+
+
+@pytest.mark.asyncio
+async def test_no_accounts_risk_when_users_and_groups_are_not_ticked(client, respx_mock):
+    a, _b = await _pair(client, respx_mock, _source(kea=True, rules=True))
+    _firewall(respx_mock)
+    assert "hasync_copies_accounts" not in _codes((await _preview(client, a)).json(), "risks")
 
 
 @pytest.mark.asyncio

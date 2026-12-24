@@ -13,6 +13,8 @@ export interface FieldDef {
   hint?: string;
   // i18n key of the label when the field name alone is ambiguous (`tag` is a VLAN tag in one kind and a DHCP tag in another); default `network.field.<name>`
   label?: string;
+  // The firewall refuses the object without a value here (REQUIRED_FIELDS of the backend): the label carries a star and the preview waits for a value (RV33).
+  required?: boolean;
   // The firewall only accepts values matching this; checked here so the error comes before the apply step.
   pattern?: RegExp;
   // Greyed out (and not sent) while another field has this value: the firewall would overwrite it anyway (Kea "collect options automatically").
@@ -173,7 +175,7 @@ export const CORE_KIND_FIELDS: Record<CoreKind, FieldDef[]> = {
     { name: "vxlandev", type: "select" },
   ],
   route: [
-    { name: "network", type: "text" },
+    { name: "network", type: "text", label: "network.field.routeNetwork" },
     { name: "gateway", type: "select" },
     { name: "enabled", type: "check" },
     { name: "descr", type: "text" },

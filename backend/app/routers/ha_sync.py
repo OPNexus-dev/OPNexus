@@ -6,7 +6,7 @@ restarts: ha_sync_restart_service."""
 import asyncio
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -15,7 +15,7 @@ from app.models.host import OpnsenseHost
 from app.routers.hosts import _upstream_error
 from app.routers.network_batch import run_to_the_end
 from app.schemas.ha_sync import HaSyncRestartExecute, HaSyncRestartPreview, HaSyncRestartRequest, HaSyncRestartResult
-from app.services import approval_gate, ha_sync_restart_service
+from app.services import approval_gate, ha_sync_restart_service, ha_sync_service
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services.policy_service import policy_lock
 
@@ -27,6 +27,19 @@ async def _host_or_404(db: AsyncSession, host_id: uuid.UUID) -> OpnsenseHost:
     if not host:
         raise api_error(404, ErrorCode.HOST_NICHT_GEFUNDEN)
     return host
+
+
+@router.get("/role")
+async def role_of_host(host_id: uuid.UUID, item: str = Query("kea", pattern="^(kea|dhcrelay|unbound|dnsmasq)$"), db: AsyncSession = Depends(get_db)):
+    """Is this firewall the sync SOURCE of ``item``? (RV30: the "copy to partner now" button is shown there only; on a single firewall or on the receiver the dialog could
+    only say "cannot".) Reads this firewall's HA settings; ``role`` is ``source`` | ``receiver`` | ``none`` | ``unknown``."""
+    host = await _host_or_404(db, host_id)
+    spec = ha_sync_restart_service.ITEMS[item]
+    try:
+        role = await ha_sync_service.sync_role(db, host, spec.sync_id)
+    except OpnsenseAPIError as exc:
+        raise _upstream_error(host, exc) from exc
+    return {"role": role.role, "source_host": role.source_host}
 
 
 @router.post("/restart/preview", response_model=HaSyncRestartPreview)

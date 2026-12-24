@@ -9,7 +9,10 @@ inputs are what OPNexus' own pollers already store:
   produced no sample for ``STALE_AFTER`` is reported down),
 * CARP role — the latest observed transition (carp_events),
 * open problems — the notification engine's problem table,
-* pending actions — the same list the dashboard shows.
+* pending actions — the same list the dashboard shows,
+* baseline comparison (1.47 A-6) — the state table of the nightly comparison and the approved baseline; only counts, states and times,
+  never a path, an object name or a value,
+* open approval requests by area and rules with an expiry or review that is due — counts only.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -18,15 +21,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import leader
 from app.config import settings
+from app.models.approval import ApprovalRequest
 from app.models.carp_event import CarpEvent
 from app.models.compliance_result import ComplianceResult
+from app.models.config_baseline import ConfigBaseline
 from app.models.host import OpnsenseHost
 from app.models.notification import DEFAULT_SERVICE_WATCHLIST, NotificationProblem
 from app.models.resource_sample import HostResourceSample
 from app.models.rollout import RolloutRun
 from app.models.scheduled_maintenance import ScheduledMaintenance
 from app.routers.dashboard import collect_pending_actions
-from app.services import compliance_service, gateway_health_service, ha_service, naming_sampler, notification_checks, notification_settings_service
+from app.services import approval_registry, baseline_drift_service, compliance_service, gateway_health_service, ha_service, naming_sampler, notification_checks, notification_settings_service
 from app.version import APP_VERSION
 
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
@@ -106,6 +111,71 @@ async def _render_naming(out: "_Exposition", db: AsyncSession, hosts, now: datet
             out.sample("opnexus_host_dns_queries", sample.value1, **labels)
             if sample.value1 > 0 and sample.value2 is not None:
                 out.sample("opnexus_host_dns_cache_hit_ratio", round(min(1.0, sample.value2 / sample.value1), 4), **labels)
+
+
+BASELINE_STATES = ("clean", "drift", "no_baseline", "stale", "error", "integrity")
+# The states of the state table that are not one of the six: no_backup and disabled mean "nothing to compare", reported as no_baseline would lie, so
+# they are reported as stale (there is a baseline, but no recent comparison); baseline_integrity is "integrity".
+_STATE_NAME = {"baseline_integrity": "integrity", "no_backup": "stale", "disabled": "stale"}
+
+
+async def _render_baselines(out: "_Exposition", db: AsyncSession, hosts, now: datetime) -> None:
+    out.family("opnexus_baseline_deviations", "Areas that deviate from the approved baseline, by severity (not those received by sync from the HA partner; only hosts with a deviation).")
+    out.family("opnexus_baseline_state", "State of the baseline comparison per firewall (always 1 for the one state that applies): clean, drift, no_baseline, stale, error, integrity.")
+    out.family("opnexus_baseline_compared_timestamp_seconds", "Unix time of the last baseline comparison of a firewall.")
+    out.family("opnexus_baseline_age_seconds", "Seconds since the approved baseline of a firewall was approved.")
+    baselines = {b.host_id: b for b in (await db.scalars(select(ConfigBaseline).where(ConfigBaseline.active.is_(True)))).all()}
+    states = await baseline_drift_service.list_states(db)
+    for host in hosts:
+        labels = {"host": host.name, "cluster": host.cluster_name or ""}
+        baseline = baselines.get(host.id)
+        row = states.get(host.id)
+        if baseline is None:
+            state = "no_baseline"
+        elif row is None:
+            state = "stale"
+        else:
+            state = _STATE_NAME.get(row.state, row.state)
+            if state not in BASELINE_STATES:
+                state = "error"
+        out.sample("opnexus_baseline_state", 1, **labels, state=state)
+        if baseline is not None:
+            out.sample("opnexus_baseline_age_seconds", max(0, int((now - baseline.approved_at).total_seconds())), host=host.name)
+            if row is not None and row.compared_at is not None:
+                out.sample("opnexus_baseline_compared_timestamp_seconds", row.compared_at.timestamp(), host=host.name)
+            if row is not None and row.state == baseline_drift_service.DRIFT:
+                by_level: dict[str, int] = {}
+                for section in baseline_drift_service.counting(row, 1):
+                    level = section.get("severity")
+                    if level in ("high", "medium", "low"):
+                        by_level[level] = by_level.get(level, 0) + 1
+                for level in ("high", "medium", "low"):
+                    if by_level.get(level):
+                        out.sample("opnexus_baseline_deviations", by_level[level], **labels, severity=level)
+
+
+async def _render_governance(out: "_Exposition", db: AsyncSession) -> None:
+    out.family("opnexus_approval_requests_open", "Open approval requests by area (policy, vpn, certificates, network, accounts, system, plugins, ids; other if the area is not known).")
+    counts: dict[str, int] = {}
+    for request in (await db.scalars(select(ApprovalRequest).where(ApprovalRequest.status == "open"))).all():
+        route = approval_registry.BY_KEY.get(request.route_key)
+        areas = approval_registry.areas_of(route, request.call_body) if route is not None else frozenset({None})
+        for area in areas:
+            area = area if area in approval_registry.APPROVAL_AREAS else "other"
+            counts[area] = counts.get(area, 0) + 1
+    for area, count in sorted(counts.items()):
+        out.sample("opnexus_approval_requests_open", count, area=area)
+
+    out.family("opnexus_rule_expiry_due", "Rules whose expiry is in the warning window (due), already past (overdue) or whose switch-off did not go through (problem).")
+    expiring = await notification_checks.check_rule_expiring(db)
+    problems = await notification_checks.check_rule_expiry_problem(db)
+    overdue = sum(1 for v in expiring.values() if v.get("expired"))
+    out.sample("opnexus_rule_expiry_due", len(expiring) - overdue, state="due")
+    out.sample("opnexus_rule_expiry_due", overdue, state="overdue")
+    out.sample("opnexus_rule_expiry_due", len(problems), state="problem")
+    out.family("opnexus_rule_review_due", "Rules whose review date is today or past.")
+    review = await notification_checks.check_rule_review_due(db)
+    out.sample("opnexus_rule_review_due", review.get("review", {}).get("count", 0))
 
 
 async def render(db: AsyncSession) -> str:
@@ -222,6 +292,8 @@ async def render(db: AsyncSession) -> str:
             out.sample("opnexus_host_compliance_findings", count, severity=severity, **labels)
 
     await _render_naming(out, db, hosts, now)
+    await _render_baselines(out, db, hosts, now)
+    await _render_governance(out, db)
 
     out.family("opnexus_pending_actions", "Deployments and operations that need attention, by kind and status.")
     counts: dict[tuple[str, str], int] = {}

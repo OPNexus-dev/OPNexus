@@ -55,6 +55,7 @@ async def test_check_nat_drift_detects_missing_port_forward(client, respx_mock):
         return_value=httpx.Response(200, json={"rows": [_pf_row("p1", "Web-Server")]})
     )
     respx_mock.get(url__regex=r".*/firewall/one_to_one/searchRule").mock(return_value=httpx.Response(200, json={"rows": []}))
+    respx_mock.get(url__regex=r".*/firewall/npt/searchRule").mock(return_value=httpx.Response(200, json={"rows": []}))
     respx_mock.get(url__regex=r".*/firewall/source_nat/searchRule").mock(return_value=httpx.Response(200, json={"rows": []}))
 
     async with SessionLocal() as db:
@@ -79,6 +80,7 @@ async def test_check_nat_drift_detects_missing_one_to_one_and_outbound(client, r
         return_value=httpx.Response(200, json={"rows": [_one_to_one_row("o1", "Public IP Mapping")]})
     )
     respx_mock.get("https://fw-b.test/api/firewall/one_to_one/searchRule").mock(return_value=httpx.Response(200, json={"rows": []}))
+    respx_mock.get(url__regex=r".*/firewall/npt/searchRule").mock(return_value=httpx.Response(200, json={"rows": []}))
     respx_mock.get("https://fw-a.test/api/firewall/source_nat/searchRule").mock(
         return_value=httpx.Response(200, json={"rows": [_outbound_row("s1", "Default Outbound")]})
     )
@@ -104,6 +106,7 @@ async def test_check_nat_drift_no_drift_when_identical(client, respx_mock):
     same_pf = {"rows": [_pf_row("p1", "Web-Server")]}
     respx_mock.get(url__regex=r".*/firewall/d_nat/searchRule").mock(return_value=httpx.Response(200, json=same_pf))
     respx_mock.get(url__regex=r".*/firewall/one_to_one/searchRule").mock(return_value=httpx.Response(200, json={"rows": []}))
+    respx_mock.get(url__regex=r".*/firewall/npt/searchRule").mock(return_value=httpx.Response(200, json={"rows": []}))
     respx_mock.get(url__regex=r".*/firewall/source_nat/searchRule").mock(return_value=httpx.Response(200, json={"rows": []}))
 
     async with SessionLocal() as db:
@@ -123,6 +126,7 @@ async def test_check_nat_drift_ignores_automatic_rules(client, respx_mock):
     )
     respx_mock.get("https://fw-b.test/api/firewall/d_nat/searchRule").mock(return_value=httpx.Response(200, json={"rows": []}))
     respx_mock.get(url__regex=r".*/firewall/one_to_one/searchRule").mock(return_value=httpx.Response(200, json={"rows": []}))
+    respx_mock.get(url__regex=r".*/firewall/npt/searchRule").mock(return_value=httpx.Response(200, json={"rows": []}))
     respx_mock.get(url__regex=r".*/firewall/source_nat/searchRule").mock(return_value=httpx.Response(200, json={"rows": []}))
 
     async with SessionLocal() as db:

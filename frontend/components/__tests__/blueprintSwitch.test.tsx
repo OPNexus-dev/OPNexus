@@ -48,7 +48,7 @@ describe("switch off (the default)", () => {
     const sub = await subNav();
     await waitFor(() => expect(s.governanceCalls).toBeGreaterThan(0));
     await act(async () => {});
-    expect(hrefs(sub)).toEqual(["/rules", "/analysis", "/policy-hierarchy", "/groups", "/aliases", "/nat"]);
+    expect(hrefs(sub)).toEqual(["/rules", "/analysis", "/policy-hierarchy", "/groups", "/aliases", "/categories", "/nat"]);
     expect(navGroups.flatMap((g) => g.items).some((i) => i.href === "/blueprints")).toBe(false);
   });
 
@@ -89,7 +89,7 @@ describe("switch on", () => {
     setViewport(1440);
     render(<Nav />);
     await waitFor(() => expect(document.querySelector('a[href="/blueprints"]')).not.toBeNull());
-    expect(hrefs(await subNav())).toEqual(["/rules", "/analysis", "/policy-hierarchy", "/groups", "/aliases", "/nat", "/blueprints"]);
+    expect(hrefs(await subNav())).toEqual(["/rules", "/analysis", "/policy-hierarchy", "/groups", "/aliases", "/categories", "/nat", "/blueprints"]);
     expect(blueprintsNavItem.href).toBe("/blueprints");
   });
 

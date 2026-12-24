@@ -12,12 +12,13 @@ from app.errors import ErrorCode, api_error
 from app.models.alias import FirewallAlias
 from app.models.host import OpnsenseHost
 from app.models.host_variable import HostVariable
+from app.models.npt import NptRule
 from app.models.one_to_one import OneToOneRule
 from app.models.outbound_nat import OutboundNatRule
 from app.models.policy import DeviceGroup
 from app.models.port_forward import PortForwardRule
 from app.models.rule import FirewallRule
-from app.services import alias_deploy_service, edit_version, one_to_one_deploy_service, outbound_nat_deploy_service
+from app.services import alias_deploy_service, edit_version, npt_deploy_service, one_to_one_deploy_service, outbound_nat_deploy_service
 from app.services import port_forward_deploy_service, rule_deploy_service, variables_service
 from app.services.interface_service import get_interfaces
 from app.services.opnsense_client import OpnsenseAPIError
@@ -32,6 +33,7 @@ _KINDS = (
     ("alias", FirewallAlias, alias_deploy_service),
     ("port_forward", PortForwardRule, port_forward_deploy_service),
     ("one_to_one", OneToOneRule, one_to_one_deploy_service),
+    ("npt", NptRule, npt_deploy_service),
     ("outbound_nat", OutboundNatRule, outbound_nat_deploy_service),
 )
 

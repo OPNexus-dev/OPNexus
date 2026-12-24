@@ -49,6 +49,17 @@ describe("the sync dialog's texts for the relay", () => {
   });
 });
 
+describe.each<Language>(["en", "de"])("the 'check afterwards' hint of the relay texts (%s, F-K4)", (language) => {
+  // The sync button is blocked while the source has only switched-off relays (hasync_no_relay), so a hint to "check again" there cannot be done with
+  // the button: the hints send the reader to the comparison page, named as the navigation names it.
+  it.each(["hasync.relay.staleOnPartner", "hasync.relay.processMayRun"])("%s points at the comparison page", (textKey) => {
+    const text = translate(language, textKey);
+    expect(text).not.toBe(textKey);
+    expect(text).toContain(translate(language, "nav.items.network-compare"));
+    expect(text).not.toMatch(/then check again|Prüfe danach noch einmal/);
+  });
+});
+
 describe.each<Language>(["en", "de"])("the plural texts of the relay (%s)", (language) => {
   const text = (code: string, table: string, count: number) => translateCount(language, `network.${table}.${code}`, count, { count: String(count) });
   it("a count of one is singular, anything else plural, with no (n) pseudo plural", () => {

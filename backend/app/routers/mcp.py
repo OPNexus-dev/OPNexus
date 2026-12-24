@@ -44,7 +44,13 @@ _PERSONAL_PATTERNS = tuple(re.compile(pattern) for pattern in (
     r"^/api/hosts/[^/]+/dns/localdata",
     r"^/api/hosts/[^/]+/network/undo(?:/|$)",          # P2-21: stored history values (MAC addresses, names) next to the live object
     r"^/api/hosts/[^/]+/backup-diff(?:/|$)",       # P2-18: a diff of two stored configurations: the list addresses of a blocklist policy (they can carry a token) are in them
+    r"^/api/hosts/[^/]+/baseline/diff(?:/|$)",      # 1.47 A-5: the difference of a stored configuration from its baseline: values of the configuration (the user and group names with hosts.accounts)
     r"^/api/hosts/[^/]+/backups/[^/]+",           # P2-18: one stored configuration, whole (every secret of the firewall; the listing `/backups` stays readable)
+    r"^/api/fw-accounts(?:/|$)",                       # 1.47 B-2: firewall accounts (names, e-mail, SSH key fingerprints) are personal data
+    r"^/api/fw-groups(?:/|$)",
+    r"^/api/hosts/[^/]+/accounts(?:/|$)",
+    r"^/api/approvals(?:/|$)",                         # late review L5: the request of an account change carries the e-mail address and the note of the person in its field table, the list the names
+    r"^/api/fleet-settings/accounts(?:/|$)",           # 1.47 A-7: the user and group names of every firewall (the rest of the fleet matrix holds no personal data)
     r"^/api/hosts/[^/]+/network/item/dns_dnsbl(?:/|$)",       # P2-18: one blocklist policy as the firewall holds it, with the list URLs (they can carry a token)
 ))
 

@@ -17,12 +17,12 @@ _REDACTED = "[redacted]"
 
 # Field names whose value is (or may be) secret material.
 _SECRET_KEY = re.compile(
-    r"pass|secret|psk|pre_?shared|private|prv|token|api_?key|apikey|credential|auth|crt|cert|\bkey\b|_key|key_|tls_?key",
+    r"pass|secret|psk|pre_?shared|private|prv|token|api_?key|apikey|credential|auth|crt|cert|\bkey\b|_key|key_|tls_?key|(?<![a-z])otp(?![a-z])|seed",
     re.IGNORECASE,
 )
 _PEM = re.compile(r"-----BEGIN [A-Z0-9 ]+-----.*?(?:-----END [A-Z0-9 ]+-----|$)", re.DOTALL)
 # key=value / key: value pairs in non-JSON text
-_PAIR = re.compile(r"(?i)\b([\w.\-]*(?:pass|secret|psk|token|private|api_?key|key)[\w.\-]*)\b([\"']?\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;&]+)")
+_PAIR = re.compile(r"(?i)\b([\w.\-]*(?:pass|secret|psk|token|private|api_?key|key|otp_|seed)[\w.\-]*)\b([\"']?\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;&]+)")
 
 
 # Keys under which OPNsense lists per-field validation errors
@@ -33,7 +33,7 @@ _PAIR = re.compile(r"(?i)\b([\w.\-]*(?:pass|secret|psk|token|private|api_?key|ke
 # "[redacted]"). Real secret names (psk, key, password, ...) still do.
 _VALIDATION_KEYS = {"validations", "validation"}
 _SECRET_KEY_IN_VALIDATIONS = re.compile(
-    r"pass|secret|psk|pre_?shared|private|prv|token|api_?key|apikey|credential|\bkey\b|_key|key_|tls_?key",
+    r"pass|secret|psk|pre_?shared|private|prv|token|api_?key|apikey|credential|\bkey\b|_key|key_|tls_?key|(?<![a-z])otp(?![a-z])|seed",
     re.IGNORECASE,
 )
 # Fields of Unbound whose NAME contains "private" but which hold a list of address ranges / domains, not a secret ("advanced.privateaddress"):
@@ -62,6 +62,12 @@ def _scrub_text(text: str) -> str:
     return _PAIR.sub(lambda m: f"{m.group(1)}{m.group(2)}{_REDACTED}", _PEM.sub(_REDACTED, text))
 
 
+def scrub_text(text: str) -> str:
+    """The secret-bearing parts of a longer free text (PEM blocks, ``name=value`` pairs with a secret-like name) replaced; nothing else changes
+    (no cut, line breaks stay). For text that is kept whole, such as a firmware log (services/firmware_log_service.py)."""
+    return _scrub_text(text or "")
+
+
 def redact_text(text: str, *known_secrets: str | None) -> str:
     """Return a bounded, secret-free rendering of an upstream response body."""
     text = text or ""
@@ -85,12 +91,34 @@ def redact_data(data: Any, *known_secrets: str | None) -> str:
     return redact_text(json.dumps(data, ensure_ascii=False, default=str), *known_secrets)
 
 
+# The last part of a change row's field name (``local.auth``, ``psk.keyType``) that only NAMES a setting and never holds a secret: "authentication" is the method (pubkey, psk,
+# eap), "key type" the kind of pre-shared key, the identities and the description are labels. The broad pattern above matches them through "auth" / "key" / the section
+# "psk" in front (RV23: the approver saw "[redacted]" for them). Secrets stay hidden by name: password, psk, secret, key material, token, ...
+_PLAIN_FIELD_NAMES = {"auth", "authentication", "authmethod", "keytype", "keysize", "keylength", "type", "ident", "remoteident", "localident", "identity", "id", "description", "descr",
+                      "enabled", "mode", "version"}
+
+
+def _secret_field(field: str) -> bool:
+    """Whether a change row with this FIELD NAME holds a secret (broad pattern, minus the names that only describe a setting)."""
+    last = re.sub(r"[^a-z0-9]", "", field.rsplit(".", 1)[-1].lower())
+    if last in _PLAIN_FIELD_NAMES:
+        return False
+    return _SECRET_KEY.search(field) is not None
+
+
+def _is_count_row(row: dict) -> bool:
+    """A change row that is only a number: ``kind == "count"`` AND before/after really are whole numbers (or empty). A row that merely CLAIMS to be a count
+    but carries text stays hidden under a secret-looking field name (RV2). ``bool`` is not a number here."""
+    return row.get("kind") == "count" and all(row.get(k) is None or (isinstance(row.get(k), int) and not isinstance(row.get(k), bool)) for k in ("before", "after"))
+
+
 def scrub(data: Any) -> Any:
     """A parsed JSON structure with every value whose key looks secret replaced (the structure is kept, unlike ``redact_data``).
     Also the ``before``/``after`` of a ``{"field": ..., "before": ..., "after": ...}`` change row whose FIELD NAME looks secret."""
     def walk(value: Any) -> Any:
         if isinstance(value, dict):
-            hidden = isinstance(value.get("field"), str) and _SECRET_KEY.search(value["field"]) is not None
+            # A row of kind "count" holds only a number (the SSH keys of an account are shown as how many): nothing to hide, and "[redacted] keys" reads as NaN.
+            hidden = isinstance(value.get("field"), str) and _secret_field(value["field"]) and not _is_count_row(value)
             return {k: (_REDACTED if hidden and k in ("before", "after") and v not in (None, "") else walk(v)) for k, v in value.items()}
         if isinstance(value, list):
             return [walk(v) for v in value]

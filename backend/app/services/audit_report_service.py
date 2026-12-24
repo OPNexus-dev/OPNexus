@@ -19,12 +19,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.audit import AuditEvent
 from app.services.audit_group_service import Step, summarize
+from app.services.audit_service import PERSONAL_KINDS
 
 MAX_OPERATIONS = 5000
 # Operations that do not change anything even though the middleware records them as writes.
 NOT_A_CHANGE = {("auth", "login"), ("auth", "logout")}
 # Results of attempts that were turned away: nothing happened.
-REFUSED = {"rejected", "denied"}
+REFUSED = {"rejected", "denied", "awaiting_approval"}
 _CHUNK = 1000  # ids per IN (...) query, far below the driver's parameter limit
 
 CSV_COLUMNS = ["started_at", "ended_at", "actor", "kind", "action", "object", "objects", "firewalls", "result", "comment", "message", "steps", "operation_id"]
@@ -32,8 +33,10 @@ CSV_COLUMNS = ["started_at", "ended_at", "actor", "kind", "action", "object", "o
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 
-def _matching(since: datetime | None, until: datetime | None, host_id: str | None, actor: str | None, kind: str | None) -> list:
+def _matching(since: datetime | None, until: datetime | None, host_id: str | None, actor: str | None, kind: str | None, host_ids: list[str] | None = None) -> list:
     clauses = []
+    if host_ids is not None:
+        clauses.append(AuditEvent.host_id.in_(host_ids))     # the firewalls of a device group (a scheduled report, 1.47 A-8); an empty list matches nothing
     if since:
         clauses.append(AuditEvent.created_at >= since)
     if until:
@@ -45,9 +48,9 @@ def _matching(since: datetime | None, until: datetime | None, host_id: str | Non
 
 
 async def change_report(db: AsyncSession, *, since: datetime | None, until: datetime | None = None, host_id: str | None = None,
-                        actor: str | None = None, kind: str | None = None, include_refused: bool = False) -> dict:
+                        actor: str | None = None, kind: str | None = None, include_refused: bool = False, host_ids: list[str] | None = None, sees_accounts: bool = True) -> dict:
     """Operations (newest first) with at least one step that matches the filters; each is summarised from ALL its steps."""
-    clauses = _matching(since, until, host_id, actor, kind)
+    clauses = _matching(since, until, host_id, actor, kind, host_ids)
     matching = (select(AuditEvent.correlation_id.label("cid"), func.min(AuditEvent.created_at).label("started"))
                 .where(*clauses).group_by(AuditEvent.correlation_id).subquery())
     # One more than the cap tells "exactly the cap" from "cut".
@@ -64,8 +67,8 @@ async def change_report(db: AsyncSession, *, since: datetime | None, until: date
                    AuditEvent.details["comment"].as_string().label("comment"))
             .where(AuditEvent.correlation_id.in_(ids[start:start + _CHUNK])).order_by(AuditEvent.created_at.asc(), AuditEvent.id.asc()))
         for r in rows:
-            steps[r.correlation_id].append(Step(r.created_at, r.actor, r.kind, r.action, r.status, r.entity_id, r.entity_name,
-                                                r.host_id, r.host_name, r.message, r.comment))
+            steps[r.correlation_id].append(Step(r.created_at, r.actor, r.kind, r.action, r.status, r.entity_id,
+                                                r.entity_name if sees_accounts or r.kind not in PERSONAL_KINDS else None, r.host_id, r.host_name, r.message, r.comment))
 
     items = []
     skipped = {"not_a_change": 0, "refused": 0}

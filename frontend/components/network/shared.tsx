@@ -9,7 +9,9 @@ import { HostNetwork, NetworkAction, NetworkKind } from "@/lib/api";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 
 // hostId/hostName are set when the dialog targets another node than the one on screen (transfer to a cluster partner).
-export type Change = { kind: NetworkKind; action: NetworkAction; uuid?: string; preset?: Record<string, string>; hostId?: string; hostName?: string };
+export type Change = { kind: NetworkKind; action: NetworkAction; uuid?: string; preset?: Record<string, string>; hostId?: string; hostName?: string;
+  /** The firewalls this dialog was handed on from ("Transfer to ..."): none of them is offered as a target again (RV29). */
+  from?: { id: string; name: string }[] };
 export type OpenChange = (change: Change) => void;
 export type TableProps = { network: HostNetwork; onChange: OpenChange; readOnly: boolean };
 

@@ -23,10 +23,30 @@ INTENDED: dict[tuple, str] = {
        for path in ("/api/rules/{rule_id}/lifecycle/expiry", "/api/rules/{rule_id}/lifecycle/retry-expiry") for scope in (None, "deploy")},
 }
 
+# 1.47 (B-4): starting and resuming a plugin job writes to firewalls: it needs maintenance.execute (deploy tier), so with "operators may deploy" off
+# only an administrator does it (the old rules had no way to say so for a path that is no deploy).
+INTENDED.update({("POST", f"/api/plugin-jobs/{{job_id}}/{step}", "operator", scope, False): "plugin jobs are started and resumed with maintenance.execute"
+                 for step in ("start", "resume") for scope in (None, "deploy")})
+
+# 1.47 (A-13): the same for a settings roll-out: the start and the resume write to firewalls and need hosts.operate (deploy tier).
+INTENDED.update({("POST", f"/api/setting-rollouts/{{job_id}}/{step}", "operator", scope, False): "settings roll-outs are started and resumed with hosts.operate"
+                 for step in ("start", "resume") for scope in (None, "deploy")})
+
+# 1.47 B-3b: an IDS/IPS roll-out in waves and "load rules now" write to firewalls (ids.deploy): with "operators may deploy" off only an administrator
+# starts, advances, resumes or aborts a run or loads rules; the old rules know no such path below /api/ids or /api/hosts/.../ids.
+INTENDED.update({("POST", f"/api/ids/rollouts/{{job_id}}/{step}", "operator", scope, False): "IDS roll-outs in waves need ids.deploy"
+                 for step in ("start", "advance", "resume", "abort") for scope in (None, "deploy")})
+INTENDED.update({("POST", "/api/hosts/{host_id}/ids/rules-update", "operator", scope, False): "loading IDS rules now needs ids.deploy" for scope in (None, "deploy")})
+
 # R20 (1.43): the preview of a new firewall's set-up is a POST that only reads (it carries no body and changes nothing): whoever may read may
 # ask it, and so may a read token. The old rules know the path as nothing.
 INTENDED.update({("POST", "/api/blueprint-runs/{run_id}/preview", role, scope, may_deploy): "a POST that only reads (R20 preview)"
                  for role, scopes in (("admin", ("read",)), ("operator", ("read",)), ("read_only", (None, "read"))) for scope in scopes for may_deploy in (True, False)})
+
+# RV29: "does this object exist on the firewall" is a POST that only reads (one live search, it carries the fields only to compare them): whoever may read the network
+# may ask it, a read token too. The old rules know the path as nothing.
+INTENDED.update({("POST", "/api/hosts/{host_id}/network/exists", role, scope, may_deploy): "a POST that only reads (RV29 exists check)"
+                 for role, scope, may_deploy in (("admin", "read", True), ("operator", "read", True), ("operator", "read", False), ("read_only", None, True), ("read_only", "read", True))})
 
 # R20 (1.43): the steps of a set-up run (start, advance, confirm, verify, abort) are a person's decisions: session only, so no token of any scope
 # may take them (the old rules let a deploy or admin token do any write below /api). Start, advance, verify and abort also need policy.deploy,
@@ -38,8 +58,57 @@ INTENDED.update({("POST", f"/api/blueprint-runs/{{run_id}}/{step}", role, scope,
 INTENDED.update({("POST", f"/api/blueprint-runs/{{run_id}}/{step}", "operator", None, False): "set-up steps need policy.deploy"
                  for step in ("start", "advance", "verify", "abort")})
 
+# 1.47 B-6: NPTv6 is a new kind of central NAT rule. Deleting one takes the rule off the firewalls (policy.deploy), so with "operators may deploy"
+# off only an administrator does it, like the other NAT kinds' deploy; the old rules list the kinds of NAT by name and do not know this path.
+INTENDED.update({("DELETE", "/api/npt/{rule_id}", "operator", scope, False): "deleting an NPTv6 rule rolls out to the firewalls: needs policy.deploy"
+                 for scope in (None, "deploy")})
+
+# 1.47 B-1a: the same for a category (the central object of the firewall's categories).
+INTENDED.update({("DELETE", "/api/categories/{category_id}", "operator", scope, False): "deleting a category takes it off the firewalls: needs policy.deploy"
+                 for scope in (None, "deploy")})
+
+# 1.47 B-3: an IDS/IPS profile is rolled out with ids.deploy. Undoing a confirmed roll-out writes the firewall again, so it needs ids.deploy too and with
+# "operators may deploy" off only an administrator does it; the old rules know no path ending in /undo below /api/ids.
+INTENDED.update({("POST", "/api/ids/profiles/{profile_id}/deployments/{host_id}/undo", "operator", scope, False): "undoing an IDS/IPS roll-out writes the firewall: needs ids.deploy"
+                 for scope in (None, "deploy")})
+
+# 1.47 A-12: fixing a deviation from the baseline writes to the firewalls (policy.deploy), so with "operators may deploy" off only an administrator
+# does it; the old rules list the rollout paths by name and do not know this one.
+INTENDED.update({("POST", "/api/hosts/{host_id}/baseline/fix", "operator", scope, False): "fixing a deviation rolls out to the firewall: needs policy.deploy"
+                 for scope in (None, "deploy")})
+
 # Which token scopes an account of a role can create (routers/tokens.py): the role caps the scope.
 SCOPES = {"admin": (None, "read", "deploy", "admin"), "operator": (None, "read", "deploy"), "read_only": (None, "read")}
+
+# 1.47 B-2a: the firewall accounts and groups. Reading them is personal data (hosts.accounts, "secret": no token below admin holds it); changing a draft is accounts.write
+# (prepare tier, "secret" too: a deploy token does not hold it); everything that changes a firewall is accounts.deploy (admin only: not even an operator with the governance
+# switch on, "secret" too). The old rules let every role read every GET and let any write token write anywhere below /api.
+_ACCOUNT_GET = [("GET", p) for p in (
+    "/api/fw-accounts", "/api/fw-accounts/fleet", "/api/fw-accounts/unmanaged", "/api/fw-accounts/{account_id}", "/api/fw-accounts/{account_id}/preview",
+    "/api/fw-accounts/{account_id}/revisions", "/api/fw-accounts/{account_id}/target-check", "/api/fw-accounts/{account_id}/hosts/{host_id}/api-keys",
+    "/api/fw-accounts/{account_id}/secret-tickets",
+    "/api/fw-groups", "/api/fw-groups/{group_id}/preview", "/api/fw-groups/{group_id}/revisions", "/api/fw-groups/{group_id}/target-check",
+    "/api/hosts/{host_id}/accounts/live", "/api/hosts/{host_id}/accounts/privileges")]
+_ACCOUNT_WRITE = [("POST", "/api/fw-accounts"), ("POST", "/api/fw-accounts/adopt"), ("POST", "/api/fw-accounts/adopt-all"), ("PUT", "/api/fw-accounts/{account_id}"),
+                  ("DELETE", "/api/fw-accounts/{account_id}"), ("POST", "/api/fw-accounts/{account_id}/deployments/{host_id}/release"), ("POST", "/api/fw-groups"),
+                  ("PUT", "/api/fw-groups/{group_id}"), ("DELETE", "/api/fw-groups/{group_id}"), ("POST", "/api/fw-groups/{group_id}/ensure"),
+                  ("POST", "/api/fw-groups/{group_id}/deployments/{host_id}/release")]
+_ACCOUNT_DEPLOY = [("POST", f"/api/fw-accounts/{{account_id}}/{p}") for p in ("deploy", "confirm", "deployments/{host_id}/remove", "deployments/{host_id}/retry-rollback",
+                                                                             "scramble-password", "otp/remove", "hosts/{host_id}/api-keys/revoke",
+                                                                             "password", "otp/new", "hosts/{host_id}/api-keys", "secret-tickets")] \
+    + [("POST", f"/api/fw-groups/{{group_id}}/{p}") for p in ("deploy", "confirm", "deployments/{host_id}/remove", "deployments/{host_id}/retry-rollback")]
+INTENDED.update({(m, p, role, scope, may_deploy): "firewall account names are personal data: tokens below admin never hold hosts.accounts (B-2a)"
+                 for m, p in _ACCOUNT_GET for role in SCOPES for scope in ("read", "deploy") if scope in SCOPES[role] for may_deploy in (True, False)})
+INTENDED.update({(m, p, "admin", "deploy", True): "accounts.write is secret: a deploy token does not hold it (B-2a)" for m, p in _ACCOUNT_WRITE})
+INTENDED.update({(m, p, "operator", "deploy", may_deploy): "accounts.write is secret: a deploy token does not hold it (B-2a)" for m, p in _ACCOUNT_WRITE for may_deploy in (True, False)})
+INTENDED.update({(m, p, "admin", "deploy", True): "accounts.deploy is secret: a deploy token does not hold it (B-2a)" for m, p in _ACCOUNT_DEPLOY})
+INTENDED.update({(m, p, "operator", scope, may_deploy): "rolling accounts out is for administrators only (B-2a, F-B2-3)"
+                 for m, p in _ACCOUNT_DEPLOY for scope in (None, "deploy") for may_deploy in (True, False)})
+
+# 1.47 B-2b: a password, a new second-factor seed and a new API key are a person's act at a browser: session only (route flag s), so not even an admin-scope token takes them
+# (the old rules let an admin token write anywhere below /api). The ticket for such an action (B-2c) holds no secret and is an ordinary accounts.deploy route.
+INTENDED.update({("POST", p, "admin", "admin", True): "a secret action is session only (B-2b)"
+                 for p in ("/api/fw-accounts/{account_id}/password", "/api/fw-accounts/{account_id}/otp/new", "/api/fw-accounts/{account_id}/hosts/{host_id}/api-keys")})
 
 # R18: whoever may read sees whether a change needs a second person (approvals.read is a read right); the old rules kept /api/settings/* for admins.
 INTENDED.update({("GET", "/api/settings/approvals", role, scope, may_deploy): "approvals.read is a read-tier right (DESIGN-APPROVAL 4)"
@@ -64,6 +133,16 @@ INTENDED.update({("POST", "/api/hosts/{host_id}/dns/refresh", role, scope, may_d
 INTENDED.update({("GET", path, role, scope, may_deploy): "leases are personal data: tokens below admin never hold them (F2)"
                  for path in ("/api/hosts/{host_id}/dhcp/leases", "/api/hosts/{host_id}/dns/localdata", "/api/addresses/leases",
                          "/api/hosts/{host_id}/csv/kea_reservation", "/api/hosts/{host_id}/csv/dhcp_host", "/api/hosts/{host_id}/csv/isc_staticmap")      # P2-19: the CSV exports of devices; P2-12: the effective local data holds DHCP client names too; /api/addresses/leases is the live lease search of the address overview (P2-11)
+                 for role in SCOPES for scope in ("read", "deploy") if scope in SCOPES[role] for may_deploy in (True, False)})
+
+# 1.47 A-7: the user and group names of the firewalls (the fleet settings matrix) are personal data like the lease table: hosts.accounts is "secret", so no token below
+# scope admin holds it (the old rules let any token read any GET).
+INTENDED.update({("GET", "/api/fleet-settings/accounts", role, scope, may_deploy): "firewall account names are personal data: tokens below admin never hold them (A-7)"
+                 for role in SCOPES for scope in ("read", "deploy") if scope in SCOPES[role] for may_deploy in (True, False)})
+
+# 1.47 A-8: the planned reports hold recipient addresses: reports.read is "secret", so no token below scope admin holds it (the old rules let any token read any GET).
+INTENDED.update({("GET", path, role, scope, may_deploy): "report recipients are personal data: tokens below admin never hold them (A-8)"
+                 for path in ("/api/report-schedules", "/api/report-schedules/summary")
                  for role in SCOPES for scope in ("read", "deploy") if scope in SCOPES[role] for may_deploy in (True, False)})
 
 # P2-06 (1.44): the bulk change writes like a single network change (policy.deploy, an approval-register route), so with "operators may deploy"
@@ -96,6 +175,21 @@ INTENDED.update({("POST", "/api/hosts/{host_id}/dhcp/leases/delete", "operator",
 # ... and its preview only reads the lease table (hosts.leases: every role in a browser session, no token below admin), like the lease table itself; the old
 # rules know it as a write below /api.
 INTENDED.update({("POST", "/api/hosts/{host_id}/dhcp/leases/delete/preview", role, scope, may_deploy): "the preview reads the lease table (personal data, secret right)"
+                 for role in SCOPES for scope in SCOPES[role] for may_deploy in (True, False)})
+
+
+# 1.47 A-15: the own dashboard layout is a display setting like the theme (SELF): every role reads and saves its own, also with a token that may
+# read or write display settings; the old rules kept everything below /api/settings/ for administrators.
+INTENDED.update({(method, "/api/settings/dashboard", role, scope, may_deploy): "the own dashboard layout is self-service (A-15)"
+                 for method in ("GET", "PUT") for role in SCOPES for scope in SCOPES[role] for may_deploy in (True, False)})
+
+# ... and the stored defaults for roles and everyone are read with settings.view (the old rules let any session read a GET below /api/settings).
+INTENDED.update({("GET", "/api/settings/dashboard-defaults", role, scope, may_deploy): "the dashboard defaults need settings.view (A-15)"
+                 for role in SCOPES for scope in SCOPES[role] for may_deploy in (True, False)})
+
+# 1.47 A-11: the Git export settings show the address of the remote: settings.view (administrators only), like the other settings pages. The old rules
+# kept the settings pages they list by name for administrators and let any session read a GET below /api/settings that they do not know.
+INTENDED.update({("GET", "/api/settings/git-export", role, scope, may_deploy): "the Git export settings need settings.view (A-11)"
                  for role in SCOPES for scope in SCOPES[role] for may_deploy in (True, False)})
 
 

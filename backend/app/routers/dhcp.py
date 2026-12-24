@@ -86,6 +86,13 @@ async def dhcp_leases_list(host_id: uuid.UUID, request: Request, db: AsyncSessio
         raise api_error(429, ErrorCode.DHCP_LEASES_THROTTLED, wait=wait)
     services = await dhcp_service.detect(host)
     listed = await dhcp_leases.leases(host, services)
+    if not listed.rows and not dhcp_leases.claim(host.id, "dhcp_fresh", dhcp_leases.FRESH_THROTTLE_SECONDS):
+        # F-D3: an empty table may rest on a cached detection that is out of date (Kea switched on since, cached for 300 s): read the detection fresh
+        # (the limit of `?fresh=1`: at most every 30 s per firewall) and ask again when the services are not what they were.
+        again = await dhcp_service.detect(host, fresh=True)
+        if again != services:
+            services = again
+            listed = await dhcp_leases.leases(host, services)
     await dhcp_leases.audit_personal_view("leases.view", host, rows=len(listed.rows), services=dhcp_leases.read_services(services, listed))
     return listed
 

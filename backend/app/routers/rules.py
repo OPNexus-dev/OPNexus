@@ -10,18 +10,19 @@ from sqlalchemy.orm import selectinload
 
 from app.errors import ErrorCode, api_error
 from app.database import get_db
-from app.services import approval_gate
+from app.services import approval_gate, audit_service
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, RuleRevision
 from app.services.policy_service import effective_hosts, snapshot, revision, preview, policy_lock, ensure_editable, RULE_FIELDS, workflow
+from app.models.category import FirewallCategory
 from app.models.rule import FirewallRule
 from app.models.rule_deployment import RuleDeployment
 from app.schemas.rule import (BulkConfirmRequest, BulkConfirmResult, BulkDeployRequest, BulkDeployResult, BulkRuleResult,
-                              DeploymentResult, RuleCreate, RuleRead, RuleEdit, DeployApproval)
+                              DeploymentResult, RuleAdopted, RuleCreate, RuleRead, RuleEdit, DeployApproval)
 from app.services.rule_deploy_service import _build_payload as _payload_for
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services.rule_deploy_service import confirm_rule, undeploy_rule, revert_deployment
-from app.services import checked_deploy, rule_deploy_entry
+from app.services import category_assign_service, category_wire, checked_deploy, rule_deploy_entry
 from app.services import management_guard, rule_adopt_service, rule_management_guard_service, rule_overlap_service, rule_usage_service, variables_service
 from app.services.adopt_common import LINK_ERRORS, link_api_error
 from app.schemas.rule import AdoptRequest, BULK_LIMIT, UnmanagedRule
@@ -69,6 +70,7 @@ def _to_read(
         target_host_ids=[host.id for host in rule.targets],
         target_group_ids=[g.id for g in rule.groups],
         effective_host_ids=[h.id for h in effective_hosts(rule)],
+        **category_assign_service.read_fields(rule),
         deployments=[
             DeploymentResult(
                 host_id=d.host_id,
@@ -83,8 +85,12 @@ def _to_read(
 
 
 @router.get("", response_model=list[RuleRead])
-async def list_rules(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(FirewallRule).options(*_load_options()))
+async def list_rules(category: uuid.UUID | None = None, db: AsyncSession = Depends(get_db)):
+    """``?category=<id>``: only the rules that carry this category (database only)."""
+    query = select(FirewallRule).options(*_load_options())
+    if category is not None:
+        query = query.where(FirewallRule.categories.any(FirewallCategory.id == category))
+    result = await db.execute(query)
     rules = result.scalars().unique().all()
     lifecycle = await rule_lifecycle_store.read_map(db)   # empty while the rule lifecycle is off
     return [_to_read(rule, rule.targets, rule.deployments, lifecycle.get(rule.id)) for rule in rules]
@@ -110,7 +116,7 @@ async def list_unmanaged_rules(host_id: uuid.UUID, db: AsyncSession = Depends(ge
         raise api_error(502, ErrorCode.HOST_REQUEST_FAILED, host=host.name) from exc
 
 
-@router.post("/adopt", response_model=RuleRead, status_code=201)
+@router.post("/adopt", response_model=RuleAdopted, status_code=201)
 async def adopt_rule(payload: AdoptRequest, db: AsyncSession = Depends(get_db)):
     """Takes over a hand-made rule. Writes nothing to the firewall."""
     await policy_lock(db)
@@ -132,19 +138,21 @@ async def adopt_rule(payload: AdoptRequest, db: AsyncSession = Depends(get_db)):
         raise link_api_error(exc) from exc
     except OpnsenseAPIError as exc:
         raise api_error(502, ErrorCode.HOST_REQUEST_FAILED, host=host.name) from exc
+    kept = list(getattr(rule, "adopt_kept", []))
     await db.commit()
     # The new object sits in the session without its relationships loaded; db.get() would return it as-is.
     rule = (await db.execute(
         select(FirewallRule).where(FirewallRule.id == rule.id).options(*_load_options())
         .execution_options(populate_existing=True)
     )).scalar_one()
-    return _to_read(rule, rule.targets, rule.deployments)
+    return RuleAdopted(**_to_read(rule, rule.targets, rule.deployments).model_dump(), kept=kept)
 
 
 @router.post("", response_model=RuleRead, status_code=201)
 async def create_rule(payload: RuleCreate, db: AsyncSession = Depends(get_db)):
     await policy_lock(db)
     hosts, groups = await resolve_targets(db, payload)
+    categories = await category_assign_service.resolve(db, payload.category_ids)
 
     rule = FirewallRule(
         description=payload.description,
@@ -163,6 +171,7 @@ async def create_rule(payload: RuleCreate, db: AsyncSession = Depends(get_db)):
         targets=hosts,
         groups=groups,
     )
+    category_assign_service.assign(rule, categories)
     db.add(rule)
     await db.flush()
     revision(db, rule, "Regel angelegt")
@@ -306,11 +315,23 @@ async def _refuse_unacknowledged_removal(db: AsyncSession, rule: FirewallRule, h
 
 
 @router.delete("/{rule_id}", status_code=204)
-async def delete_rule(rule_id: uuid.UUID, acknowledge_management_risk: bool = False, db: AsyncSession = Depends(get_db)):
+async def delete_rule(rule_id: uuid.UUID, acknowledge_management_risk: bool = False, keep_on_firewalls: bool = False, db: AsyncSession = Depends(get_db)):
+    """Delete the central rule. By default the rule is taken off every firewall it is on. ``keep_on_firewalls``: let go of it (U1) - the central rule goes, the rule stays on
+    the firewalls as it is, nothing is sent to them (the way out for a rule that was adopted from a firewall only to look at it)."""
     rule = await _load_rule(db, rule_id)
     await approval_gate.enforce("rules.delete", db, rule)
     if any(d.status in ("pending", "revert_failed") for d in rule.deployments):
         raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_KLAEREN)
+    if keep_on_firewalls:
+        # Letting go also drops the deployment rows, so the revert sweeper would never see them: refuse while any of them still has its automatic revert armed
+        # (a failed positioning stays "error" + armed on purpose) - the unconfirmed rule would stay on the firewall untracked.
+        if any(d.revert_deadline is not None for d in rule.deployments):
+            raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_KLAEREN)
+        kept = sorted(d.host.name for d in rule.deployments if d.host is not None and d.opnsense_rule_uuid)
+        await audit_service.persist(kind="rule", action="delete", status="ok", entity_id=str(rule.id), entity_name=rule.description, details={"kept_on_firewalls": kept})
+        await db.delete(rule)
+        await db.commit()
+        return
     await _refuse_unacknowledged_removal(db, rule, _removal_hosts(rule, "delete", None), acknowledge_management_risk)
     try:
         await undeploy_rule(db, rule)
@@ -336,11 +357,13 @@ async def edit_rule(rule_id: uuid.UUID, payload: RuleEdit, db: AsyncSession = De
     if rule.updated_at != payload.expected_updated_at:
         raise api_error(409, ErrorCode.REGEL_WURDE_INZWISCHEN_GEAENDERT_NEU_LADEN_UND_AENDERUNGEN_BF51B6B0)
     hosts, groups = await resolve_targets(db, payload)
+    categories = await category_assign_service.resolve(db, payload.category_ids)
     if not await db.scalar(select(RuleRevision.id).where(RuleRevision.rule_id == rule.id).limit(1)):
         revision(db, rule, "Vor erster Bearbeitung")
     for field in RULE_FIELDS:
         setattr(rule, field, getattr(payload, field))
     rule.targets, rule.groups = hosts, groups
+    category_assign_service.assign(rule, categories)
     # Association-only changes must also invalidate optimistic edits.
     from datetime import datetime, timezone
     rule.updated_at = datetime.now(timezone.utc)
@@ -351,7 +374,15 @@ async def edit_rule(rule_id: uuid.UUID, payload: RuleEdit, db: AsyncSession = De
 
 @router.get("/{rule_id}/preview")
 async def preview_rule(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
-    return preview(await _load_rule(db, rule_id))
+    rule = await _load_rule(db, rule_id)
+    plan = preview(rule)
+    if rule.categories_managed:       # database only; the key is only there for a rule that carries categories, other previews stay as they were
+        await category_wire.name_changes(db, plan)
+        blocks = await category_wire.preview_blocks(db, rule, [h for h in effective_hosts(rule) if h.enabled])
+        plan["category_blocks"] = blocks
+        if blocks:
+            plan["can_deploy"] = False
+    return plan
 
 
 @router.get("/{rule_id}/overlap")

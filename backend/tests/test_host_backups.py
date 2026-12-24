@@ -80,3 +80,17 @@ async def test_trigger_backup_host_unreachable_returns_502(client, respx_mock):
 
     resp = await client.post(f"/api/hosts/{host_id}/backups")
     assert resp.status_code == 502
+
+
+@pytest.mark.asyncio
+async def test_rv7_a1_backing_up_now_is_filed_with_the_backups_and_baselines(client, respx_mock):
+    """RV6 A1: like "Compare now" and "Download", the audit entry of "Back up now" is a backup entry, not host maintenance."""
+    from sqlalchemy import select
+    from app.database import SessionLocal
+    from app.models.audit import AuditEvent
+    host_id = await _create_host(client, respx_mock, "fw-bk-a1", "https://fw-bk-a1.test")
+    respx_mock.get("https://fw-bk-a1.test/api/core/backup/download/this").mock(return_value=httpx.Response(200, content=b"<opnsense/>"))
+    assert (await client.post(f"/api/hosts/{host_id}/backups")).status_code == 201
+    async with SessionLocal() as db:
+        kinds = {e.kind for e in (await db.scalars(select(AuditEvent).where(AuditEvent.action == "backups", AuditEvent.host_id == host_id))).all()}
+    assert kinds == {"backup"}

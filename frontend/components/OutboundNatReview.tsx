@@ -5,13 +5,20 @@ import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { api, OutboundNat, OutboundNatCreate, NatPreview, OutboundNatRevision } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
+import { useCan } from "@/lib/usePermissions";
+import { WriteLock } from "@/components/ui/WriteLock";
 import { Modal } from "@/components/ui/Modal";
+import { deployToast } from "@/lib/deployOutcome";
 import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/components/LanguageProvider";
+import { FirewallTwinNote } from "@/components/FirewallTwinNote";
+import { twinActionKey, twinBlocks, twinOf, useFirewallTwins, reviewActionClass } from "@/lib/firewallTwins";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { Loading } from "@/components/ui/Loading";
+import { reviewValue } from "@/lib/reviewValue";
+import { natFieldLabel } from "@/lib/natReview";
 function display(value: unknown): string { return value == null || value === "" ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value); }
 
 
@@ -29,9 +36,11 @@ export function OutboundNatReview({ rule, mode, onClose, onDeployed, onRestore, 
   const toast = useToast();
   const { t, ts, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
-  const approval = useApproval();
-  const needsApproval = approval.requires(plan?.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id));
-  const fieldLabel = (field: string) => (`fields.${field}` !== t(`fields.${field}`) ? t(`fields.${field}`) : field);
+  const approval = useApproval({ onAsk: () => setBusy(false) });
+  const canDeploy = useCan("policy.deploy");
+  const twins = useFirewallTwins(() => api.outboundNatTwins(rule.id), `${rule.id}:${reload}`, mode === "preview");
+  const needsApproval = approval.requires(plan?.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id), "policy");
+  const fieldLabel = (field: string) => natFieldLabel(t, field, true);          // readable names instead of the draft's field names (RV18a, B1)
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -53,7 +62,7 @@ export function OutboundNatReview({ rule, mode, onClose, onDeployed, onRestore, 
   async function push() {
     if (!plan) return;
     setBusy(true); setError(null);
-    try { const out = await approval.guard(() => api.deployOutboundNat(rule.id, plan.token)); if (out.pending) return; toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed(); }
+    try { const out = await approval.guard(() => api.deployOutboundNat(rule.id, plan.token)); if (out.pending) return; deployToast(toast, t, t("review.rule.deployed", { name: rule.description }), out.value); onDeployed(); }
     catch (e) { setError(errorMessage(e, "review.pushFailed")); setPlan(null); onChanged(); }
     finally { setBusy(false); }
   }
@@ -83,17 +92,18 @@ export function OutboundNatReview({ rule, mode, onClose, onDeployed, onRestore, 
       {plan.warnings.map(w => <p key={w} className="rounded-lg bg-flame-50 p-3 text-sm text-flame-800">{ts(w)}</p>)}
       {plan.hosts.length === 0 && <div className="space-y-2"><p className="text-sm text-slate-500">{t("review.rule.noTargets")}</p><Button onClick={() => onRestore(rule)}>{t("review.assignTargets")}</Button></div>}
       {plan.hosts.map(h => <div key={h.host_id} className="rounded-xl border border-slate-200 p-3">
-        <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{h.host_name}</strong><span className="text-sky-700">{t(`review.actions.${h.action}`)}</span></div>
+        <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{h.host_name}</strong><span className={reviewActionClass(twinActionKey(twins, h.host_id, h.action))}>{t(`review.actions.${twinActionKey(twins, h.host_id, h.action)}`)}</span></div>
+        <FirewallTwinNote twin={twinOf(twins, h.host_id)} />
         {h.message && <p className="mt-2 break-words text-sm text-red-700">{ts(h.message)}</p>}
-        {h.can_remove && <Button className="mt-3" variant="danger" disabled={busy || loading} onClick={() => act(h, "remove")}>{t("review.removeFromHost")}</Button>}
-        {h.can_retry_rollback && <Button className="mt-3" variant="secondary" disabled={busy || loading} onClick={() => act(h, "rollback")}>{t("review.retryRollback")}</Button>}
+        {h.can_remove && <WriteLock permission="policy.deploy"><Button className="mt-3" variant="danger" disabled={busy || loading || !canDeploy} onClick={() => act(h, "remove")}>{t("review.removeFromHost")}</Button></WriteLock>}
+        {h.can_retry_rollback && <WriteLock permission="policy.deploy"><Button className="mt-3" variant="secondary" disabled={busy || loading || !canDeploy} onClick={() => act(h, "rollback")}>{t("review.retryRollback")}</Button></WriteLock>}
         {(h.action === "disabled" || (h.action === "retained" && !h.can_remove && !h.can_retry_rollback)) && <p className="mt-2 text-sm text-slate-500">{t("review.actionsRequireHost")} <Link className="text-sky-700 underline" href={`/hosts/${h.host_id}`}>{t("review.viewHost")}</Link></p>}
         {h.changes.length > 0 && h.action !== "disabled" && <table className="mt-3 w-full table-fixed text-left text-xs"><thead><tr className="text-slate-400"><th className="w-1/3">{t("review.colField")}</th><th>{t("review.colBefore")}</th><th>{t("review.colDraft")}</th></tr></thead><tbody>
-          {h.changes.map(c => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-2 pr-2">{fieldLabel(c.field)}</td><td className="break-words pr-2 text-slate-500">{display(c.before)}</td><td className="break-words text-blue-800">{display(c.after)}</td></tr>)}
+          {h.changes.map(c => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-2 pr-2">{fieldLabel(c.field)}</td><td className="break-words pr-2 text-slate-500">{reviewValue(t, c.field, c.before, display(c.before))}</td><td className="break-words text-blue-800">{reviewValue(t, c.field, c.after, display(c.after))}</td></tr>)}
         </tbody></table>}
       </div>)}
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
-      {plan.can_deploy && <div className="space-y-2"><Button disabled={busy || loading} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : "review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
+      {plan.can_deploy && <div className="space-y-2"><WriteLock permission="policy.deploy"><Button disabled={busy || loading || twinBlocks(twins) || !canDeploy} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : "review.deployNow")}</Button></WriteLock><p className="flex items-center gap-1.5 text-xs text-slate-500">{t(needsApproval ? "approvals.pushShort" : "review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
     </div>}
     {mode === "history" && !loading && <div className="space-y-3">
       <p className="flex items-center gap-1.5 text-sm font-medium text-slate-700">{t("review.historyTitle")}<InfoTip text={t("review.historyHintGroups")} /></p>

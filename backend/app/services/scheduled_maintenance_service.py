@@ -41,7 +41,7 @@ from app.models.scheduled_maintenance import ScheduledMaintenance
 from app.models.user import AdminUser
 from contextlib import contextmanager
 
-from app.services import audit_service, backup_store, ha_service, opnsense_client as client, snapshot_service
+from app.services import audit_service, backup_store, firmware_log_service, ha_service, opnsense_client as client, snapshot_service
 from app.services.host_maintenance_service import ACTIVE, ensure_no_maintenance, inspect_carp_switch, inspect_host, peers
 from app.services.host_status_service import get_statuses
 
@@ -314,6 +314,8 @@ async def _fire_one(db: AsyncSession, sched: ScheduledMaintenance) -> None:
         host_id=str(host.id), host_name=host.name, entity_id=str(op.id),
         details={"scheduled": True, "schedule_id": str(sched.id), "snapshot": state, **_rollout_details(sched)},
     )
+    # B-8: the firewall keeps only the log of its LAST firmware action; the leader loop copies it while the job runs.
+    await firmware_log_service.open_run(db, host, sched.action, sched.actor, op.id, state.get("version"))
     try:
         result = await _ACTION_FN[sched.action](host)
         op.status = "submitted"
@@ -505,6 +507,7 @@ async def _roles(db, host) -> tuple[dict, bool]:
 async def _step_handover_wait(db, sched, host, op):
     me, partner_master = await _roles(db, host)
     if me.get("status") == "online" and me.get("carp_maintenance_mode") and me.get("carp_status") == "BACKUP" and partner_master:
+        await firmware_log_service.open_run(db, host, sched.action, sched.actor, op.id, (op.snapshot or {}).get("version"))
         try:
             await _ACTION_FN[sched.action](host)
         except client.OpnsenseAPIError as exc:

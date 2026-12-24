@@ -25,6 +25,7 @@ export function Tooltip({
   className,
   disabled = false,
   focusable = false,
+  closeOnPress = true,
 }: {
   content: ReactNode;
   children: ReactNode;
@@ -33,8 +34,15 @@ export function Tooltip({
   disabled?: boolean;
   /** Make the wrapper itself tabbable — needed when the child is a disabled button. */
   focusable?: boolean;
+  /**
+   * A click on the wrapped control closes the bubble and keeps it closed until the pointer or the focus comes back from outside (RV19: after "Review & roll out"
+   * the dialog closes, the focus returns to the button, and the bubble stood over the next button for as long as the pointer rested there). `InfoTip` turns it off:
+   * for it a tap IS the way to open the text.
+   */
+  closeOnPress?: boolean;
 }) {
   const id = useId();
+  const pressed = useRef(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
   const bubbleRef = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
@@ -91,10 +99,11 @@ export function Tooltip({
       tabIndex={focusable ? 0 : undefined}
       className={clsx("inline-flex", className)}
       aria-describedby={open ? id : undefined}
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-      onFocus={() => setOpen(true)}
-      onBlur={() => setOpen(false)}
+      onClickCapture={closeOnPress ? () => { pressed.current = true; setOpen(false); } : undefined}
+      onMouseEnter={() => { pressed.current = false; setOpen(true); }}
+      onMouseLeave={() => { pressed.current = false; setOpen(false); }}
+      onFocus={() => { if (!pressed.current) setOpen(true); }}
+      onBlur={() => { pressed.current = false; setOpen(false); }}
     >
       {children}
       {open &&
@@ -121,7 +130,7 @@ export function Tooltip({
  */
 export function InfoTip({ text, label, className, size = 15 }: { text: ReactNode; label?: string; className?: string; size?: number }) {
   return (
-    <Tooltip content={text} className={className}>
+    <Tooltip content={text} className={className} closeOnPress={false}>
       <button
         type="button"
         aria-label={label ?? (typeof text === "string" ? text : undefined)}

@@ -18,7 +18,7 @@ from app.models.policy_hierarchy_rule_deployment import PolicyHierarchyRuleDeplo
 from app.models.rule import FirewallRule
 from app.models.rule_deployment import RuleDeployment
 
-_RID = re.compile(r"^[0-9a-fA-F-]{32,36}$")
+_RID = re.compile(r"^[0-9a-fA-F-]{32,36}\Z")
 
 
 def normalise(value) -> str | None:

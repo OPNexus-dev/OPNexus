@@ -58,7 +58,7 @@ LIST_REF_FIELDS = frozenset({("kea_subnet", "option")})
 # delete the object in one row and name it in another (``ref_deleted``, any order), and a compensation that brings the object back under a new uuid rewrites
 # the field part by part (``_remap``) (P2-20 review M-1, M-3).
 PLAIN_ID_FIELDS = frozenset({("kea_reservation", "option")})
-REF = re.compile(r"^\$ref:(0|[1-9][0-9]{0,2})$")
+REF = re.compile(r"^\$ref:(0|[1-9][0-9]{0,2})\Z")
 
 # service by the reconfigure path of the kind; the order is the order of applying
 SERVICE_OF_PATH = {"/unbound/service/reconfigure": "unbound", "/dnsmasq/service/reconfigure": "dnsmasq", "/kea/service/reconfigure": "kea"}
@@ -93,7 +93,7 @@ _epoch = time.time                 # the clock of `planned_at` (a migration plan
 PLAN_CLOCK_SKEW_S = 60             # a plan from the future by more than this is refused (a client with a wrong clock)
 MISMATCH_INTERVAL = 5         # a wrong token costs a fresh plan of the whole batch under the global lock: one such attempt per firewall in this time
 _mismatch_at: dict[str, float] = {}
-UUID_PATTERN = re.compile(r"^[0-9a-fA-F-]{36}$")      # what an AuditEvent.entity_id (String(36)) can hold; the firewall's own ids are UUIDs
+UUID_PATTERN = re.compile(r"^[0-9a-fA-F-]{36}\Z")      # what an AuditEvent.entity_id (String(36)) can hold; the firewall's own ids are UUIDs
 
 for _kind in BATCH_KINDS:
     assert not ncs.SECRET_FIELDS.get(_kind), f"{_kind} has secret fields: not batchable"
@@ -368,6 +368,10 @@ def _row_effect(row: dict) -> dict:
     if row["action"] == "del":
         return {}
     return {**plan["_before"], **plan["_fields"]} if row["action"] == "set" else dict(plan["_fields"])
+
+
+# The keys of an add that ``_batch_checks`` judges itself (key text as ``entry_key_taken`` names it).
+BATCH_JUDGED_KEYS = {"kea_subnet": {"subnet"}, "kea_reservation": {"ip_address", "subnet, hw_address"}, "dhcp_host": {"ip", "host, domain"}}
 
 
 def _add_block(row: dict, code: str, **params) -> None:
@@ -698,6 +702,7 @@ async def build_plan(db: AsyncSession, host: OpnsenseHost, request: NetworkBatch
         if any(i.kind == "kea_peer" for i in request.items):
             await peers.start(host)
         ha_off = any(i.kind == "kea_settings" and _switch(i.fields.get(kea_ha_guard.ENABLED)) is False for i in request.items)
+        gone: set[str] = set()      # RV30: the objects an earlier row deletes or edits: an add that takes their place is not "an entry that is there already"
         for i, item in enumerate(request.items):
             refs = refs_of(item.kind, item.fields)
             ref = refs[0] if refs else None
@@ -712,13 +717,23 @@ async def build_plan(db: AsyncSession, host: OpnsenseHost, request: NetworkBatch
                 continue
             try:
                 plan = await ncs.preview(db, host, item.kind, item.action, item.uuid, item.fields, fresh=fresh, net=future.view(),
-                                         ahead=peers.ahead(item.kind, ha_off))
+                                         ahead=peers.ahead(item.kind, ha_off), skip_uuids=frozenset(gone))
             except HTTPException as exc:
                 row["error"] = _error_of(exc)
                 continue
+            if item.uuid and item.action in ("del", "set"):
+                gone.add(item.uuid)
             row.update(plan=plan, changes=plan["changes"], labels=plan.get("labels") or {}, risks=list(plan["risks"]),
                        warnings=list(plan["warnings"]), blocks=list(plan["blocks"]), token=plan["token"], fields=plan["_fields"],
                        before=plan["_before"])
+            if item.action == "add" and item.kind in BATCH_JUDGED_KEYS:
+                # these keys are judged on the state AFTER all rows by ``_batch_checks`` (a row that deletes the holder first is fine): its own blocks say it
+                row["blocks"] = [b for b in row["blocks"] if not (b["code"] == "entry_key_taken" and b["params"].get("key") in BATCH_JUDGED_KEYS[item.kind])]
+            if item.action == "add" and any(w["code"] == "entry_exists_same" for w in plan["warnings"]):
+                # The dialog lets a person tick "create it anyway"; a batch has no tick, and a second identical entry written by a list is never what the list meant (RV30).
+                # The warning stays out of the row: the block says it.
+                row["warnings"] = [w for w in row["warnings"] if w["code"] != "entry_exists_same"]
+                _add_block(row, "batch_entry_exists")
             row["verdict"] = "new" if item.action == "add" else "change" if item.action == "del" or plan["changes"] else "same"
             future.apply(i, item.kind, item.action, item.uuid, plan["_before"], plan["_fields"])
             if item.kind == "kea_peer":
@@ -845,8 +860,8 @@ async def _persist_row(host: OpnsenseHost, run: dict, entry: dict, status: str, 
 
 
 async def _persist_batch(host: OpnsenseHost, run: dict, status: str, message: str | None = None, **extra) -> None:
-    await audit_service.persist(**_batch_audit(host, run["batch_id"], run["label"], run["source"]), status=status, message=message,
-                                details={**run["details"], **extra})
+    run["event_id"] = await audit_service.persist(**_batch_audit(host, run["batch_id"], run["label"], run["source"]), status=status, message=message,
+                                                  details={**run["details"], **extra})
 
 
 async def flag_interrupted(host: OpnsenseHost) -> None:
@@ -1299,6 +1314,7 @@ async def execute(db: AsyncSession, host: OpnsenseHost, request: NetworkBatchExe
         await _safe(_persist_batch(host, run, "apply_uncertain", None, apply=apply_state, unverified=unverified, duration_ms=duration))
         raise api_error(502, ErrorCode.NETWORK_APPLY_UNCERTAIN, host=host.name, batch_id=batch_id, backup_id=run["backup_id"], result={**result, "status": "apply_uncertain"})
     await _safe(_persist_batch(host, run, result["status"], None, apply=apply_state, unverified=unverified, duration_ms=duration))
+    result["event_id"] = run.get("event_id")      # RV30: the entry the history shows for this batch (None when the audit write failed)
     return result
 
 

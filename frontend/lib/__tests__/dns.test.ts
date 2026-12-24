@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DnsFleetCounts, DnsOverride, DnsRecordRow, HostDns, ageParts, ageSeconds, aliasNames, aliasesByOverride, countSummary, filterRecords, fqdn,
-  isThrottledAnswer, isUnavailable, matchesHostRow, matchesOverride, neverRead, readErrorKey, sectionCounts, throttleRemaining,
+  isThrottledAnswer, isUnavailable, matchesHostRow, matchesOverride, neverRead, readErrorKey, throttleRemaining,
 } from "@/lib/dns";
 
 const override = (over: Partial<DnsOverride> = {}): DnsOverride => ({
@@ -106,11 +106,6 @@ describe("sections", () => {
   it("knows what the firewall did not deliver", () => {
     expect(isUnavailable(dns({ unavailable: ["acls", "settings"] }), "acls")).toBe(true);
     expect(isUnavailable(dns({ unavailable: ["acls"] }), "blocklists")).toBe(false);
-  });
-  it("counts forwards and DNS over TLS apart", () => {
-    const base = { enabled: true, domain: "", server: "192.0.2.53", port: null, verify: "", forward_tcp_upstream: false, forward_first: false, description: "" };
-    const counts = sectionCounts(dns({ forwards: [{ uuid: "f1", kind: "forward", ...base }, { uuid: "f2", kind: "dot", ...base }, { uuid: "f3", kind: "dot", ...base }] }), 4);
-    expect(counts).toEqual({ entries: 4, forwards: 1, dot: 2, acls: 0, blocklists: 0 });
   });
   it("a firewall that was never read has no data", () => {
     expect(neverRead(dns({ fetched_at: null }))).toBe(true);

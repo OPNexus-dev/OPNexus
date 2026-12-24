@@ -120,4 +120,19 @@ describe("zoneText", () => {
     expect(zoneText({ forward_zone: "a.test.", reverse_zone: "b.arpa.", dns_server: "", dns_port: null })).toBe("a.test. / b.arpa.");
     expect(zoneText({ forward_zone: "", reverse_zone: "", dns_server: "2001:db8::53", dns_port: null })).toBe("→ 2001:db8::53");
   });
+
+  it("reads again after a change on the page (the reload counter moves), also for a card that was closed meanwhile", async () => {
+    getDhcpMore.mockResolvedValue(FULL);
+    const view = render(<DhcpMoreServices {...props} reloadKey={0} />);
+    open();
+    await screen.findByTestId("dhcp-more-ra-row");
+    expect(getDhcpMore).toHaveBeenCalledTimes(1);
+    view.rerender(<DhcpMoreServices {...props} reloadKey={1} />);
+    await waitFor(() => expect(getDhcpMore).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: "network.dhcp.more.hide" }));
+    view.rerender(<DhcpMoreServices {...props} reloadKey={2} />);
+    expect(getDhcpMore).toHaveBeenCalledTimes(2);
+    open();
+    await waitFor(() => expect(getDhcpMore).toHaveBeenCalledTimes(3));
+  });
 });

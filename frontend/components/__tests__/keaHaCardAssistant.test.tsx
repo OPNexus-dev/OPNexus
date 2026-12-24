@@ -27,7 +27,7 @@ vi.mock("@/components/network/NetworkBatchModal", () => ({
 }));
 vi.mock("@/components/network/HaSyncNow", () => ({
   HaSyncNow: () => null,
-  SyncDialog: (props: { onClose: () => void; onDone: () => void }) => <div data-testid="sync-modal"><button onClick={props.onDone}>copy-it</button><button onClick={props.onClose}>close-sync</button></div>,
+  SyncDialog: (props: { onClose: () => void; onDone: (r?: { verified: boolean }) => void }) => <div data-testid="sync-modal"><button onClick={() => props.onDone({ verified: true })}>copy-it</button><button onClick={() => props.onDone({ verified: false })}>copy-unverified</button><button onClick={props.onClose}>close-sync</button></div>,
 }));
 vi.mock("@/components/network/DhcpKeaHaState", () => ({ DhcpKeaHaState: () => <div data-testid="ha-state" /> }));
 

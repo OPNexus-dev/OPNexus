@@ -88,7 +88,7 @@ def preview(tunnel):
     if any(r["action"] == "disabled" for r in rows):
         warnings.append("Deaktivierte Hosts werden übersprungen.")
     if any(d.status == "error" for d in tunnel.deployments):
-        warnings.append("Vorheriger Push fehlgeschlagen. Vor erneutem Push den Firewall-Stand prüfen.")
+        warnings.append("Vorheriges Ausrollen fehlgeschlagen. Vor erneutem Ausrollen den Firewall-Stand prüfen.")
     if not tunnel.pre_shared_key_set:
         warnings.append("Für diesen Tunnel ist noch kein Pre-Shared-Key hinterlegt.")
     state = {
@@ -108,7 +108,7 @@ def preview(tunnel):
     return {
         "token": token, "hosts": rows, "warnings": warnings,
         "can_deploy": tunnel.pre_shared_key_set and any(r["action"] in ("create", "update") for r in rows),
-        "basis": "Zuletzt von OPNexus gespeicherter Deploy-Stand; kein Live-Abgleich.",
+        "basis": "Zuletzt von OPNexus gespeicherter Rollout-Stand; kein Live-Abgleich.",
     }
 
 

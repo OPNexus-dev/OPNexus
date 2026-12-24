@@ -161,6 +161,12 @@ async def plan(db: AsyncSession, host: OpnsenseHost, item: str, *, with_pending:
         blocks.append(risk("hasync_no_receiver", **extra))
     elif relays and relays["empty"]:
         blocks.append(risk("hasync_no_relay"))
+    if receivers and ha_sync_service.SURICATA in ticked:
+        open_ids = await _open_ids_nodes(db, [host, *partners])
+        if open_ids:
+            # 1.47 B-3b (design 3.7 rule 3): the sync copies EVERY ticked item, so it would carry an IDS/IPS state nobody confirmed yet (maybe IPS) to the partner, and the
+            # way back of the source does not fetch it there. Neither the button nor the automatic sync goes on while an IDS roll-out of the pair is open.
+            blocks.append(risk("hasync_ids_pending", hosts=", ".join(open_ids)))
     if receivers:
         risks.append(risk("hasync_partner_restarts_dns" if item in DNS_ITEMS else "hasync_partner_restarts", service=spec.service, receivers=", ".join(names)))
         # "not only Kea": said only when the sync really copies more than the item that is triggered, and then naming the others (ids; the interface shows
@@ -173,6 +179,9 @@ async def plan(db: AsyncSession, host: OpnsenseHost, item: str, *, with_pending:
                 warnings.append(risk("hasync_copies_all_dns", items=", ".join(others)))
             else:
                 warnings.append(risk("hasync_copies_all", items=", ".join(others)))
+        if ha_sync_service.USERS in ticked:
+            # 1.47 B-2a: the sync copies the firewall accounts too, with their password hashes; a person has to say they know it (the account pages never write to a receiver)
+            risks.append(risk("hasync_copies_accounts", receivers=", ".join(names)))
         if relays and relays["stale"]:
             warnings.append(risk("hasync_relay_stale", count=relays["stale"]))
         if listed is False:
@@ -193,6 +202,15 @@ async def plan(db: AsyncSession, host: OpnsenseHost, item: str, *, with_pending:
         "risks": risks, "warnings": warnings, "blocks": blocks, "requires_acknowledgement": bool(risks), "can_execute": not blocks,
         "_receivers": receivers, "_listed": listed, "_relays": relays, "_rows": (pending or {}).get("_rows") or [],
     }
+
+
+async def _open_ids_nodes(db: AsyncSession, nodes: list[OpnsenseHost]) -> list[str]:
+    """The names of the nodes that have an IDS/IPS roll-out that is not settled (waiting for its confirmation, a way back that failed, a lost answer)."""
+    from app.models.ids_profile import IdsProfileDeployment
+    from app.services.ids_profile_deploy_service import is_open
+    rows = (await db.scalars(select(IdsProfileDeployment).where(IdsProfileDeployment.host_id.in_([n.id for n in nodes])))).all()
+    by_id = {n.id: n.name for n in nodes}
+    return sorted(by_id[d.host_id] for d in rows if is_open(d))
 
 
 async def _relay_facts(host: OpnsenseHost, service: str) -> tuple[bool | None, dict]:
@@ -278,7 +296,8 @@ async def pending_areas(db: AsyncSession, host: OpnsenseHost, partners: list[Opn
         areas.append({
             "item": sync_id, "pending": sum(1 for r in mine if r["status"] == "sync_pending"), "overdue": sum(1 for r in mine if r["status"] == "sync_overdue"),
             "other": sum(1 for r in mine if r["status"] not in STATES_PENDING),
-            "rows": [{"category": r["category"], "key": _shown_key(r["category"], r["key"]), "status": r["status"]} for r in mine[:MAX_AREA_ROWS]],
+            "rows": [{"category": r["category"], "key": _shown_key(r["category"], r["key"]), "status": r["status"], "removed": r.get("reason") == "deleted_on_source"}
+                     for r in mine[:MAX_AREA_ROWS]],
             "more": max(0, len(mine) - MAX_AREA_ROWS)})
     own_rows = [r for r in rows if r["category"] in categories_of(own)]
     return {"readable": True, "areas": areas, "unlisted": unlisted, "_rows": own_rows, "_left": [r["category"] for r in _left_behind(rows, categories_of(own))]}

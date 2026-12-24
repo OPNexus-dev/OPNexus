@@ -72,7 +72,9 @@ export function KeaLeaseForget({ hostId, hostName, address, onClose, onDone }: {
       const out = await approval.guard(() => api.executeKeaLeaseDelete(hostId, address, plan.token, acknowledged, shown));
       if (out.pending) return;
       setResult(out.value);
-      toast.show(t("leaseDelete.done"), "success");
+      // The server answers 200 also when the lease is still there after the call (`verified: false`): the toast must not say it is gone (RV15a N8).
+      if (out.value.verified) toast.show(t("leaseDelete.done"), "success");
+      else toast.show(t(badgeKey(out.value)), "info");
       onDone?.();
     } catch (e) {
       setError(errorMessage(e, "leaseDelete.applyFailed"));
@@ -122,7 +124,7 @@ export function KeaLeaseForget({ hostId, hostName, address, onClose, onDone }: {
             </div>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>
-              <Button type="button" variant="danger" onClick={apply} disabled={!canApply} loading={busy}>{approval.requires([hostId]) ? t("approvals.requestButton") : t("leaseDelete.apply")}</Button>
+              <Button type="button" variant="danger" onClick={apply} disabled={!canApply} loading={busy}>{approval.requires([hostId], "network") ? t("approvals.requestButton") : t("leaseDelete.apply")}</Button>
             </div>
           </div>
         )}

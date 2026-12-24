@@ -39,6 +39,9 @@ class ApprovalSettings(Base):
     applies_to: Mapped[str] = mapped_column(String(16), nullable=False, default="everyone", server_default="everyone")
     allow_self_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     expiry_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=DEFAULT_EXPIRY_HOURS, server_default=str(DEFAULT_EXPIRY_HOURS))
+    # Q-1 (1.47): the kinds of change (approval_registry.APPROVAL_AREAS) that are NOT under the duty. Empty = all of them (the strict default, and what
+    # every install had before the column existed); a key this release does not know is ignored on reading, which is the strict direction too.
+    exempt_areas: Mapped[list] = mapped_column(JSON, nullable=False, default=list, server_default=text("'[]'::json"))
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_by: Mapped[str] = mapped_column(String(150), nullable=False, default="", server_default="")
 

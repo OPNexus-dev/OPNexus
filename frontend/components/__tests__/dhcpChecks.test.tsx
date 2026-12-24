@@ -2,12 +2,14 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setViewport } from "@/test/viewport";
 import { DhcpChecksCard } from "@/components/network/DhcpChecks";
-import { DhcpPanel } from "@/components/network/DhcpPanel";
+import { DhcpPage } from "@/test/dhcp";
 import type { HostNetwork } from "@/lib/api";
 import type { DhcpChecks, DhcpFinding } from "@/lib/dhcp";
 import { forgetPermissions } from "@/lib/usePermissions";
 
 const getDhcpChecks = vi.fn();
+const router = { push: vi.fn(), replace: vi.fn() };
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 const getDhcpOverview = vi.fn();
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -104,30 +106,28 @@ describe("DhcpChecksCard", () => {
   });
 });
 
-describe("DhcpPanel with the checks", () => {
+describe("Netzwerk › DHCP › Overview with the checks", () => {
   const network: HostNetwork = {
     host_id: "h1", host_name: "fw", interfaces: [], vlans: [], vips: [], gateways: [], routes: [], dns_hosts: [], dhcp_hosts: [], kea_subnets: [], kea_reservations: [],
     dhcp_ranges: [{ uuid: "g1", interface: "lan", start_addr: "192.0.2.10", end_addr: "192.0.2.50", subnet_mask: "", lease_time: "", domain: "", nosync: false, description: "" }],
     management_device: null, can_configure_interfaces: true, unavailable: [],
   };
 
-  it("puts the card above the leases and the tables, and Show marks and scrolls to the row", async () => {
-    const scroll = vi.fn();
-    Element.prototype.scrollIntoView = scroll;
-    render(<DhcpPanel network={network} onChange={vi.fn()} readOnly />);
+  it("puts the card below the service bar, and Show leads to the sub-page of the row (the jump itself is tested in dhcpJump.test.tsx)", async () => {
+    router.push.mockReset();
+    render(<DhcpPage network={network} readOnly />);
     const checks = await screen.findByTestId("dhcp-checks");
     expect(checks.compareDocumentPosition(screen.getByTestId("dhcp-service-bar")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();   // below the service bar, above the tables
+    expect(screen.queryByTestId("dhcp-dnsmasq-ranges")).toBeNull();       // the tables are on Assignments now
     const overlap = await screen.findByTestId("dhcp-check-range_overlap");
     fireEvent.click(within(overlap).getAllByRole("button", { name: /network.dhcp.checks.show/ })[0]);
-    await waitFor(() => expect(scroll).toHaveBeenCalled());
-    const row = document.querySelector('[data-row-id="g1"]') as HTMLElement;
-    expect(row.className).toContain("tone-warning-bg");
+    expect(router.push).toHaveBeenCalledWith("/network/dhcp/assignments");
   });
 
   it("reads the checks again when the page delivers a new network", async () => {
-    const view = render(<DhcpPanel network={network} onChange={vi.fn()} readOnly />);
+    const view = render(<DhcpPage network={network} readOnly />);
     await screen.findByTestId("dhcp-checks-found");
-    view.rerender(<DhcpPanel network={{ ...network }} onChange={vi.fn()} readOnly />);
+    view.rerender(<DhcpPage network={{ ...network }} readOnly />);
     await waitFor(() => expect(getDhcpChecks).toHaveBeenCalledTimes(2));
   });
 });

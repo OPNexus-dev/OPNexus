@@ -92,6 +92,9 @@ class ManagedCertificateRead(ManagedCertificateBase):
     deployed_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    # RV30 (audit 6): the firewall already holds exactly this certificate (nothing to push); and: the push just made found nothing to change.
+    in_sync: bool = False
+    nothing_to_change: bool = False
 
 
 # ── ACME accounts ─────────────────────────────────────────────────────

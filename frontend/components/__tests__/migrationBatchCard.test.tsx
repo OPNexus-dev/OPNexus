@@ -117,6 +117,10 @@ describe("the stage 2 card of the move report", () => {
     fireEvent.click(screen.getByText("finish"));
     window.removeEventListener(NETWORK_CHANGED_EVENT, changed);
     expect(changed).toHaveBeenCalled();
+    // RV15a H2: "done" does not close the dialog (its result view is what comes next); the report is read again when it is closed
+    expect(screen.getByTestId("batch-modal")).toBeInTheDocument();
+    expect(onApplied).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("close"));
     expect(onApplied).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("batch-modal")).toBeNull();
     expect(screen.getByTestId("migration-batch-done")).toHaveTextContent("dhcp.migration.batch.doneMore 30");

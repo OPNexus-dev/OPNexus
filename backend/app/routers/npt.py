@@ -1,0 +1,258 @@
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Body, Depends
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.database import get_db
+from app.errors import ErrorCode, api_error
+from app.models.host import OpnsenseHost
+from app.models.npt import NptDeployment, NptRevision, NptRule
+from app.models.policy import DeviceGroup
+from app.routers.adopt_routes import add_adopt_routes
+from app.schemas.npt import DeployApproval, DeploymentResult, NptAdopted, NptCreate, NptEdit, NptRead
+from app.services import approval_gate, checked_deploy, npt_events_service, npt_prefix, npt_service, rule_management_guard_service, variables_service
+from app.services.npt_deploy_service import _build_payload as _payload_for
+from app.services.npt_deploy_service import confirm_npt, undeploy_from_host, revert_deployment
+from app.services.npt_deploy_service import undeploy_npt
+from app.services.npt_policy_service import NPT_FIELDS, preview, revision, workflow
+from app.services.opnsense_client import OpnsenseAPIError
+from app.services.policy_hierarchy_target_service import hydrate_hierarchy_targets, validate_hierarchy_group
+from app.services.policy_service import effective_hosts, ensure_editable, policy_lock
+
+router = APIRouter(prefix="/npt", tags=["npt"])
+
+
+_load_options = checked_deploy.npt_load_options     # the loading lives with the checked deploy (services/checked_deploy.py)
+_load_rule = checked_deploy.load_npt
+
+
+def _to_read(rule: NptRule, hosts: list[OpnsenseHost], deployments: list[NptDeployment]) -> NptRead:
+    hosts_by_id = {host.id: host for host in effective_hosts(rule)}
+    hosts_by_id.update({d.host_id: d.host for d in deployments if d.host is not None})
+    state, counts = workflow(rule, deployments)
+    return NptRead(
+        workflow_state=state,
+        workflow_counts=counts,
+        id=rule.id,
+        config_key=rule.config_key,
+        description=rule.description,
+        interface=rule.interface,
+        source_net=rule.source_net,
+        destination_net=rule.destination_net,
+        trackif=rule.trackif,
+        enabled=rule.enabled,
+        log=rule.log,
+        created_at=rule.created_at,
+        updated_at=rule.updated_at,
+        target_host_ids=[host.id for host in rule.targets],
+        target_group_ids=[g.id for g in rule.groups],
+        policy_hierarchy_group_id=rule.policy_hierarchy_group_id,
+        effective_host_ids=[h.id for h in effective_hosts(rule)],
+        deployments=[
+            DeploymentResult(
+                host_id=d.host_id,
+                host_name=hosts_by_id[d.host_id].name if d.host_id in hosts_by_id else "?",
+                status=d.status,
+                message=d.message,
+                revert_deadline=d.revert_deadline,
+            )
+            for d in deployments
+        ],
+    )
+
+
+add_adopt_routes(router, kind="npt", model=NptRule, load_options=_load_options, to_read=_to_read, read_model=NptRead, adopted_model=NptAdopted)
+
+
+async def resolve_targets(db, payload):
+    hosts = list((await db.scalars(select(OpnsenseHost).where(OpnsenseHost.id.in_(payload.target_host_ids)))).all())
+    groups = list((await db.scalars(select(DeviceGroup).where(DeviceGroup.id.in_(payload.target_group_ids)).options(selectinload(DeviceGroup.hosts)))).all())
+    if len(hosts) != len(set(payload.target_host_ids)) or len(groups) != len(set(payload.target_group_ids)):
+        raise api_error(400, ErrorCode.EIN_ODER_MEHRERE_ZIELE_WURDEN_NICHT_GEFUNDEN)
+    return hosts, groups
+
+
+@router.get("", response_model=list[NptRead])
+async def list_npt_rules(db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(NptRule).options(*_load_options()))
+    rules = result.scalars().unique().all()
+    await hydrate_hierarchy_targets(db, rules)
+    back = await npt_events_service.rolled_back_at(db, [rule.id for rule in rules if not any(d.status == "pending" for d in rule.deployments)])
+    out = [_to_read(rule, rule.targets, rule.deployments) for rule in rules]
+    for item in out:
+        item.rolled_back_at = back.get(item.id)
+    return out
+
+
+@router.post("", response_model=NptRead, status_code=201)
+async def create_npt_rule(payload: NptCreate, db: AsyncSession = Depends(get_db)):
+    prefixes = npt_prefix.validate(payload.source_net, payload.destination_net, payload.trackif)
+    await policy_lock(db)
+    hosts, groups = await resolve_targets(db, payload)
+    await validate_hierarchy_group(db, payload.policy_hierarchy_group_id)
+
+    rule = NptRule(
+        description=payload.description,
+        interface=payload.interface,
+        source_net=prefixes["source_net"],
+        destination_net=prefixes["destination_net"],
+        trackif=payload.trackif,
+        enabled=payload.enabled,
+        log=payload.log,
+        targets=hosts,
+        groups=groups,
+        policy_hierarchy_group_id=payload.policy_hierarchy_group_id,
+    )
+    db.add(rule)
+    await db.flush()
+    revision(db, rule, "Regel angelegt")
+    await db.commit()
+    await hydrate_hierarchy_targets(db, [rule])
+    return _to_read(rule, hosts, [])
+
+
+@router.put("/{rule_id}", response_model=NptRead)
+async def edit_npt_rule(rule_id: uuid.UUID, payload: NptEdit, db: AsyncSession = Depends(get_db)):
+    prefixes = npt_prefix.validate(payload.source_net, payload.destination_net, payload.trackif)
+    rule = await _load_rule(db, rule_id)
+    ensure_editable(rule)
+    if rule.updated_at != payload.expected_updated_at:
+        raise api_error(409, ErrorCode.REGEL_WURDE_INZWISCHEN_GEAENDERT_NEU_LADEN_UND_AENDERUNGEN_BF51B6B0)
+    hosts, groups = await resolve_targets(db, payload)
+    await validate_hierarchy_group(db, payload.policy_hierarchy_group_id)
+    if not await db.scalar(select(NptRevision.id).where(NptRevision.npt_id == rule.id).limit(1)):
+        revision(db, rule, "Vor erster Bearbeitung")
+    for field in NPT_FIELDS:
+        setattr(rule, field, prefixes[field] if field in prefixes else getattr(payload, field))
+    rule.targets, rule.groups = hosts, groups
+    rule.policy_hierarchy_group_id = payload.policy_hierarchy_group_id
+    rule.updated_at = datetime.now(timezone.utc)
+    revision(db, rule, "Entwurf gespeichert")
+    await db.commit()
+    await hydrate_hierarchy_targets(db, [rule])
+    return _to_read(rule, hosts, rule.deployments)
+
+
+@router.delete("/{rule_id}", status_code=204)
+async def delete_npt_rule(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    rule = await _load_rule(db, rule_id)
+    await approval_gate.enforce("npt.delete", db, rule)
+    if any(d.status in ("pending", "revert_failed") for d in rule.deployments):
+        raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_KLAEREN)
+    try:
+        await undeploy_npt(db, rule)
+    except OpnsenseAPIError as exc:
+        raise api_error(502, ErrorCode.UPSTREAM_REJECTED, reason=str(exc)) from exc
+    await db.refresh(rule, attribute_names=["deployments"])
+    await db.delete(rule)
+    await db.commit()
+
+
+@router.get("/{rule_id}/preview")
+async def preview_rule(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    return preview(await _load_rule(db, rule_id))
+
+
+@router.get("/{rule_id}/revisions")
+async def list_revisions(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    await _load_rule(db, rule_id)
+    rows = (await db.scalars(select(NptRevision).where(NptRevision.npt_id == rule_id).order_by(NptRevision.created_at.desc(), NptRevision.id))).all()
+    return [{"id": r.id, "created_at": r.created_at, "note": r.note, "snapshot": r.snapshot} for r in rows]
+
+
+@router.get("/{rule_id}/events")
+async def list_events(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """What happened on the firewalls (rolled out, confirmed, taken back), newest first, for the history of the rule."""
+    await _load_rule(db, rule_id)
+    return await npt_events_service.events(db, rule_id)
+
+
+@router.get("/{rule_id}/management-check")
+async def npt_management_check(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Read-only hint next to the preview (R12): would this prefix translation take the management traffic away from the firewall? Reads the firewalls, writes nothing."""
+    rule = await _load_rule(db, rule_id)
+    hosts = variables_service.applicable_hosts(_payload_for, rule, [h for h in effective_hosts(rule) if h.enabled])
+    return await rule_management_guard_service.check_npt(db, rule, hosts)
+
+
+@router.get("/{rule_id}/target-check")
+async def npt_target_check(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Read-only, before the click: does each target have NPTv6 and the right for it, does it only receive the HA sync item "NAT", does the rule overlap
+    another one on its interface. Reads the firewalls, writes nothing; codes with parameters."""
+    rule = await _load_rule(db, rule_id)
+    hosts = variables_service.applicable_hosts(_payload_for, rule, [h for h in effective_hosts(rule) if h.enabled])
+    return await npt_service.target_check(db, rule, hosts)
+
+
+@router.post("/{rule_id}/deploy", response_model=NptRead)
+async def deploy(rule_id: uuid.UUID, approval: DeployApproval | None = Body(default=None), db: AsyncSession = Depends(get_db)):
+    async def gate(rule) -> None:
+        await approval_gate.enforce("npt.deploy", db, rule)
+    done = await checked_deploy.deploy_checked(db, checked_deploy.NPT, rule_id, preview_token=approval.preview_token if approval else None,
+                                               acknowledge=bool(approval and approval.acknowledge_management_risk), gate=gate)
+    return _to_read(done.entity, done.hosts, done.entity.deployments)
+
+
+@router.post("/{rule_id}/confirm", response_model=NptRead)
+async def confirm(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    rule = await _load_rule(db, rule_id)
+    await confirm_npt(db, rule)
+    return _to_read(rule, rule.targets, rule.deployments)
+
+
+@router.post("/{rule_id}/deployments/{host_id}/remove", status_code=204)
+async def remove_previous_target(rule_id: uuid.UUID, host_id: uuid.UUID, approval: DeployApproval, db: AsyncSession = Depends(get_db)):
+    rule = await _load_rule(db, rule_id)
+    plan = preview(rule)
+    if approval.preview_token != plan["token"]:
+        raise api_error(409, ErrorCode.ZIELE_ODER_DEPLOYMENT_WURDEN_GEAENDERT_VORSCHAU_AKTUALISIEREN)
+    entry = next((h for h in plan["hosts"] if h["host_id"] == str(host_id)), None)
+    if entry is None:
+        raise api_error(404, ErrorCode.DEPLOYMENT_NICHT_GEFUNDEN)
+    if not entry["can_remove"]:
+        raise api_error(409, ErrorCode.NUR_FRUEHERE_AKTIVE_ZIELE_OHNE_OFFENEN_ROLLBACK_KOENNEN_06DE0ADB)
+    deployment = next(d for d in rule.deployments if d.host_id == host_id)
+    await approval_gate.enforce("npt.remove", db, rule, host=deployment.host)
+    from app.services.host_maintenance_service import ensure_no_open_cleanup
+    await ensure_no_open_cleanup(db, [deployment.host])  # a rule cleanup (1.31) owns the firewall: no other writes
+    try:
+        await undeploy_from_host(db, deployment, deployment.host)
+    except OpnsenseAPIError as exc:
+        deployment.status = "error"
+        deployment.message = str(exc)
+        await db.commit()
+        raise api_error(502, ErrorCode.ENTFERNEN_FEHLGESCHLAGEN_DIE_ZUORDNUNG_BLEIBT_FUER_EINEN_NEUEN_4CF90E4C) from exc
+    await db.delete(deployment)
+    await db.commit()
+
+
+@router.post("/{rule_id}/deployments/{host_id}/retry-rollback", status_code=204)
+async def retry_rollback(rule_id: uuid.UUID, host_id: uuid.UUID, approval: DeployApproval, db: AsyncSession = Depends(get_db)):
+    rule = await _load_rule(db, rule_id)
+    plan = preview(rule)
+    if approval.preview_token != plan["token"]:
+        raise api_error(409, ErrorCode.DEPLOYMENT_WURDE_GEAENDERT_VORSCHAU_AKTUALISIEREN)
+    entry = next((h for h in plan["hosts"] if h["host_id"] == str(host_id)), None)
+    if entry is None:
+        raise api_error(404, ErrorCode.DEPLOYMENT_NICHT_GEFUNDEN)
+    if not entry["can_retry_rollback"]:
+        raise api_error(409, ErrorCode.FUER_DIESES_ZIEL_LIEGT_KEIN_WIEDERHOLBARER_ROLLBACK_VOR)
+    deployment = next(d for d in rule.deployments if d.host_id == host_id)
+    reverted = await revert_deployment(db, deployment)
+    await db.commit()
+    if not reverted:
+        raise api_error(502, ErrorCode.ROLLBACK_ERNEUT_FEHLGESCHLAGEN_PRUEFE_DIE_ERREICHBARKEIT_DER_FIREWALL)
+
+
+@router.get("/hosts/{host_id}/live")
+async def live_rules(host_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    host = await db.get(OpnsenseHost, host_id)
+    if not host:
+        raise api_error(404, ErrorCode.HOST_NICHT_GEFUNDEN)
+    try:
+        return {"rules": await npt_service.list_rules(host), "automatic_rules": []}
+    except OpnsenseAPIError as exc:
+        raise api_error(502, ErrorCode.UPSTREAM_REJECTED, reason=str(exc)) from exc

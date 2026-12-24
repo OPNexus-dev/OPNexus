@@ -11,7 +11,7 @@ from app.models.outbound_nat_deployment import OutboundNatDeployment
 from app.services.outbound_nat_mode import require_manual_mode
 from app.services.audit_service import tracked_rollback
 from app.services import opnsense_client, variables_service
-from app.services.deploy_flow import push_to_host
+from app.services.deploy_flow import push_to_host, reassert_push
 from app.services.opnsense_client import OpnsenseAmbiguousError, OpnsenseAPIError
 
 
@@ -81,6 +81,19 @@ async def _deploy_to_host(db: AsyncSession, rule: OutboundNatRule, host: Opnsens
         write=write, apply=lambda: opnsense_client.apply_outbound_nat(host),
     )
     return deployment
+
+
+
+async def reassert_to_host(db: AsyncSession, obj: OutboundNatRule, host: OpnsenseHost) -> tuple[OutboundNatDeployment, bool]:
+    """1.47 A-12: puts the state OPNexus last rolled out back on THIS firewall after it was changed by hand there. ``(deployment, written)``; nothing is
+    written when the firewall already says the same. Not ``_deploy_to_host``: that one skips the write when ``last_payload`` equals what it would send,
+    and it would take a revert back to ``last_payload``; here the revert goes back to what the firewall had (see ``deploy_flow.reassert_push``).
+    The checks in front of the push (maintenance, management path, sync receiver) are those of ``checked_deploy.reassert_checked``."""
+    await require_manual_mode(host)
+    existing = await db.scalar(select(OutboundNatDeployment).where(OutboundNatDeployment.outbound_nat_id == obj.id, OutboundNatDeployment.host_id == host.id))
+    return await reassert_push(
+        db, kind="outbound_nat", existing=existing, uuid_attr="opnsense_outbound_nat_uuid", host=host,
+        set_item=lambda uuid_, payload: opnsense_client.set_outbound_nat_rule(host, uuid_, payload), apply=lambda: opnsense_client.apply_outbound_nat(host))
 
 
 async def deploy_outbound_nat(db: AsyncSession, rule: OutboundNatRule, hosts: list[OpnsenseHost]) -> list[OutboundNatDeployment]:

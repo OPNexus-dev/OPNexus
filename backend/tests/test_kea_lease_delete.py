@@ -637,7 +637,8 @@ def test_the_register_names_hosts_leases_as_a_second_right_for_requesting_and_re
     assert approval_service.readable_route_keys({"hosts.read"}) .count("dhcp_lease.delete") == 0
     assert "dhcp_lease.delete" in approval_service.readable_route_keys({"hosts.read", "hosts.leases"})
     # every other route keeps exactly its one request right (the second right is for this kind only)
-    assert [r.key for r in registry.ROUTES if r.extra_permission] == ["dhcp_lease.delete"]
+    keys = [r.key for r in registry.ROUTES if r.extra_permission]
+    assert "dhcp_lease.delete" in keys and not [k for k in keys if k not in ("dhcp_lease.delete", "baseline.fix") and not k.startswith(("fw_accounts.", "fw_groups."))]
 
 
 async def _asks(client, host_id, address=DYNAMIC):

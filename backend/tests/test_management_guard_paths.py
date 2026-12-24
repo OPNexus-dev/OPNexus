@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from app.database import SessionLocal
+from app.models.alias_deployment import AliasDeployment
 from app.models.host import OpnsenseHost
 from app.models.rule_deployment import RuleDeployment
 from app.services import opnsense_client, rule_management_guard_service as guard
@@ -319,7 +320,7 @@ async def _alias(client, host_id, content, name="ADMINS"):
 
 
 def _alias_pushed(respx_mock):
-    return [c for c in respx_mock.calls if c.request.method == "POST" and "/alias/addItem" in c.request.url.path]
+    return [c for c in respx_mock.calls if c.request.method == "POST" and ("/alias/addItem" in c.request.url.path or "/alias/setItem" in c.request.url.path)]
 
 
 @pytest.mark.asyncio
@@ -329,6 +330,9 @@ async def test_an_alias_that_drops_the_admin_pc_from_a_rule_that_lets_it_in_is_r
     _own(monkeypatch)
     host = await _create_host(client, "fw-a", FW)
     alias = await _alias(client, host["id"], "10.20.30.99")                    # the admin PC (.50) is not in it any more
+    async with SessionLocal() as db:      # RV30: the alias is rolled out to this firewall already (the firewall's own ADMINS is this one); a first deploy would meet a same-named alias with other content
+        db.add(AliasDeployment(alias_id=uuid.UUID(alias["id"]), host_id=uuid.UUID(host["id"]), status="success", opnsense_alias_uuid="alias-1", last_payload={"name": "ADMINS"}))
+        await db.commit()
     hint = (await client.get(f"/api/aliases/{alias['id']}/management-check")).json()
     assert hint["risk"] == "blocks" and hint["hosts"][0]["host_name"] == "fw-a"
     refused = await client.post(f"/api/aliases/{alias['id']}/deploy")

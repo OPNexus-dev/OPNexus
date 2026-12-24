@@ -25,6 +25,7 @@ import { History, Info, ListChecks, RefreshCw, Settings } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRequestSeq } from "@/lib/useRequestSeq";
 
 const THRESHOLDS = [7, 30, 90, 180];
 const KINDS: CleanupKind[] = ["unused", "shadowed", "duplicate", "disabled_long"];
@@ -137,10 +138,13 @@ export function RuleCleanup() {
 
   const reloadCandidates = useCallback(() => { setRefreshNext(true); setTick((n) => n + 1); }, []);
 
+  const beginOps = useRequestSeq();      // the operation banner of the firewall chosen before must not appear under the one chosen now (RV15a M12)
   const loadOperations = useCallback(async () => {
+    const current = beginOps();
     if (!hostId) { setOperations([]); setOpsLoaded(true); return; }
     try {
       const list = await api.listCleanupOperations(hostId);
+      if (!current()) return;
       setNow(Date.now());
       setOperations(list);
       // Somebody else (or the automatic revert) resolved the operation that was open a moment ago.
@@ -155,9 +159,10 @@ export function RuleCleanup() {
       }
       lastActive.current = open?.id ?? null;
     } catch (e) {
+      if (!current()) return;
       setError(errorMessage(e, "cleanup.loadFailed"));
     } finally {
-      setOpsLoaded(true);
+      if (current()) setOpsLoaded(true);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hostId]);

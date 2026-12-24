@@ -13,6 +13,9 @@ Generated once from the routes and the rules that used to decide this (docs/DESI
 from app.permissions import INTERNAL, PUBLIC, SELF
 
 ROUTES: tuple[tuple[str, str, str, str], ...] = (
+    # ── fleet settings matrix (1.47 A-7): read from the stored configurations, nothing is asked of a firewall
+    ('GET', '/api/fleet-settings', 'hosts.read', ''),   # every row but the user and group rows
+    ('GET', '/api/fleet-settings/accounts', 'hosts.accounts', ''),   # personal data (user and group names): audited without content, no token below admin, not for MCP
     # ── addresses
     ('GET', '/api/addresses', 'hosts.read', ''),   # search over the caches; MAC addresses and ISC assignments only for a caller with hosts.leases (audited) (P2-11)
     ('GET', '/api/addresses/conflicts', 'hosts.read', ''),   # hints from the caches, no firewall call (P2-11)
@@ -24,6 +27,12 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/aliases/adopt', 'policy.write', ''),
     ('POST', '/api/aliases/adopt-all', 'policy.write', ''),
     ('GET', '/api/aliases/unmanaged', 'policy.read', ''),
+    ('POST', '/api/categories/adopt', 'policy.write', ''),
+    ('POST', '/api/categories/adopt-all', 'policy.write', ''),
+    ('GET', '/api/categories/unmanaged', 'policy.read', ''),
+    ('POST', '/api/npt/adopt', 'policy.write', ''),
+    ('POST', '/api/npt/adopt-all', 'policy.write', ''),
+    ('GET', '/api/npt/unmanaged', 'policy.read', ''),
     ('POST', '/api/one-to-one/adopt', 'policy.write', ''),
     ('POST', '/api/one-to-one/adopt-all', 'policy.write', ''),
     ('GET', '/api/one-to-one/unmanaged', 'policy.read', ''),
@@ -43,6 +52,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/aliases/{alias_id}/deploy', 'policy.deploy', ''),
     ('POST', '/api/aliases/{alias_id}/deployments/{host_id}/remove', 'policy.deploy', ''),
     ('POST', '/api/aliases/{alias_id}/deployments/{host_id}/retry-rollback', 'policy.deploy', ''),
+    ('GET', '/api/aliases/{alias_id}/firewall-twins', 'policy.read', ''),
     ('GET', '/api/aliases/{alias_id}/management-check', 'policy.read', ''),
     ('GET', '/api/aliases/{alias_id}/preview', 'policy.read', ''),
     ('GET', '/api/aliases/{alias_id}/revisions', 'policy.read', ''),
@@ -74,6 +84,29 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/auth/login', PUBLIC, ''),
     ('POST', '/api/auth/logout', PUBLIC, ''),
     ('GET', '/api/auth/me', PUBLIC, ''),
+    # ── configuration baselines (1.47 A-5): reading comes from the stored state / the stored backups; setting, ending and comparing change OPNexus's own record only
+    # ── scheduled reports by e-mail (1.47 A-8): reading shows recipient addresses (reports.read is "secret"); planning changes OPNexus's own record only. The rights of the
+    #    planning account are checked again at every send; recipients outside the notification recipients and the device-group filter need settings.write (checked in the router).
+    ('GET', '/api/report-schedules', 'reports.read', ''),
+    ('POST', '/api/report-schedules', 'reports.plan', ''),
+    ('GET', '/api/report-schedules/summary', 'reports.read', ''),
+    ('PUT', '/api/report-schedules/{schedule_id}', 'reports.plan', ''),
+    ('DELETE', '/api/report-schedules/{schedule_id}', 'reports.plan', ''),
+    ('POST', '/api/report-schedules/{schedule_id}/send', 'reports.plan', ''),
+    ('GET', '/api/baselines', 'backups.read', ''),
+    ('GET', '/api/baselines/history', 'backups.read', ''),
+    ('GET', '/api/hosts/{host_id}/baseline', 'backups.read', ''),
+    ('GET', '/api/hosts/{host_id}/baseline/diff', 'backups.read', ''),   # the user and group values only with hosts.accounts (checked in the router, audited without content)
+    ('POST', '/api/hosts/{host_id}/baseline', 'backups.baseline', ''),
+    ('DELETE', '/api/hosts/{host_id}/baseline', 'backups.baseline', ''),
+    ('POST', '/api/hosts/{host_id}/baseline/compare', 'backups.baseline', ''),
+    # 1.47 A-12: fix a deviation (write the object back that OPNexus rolled out). The plan reads no firewall and no value; the preview reads the firewall once per object;
+    # the fix needs backups.baseline as well (checked in the router) and is register entry baseline.fix; the confirmation is a way back (never blocked).
+    ('GET', '/api/hosts/{host_id}/baseline/fix-plan', 'backups.read', ''),
+    ('POST', '/api/hosts/{host_id}/baseline/fix/preview', 'hosts.prepare', ''),
+    ('POST', '/api/hosts/{host_id}/baseline/fix/network-batch', 'hosts.prepare', ''),   # S15: the DNS rows as the body of a batch change; reads no firewall, writes nothing
+    ('POST', '/api/hosts/{host_id}/baseline/fix', 'policy.deploy', ''),
+    ('POST', '/api/hosts/{host_id}/baseline/fix/{fix_id}/confirm', 'policy.write', ''),
     # ── backups
     ('POST', '/api/backups/run', 'backups.run', ''),
     ('GET', '/api/backups/status', 'backups.read', ''),
@@ -81,6 +114,10 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('GET', '/api/settings/backups', 'settings.view', ''),
     ('PUT', '/api/settings/backups', 'backups.settings', ''),
     ('POST', '/api/settings/backups/test-offsite', 'backups.settings', ''),
+    # ── git export of the backups (1.47 A-11): the settings show the remote address, so they need settings.view (admin); changing and running need backups.settings (admin, like the offsite copy)
+    ('GET', '/api/settings/git-export', 'settings.view', ''),
+    ('PUT', '/api/settings/git-export', 'backups.settings', ''),
+    ('POST', '/api/settings/git-export/run', 'backups.settings', ''),
     # ── blueprints
     ('GET', '/api/blueprints', 'policy.read', ''),
     ('POST', '/api/blueprints', 'policy.write', ''),
@@ -119,6 +156,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/certificates/managed/{cert_id}/push', 'certificates.deploy', ''),
     # ── cluster
     ('GET', '/api/cluster/carp-events', 'hosts.read', ''),
+    ('GET', '/api/cluster/ha', 'hosts.read', ''),
     # ── compliance
     ('GET', '/api/compliance', 'security.read', ''),
     ('POST', '/api/compliance/check', 'security.check', ''),
@@ -164,6 +202,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/hosts/{host_id}/diagnostics/portprobe', 'hosts.prepare', ''),
     ('POST', '/api/hosts/{host_id}/diagnostics/traceroute', 'hosts.prepare', ''),
     # ── dns
+    ('GET', '/api/dns/blocklist-catalog', 'hosts.read', ''),   # 1.47 B-7: fixed list of known blocklist addresses with their licenses, from the code, no firewall call
     ('GET', '/api/dns/consistency', 'hosts.read', ''),   # hints over the cached inventories, no firewall call, writes nothing (WP-19)
     ('GET', '/api/dns/fleet', 'hosts.read', ''),
     ('GET', '/api/dns/records', 'hosts.read', ''),
@@ -249,6 +288,9 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('GET', '/api/logs/stats', 'logs.read', ''),
     # ── maintenance
     ('GET', '/api/hosts/{host_id}/maintenance', 'maintenance.read', ''),
+    ('GET', '/api/hosts/{host_id}/maintenance/checklist', 'maintenance.read', ''),
+    ('GET', '/api/hosts/{host_id}/maintenance/firmware-runs', 'maintenance.read', ''),
+    ('GET', '/api/hosts/{host_id}/maintenance/firmware-runs/{run_id}', 'maintenance.read', ''),
     ('POST', '/api/hosts/{host_id}/maintenance/carp-execute', 'maintenance.execute', ''),
     ('POST', '/api/hosts/{host_id}/maintenance/carp-preview', 'maintenance.plan', ''),
     ('POST', '/api/hosts/{host_id}/maintenance/check-updates', 'maintenance.plan', ''),
@@ -257,6 +299,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('GET', '/api/hosts/{host_id}/maintenance/progress', 'maintenance.read', ''),
     ('POST', '/api/hosts/{host_id}/maintenance/{operation_id}/acknowledge', 'maintenance.plan', ''),
     ('POST', '/api/hosts/{host_id}/maintenance/{operation_id}/cancel', 'maintenance.plan', ''),
+    ('GET', '/api/firmware-audit/latest', 'maintenance.read', ''),
     # ── maintenance_windows
     ('GET', '/api/maintenance-windows', 'maintenance.read', ''),
     ('POST', '/api/maintenance-windows', 'maintenance.execute', ''),
@@ -275,6 +318,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('GET', '/api/hosts/{host_id}/network', 'hosts.read', ''),
     ('POST', '/api/hosts/{host_id}/network/changes', 'hosts.operate', ''),
     ('POST', '/api/hosts/{host_id}/network/changes/preview', 'hosts.prepare', ''),
+    ('POST', '/api/hosts/{host_id}/network/exists', 'hosts.read', 'r'),   # RV29: does this object exist on the firewall (one live search; only the verdict and the names of differing fields leave)
     ('GET', '/api/hosts/{host_id}/network/item/{kind}/{item_uuid}', 'hosts.read', ''),
     ('GET', '/api/hosts/{host_id}/network/objects/{kind}', 'hosts.read', ''),
     ('GET', '/api/hosts/{host_id}/network/template/{kind}', 'hosts.read', ''),
@@ -290,6 +334,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     # ── ha-sync (1.45 K3): trigger OPNsense's own config sync (`core/hasync_status/restart/...` on the source). preview: reads only; execute: register entry ha_sync.restart
     ('POST', '/api/hosts/{host_id}/ha-sync/restart', 'hosts.operate', ''),
     ('POST', '/api/hosts/{host_id}/ha-sync/restart/preview', 'hosts.prepare', ''),
+    ('GET', '/api/hosts/{host_id}/ha-sync/role', 'hosts.read', ''),   # RV30: is this firewall the sync source? reads this firewall's HA settings, writes nothing
     # ── network-csv
     # P2-19: the Unbound export holds no personal data; the others hold MAC addresses and device names (hosts.leases: no token below admin; audited, not for MCP).
     # The parse READS (the file and the firewall) and answers the rows of a batch change: it writes nothing, so it is no register route; the handler also needs hosts.read.
@@ -322,6 +367,113 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('GET', '/api/settings/oidc', 'settings.view', ''),
     ('PUT', '/api/settings/oidc', 'settings.write', ''),
     ('POST', '/api/settings/oidc/test', 'settings.write', ''),
+    # ── firewall accounts and groups (1.47 B-2a): reading is personal data (hosts.accounts, no token below admin); changing a draft accounts.write; whatever changes a firewall
+    #    (rollout, confirm, remove, retry, scramble the password, remove the OTP, revoke a key) accounts.deploy: administrators only
+    ('GET', '/api/fw-accounts', 'hosts.accounts', ''),
+    ('POST', '/api/fw-accounts', 'accounts.write', ''),
+    ('GET', '/api/fw-accounts/fleet', 'hosts.accounts', ''),   # reads every firewall's accounts (no secret), audited without content
+    ('GET', '/api/fw-accounts/unmanaged', 'hosts.accounts', ''),
+    ('POST', '/api/fw-accounts/adopt', 'accounts.write', ''),   # only creates records; nothing is written to the firewall
+    ('POST', '/api/fw-accounts/adopt-all', 'accounts.write', ''),
+    ('GET', '/api/fw-accounts/{account_id}', 'hosts.accounts', ''),
+    ('PUT', '/api/fw-accounts/{account_id}', 'accounts.write', ''),
+    ('DELETE', '/api/fw-accounts/{account_id}', 'accounts.write', ''),   # the draft only: refused while a firewall still has the account
+    ('GET', '/api/fw-accounts/{account_id}/preview', 'hosts.accounts', ''),
+    ('GET', '/api/fw-accounts/{account_id}/revisions', 'hosts.accounts', ''),
+    ('GET', '/api/fw-accounts/{account_id}/target-check', 'hosts.accounts', ''),
+    ('POST', '/api/fw-accounts/{account_id}/deploy', 'accounts.deploy', ''),
+    ('POST', '/api/fw-accounts/{account_id}/confirm', 'accounts.deploy', ''),
+    ('POST', '/api/fw-accounts/{account_id}/deployments/{host_id}/remove', 'accounts.deploy', ''),
+    ('POST', '/api/fw-accounts/{account_id}/deployments/{host_id}/retry-rollback', 'accounts.deploy', ''),
+    ('POST', '/api/fw-accounts/{account_id}/deployments/{host_id}/release', 'accounts.write', ''),   # lets go of a firewall; nothing is written to it
+    ('POST', '/api/fw-accounts/{account_id}/scramble-password', 'accounts.deploy', ''),
+    ('POST', '/api/fw-accounts/{account_id}/otp/remove', 'accounts.deploy', ''),
+    ('GET', '/api/fw-accounts/{account_id}/hosts/{host_id}/api-keys', 'hosts.accounts', ''),
+    # 1.47 B-2b: the actions that carry a SECRET: a person at a browser (flag s: no token), the person's own password asked again, nothing stored or logged; under the four-eyes duty they need a ticket (B-2c)
+    ('POST', '/api/fw-accounts/{account_id}/password', 'accounts.deploy', 's'),   # a new firewall password for the account: in this call only
+    ('POST', '/api/fw-accounts/{account_id}/otp/new', 'accounts.deploy', 's'),   # a new OTP seed, answered once
+    ('POST', '/api/fw-accounts/{account_id}/hosts/{host_id}/api-keys', 'accounts.deploy', 's'),   # a new API key and its secret, answered once
+    ('POST', '/api/fw-accounts/{account_id}/secret-tickets', 'accounts.deploy', ''),   # B-2c: asks for (an approver grants) the ticket of one secret action; holds no secret
+    ('GET', '/api/fw-accounts/{account_id}/secret-tickets', 'hosts.accounts', ''),   # the caller's own open tickets
+    ('POST', '/api/fw-accounts/{account_id}/hosts/{host_id}/api-keys/revoke', 'accounts.deploy', ''),
+    ('GET', '/api/fw-groups', 'hosts.accounts', ''),
+    ('POST', '/api/fw-groups', 'accounts.write', ''),
+    ('PUT', '/api/fw-groups/{group_id}', 'accounts.write', ''),
+    ('DELETE', '/api/fw-groups/{group_id}', 'accounts.write', ''),
+    ('POST', '/api/fw-groups/{group_id}/ensure', 'accounts.write', ''),
+    ('GET', '/api/fw-groups/{group_id}/preview', 'hosts.accounts', ''),
+    ('GET', '/api/fw-groups/{group_id}/revisions', 'hosts.accounts', ''),
+    ('GET', '/api/fw-groups/{group_id}/target-check', 'hosts.accounts', ''),
+    ('POST', '/api/fw-groups/{group_id}/deploy', 'accounts.deploy', ''),
+    ('POST', '/api/fw-groups/{group_id}/confirm', 'accounts.deploy', ''),
+    ('POST', '/api/fw-groups/{group_id}/deployments/{host_id}/remove', 'accounts.deploy', ''),
+    ('POST', '/api/fw-groups/{group_id}/deployments/{host_id}/retry-rollback', 'accounts.deploy', ''),
+    ('POST', '/api/fw-groups/{group_id}/deployments/{host_id}/release', 'accounts.write', ''),
+    ('GET', '/api/hosts/{host_id}/accounts/live', 'hosts.accounts', ''),   # the firewall's users and groups, reduced; audited without content
+    ('GET', '/api/hosts/{host_id}/accounts/privileges', 'hosts.accounts', ''),
+    # ── categories (1.47 B-1a)
+    ('GET', '/api/categories', 'policy.read', ''),
+    ('POST', '/api/categories', 'policy.write', ''),
+    ('GET', '/api/categories/hosts/{host_id}/live', 'policy.read', ''),
+    ('DELETE', '/api/categories/{category_id}', 'policy.deploy', ''),
+    ('PUT', '/api/categories/{category_id}', 'policy.write', ''),
+    ('POST', '/api/categories/{category_id}/confirm', 'policy.write', ''),
+    ('POST', '/api/categories/{category_id}/deploy', 'policy.deploy', ''),
+    ('POST', '/api/categories/{category_id}/deployments/{host_id}/remove', 'policy.deploy', ''),
+    ('POST', '/api/categories/{category_id}/deployments/{host_id}/retry-rollback', 'policy.deploy', ''),
+    ('GET', '/api/categories/{category_id}/preview', 'policy.read', ''),
+    ('GET', '/api/categories/{category_id}/revisions', 'policy.read', ''),
+    ('GET', '/api/categories/{category_id}/target-check', 'policy.read', ''),
+    ('GET', '/api/categories/{category_id}/usage', 'policy.read', ''),
+    # ── npt (1.47 B-6)
+    ('GET', '/api/npt', 'policy.read', ''),
+    ('POST', '/api/npt', 'policy.write', ''),
+    ('GET', '/api/npt/hosts/{host_id}/live', 'policy.read', ''),
+    ('DELETE', '/api/npt/{rule_id}', 'policy.deploy', ''),
+    ('PUT', '/api/npt/{rule_id}', 'policy.write', ''),
+    ('POST', '/api/npt/{rule_id}/confirm', 'policy.write', ''),
+    ('POST', '/api/npt/{rule_id}/deploy', 'policy.deploy', ''),
+    ('POST', '/api/npt/{rule_id}/deployments/{host_id}/remove', 'policy.deploy', ''),
+    ('POST', '/api/npt/{rule_id}/deployments/{host_id}/retry-rollback', 'policy.deploy', ''),
+    # ── ids profiles (1.47 B-3)
+    ('GET', '/api/ids/profiles', 'hosts.read', ''),
+    ('POST', '/api/ids/profiles', 'ids.write', ''),
+    ('PUT', '/api/ids/profiles/{profile_id}', 'ids.write', ''),
+    ('DELETE', '/api/ids/profiles/{profile_id}', 'ids.write', ''),
+    ('GET', '/api/ids/profiles/{profile_id}/preview', 'hosts.read', ''),
+    ('GET', '/api/ids/profiles/{profile_id}/revisions', 'hosts.read', ''),
+    ('GET', '/api/ids/profiles/{profile_id}/target-check', 'hosts.read', ''),
+    ('POST', '/api/ids/profiles/adopt', 'ids.write', ''),
+    ('POST', '/api/ids/profiles/{profile_id}/link', 'ids.write', ''),
+    ('GET', '/api/ids/hosts/{host_id}/live', 'hosts.read', ''),
+    ('POST', '/api/ids/profiles/{profile_id}/deploy', 'ids.deploy', ''),
+    ('POST', '/api/ids/profiles/{profile_id}/confirm', 'ids.write', ''),
+    ('POST', '/api/ids/profiles/{profile_id}/deployments/{host_id}/revert-now', 'ids.write', ''),
+    ('POST', '/api/ids/profiles/{profile_id}/deployments/{host_id}/undo', 'ids.deploy', ''),
+    ('POST', '/api/ids/profiles/{profile_id}/deployments/{host_id}/retry-rollback', 'ids.deploy', ''),
+    ('POST', '/api/ids/profiles/{profile_id}/deployments/{host_id}/remove', 'ids.deploy', ''),
+    # ── ids download plan, token, rules now (1.47 B-3b)
+    ('GET', '/api/ids/profiles/{profile_id}/download-plan', 'hosts.read', ''),
+    ('PUT', '/api/ids/profiles/{profile_id}/token', 'ids.write', ''),
+    ('DELETE', '/api/ids/profiles/{profile_id}/token', 'ids.write', ''),
+    ('GET', '/api/ids/hosts/{host_id}/properties', 'hosts.read', ''),
+    ('POST', '/api/hosts/{host_id}/ids/rules-update', 'ids.deploy', ''),
+    # ── ids roll-outs (1.47 B-3b): a profile to several firewalls, in waves; the start is gated (register entry ids_rollouts.start, area ids)
+    ('GET', '/api/ids/rollouts', 'hosts.read', ''),
+    ('POST', '/api/ids/rollouts', 'ids.write', ''),
+    ('GET', '/api/ids/rollouts/{job_id}', 'hosts.read', ''),
+    ('GET', '/api/ids/rollouts/{job_id}/preview', 'hosts.read', ''),
+    ('DELETE', '/api/ids/rollouts/{job_id}', 'ids.write', ''),
+    ('POST', '/api/ids/rollouts/{job_id}/start', 'ids.deploy', ''),
+    ('POST', '/api/ids/rollouts/{job_id}/confirm', 'ids.write', ''),
+    ('POST', '/api/ids/rollouts/{job_id}/advance', 'ids.deploy', ''),
+    ('POST', '/api/ids/rollouts/{job_id}/resume', 'ids.deploy', ''),
+    ('POST', '/api/ids/rollouts/{job_id}/abort', 'ids.deploy', ''),
+    ('GET', '/api/npt/{rule_id}/events', 'policy.read', ''),
+    ('GET', '/api/npt/{rule_id}/management-check', 'policy.read', ''),
+    ('GET', '/api/npt/{rule_id}/preview', 'policy.read', ''),
+    ('GET', '/api/npt/{rule_id}/revisions', 'policy.read', ''),
+    ('GET', '/api/npt/{rule_id}/target-check', 'policy.read', ''),
     # ── one_to_one
     ('GET', '/api/one-to-one', 'policy.read', ''),
     ('POST', '/api/one-to-one', 'policy.write', ''),
@@ -332,6 +484,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/one-to-one/{rule_id}/deploy', 'policy.deploy', ''),
     ('POST', '/api/one-to-one/{rule_id}/deployments/{host_id}/remove', 'policy.deploy', ''),
     ('POST', '/api/one-to-one/{rule_id}/deployments/{host_id}/retry-rollback', 'policy.deploy', ''),
+    ('GET', '/api/one-to-one/{rule_id}/firewall-twins', 'policy.read', ''),
     ('GET', '/api/one-to-one/{rule_id}/management-check', 'policy.read', ''),
     ('GET', '/api/one-to-one/{rule_id}/preview', 'policy.read', ''),
     ('GET', '/api/one-to-one/{rule_id}/revisions', 'policy.read', ''),
@@ -356,6 +509,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/outbound-nat/{rule_id}/deploy', 'policy.deploy', ''),
     ('POST', '/api/outbound-nat/{rule_id}/deployments/{host_id}/remove', 'policy.deploy', ''),
     ('POST', '/api/outbound-nat/{rule_id}/deployments/{host_id}/retry-rollback', 'policy.deploy', ''),
+    ('GET', '/api/outbound-nat/{rule_id}/firewall-twins', 'policy.read', ''),
     ('GET', '/api/outbound-nat/{rule_id}/preview', 'policy.read', ''),
     ('GET', '/api/outbound-nat/{rule_id}/revisions', 'policy.read', ''),
     # ── overlay
@@ -365,6 +519,33 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('PATCH', '/api/overlay/peers/{peer_id}', 'settings.write', ''),
     ('GET', '/api/overlay/peers/{peer_id}/instructions', 'settings.view', ''),
     ('PUT', '/api/overlay/settings', 'settings.write', ''),
+    # ── plugin jobs (1.47 B-4 / A-14): install, remove, lock, unlock plugins as a fleet job. Nothing is written to a firewall before `start` (register entry plugin_jobs.start)
+    ('POST', '/api/plugin-jobs', 'maintenance.plan', ''),   # a DRAFT (OPNexus' own record)
+    ('GET', '/api/plugin-jobs', 'maintenance.read', ''),
+    ('POST', '/api/plugin-jobs/preview', 'maintenance.plan', ''),   # reads the plugin cache and two cheap firmware GETs per firewall, writes nothing
+    ('GET', '/api/plugin-jobs/{job_id}', 'maintenance.read', ''),
+    ('DELETE', '/api/plugin-jobs/{job_id}', 'maintenance.plan', ''),   # only a draft
+    ('GET', '/api/plugin-jobs/{job_id}/preview', 'maintenance.read', ''),   # the stored preview, reads the cache and cheap GETs, writes nothing
+    ('POST', '/api/plugin-jobs/{job_id}/start', 'maintenance.execute', ''),   # the approval duty (area plugins) sits here
+    ('POST', '/api/plugin-jobs/{job_id}/resume', 'maintenance.execute', ''),
+    ('POST', '/api/plugin-jobs/{job_id}/cancel', 'maintenance.plan', ''),   # stops; never writes
+    ('POST', '/api/plugin-jobs/{job_id}/undo', 'maintenance.plan', ''),   # a NEW draft with the opposite action
+    # ── setting roll-outs (1.47 A-13): put a tunable or a log target from the fleet matrix on many firewalls, in waves. Nothing is written to a firewall before `start`
+    # (register entry setting_rollouts.start, area system); every write is the single network change path
+    ('GET', '/api/setting-rollouts/rows', 'hosts.read', ''),   # the live cells of one matrix row: reads the firewalls, writes nothing
+    ('POST', '/api/setting-rollouts/preview', 'hosts.prepare', ''),   # reads the firewalls (the preview of the single path per firewall), writes nothing
+    ('POST', '/api/setting-rollouts', 'hosts.prepare', ''),   # a DRAFT (OPNexus' own record)
+    ('GET', '/api/setting-rollouts', 'hosts.read', ''),
+    ('GET', '/api/setting-rollouts/{job_id}', 'hosts.read', ''),
+    ('DELETE', '/api/setting-rollouts/{job_id}', 'hosts.prepare', ''),   # only a draft
+    ('GET', '/api/setting-rollouts/{job_id}/preview', 'hosts.read', ''),   # the stored roll-out against the firewalls now, writes nothing
+    ('POST', '/api/setting-rollouts/{job_id}/start', 'hosts.operate', ''),   # the approval duty (area system) sits here
+    ('POST', '/api/setting-rollouts/{job_id}/resume', 'hosts.operate', ''),
+    ('POST', '/api/setting-rollouts/{job_id}/confirm', 'hosts.prepare', ''),   # keeps what a wave wrote
+    ('POST', '/api/setting-rollouts/{job_id}/revert', 'hosts.prepare', ''),   # the counter-changes of the wave, through the single path
+    ('POST', '/api/setting-rollouts/{job_id}/cancel', 'hosts.prepare', ''),   # stops; never writes
+    ('POST', '/api/setting-rollouts/{job_id}/undo', 'hosts.prepare', ''),   # a NEW draft that puts the firewalls back
+    ('GET', '/api/plugins/catalogue', 'hosts.read', ''),   # the plugins the chosen firewalls offer, from the cache of the inventory
     # ── plugin_inventory (1.46 P2): reads the firewalls (GET and one search), writes nothing, stores nothing
     ('GET', '/api/ids/fleet', 'hosts.read', ''),   # IDS/IPS (Suricata) state per firewall + pair findings; counts and dates only, no alert content
     ('GET', '/api/plugins/fleet', 'hosts.read', ''),   # installed plugins per firewall, matrix and pair/fleet differences
@@ -380,6 +561,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/policy-hierarchy/rules/{rule_id}/deploy', 'policy.deploy', ''),
     ('POST', '/api/policy-hierarchy/rules/{rule_id}/deployments/{host_id}/remove', 'policy.deploy', ''),
     ('POST', '/api/policy-hierarchy/rules/{rule_id}/deployments/{host_id}/retry-rollback', 'policy.deploy', ''),
+    ('GET', '/api/policy-hierarchy/rules/{rule_id}/firewall-twins', 'policy.read', ''),
     ('GET', '/api/policy-hierarchy/rules/{rule_id}/management-check', 'policy.read', ''),
     ('POST', '/api/policy-hierarchy/rules/{rule_id}/move', 'policy.write', ''),
     ('GET', '/api/policy-hierarchy/rules/{rule_id}/preview', 'policy.read', ''),
@@ -399,6 +581,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/port-forward/{rule_id}/deploy', 'policy.deploy', ''),
     ('POST', '/api/port-forward/{rule_id}/deployments/{host_id}/remove', 'policy.deploy', ''),
     ('POST', '/api/port-forward/{rule_id}/deployments/{host_id}/retry-rollback', 'policy.deploy', ''),
+    ('GET', '/api/port-forward/{rule_id}/firewall-twins', 'policy.read', ''),
     ('GET', '/api/port-forward/{rule_id}/management-check', 'policy.read', ''),
     ('GET', '/api/port-forward/{rule_id}/preview', 'policy.read', ''),
     ('GET', '/api/port-forward/{rule_id}/revisions', 'policy.read', ''),
@@ -493,6 +676,11 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     # ── settings
     ('GET', '/api/settings', SELF, ''),
     ('PUT', '/api/settings', SELF, 'a'),
+    ('GET', '/api/settings/dashboard', SELF, ''),   # 1.47 A-15: the layout of the own dashboard
+    ('PUT', '/api/settings/dashboard', SELF, 'a'),   # the own display setting, like the theme: a token needs scope admin
+    ('GET', '/api/settings/dashboard-defaults', 'settings.view', ''),
+    ('PUT', '/api/settings/dashboard-defaults/{scope}', 'settings.write', ''),
+    ('DELETE', '/api/settings/dashboard-defaults/{scope}', 'settings.write', ''),
     ('GET', '/api/settings/system', 'system_settings.read', ''),
     ('PUT', '/api/settings/system', 'settings.write', ''),
     # ── snapshots

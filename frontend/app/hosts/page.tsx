@@ -17,12 +17,13 @@ import { useCan } from "@/lib/usePermissions";
 import { mayRead } from "@/lib/mayRead";
 import { ExternalLink, Network, Pencil, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
 import { BlueprintHostAction, BlueprintRunBadge, useOpenBlueprintRuns } from "@/components/BlueprintHostBits";
 import { TlsPinControl, TlsPinValue } from "@/components/TlsPinControl";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
+import { WriteLock, WriteLockNote } from "@/components/ui/WriteLock";
 
 const emptyForm: HostCreate = {
   name: "",
@@ -38,7 +39,7 @@ const emptyForm: HostCreate = {
 export default function HostsPage() {
   const readOnly = !useCan("hosts.manage");
   const toast = useToast();
-  const { t, errorMessage } = useLanguage();
+  const { t, ts, errorMessage } = useLanguage();
   const [hosts, setHosts] = useState<Host[] | null>(null);
   const [hierarchyGroups, setHierarchyGroups] = useState<PolicyHierarchyGroup[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -93,8 +94,13 @@ export default function HostsPage() {
     }
   }
 
+  // One delete at a time (RV15a N3): a double click, or Enter plus a click, sent the call twice and the second one answered 404 after the success.
+  const deleteRunning = useRef(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   async function handleDelete() {
-    if (!deleting) return;
+    if (!deleting || deleteRunning.current) return;
+    deleteRunning.current = true;
+    setDeleteBusy(true);
     try {
       await api.deleteHost(deleting.id, deleteName);
       setDeleting(null);
@@ -103,6 +109,9 @@ export default function HostsPage() {
     } catch (e) {
       setDeleting(null);
       setError(errorMessage(e, "common.requestFailed"));
+    } finally {
+      deleteRunning.current = false;
+      setDeleteBusy(false);
     }
   }
 
@@ -110,11 +119,11 @@ export default function HostsPage() {
     {
       key: "name", header: t("hosts.name"), priority: "primary",
       cell: (host) => (
-        <span className="inline-flex items-center gap-2 font-medium">
-          <Link href={`/hosts/${host.id}`} className="text-sky-700 hover:underline">{host.name}</Link>
+        <span className="inline-flex max-w-full items-center gap-2 font-medium">
+          <Link href={`/hosts/${host.id}`} className="min-w-0 break-words text-sky-700 hover:underline">{host.name}</Link>
           <BlueprintRunBadge run={openRuns[host.id]} />
-          <Tooltip content={host.tls_pinned ? t("tls.pinnedTip", { fp: (host.tls_fingerprint ?? "").slice(0, 23) }) : host.verify_tls ? t("tls.systemTip") : t("tls.insecureTip")} focusable>
-            {host.tls_pinned ? <ShieldCheck size={15} className="text-emerald-600" aria-label={t("tls.pinned")} /> : <ShieldAlert size={15} className={host.verify_tls ? "text-slate-400" : "text-flame-600"} aria-label={host.verify_tls ? t("tls.notPinned") : t("tls.insecure")} />}
+          <Tooltip content={host.tls_pinned && host.verify_tls ? t("tls.pinnedTip", { fp: (host.tls_fingerprint ?? "").slice(0, 23) }) : host.verify_tls ? t("tls.systemTip") : t("tls.insecureTip")} focusable>
+            {host.tls_pinned && host.verify_tls ? <ShieldCheck size={15} className="shrink-0 text-emerald-600" aria-label={t("tls.pinned")} /> : <ShieldAlert size={15} className={`shrink-0 ${host.verify_tls ? "text-slate-400" : "text-flame-600"}`} aria-label={host.verify_tls ? t("tls.notPinned") : t("tls.insecure")} />}
           </Tooltip>
         </span>
       ),
@@ -124,14 +133,20 @@ export default function HostsPage() {
       cell: (host) => (
         <div>
           <StatusDot status={host.status} />
-          {host.status_detail && <div className="mt-0.5 text-xs text-slate-400" title={host.status_detail}>{host.status_detail.slice(0, 60)}</div>}
+          {host.status_detail && <div className="mt-0.5 max-w-xs break-words text-xs text-slate-500" title={ts(host.status_detail)}>{ts(host.status_detail)}</div>}
         </div>
       ),
     },
     { key: "address", header: t("hosts.address"), priority: "high", className: "text-slate-500", cell: (host) => host.base_url },
     {
       key: "carp", header: "CARP", priority: "high",
-      cell: (host) => host.carp_status ? <Badge tone={host.carp_status === "MASTER" ? "success" : "warning"}>{host.carp_status}</Badge> : <span className="text-slate-300">—</span>,
+      cell: (host) => host.carp_status ? (
+        <div>
+          <Badge tone={host.carp_status === "MASTER" ? "success" : "warning"}>{host.carp_status}</Badge>
+          {/* CARP maintenance mode is what the planned handover (Open maintenance > Switch CARP to partner) sets: BACKUP then is on purpose, not a fault. */}
+          {host.carp_maintenance_mode && <div className="mt-0.5 max-w-xs text-xs text-slate-500">{host.carp_status === "BACKUP" ? t("hosts.carpHandedOver") : t("hosts.carpMaintenanceStillMaster")}</div>}
+        </div>
+      ) : <span className="text-slate-300">—</span>,
     },
     { key: "cluster", header: t("hosts.cluster"), priority: "medium", cell: (host) => host.cluster_name ? <Badge tone="neutral">{host.cluster_name}</Badge> : <span className="text-slate-300">—</span> },
     {
@@ -153,14 +168,17 @@ export default function HostsPage() {
         actions={
           <>
           <BlueprintHostAction />
-          <Button disabled={readOnly} onClick={() => { setConnectionFailed(false); setCreateAnyway(false); setFormError(null); setShowModal(true); }}>
-            <Plus size={16} />
-            {t("hosts.add")}
-          </Button>
+          <WriteLock permission="hosts.manage">
+            <Button disabled={readOnly} onClick={() => { setConnectionFailed(false); setCreateAnyway(false); setFormError(null); setShowModal(true); }}>
+              <Plus size={16} />
+              {t("hosts.add")}
+            </Button>
+          </WriteLock>
           </>
         }
       />
 
+      <WriteLockNote permission="hosts.manage" what={t("permissionLock.what.hosts")} />
       {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
       {hosts === null && (
@@ -281,7 +299,7 @@ export default function HostsPage() {
             </label>
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setDeleting(null)}>{t("common.cancel")}</Button>
-              <Button variant="danger" disabled={deleteName !== deleting.name} onClick={handleDelete}>{t("hosts.delete")}</Button>
+              <Button variant="danger" disabled={deleteName !== deleting.name} loading={deleteBusy} onClick={handleDelete}>{t("hosts.delete")}</Button>
             </div>
           </div>
         </Modal>

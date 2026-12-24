@@ -15,14 +15,21 @@ vi.mock("@/components/LanguageProvider", () => ({
   }),
 }));
 
-import { DnsWritePanels } from "@/components/network/DnsWritePanels";
+import { DnsSettingsEdit, DnsWriteList, type DnsWriteKind } from "@/components/network/DnsWritePanels";
 import type { HostNetwork } from "@/lib/api";
 
 const network = { host_id: "h1", host_name: "fw" } as HostNetwork;
 const rows = (kind: string) => ({ available: true, columns: ["name"], rows: [{ uuid: `${kind}-1`, name: `row of ${kind}` }] });
 
+// Since 1.47 (A-16) the write panels are placed one by one on the sub-pages they belong to (DnsPanel.tsx); this mounts all of them like the old page did.
+const KINDS: DnsWriteKind[] = ["dns_host_alias", "dns_acl", "dnsmasq_domain", "dns_dnsbl"];
 function mount(onChange = vi.fn(), readOnly = false) {
-  render(<DnsWritePanels network={network} onChange={onChange} readOnly={readOnly} dns={null} reloadKey={0} />);
+  render(
+    <>
+      {KINDS.map((kind) => <DnsWriteList key={kind} network={network} onChange={onChange} readOnly={readOnly} reloadKey={0} kind={kind} />)}
+      <DnsSettingsEdit onChange={onChange} readOnly={readOnly} />
+    </>
+  );
   return onChange;
 }
 

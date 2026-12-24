@@ -82,6 +82,11 @@ def _claim(key: str, limit: int) -> int:
     return _claim_all((key, limit))
 
 
+def claim_per_minute(key: str, limit: int) -> int:
+    """The per-minute counter for other callers (the notification test, RV2-2): 0 = allowed and counted, otherwise the seconds to wait."""
+    return _claim_all((key, limit))
+
+
 def _throttled(wait: int) -> HTTPException:
     return api_error(429, ErrorCode.DNS_DIAGNOSTICS_THROTTLED, wait=wait)
 

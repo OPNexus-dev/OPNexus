@@ -14,6 +14,7 @@ on the LAN address, so a forward cannot take those away. A forward whose fields 
 from __future__ import annotations
 
 import copy
+import ipaddress
 from dataclasses import replace
 
 from app.services.rule_analysis import context as ctx_mod, resolve
@@ -153,3 +154,49 @@ def one_to_one_scenario(payload: dict, existing_uuid: str | None, ctx: ctx_mod.C
     after = _put(ctx.one_to_one, row, existing_uuid)
     return management_guard.Scenario(before=replace(ctx), after=replace(ctx, one_to_one=after), verdict=one_to_one_verdict,
                                      unreadable=ctx.one_to_one is None)
+
+
+# ── NPTv6 (1.47, B-6) ────────────────────────────────────────────────────────────────────────────────────────────
+# pf: ``binat on <interface> inet6 from <internal prefix> -> <external prefix>`` (opnsense/core NptRule.php). What comes IN on that interface for an
+# address of the external prefix is translated to the internal prefix, so it no longer reaches the firewall's own address. IPv4 is not touched.
+# The external prefix of a rule with a track interface (or without any) is only known to the firewall: such a rule is "unknown" for an IPv6 packet.
+
+def _npt_matches(row: dict, ctx: ctx_mod.Context, q: Query, iface: str) -> Outcome:
+    if str(row.get("enabled", "1")).strip() == "0" or q.dst.version != 6:
+        return Outcome(False)
+    interfaces = {str(row.get("interface") or "").strip().lower()} - {""}
+    external = str(row.get("destination_net") or "").strip()
+    if external and not str(row.get("trackif") or "").strip():
+        try:
+            inside = Outcome(q.dst in ipaddress.ip_network(external, strict=False))
+        except ValueError:
+            inside = Outcome(None, ["NPT_PREFIX_UNREADABLE"])
+    else:
+        inside = Outcome(None, ["NPT_EXTERNAL_PREFIX_DYNAMIC"])
+    return _match(resolve.iface_match(interfaces, False, iface, ctx), inside)
+
+
+def npt_verdict(rows: list[dict], ctx: ctx_mod.Context, q: Query, iface: str) -> tuple[str | None, str]:
+    unclear = False
+    for row in rows:
+        hit = _npt_matches(row, ctx, q, iface)
+        if hit.value is False:
+            continue
+        if hit.value is None:
+            unclear = True
+            continue
+        return "redirect", SURE
+    return (None, UNKNOWN) if unclear else ("pass", SURE)
+
+
+def npt_scenario(payload: dict, existing_uuid: str | None, live_rows: list[dict] | None, ctx: ctx_mod.Context) -> management_guard.Scenario:
+    """``live_rows``: the NPT rules on the firewall now (None: not readable)."""
+    row = {"uuid": DRAFT, "enabled": payload.get("enabled", "1"), "interface": payload.get("interface"),
+           "destination_net": payload.get("destination_net"), "trackif": payload.get("trackif")}
+    before, after = replace(ctx), replace(ctx)
+    before_rows, after_rows = list(live_rows or []), _put(live_rows, row, existing_uuid)
+
+    def verdict(c: ctx_mod.Context, q: Query, iface: str) -> tuple[str | None, str]:
+        return npt_verdict(after_rows if c is after else before_rows, c, q, iface)
+
+    return management_guard.Scenario(before=before, after=after, verdict=verdict, unreadable=live_rows is None)

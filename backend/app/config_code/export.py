@@ -11,7 +11,9 @@ from sqlalchemy.orm import selectinload
 
 from app.config_code import schema
 from app.models.alias import FirewallAlias
+from app.models.category import FirewallCategory
 from app.models.host import OpnsenseHost
+from app.models.npt import NptRule
 from app.models.one_to_one import OneToOneRule
 from app.models.outbound_nat import OutboundNatRule
 from app.models.policy import DeviceGroup
@@ -94,6 +96,15 @@ async def canonical(db: AsyncSession, kinds: set[str] | None = None) -> dict[str
             for g in _hierarchy_order(list(all_groups))
         ]
 
+    if "categories" in wanted:
+        categories = (await db.execute(
+            select(FirewallCategory).options(selectinload(FirewallCategory.targets), selectinload(FirewallCategory.groups))
+        )).scalars().all()
+        out["categories"] = [
+            _ordered(schema.CategoryDoc, {"name": c.name, "color": c.color or "", "targets": _targets(schema.Targets, c, hierarchy_names)})
+            for c in sorted(categories, key=lambda c: c.name)
+        ]
+
     if "aliases" in wanted:
         aliases = (await db.execute(
             select(FirewallAlias).options(selectinload(FirewallAlias.targets), selectinload(FirewallAlias.groups))
@@ -105,6 +116,7 @@ async def canonical(db: AsyncSession, kinds: set[str] | None = None) -> dict[str
                 "description": a.description or "",
                 "enabled": a.enabled,
                 "entries": [line for line in (a.content or "").split("\n") if line],
+                "categories": sorted(c.name for c in a.categories) if a.categories_managed else None,
                 "targets": _targets(schema.TargetsWithHierarchy, a, hierarchy_names),
             })
             for a in sorted(aliases, key=lambda a: a.name)
@@ -114,6 +126,7 @@ async def canonical(db: AsyncSession, kinds: set[str] | None = None) -> dict[str
         ("rules", FirewallRule, schema.RuleDoc, schema.Targets),
         ("port_forwards", PortForwardRule, schema.PortForwardDoc, schema.TargetsWithHierarchy),
         ("one_to_one", OneToOneRule, schema.OneToOneDoc, schema.TargetsWithHierarchy),
+        ("npt", NptRule, schema.NptDoc, schema.TargetsWithHierarchy),
         ("outbound_nat", OutboundNatRule, schema.OutboundNatDoc, schema.TargetsWithHierarchy),
     )
     for kind, model, doc, targets_doc in simple:
@@ -121,7 +134,8 @@ async def canonical(db: AsyncSession, kinds: set[str] | None = None) -> dict[str
             continue
         rows = (await db.execute(select(model).options(selectinload(model.targets), selectinload(model.groups)))).scalars().all()
         out[kind] = [
-            _flat(doc, row, targets=_targets(targets_doc, row, hierarchy_names))
+            _flat(doc, row, targets=_targets(targets_doc, row, hierarchy_names),
+                  **({"categories": sorted(c.name for c in row.categories) if row.categories_managed else None} if kind == "rules" else {}))
             for row in sorted(rows, key=lambda r: r.config_key)
         ]
 

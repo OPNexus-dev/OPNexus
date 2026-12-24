@@ -21,6 +21,7 @@ import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { useLanguage } from "@/components/LanguageProvider";
 
 import { Loading } from "@/components/ui/Loading";
+import { WriteLock } from "@/components/ui/WriteLock";
 const empty: GroupWrite = { name: "", description: "", host_ids: [] };
 
 export default function GroupsPage() {
@@ -93,7 +94,7 @@ function GroupsContent() {
   const selectedGroup = groups.find(g => g.id === groupFilter);
   const visibleGroups = groups.filter(g => (!groupFilter || g.id === groupFilter) && `${g.name} ${g.description}`.toLowerCase().includes(search.toLowerCase()));
   return <div>
-    <PageHeader title={selectedGroup ? t("groups.titleNamed", { name: selectedGroup.name }) : t("groups.title")} info={t("groups.subtitle")} actions={<Button disabled={readOnly} onClick={() => edit(null)}><Plus size={16} />{t("groups.new")}</Button>} />
+    <PageHeader title={selectedGroup ? t("groups.titleNamed", { name: selectedGroup.name }) : t("groups.title")} info={t("groups.subtitle")} actions={<WriteLock permission="policy.write"><Button disabled={readOnly} onClick={() => edit(null)}><Plus size={16} />{t("groups.new")}</Button></WriteLock>} />
     {!loading && !error && <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
       {[ [t("groups.statGroups"), groups.length], [t("groups.statHosts"), new Set(groups.flatMap(g => g.host_ids)).size], [t("groups.statRules"), rules.filter(r => r.target_group_ids.length > 0).length], [t("groups.statAliases"), aliases.filter(a => a.target_group_ids.length > 0).length] ].map(([label, count]) => <Card key={label} className="p-4"><p className="text-sm text-slate-500">{label}</p><p className="mt-1 text-2xl font-semibold text-slate-800">{count}</p></Card>)}
     </div>}
@@ -102,7 +103,7 @@ function GroupsContent() {
     {groupFilter && <Button variant="ghost" className="mb-3" onClick={() => router.push("/groups")}>{t("groups.showAll")}</Button>}
     <FilterBar search={{ value: search, onChange: setSearch, placeholder: t("groups.searchPlaceholder"), label: t("groups.searchLabel") }} onReset={() => setSearch("")} />
     {loading && <Loading className="py-8">{t("groups.loading")}</Loading>}
-    {!loading && !error && groups.length === 0 && <Card className="mt-4 p-8 text-center"><Layers className="mx-auto mb-3 text-sky-500" /><p className="font-medium">{t("groups.emptyTitle")}</p><p className="mt-2 text-sm text-slate-500">{t("groups.emptyText")}</p><Button className="mt-4" disabled={readOnly} onClick={() => edit(null)}>{t("groups.createFirst")}</Button></Card>}
+    {!loading && !error && groups.length === 0 && <Card className="mt-4 p-8 text-center"><Layers className="mx-auto mb-3 text-sky-500" /><p className="font-medium">{t("groups.emptyTitle")}</p><p className="mt-2 text-sm text-slate-500">{t("groups.emptyText")}</p><WriteLock permission="policy.write" className="mt-4"><Button disabled={readOnly} onClick={() => edit(null)}>{t("groups.createFirst")}</Button></WriteLock></Card>}
     {!loading && !error && groups.length > 0 && visibleGroups.length === 0 && <Card className="mt-4 p-6 text-center"><p className="mb-3 text-sm text-slate-600">{t("groups.noMatch")}</p><Button variant="ghost" onClick={() => setSearch("")}>{t("groups.resetSearch")}</Button></Card>}
     <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
       {visibleGroups.map(group => {
@@ -136,9 +137,10 @@ function GroupsContent() {
         <h3 className="font-semibold text-slate-800">{t("groups.impactTitle")}</h3>
         <p className="text-emerald-700">{t("groups.added", { names: impact.added_members.map(h => h.name).join(", ") || t("groups.noMembers") })}</p>
         <p className="text-flame-800">{t("groups.removed", { names: impact.removed_members.map(h => h.name).join(", ") || t("groups.noMembers") })}</p>
-        {impact.rules.length === 0 && impact.aliases.length === 0 && (impact.nat ?? []).length === 0 && <p className="text-slate-500">{t("groups.impactEmpty")}</p>}
+        {impact.rules.length === 0 && impact.aliases.length === 0 && (impact.nat ?? []).length === 0 && (impact.categories ?? []).length === 0 && <p className="text-slate-500">{t("groups.impactEmpty")}</p>}
         {impact.rules.map(rule => <div key={rule.rule_id} className="border-t border-slate-100 pt-2"><strong>{rule.description}</strong><p>{t("groups.newRuleTargets", { added: rule.added_host_ids.length, removed: rule.removed_host_ids.length })}</p>{rule.retained_host_ids.length > 0 && <p className="mt-1 text-flame-800">{t("groups.retainedCopies", { count: rule.retained_host_ids.length })}</p>}</div>)}
         {impact.aliases.map(alias => <div key={alias.alias_id} className="border-t border-slate-100 pt-2"><strong>{t("groups.aliasPrefix", { name: alias.description })}</strong><p>{t("groups.newTargets", { added: alias.added_host_ids.length, removed: alias.removed_host_ids.length })}</p>{alias.retained_host_ids.length > 0 && <p className="mt-1 text-flame-800">{t("groups.retainedCopies", { count: alias.retained_host_ids.length })}</p>}</div>)}
+        {(impact.categories ?? []).map(c => <div key={c.category_id} className="border-t border-slate-100 pt-2"><strong>{t("groups.categoryPrefix", { name: c.description })}</strong><p>{t("groups.newTargets", { added: c.added_host_ids.length, removed: c.removed_host_ids.length })}</p>{c.retained_host_ids.length > 0 && <p className="mt-1 text-flame-800">{t("groups.retainedCopies", { count: c.retained_host_ids.length })}</p>}</div>)}
         {(impact.nat ?? []).map(n => <div key={n.id} className="border-t border-slate-100 pt-2"><strong>{t("groups.natPrefix", { name: n.description })}</strong><p>{t("groups.newTargets", { added: n.added_host_ids.length, removed: n.removed_host_ids.length })}</p>{n.retained_host_ids.length > 0 && <p className="text-flame-800">{t("groups.natRetained", { count: n.retained_host_ids.length })}</p>}</div>)}
         <p className="text-slate-500">{t("groups.otherGroupNote")}</p>
         <Button type="button" variant="ghost" onClick={() => setImpact(null)} disabled={busy}>{t("groups.changeSelection")}</Button>

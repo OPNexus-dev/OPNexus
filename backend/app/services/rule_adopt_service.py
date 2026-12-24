@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.host import OpnsenseHost
 from app.models.rule import FirewallRule
 from app.models.rule_deployment import RuleDeployment
-from app.services import adopt_link_service, opnsense_client
+from app.services import adopt_link_service, category_adopt_service, opnsense_client
 from app.services.adopt_common import NotAdoptable, NotFoundOnHost, clean, interface_role_for, on, roles_matching  # noqa: F401  (NotAdoptable is re-exported for routers/rules.py)
 from app.services.policy_service import revision
 from app.services.rule_deploy_service import _build_payload
@@ -106,6 +106,7 @@ async def _live_rows(host: OpnsenseHost) -> list[dict]:
 async def list_unmanaged(db: AsyncSession, host: OpnsenseHost) -> list[dict]:
     managed = await _managed_uuids(db, host)
     central = await adopt_link_service.load_central(db, LINK_SPEC)
+    category_names = await category_adopt_service.central_names(db)
     result = []
     for row in await _live_rows(host):
         if row.get("is_automatic"):
@@ -114,6 +115,7 @@ async def list_unmanaged(db: AsyncSession, host: OpnsenseHost) -> list[dict]:
         if "already_managed" in reasons:
             continue
         matches, similar = adopt_link_service.find(central, LINK_SPEC, host, _values(row))
+        matches, similar = category_adopt_service.refine(matches, similar, row)    # an exact twin with other categories is only a hint
         result.append({
             "matches": [adopt_link_service.describe(LINK_SPEC, m) for m in matches],
             "similar": [adopt_link_service.describe(LINK_SPEC, m) for m in similar],
@@ -134,6 +136,8 @@ async def list_unmanaged(db: AsyncSession, host: OpnsenseHost) -> list[dict]:
             "log": _on(row.get("log")),
             "adoptable": not reasons,
             "reasons": reasons,
+            "categories": category_adopt_service.names_of(row),
+            "kept": ["categories"] if category_adopt_service.kept_for(row, category_names) else [],
         })
     return result
 
@@ -155,14 +159,20 @@ async def adopt(db: AsyncSession, host: OpnsenseHost, rule_uuid: str, link_to=No
     if reasons:
         raise NotAdoptable(reasons)
     if link_to is not None:
-        return await adopt_link_service.link(db, LINK_SPEC, host, link_to, rule_uuid, _values(row))
+        target = await db.get(FirewallRule, link_to)
+        extra = category_adopt_service.link_diff(target, row) if target is not None else []
+        linked = await adopt_link_service.link(db, LINK_SPEC, host, link_to, rule_uuid, _values(row), extra_diff=extra)
+        await category_adopt_service.register_linked(db, host, linked, row)
+        return linked
 
     values = _values(row)
     if interface_role:  # stored as the role, so the next firewall can be linked to it with ITS interface
         values["interface"] = interface_role_for(host, interface_role, values["interface"])
-    rule = FirewallRule(**values, targets=[host], groups=[])
+    rule = FirewallRule(**values, targets=[host], groups=[], categories=[])
     db.add(rule)
     await db.flush()
+    status = await category_adopt_service.attach(db, host, rule, row)     # the categories it carries, matched by name; nothing is written to the firewall
+    rule.adopt_kept = ["categories"] if status == "kept" else []       # not stored: the answer of the adoption names what stays as it is on the firewall
     revision(db, rule, "Von Firewall übernommen")
     db.add(RuleDeployment(
         rule_id=rule.id,

@@ -104,6 +104,30 @@ describe("transfer to the partner after a DNS change", () => {
     await addThroughToDone("vlan", null);
     expect(screen.getByRole("button", { name: "network.change.transfer" })).toBeInTheDocument();
   });
+
+  // RV30 (audit finding 1): the partner of a sync source is the RECEIVER of every item that carries the kind; its preview always blocks a write, so the button is a dead end.
+  it.each([
+    ["kea_reservation", "network.change.transferBySync"], ["kea_subnet", "network.change.transferBySync"], ["kea_option", "network.change.transferBySync"], ["kea_peer", "network.change.transferBySync"],
+    ["dhcrelay_relay", "network.change.transferBySync"], ["dhcrelay_dest", "network.change.transferBySync"],
+    ["dns_forward", "network.change.transferBySync"], ["dns_host_alias", "network.change.transferBySync"],
+    ["tunable", "network.change.transferBySyncSystem"], ["syslog_destination", "network.change.transferBySyncSystem"],
+  ] as [NetworkKind, string][])("%s on the sync source: no transfer button, the sync note instead", async (kind, text) => {
+    await addThroughToDone(kind, { role: "source", source_host: null });
+    expect(screen.queryByRole("button", { name: "network.change.transfer" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("network-transfer-by-sync")).toHaveTextContent(text);
+  });
+
+  it.each(["dhcp_host", "dhcp_range", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "dnsmasq_domain"] as NetworkKind[])(
+    "%s (dnsmasq: its sync only warns) keeps the transfer on the sync source", async (kind) => {
+      await addThroughToDone(kind, { role: "source", source_host: null });
+      expect(screen.getByRole("button", { name: "network.change.transfer" })).toBeInTheDocument();
+      expect(screen.queryByTestId("network-transfer-by-sync")).not.toBeInTheDocument();
+    });
+
+  it.each(["kea_reservation", "dhcrelay_relay", "tunable", "syslog_destination"] as NetworkKind[])("%s keeps the transfer where there is no sync or the role is unknown", async (kind) => {
+    await addThroughToDone(kind, { role: "none", source_host: null });
+    expect(screen.getByRole("button", { name: "network.change.transfer" })).toBeInTheDocument();
+  });
 });
 
 // Live round H, F-H8b: with the automatic sync on, the dialog still offered "Transfer to <partner>" (a write on the sync target) next to the note that OPNexus synced itself.
@@ -134,9 +158,10 @@ describe("transfer to the partner when the automatic sync is on", () => {
     expect(screen.getByTestId("network-transfer-by-auto")).toBeInTheDocument();
   });
 
-  it("keeps the transfer where the automatic sync is off (hints without `auto`) and where there is no hint", async () => {
+  it("where the automatic sync is off (hints without `auto`) the sync note stands in for the transfer on the source (RV30: the partner is the receiver of the relay)", async () => {
     await done("dhcrelay_relay", [hint()]);
-    expect(screen.getByRole("button", { name: "network.change.transfer" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "network.change.transfer" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("network-transfer-by-sync")).toHaveTextContent("network.change.transferBySync");
     expect(screen.queryByTestId("network-transfer-by-auto")).not.toBeInTheDocument();
   });
 
@@ -516,5 +541,70 @@ describe("the result of a blocklist policy", () => {
     const labels = Array.from(document.querySelectorAll("label")).map((l) => l.textContent ?? "");
     for (const name of ["lists", "allowlists", "blocklists", "wildcards", "source_nets", "cache_ttl"]) expect(labels.some((l) => l.includes(`network.field.${name}`))).toBe(true);
     expect(labels.some((l) => l.includes("unknown_extra"))).toBe(false);
+  });
+});
+
+// 1.47 B-5: what the result of a tunable change says (runtime: the API was checked; boot: nothing can be checked).
+describe("result of a tunable change", () => {
+  async function done(result: Record<string, unknown>) {
+    preview.result = result;
+    template.current = {};
+    render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="tunable" action="add" onClose={() => {}} onDone={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
+    await screen.findByText("network.change.verified");
+  }
+
+  it("names the checked API for a runtime tunable", async () => {
+    await done({ health: "ok", reboot_needed: false });
+    expect(screen.getByTestId("network-health-ok")).toHaveTextContent("network.change.healthOk");
+    expect(screen.queryByTestId("network-reboot-needed")).not.toBeInTheDocument();
+  });
+
+  it("names the reboot for a boot tunable and claims no check", async () => {
+    await done({ health: null, reboot_needed: true });
+    expect(screen.getByTestId("network-reboot-needed")).toHaveTextContent("network.change.rebootNeeded");
+    expect(screen.queryByTestId("network-health-ok")).not.toBeInTheDocument();
+  });
+
+  it("says nothing extra for a kind without either", async () => {
+    await done({});
+    expect(screen.queryByTestId("network-health-ok")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("network-reboot-needed")).not.toBeInTheDocument();
+  });
+});
+
+// RV6 (V1 U3): the delete dialog is not empty while its preview loads: the name of the object is there at once.
+describe("the delete dialog before its preview has arrived", () => {
+  it("names the object and says it is loading", async () => {
+    template.current = offering(["tunable", "value"]);
+    render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="tunable" action="del" uuid="u1" subject="net.inet.icmp.icmplim" onClose={() => {}} onDone={() => {}} />);
+    const loading = screen.getByTestId("network-review-loading");
+    expect(loading).toHaveTextContent("net.inet.icmp.icmplim");
+    expect(loading).toHaveTextContent("common.loading");
+    expect(await screen.findByRole("button", { name: "network.change.apply" })).toBeInTheDocument();
+    expect(screen.queryByTestId("network-review-loading")).toBeNull();
+  });
+});
+
+// RV38: the preview names a select value the way the form does ("WAN", "IP Alias"), not as the raw value the firewall stores.
+describe("the preview of a virtual IP shows the words of the form", () => {
+  it("interface and mode are the labels of the choices, the raw value is the tooltip; a value that is no choice stays as it is", async () => {
+    template.current = {
+      interface: { value: "wan", options: [{ value: "wan", label: "WAN", selected: true }, { value: "lan", label: "LAN", selected: false }] },
+      mode: { value: "ipalias", options: [{ value: "ipalias", label: "IP Alias", selected: true }, { value: "carp", label: "CARP", selected: false }] },
+      network: { value: "", options: null },
+    } as unknown as typeof template.current;
+    preview.current = { changes: [
+      { field: "interface", before: null, after: "wan" }, { field: "mode", before: "carp", after: "ipalias" }, { field: "network", before: null, after: "192.0.2.5" }, { field: "descr", before: null, after: "other" },
+    ] };
+    render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="vip" action="add" onClose={() => {}} onDone={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    const wan = await screen.findByText("WAN", { selector: "td" });
+    expect(wan).toHaveAttribute("title", "wan");
+    expect(screen.getByText("IP Alias", { selector: "td" })).toHaveAttribute("title", "ipalias");
+    expect(screen.getByText("CARP", { selector: "td" })).toHaveAttribute("title", "carp");
+    expect(screen.getByText("192.0.2.5")).not.toHaveAttribute("title");
+    expect(screen.getByText("other")).toBeInTheDocument();
   });
 });

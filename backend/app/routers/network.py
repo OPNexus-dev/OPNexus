@@ -13,9 +13,9 @@ from app.models.host import OpnsenseHost
 from app.routers.hosts import _upstream_error
 from app.routers.network_batch import run_to_the_end
 from app.schemas.network import (
-    HostNetwork, NetworkChangeExecute, NetworkChangePreview, NetworkChangeRequest, NetworkChangeResult,
+    HostNetwork, NetworkChangeExecute, NetworkChangePreview, NetworkChangeRequest, NetworkChangeResult, NetworkExists, NetworkExistsRequest,
 )
-from app.services import dhcp_inventory, dhcp_service, dns_inventory, network_change_service, network_service
+from app.services import dhcp_inventory, dhcp_service, dns_inventory, network_change_service, network_exists_service, network_service
 from app.services.network_kinds_dhcp import DHCP_KINDS
 from app.services.network_kinds_dns import DNS_KINDS, SENSITIVE_FIELDS
 from app.services.policy_service import policy_lock
@@ -50,6 +50,15 @@ async def preview_change(host_id: uuid.UUID, payload: NetworkChangeRequest, db: 
     except OpnsenseAPIError as exc:
         raise _upstream_error(host, exc) from exc
     return {k: v for k, v in plan.items() if not k.startswith("_")}
+
+
+@router.post("/exists", response_model=NetworkExists)
+async def object_exists(host_id: uuid.UUID, payload: NetworkExistsRequest, db: AsyncSession = Depends(get_db)):
+    """RV29: does the object these fields describe exist on this firewall already (same key and values, same key with other values, absent, unknown)?
+    A live read of the one list; nothing is written. Used by the result of an add for the "Transfer to the partner" button."""
+    host = await _host_or_404(db, host_id)
+    found = await network_exists_service.find(host, payload.kind, {k: v for k, v in payload.fields.items() if isinstance(v, (str, int, float))})
+    return {"state": found.state, "uuid": found.uuid, "differs": list(found.differs)}
 
 
 async def _and_sync(db: AsyncSession, host: OpnsenseHost, change, kinds: list[str]) -> dict:

@@ -45,7 +45,7 @@ async def test_mode_change_mid_fleet_preserves_earlier_rollback_deadline(client,
         respx_mock.get(f'{url}/api/firewall/alias/searchItem').respond(200,json={'rows':[]})
     def reply(mode):return httpx.Response(200,json={'filter':{'general':{'snat_mode':mode}}})
     respx_mock.get(first['base_url']+'/api/firewall/source_nat/get').mock(return_value=reply('hybrid'))
-    respx_mock.get(last['base_url']+'/api/firewall/source_nat/get').mock(side_effect=[reply('hybrid'),reply('automatic')])
+    respx_mock.get(last['base_url']+'/api/firewall/source_nat/get').mock(side_effect=[reply('hybrid'),reply('hybrid'),reply('automatic')])      # check, RV30: the look for an identical rule (a first deploy), the push
     respx_mock.post(first['base_url']+'/api/firewall/source_nat/addRule').respond(200,json={'result':'saved','uuid':'first-nat'})
     respx_mock.post(first['base_url']+'/api/firewall/source_nat/apply').respond(200,json={'status':'ok'})
     r=(await client.post('/api/outbound-nat',json=_nat_payload([h['id'] for h in hosts]))).json()

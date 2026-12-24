@@ -3,12 +3,13 @@
 import { useDirty } from "@/lib/useDirty";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
+import { useToast } from "@/components/ui/Toast";
 import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { confirmWithFinding, riskyHosts, withManagementAck } from "@/lib/managementAck";
 import { protocolSelect } from "@/lib/protocols";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -24,6 +25,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { useCan } from "@/lib/usePermissions";
+import { WriteLock } from "@/components/ui/WriteLock";
 import { Card } from "@/components/ui/Card";
 import { FieldGroup, Input, Select } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
@@ -98,6 +101,7 @@ function PolicyHierarchyContent() {
   const { t, errorMessage } = useLanguage();
   const confirmAction = useConfirm();
   const approval = useApproval();
+  const toast = useToast();
   const readOnly = useReadOnlyFor("policy.write");
   const router = useRouter();
   const params = useSearchParams();
@@ -127,7 +131,11 @@ function PolicyHierarchyContent() {
   const [reasserting, setReasserting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  async function load() {
+  const [now, setNow] = useState(() => Date.now());
+  const reassertBusy = useRef(false);
+
+  // quiet = the background re-read while a rollout waits for its confirmation: it must not wipe the error of an action the user just did.
+  async function load(quiet = false) {
     try {
       const [groupList, ruleList, hostList] = await Promise.all([
         api.listPolicyHierarchyGroups(),
@@ -137,15 +145,30 @@ function PolicyHierarchyContent() {
       setGroups(groupList);
       setRules(ruleList);
       setHosts(hostList);
-      setError(null);
+      if (!quiet) setError(null);
     } catch (e) {
-      setError(errorMessage(e, "ph.loadFailed"));
+      if (!quiet) setError(errorMessage(e, "ph.loadFailed"));
     }
   }
 
   useEffect(() => {
     load();
   }, []);
+
+  // A rolled-out rule waits for its confirmation and the server takes it back by itself when the window ends: keep reading while one is pending
+  // (same rhythm as the alias page) and count the time down, so the row never stays on "pending" for a rule that is already reverted.
+  const hasPendingRollout = rules.some((r) => r.deployments.some((d) => d.status === "pending"));
+  useEffect(() => {
+    if (!hasPendingRollout) return;
+    const poll = setInterval(() => void load(true), 5000);
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    setNow(Date.now());
+    return () => {
+      clearInterval(poll);
+      clearInterval(tick);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasPendingRollout]);
 
   const hostsById = useMemo(() => new Map(hosts.map((h) => [h.id, h])), [hosts]);
   const groupsById = useMemo(() => new Map((groups ?? []).map((g) => [g.id, g])), [groups]);
@@ -193,6 +216,7 @@ function PolicyHierarchyContent() {
     try {
       await api.deletePolicyHierarchyGroup(group.id);
       if (selectedGroupId === group.id) selectGroup("");
+      toast.show(t("ph.groupDeleted", { name: group.name }), "success");
       await load();
     } catch (e) {
       setError(errorMessage(e, "common.deleteFailed"));
@@ -231,6 +255,7 @@ function PolicyHierarchyContent() {
       if (out.pending) return;
       const done = out.value;
       if (done.declined) return;
+      toast.show(t("ph.ruleDeleted", { name: rule.description }), "success");
       await load();
     } catch (e) {
       setError(errorMessage(e, "common.deleteFailed"));
@@ -253,8 +278,11 @@ function PolicyHierarchyContent() {
       setNotice(t("ph.orderSaved"));
       await load();
     } catch (e) {
-      setError(errorMessage(e, "ph.orderSaveFailed"));
+      // The re-read that puts the old order back would clear the error again (and an old "saved" note must not stay beside it): show it after the read.
+      const message = errorMessage(e, "ph.orderSaveFailed");
       await load();
+      setNotice(null);
+      setError(message);
     }
   }
 
@@ -271,6 +299,17 @@ function PolicyHierarchyContent() {
   }
 
   async function handleReassert(group: PolicyHierarchyGroup) {
+    // The read-only check below takes seconds and runs before the busy state: a second click meanwhile would send a second live request.
+    if (reassertBusy.current) return;
+    reassertBusy.current = true;
+    try {
+      await reassertNow(group);
+    } finally {
+      reassertBusy.current = false;
+    }
+  }
+
+  async function reassertNow(group: PolicyHierarchyGroup) {
     // Moving rules is live at once: when the read-only check already sees a sure finding, ask once with it (R12b-1).
     const hosts = await riskyHosts(() => api.hierarchyReassertCheck(group.id));
     if (hosts && !(await confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true }))) return;
@@ -307,7 +346,7 @@ function PolicyHierarchyContent() {
         actions={
           <Button onClick={() => openGroupModal(null)} disabled={readOnly}>
             <Plus size={16} />
-            {t("groups.new")}
+            {t("ph.newGroup")}
           </Button>
         }
       />
@@ -315,7 +354,7 @@ function PolicyHierarchyContent() {
       {error && (
         <div className="my-4">
           <p role="alert" className="text-sm text-red-600">{error}</p>
-          <Button variant="ghost" onClick={load}>{t("rules.retry")}</Button>
+          <Button variant="ghost" onClick={() => load()}>{t("rules.retry")}</Button>
         </div>
       )}
       {notice && <p role="status" className="my-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
@@ -396,6 +435,7 @@ function PolicyHierarchyContent() {
                 rules={preRules}
                 hostsById={hostsById}
                 confirmingId={confirmingId}
+                now={now}
                 onAdd={() => openRuleModal("pre", null)}
                 onEdit={(r) => openRuleModal(r.rulebase, r)}
                 onDelete={deleteRule}
@@ -413,6 +453,7 @@ function PolicyHierarchyContent() {
                 rules={postRules}
                 hostsById={hostsById}
                 confirmingId={confirmingId}
+                now={now}
                 onAdd={() => openRuleModal("post", null)}
                 onEdit={(r) => openRuleModal(r.rulebase, r)}
                 onDelete={deleteRule}
@@ -445,7 +486,7 @@ function PolicyHierarchyContent() {
       )}
 
       {groupModal && (
-        <Modal title={groupModal.editing ? t("ph.editGroup") : t("groups.new")} onClose={() => { if (!groupSaving) setGroupModal(null); }}>
+        <Modal title={groupModal.editing ? t("ph.editGroup") : t("ph.newGroup")} onClose={() => { if (!groupSaving) setGroupModal(null); }}>
           <form onSubmit={saveGroup} className="space-y-4">
             <FieldGroup label={t("hosts.name")}>
               <Input required maxLength={120} value={groupForm.name} onChange={(e) => setGroupForm({ ...groupForm, name: e.target.value })} />
@@ -482,7 +523,7 @@ function PolicyHierarchyContent() {
               <Input required value={ruleForm.description} onChange={(e) => setRuleForm({ ...ruleForm, description: e.target.value })} />
             </FieldGroup>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FieldGroup label="Interface">
+              <FieldGroup label={t("natReview.field.interface")}>
                 <Input required list="hierarchy-interface-roles" value={ruleForm.interface} onChange={(e) => setRuleForm({ ...ruleForm, interface: e.target.value })} placeholder="lan" />
                 <datalist id="hierarchy-interface-roles">
                   {roleOptions.map((opt) => <option key={opt.name} value={opt.name}>{opt.label}</option>)}
@@ -510,11 +551,11 @@ function PolicyHierarchyContent() {
               </FieldGroup>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FieldGroup label="Source"><Input value={ruleForm.source_net} onChange={(e) => setRuleForm({ ...ruleForm, source_net: e.target.value })} /></FieldGroup>
+              <FieldGroup label={t("natReview.field.source")}><Input value={ruleForm.source_net} onChange={(e) => setRuleForm({ ...ruleForm, source_net: e.target.value })} /></FieldGroup>
               <FieldGroup label={t("nat.sourcePortOptional")}><Input value={ruleForm.source_port ?? ""} onChange={(e) => setRuleForm({ ...ruleForm, source_port: e.target.value || null })} /></FieldGroup>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FieldGroup label="Destination"><Input value={ruleForm.destination_net} onChange={(e) => setRuleForm({ ...ruleForm, destination_net: e.target.value })} /></FieldGroup>
+              <FieldGroup label={t("natReview.field.destination")}><Input value={ruleForm.destination_net} onChange={(e) => setRuleForm({ ...ruleForm, destination_net: e.target.value })} /></FieldGroup>
               <FieldGroup label={t("nat.destinationPortOptional")}><Input value={ruleForm.destination_port ?? ""} onChange={(e) => setRuleForm({ ...ruleForm, destination_port: e.target.value || null })} /></FieldGroup>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -578,6 +619,7 @@ function RuleTable({
   rules,
   hostsById,
   confirmingId,
+  now,
   onAdd,
   onEdit,
   onDelete,
@@ -593,6 +635,7 @@ function RuleTable({
   rules: PolicyHierarchyRule[];
   hostsById: Map<string, Host>;
   confirmingId: string | null;
+  now: number;
   onAdd: () => void;
   onEdit: (rule: PolicyHierarchyRule) => void;
   onDelete: (rule: PolicyHierarchyRule) => void;
@@ -603,6 +646,7 @@ function RuleTable({
   onReview: (rule: PolicyHierarchyRule, mode: "preview" | "history") => void;
 }) {
   const { t, ts } = useLanguage();
+  const canDeploy = useCan("policy.deploy");
   const [draggingId, setDraggingId] = useState<string | null>(null);
 
   function dropOn(targetId: string) {
@@ -670,10 +714,10 @@ function RuleTable({
                   <span className="cursor-grab text-slate-400" title={t("ph.dragTitle")} aria-hidden="true"><GripVertical size={16} /></span>
                   <Button variant="ghost" disabled={i === 0} onClick={() => onMove(rule, "up")} aria-label={t("ph.moveUp")} title={t("ph.moveUp")}><ArrowUp size={14} /></Button>
                   <Button variant="ghost" disabled={i === rules.length - 1} onClick={() => onMove(rule, "down")} aria-label={t("ph.moveDown")} title={t("ph.moveDown")}><ArrowDown size={14} /></Button>
-                  <Button variant="outline" onClick={() => onEdit(rule)} disabled={rule.deployments.some((d) => ["pending", "revert_failed"].includes(d.status))}><Pencil size={14} /></Button>
-                  <Button onClick={() => onReview(rule, "preview")}><Rocket size={14} />{t("rules.reviewPush")}</Button>
+                  <Button variant="outline" onClick={() => onEdit(rule)} disabled={rule.deployments.some((d) => ["pending", "revert_failed"].includes(d.status))} aria-label={t("ph.editRule")} title={t("ph.editRule")}><Pencil size={14} /></Button>
+                  <WriteLock permission="policy.deploy"><Button onClick={() => onReview(rule, "preview")} disabled={!canDeploy}><Rocket size={14} />{t("rules.reviewPush")}</Button></WriteLock>
                   <Button variant="ghost" onClick={() => onReview(rule, "history")} title={t("rules.history")}><History size={14} /></Button>
-                  <Button variant="dangerSubtle" onClick={() => onDelete(rule)}><Trash2 size={14} /></Button>
+                  <Button variant="dangerSubtle" onClick={() => onDelete(rule)} aria-label={t("ph.deleteRule", { name: rule.description })} title={t("ph.deleteRule", { name: rule.description })}><Trash2 size={14} /></Button>
                 </div>
               </div>
               {rule.deployments.length > 0 && (
@@ -682,6 +726,7 @@ function RuleTable({
                     {rule.deployments.map((d) => (
                       <li key={d.host_id}>
                         {d.host_name}: {d.status}
+                        {d.status === "pending" && d.revert_deadline && <span className="text-flame-600"> {t("rules.expiresIn", { seconds: Math.max(0, Math.round((new Date(d.revert_deadline).getTime() - now) / 1000)) })}</span>}
                         {d.message ? ` — ${ts(d.message)}` : ""}
                       </li>
                     ))}

@@ -1,7 +1,7 @@
 """Scheduled config backups: take, keep the newest N, copy encrypted offsite.
 
 Called by a poll loop (main.py). Per enabled host a new snapshot is taken when the newest one
-is older than the interval; the oldest beyond ``keep_count`` are deleted. When an offsite target
+is older than the interval; the oldest beyond ``keep_count`` are deleted (never the backup of an active configuration baseline, see baseline_service). When an offsite target
 is set, every local snapshot that is not offsite yet is encrypted (backup_crypto) and uploaded
 (s3_client); the ledger ``backup_uploads`` remembers what is already there. Nothing is ever
 deleted offsite: use the bucket's lifecycle rules for that.
@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.singleton import get_or_create
 from app.models.backup_settings import BackupSettings, BackupUpload
 from app.models.host import OpnsenseHost
-from app.services import backup_crypto, backup_store, notification_secret_store
+from app.services import backup_crypto, backup_store, baseline_service, notification_secret_store
 from app.services import opnsense_client as client
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services.s3_client import S3Client, S3Error
@@ -61,7 +61,10 @@ async def _take(host: OpnsenseHost) -> str:
 
 
 async def _prune(db: AsyncSession, host: OpnsenseHost, keep: int) -> int:
-    old = backup_store.list_snapshots(host.id)[keep:]
+    """Deletes the snapshots beyond the newest ``keep``, except the one a live configuration baseline points to (1.47, A-3): that file stays,
+    however old, together with its offsite ledger row; it does not count against ``keep``. Ending the baseline makes it prunable again."""
+    protected = await baseline_service.protected_ids(db, host.id)
+    old = [s for s in backup_store.list_snapshots(host.id)[keep:] if s["id"] not in protected]
     for snapshot in old:
         backup_store.delete_snapshot(host.id, snapshot["id"])
     if old:

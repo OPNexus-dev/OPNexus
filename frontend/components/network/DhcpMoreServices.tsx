@@ -9,10 +9,10 @@ import { Button } from "@/components/ui/Button";
 import { api } from "@/lib/api";
 import { DhcpServices } from "@/lib/dhcp";
 import { DhcpMore, MORE_SECTIONS, MoreSection, MoreStatus, zoneText } from "@/lib/dhcpMore";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Empty, TableProps, dash } from "./shared";
 
-export type DhcpMoreServicesProps = TableProps & { /** What the page knows about the DHCP services of this firewall (null while it loads). */ services: DhcpServices | null };
+export type DhcpMoreServicesProps = TableProps & { /** What the page knows about the DHCP services of this firewall (null while it loads). */ services: DhcpServices | null; /** Counts up after every change on the page: what was read is then read again. */ reloadKey?: number };
 
 function Line({ children, testId }: { children: React.ReactNode; testId?: string }) {
   return (
@@ -35,7 +35,7 @@ function Section({ name, status, children }: { name: MoreSection; status: MoreSt
   );
 }
 
-export function DhcpMoreServices({ network }: DhcpMoreServicesProps) {
+export function DhcpMoreServices({ network, reloadKey = 0 }: DhcpMoreServicesProps) {
   const { t, errorMessage } = useLanguage();
   // The answer and the error carry the firewall they belong to: after a switch to another firewall the old one is never shown.
   const [answer, setAnswer] = useState<{ host: string; data: DhcpMore } | null>(null);
@@ -44,9 +44,11 @@ export function DhcpMoreServices({ network }: DhcpMoreServicesProps) {
   const error = failure && failure.host === network.host_id ? failure.message : null;
   // Closed until asked for: the card reads eight lists of the firewall, and most firewalls have none of these services.
   const [shown, setShown] = useState(false);
+  const readAt = useRef(reloadKey);
   useEffect(() => {
-    // Reopening a card that holds an answer does not ask again; a failed read (no data) is tried again.
-    if (!shown || data) return;
+    // Reopening a card that holds an answer does not ask again (unless the page changed since: `readAt`); a failed read (no data) is tried again.
+    if (!shown || (data && readAt.current === reloadKey)) return;
+    readAt.current = reloadKey;
     let cancelled = false;
     const host = network.host_id;
     setFailure(null);
@@ -59,7 +61,7 @@ export function DhcpMoreServices({ network }: DhcpMoreServicesProps) {
     };
     // errorMessage changes with the language only; a language switch must not read the firewall again; `data` is what this sets, so it is left out on purpose
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [network.host_id, shown]);
+  }, [network.host_id, shown, reloadKey]);
   const on = (v: boolean | null) => (v === null ? dash : t(v ? "network.dhcp.more.on" : "network.dhcp.more.off"));
   return (
     <section data-testid="dhcp-more">

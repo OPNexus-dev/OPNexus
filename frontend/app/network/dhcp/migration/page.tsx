@@ -24,6 +24,8 @@ import {
 import { Printer, RefreshCw } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useRequestSeq } from "@/lib/useRequestSeq";
+import { PrintLogo } from "@/components/PrintSheet";
 
 // useSearchParams needs a Suspense boundary: the DHCP page links here with ?host=<firewall id>.
 export default function DhcpMigrationPage() {
@@ -178,27 +180,29 @@ function MigrationContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const begin = useRequestSeq();      // the report and the batch plan of the firewall chosen before must not land under the one chosen now (RV15a M12)
   const load = useCallback(() => {
     if (!hostId) return Promise.resolve();
+    const current = begin();
     setLoading(true);
     setError(null);
     return api.getDhcpMigration(hostId, target)
-      .then((a) => setAnswer(a))
-      .catch((e) => { setAnswer(null); setError(errorMessage(e, "dhcp.migration.loadFailed")); })
-      .finally(() => setLoading(false));
-  }, [hostId, target, errorMessage]);
+      .then((a) => { if (current()) setAnswer(a); })
+      .catch((e) => { if (current()) { setAnswer(null); setError(errorMessage(e, "dhcp.migration.loadFailed")); } })
+      .finally(() => { if (current()) setLoading(false); });
+  }, [hostId, target, errorMessage, begin]);
 
   useEffect(() => {
     if (!hostId) return;
-    let cancelled = false;
+    const current = begin();
     setAnswer(null);   // the assignments do not outlive the view, nor a change of firewall
     setLoading(true);
     setError(null);
     api.getDhcpMigration(hostId, target)
-      .then((a) => !cancelled && setAnswer(a))
-      .catch((e) => !cancelled && setError(errorMessage(e, "dhcp.migration.loadFailed")))
-      .finally(() => !cancelled && setLoading(false));
-    return () => { cancelled = true; setAnswer(null); };
+      .then((a) => current() && setAnswer(a))
+      .catch((e) => current() && setError(errorMessage(e, "dhcp.migration.loadFailed")))
+      .finally(() => current() && setLoading(false));
+    return () => { begin(); setAnswer(null); };
     // errorMessage changes with the language only; a language switch must not read the firewall again
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hostId, target]);
@@ -206,6 +210,7 @@ function MigrationContent() {
   const statusText = answer && answer.isc_status !== "ok" ? t(`dhcp.migration.status.${answer.isc_status}`) : null;
   return (
     <div>
+      <PrintLogo />
       <PageHeader
         title={t("dhcp.migration.title")}
         info={t("dhcp.migration.info")}

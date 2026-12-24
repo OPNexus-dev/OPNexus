@@ -43,8 +43,10 @@ export interface DataTableProps<T> {
   selection?: { selected: ReadonlySet<string>; onChange: (next: Set<string>) => void; rowLabel: (row: T) => string; selectAllLabel?: string };
   /** What a phone shows: "cards" (object lists, default), "list" (compact two-line list for masses of data), "scroll" (the table itself, for comparisons). */
   mobile?: "cards" | "list" | "scroll";
-  /** A line under the table that says it scrolls sideways, shown only while columns are cut off (comparison tables, `mobile="scroll"`). */
+  /** A line that says the table scrolls sideways (under it by default, see `scrollHintPosition`), shown only while columns are cut off (comparison tables, `mobile="scroll"`). */
   scrollHint?: string;
+  /** Where that line sits: under the table (default) or above it, for a table that is very tall (a matrix of many rows), where a line at the bottom is never seen. */
+  scrollHintPosition?: "top" | "bottom";
   empty?: ReactNode;
   sort?: Sort | null;
   onSortChange?: (sort: Sort | null) => void;
@@ -83,7 +85,7 @@ export function sortRows<T>(rows: T[], columns: Column<T>[], sort: Sort | null |
 }
 
 export function DataTable<T>({
-  rows, rowKey, columns, label, actions, visibleActions = 2, selection, mobile = "cards", empty, sort, onSortChange, sortMode = "client", rowClassName, currentKey, rowHeader = true, detail, bare = false, scrollHint,
+  rows, rowKey, columns, label, actions, visibleActions = 2, selection, mobile = "cards", empty, sort, onSortChange, sortMode = "client", rowClassName, currentKey, rowHeader = true, detail, bare = false, scrollHint, scrollHintPosition,
 }: DataTableProps<T>) {
   const { t, locale } = useLanguage();
   const breakpoint = useBreakpoint();
@@ -143,10 +145,10 @@ export function DataTable<T>({
               <SelectAll checked={allSelected} indeterminate={someSelected} label={selection.selectAllLabel ?? t("common.selectAll")} onChange={toggleAll} />
             )}
             {showCards && sortOptions.length > 0 && (
-              <label className="flex items-center gap-2">
-                <span>{t("common.sortBy")}</span>
+              <label className="flex min-w-0 max-w-full items-center gap-2">
+                <span className="shrink-0">{t("common.sortBy")}</span>
                 <select
-                  className="min-h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm [@media(pointer:coarse)]:min-h-11"
+                  className="min-h-9 min-w-0 max-w-full flex-1 rounded-lg border border-slate-300 bg-white px-2 text-sm [@media(pointer:coarse)]:min-h-11"
                   value={current ? `${current.key}:${current.dir}` : ""}
                   onChange={(e) => {
                     const [key, dir] = e.target.value.split(":");
@@ -154,7 +156,7 @@ export function DataTable<T>({
                     if (onSortChange) onSortChange(next); else setInnerSort(next);
                   }}
                 >
-                  <option value="" />
+                  <option value="">{t("common.sortDefault")}</option>
                   {sortOptions.flatMap((c) => [
                     <option key={`${c.key}:asc`} value={`${c.key}:asc`}>{c.header} ({t("common.sortAscending")})</option>,
                     <option key={`${c.key}:desc`} value={`${c.key}:desc`}>{c.header} ({t("common.sortDescending")})</option>,
@@ -188,15 +190,15 @@ export function DataTable<T>({
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-2">
-                      <div className={clsx("min-w-0 break-words font-medium text-slate-900", title?.mono && "font-mono text-xs")}>{title?.cell(row)}</div>
-                      {badges.length > 0 && <div className="flex shrink-0 flex-wrap justify-end gap-1">{badges.map((c) => <Fragment key={c.key}>{c.cell(row)}</Fragment>)}</div>}
+                      <div className={clsx("min-w-0 [overflow-wrap:anywhere] font-medium text-slate-900", title?.mono && "font-mono text-xs")}>{title?.cell(row)}</div>
+                      {badges.length > 0 && <div className="flex min-w-0 max-w-[55%] shrink-0 flex-wrap justify-end gap-1 text-right [overflow-wrap:anywhere]">{badges.map((c) => <Fragment key={c.key}>{c.cell(row)}</Fragment>)}</div>}
                     </div>
                     {shownInItem.length > 0 && (
                       <dl className="mt-2 grid grid-cols-[auto,minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
                         {shownInItem.map((c) => (
                           <Fragment key={c.key}>
                             <dt className="text-slate-500">{c.header}</dt>
-                            <dd className={clsx("min-w-0 break-words text-slate-700", c.mono && "font-mono text-xs")}>{c.cell(row)}</dd>
+                            <dd className={clsx("min-w-0 [overflow-wrap:anywhere] text-slate-700", c.mono && "font-mono text-xs")}>{c.cell(row)}</dd>
                           </Fragment>
                         ))}
                       </dl>
@@ -217,7 +219,7 @@ export function DataTable<T>({
                             {detailColumns.map((c) => (
                               <Fragment key={c.key}>
                                 <dt className="text-slate-500">{c.header}</dt>
-                                <dd className={clsx("min-w-0 break-words text-slate-700", c.mono && "font-mono text-xs")}>{c.cell(row)}</dd>
+                                <dd className={clsx("min-w-0 [overflow-wrap:anywhere] text-slate-700", c.mono && "font-mono text-xs")}>{c.cell(row)}</dd>
                               </Fragment>
                             ))}
                           </dl>
@@ -241,7 +243,7 @@ export function DataTable<T>({
 
   return (
     <div className={clsx("bg-white", !bare && "overflow-hidden rounded-2xl border border-slate-200 shadow-sm")}>
-      <ScrollRow layout="block" label={label} hint={scrollHint} fadeFrom="from-[rgb(var(--surface))]" className={bare ? undefined : "rounded-2xl"}>
+      <ScrollRow layout="block" label={label} hint={scrollHint} hintPosition={scrollHintPosition} fadeFrom="from-[rgb(var(--surface))]" className={bare ? undefined : "rounded-2xl"}>
         <table className="w-full text-left text-sm">
           <caption className="sr-only">{label}</caption>
           <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
@@ -294,7 +296,7 @@ export function DataTable<T>({
                       </td>
                     )}
                     {tableColumns.map((c, index) => {
-                      const classes = clsx("px-4 py-3", c.mono && "font-mono text-xs text-slate-600", c.tabular && "tabular-nums", c.align === "right" && "text-right", phone && index === 0 && !selection && !expandable && "sticky left-0 z-[1] bg-white", c.className);
+                      const classes = clsx("px-4 py-3", c.mono && "font-mono text-xs text-slate-600", c.tabular && "tabular-nums", c.align === "right" && "text-right", phone && index === 0 && !selection && !expandable && "sticky left-0 z-[1] max-w-[8.75rem] bg-white [overflow-wrap:anywhere]", c.className);
                       return c.key === rowHeaderKey
                         ? <th key={c.key} scope="row" className={clsx(classes, "font-normal")}>{c.cell(row)}</th>
                         : <td key={c.key} className={classes}>{c.cell(row)}</td>;
@@ -309,7 +311,7 @@ export function DataTable<T>({
                             {hiddenInDetail.map((c) => (
                               <Fragment key={c.key}>
                                 <dt className="text-slate-500">{c.header}</dt>
-                                <dd className={clsx("min-w-0 break-words text-slate-700", c.mono && "font-mono text-xs")}>{c.cell(row)}</dd>
+                                <dd className={clsx("min-w-0 [overflow-wrap:anywhere] text-slate-700", c.mono && "font-mono text-xs")}>{c.cell(row)}</dd>
                               </Fragment>
                             ))}
                           </dl>

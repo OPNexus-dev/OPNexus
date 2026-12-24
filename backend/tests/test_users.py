@@ -143,6 +143,11 @@ async def test_read_only_user_blocked_from_writes_but_not_reads(client):
         )
         assert write_resp.status_code == 403, write_resp.text
         assert write_resp.json()["detail"]["code"] == "READ_ONLY_ACCESS"
+        # RV6 (V1 U5): the refusal says which right is missing (adding a firewall needs hosts.manage), not only that a role is too low
+        params = write_resp.json()["detail"]["params"]
+        assert params == {"permission": "hosts.manage", "admin_only": "true"}
+        rule = await viewer.post("/api/rules", json={"description": "x"})
+        assert rule.status_code == 403 and rule.json()["detail"]["params"] == {"permission": "policy.write", "admin_only": "false"}
     finally:
         await viewer.aclose()
 

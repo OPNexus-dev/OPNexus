@@ -347,6 +347,20 @@ async def test_a_firewall_without_any_dhcp_service_gives_an_empty_table(client, 
     assert body["rows"] == [] and body["unavailable"] == [] and body["stats"]["shown"] == 0
 
 
+@pytest.mark.asyncio
+async def test_empty_table_with_a_stale_service_detection_asks_again(client, respx_mock):
+    """F-D3: Kea was off when the detection was cached (300 s) and has been switched on since: the empty table must not stay empty for minutes.
+    An empty answer reads the service detection fresh (at most every 30 s per firewall) and asks the leases again when the services changed."""
+    off = _leases_answers(**{DNSMASQ: _dnsmasq(enable="0"), KEA_LEASES: httpx.Response(200, json=load("kea_leases4_search"))})
+    host_id, routes = await _setup(client, respx_mock, off)
+    first = (await _get(client, host_id)).json()
+    assert first["rows"] == [] and first["unavailable"] == []                       # Kea off, dnsmasq off: nothing to list (and this caches "Kea off")
+    routes[KEA].mock(return_value=_kea("1"))                                        # Kea switched on outside OPNexus; the cached detection still says off
+    body = (await _get(client, host_id)).json()
+    assert {r["backend"] for r in body["rows"]} == {"kea"}
+    assert routes[KEA_LEASES].call_count == 1
+
+
 # ── nothing of a lease is kept ───────────────────────────────────────────────────────────────────────────────
 
 def _marked() -> dict:

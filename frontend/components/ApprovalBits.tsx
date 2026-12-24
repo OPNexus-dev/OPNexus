@@ -3,12 +3,18 @@
 import { useEffect, useState } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
 import { Badge } from "@/components/ui/Badge";
-import type { ApprovalRequest, ApprovalStatus } from "@/lib/api";
-import { secondsUntil, STATUS_TONE, summaryKey } from "@/lib/approvalView";
+import type { ApprovalRequest, ApprovalResult, ApprovalStatus } from "@/lib/api";
+import { deploymentsOf, isSecretTicket, refusedByFirewall, secondsUntil, takenBackAutomatically, STATUS_TONE, summaryKey } from "@/lib/approvalView";
 
 /** The state of a request as a badge. The words come from the catalog (`approvals.status.*`), the colour from the shared tones. */
-export function ApprovalStatusBadge({ status }: { status: ApprovalStatus }) {
+export function ApprovalStatusBadge({ status, routeKey, result }: { status: ApprovalStatus; routeKey?: string; result?: ApprovalResult }) {
   const { t } = useLanguage();
+  // RV27: approved and rolled out, but a firewall refused the change: a green "Rolled out" next to the red error banner would be wrong.
+  if (status === "executed" && refusedByFirewall(deploymentsOf(result))) return <Badge tone="danger">{t("approvals.status.executedWithError")}</Badge>;
+  // The request was approved and rolled out, but the change was not confirmed in time and the firewall took it back: "Rolled out" (green) would be wrong now.
+  if (status === "executed" && takenBackAutomatically(deploymentsOf(result))) return <Badge tone="warning">{t("approvals.status.takenBack")}</Badge>;
+  // A ticket for a secret action is granted, not rolled out: "Rolled out" would be wrong, and the action itself may still be refused later (U1).
+  if (status === "executed" && routeKey && isSecretTicket(routeKey)) return <Badge tone="success">{t("approvals.status.ticketGranted")}</Badge>;
   return <Badge tone={STATUS_TONE[status] ?? "neutral"}>{t(`approvals.status.${status}`)}</Badge>;
 }
 

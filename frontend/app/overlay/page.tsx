@@ -20,6 +20,7 @@ import { useCan } from "@/lib/usePermissions";
 import { Copy, FileText, Link2, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { WriteLock } from "@/components/ui/WriteLock";
 
 const formatBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
@@ -125,10 +126,12 @@ export default function OverlayPage() {
         title={t("overlay.title")}
         info={t("overlay.intro")}
         actions={
-          <Button onClick={() => setAdding(true)} disabled={notAdmin || !settings?.enabled}>
-            <Plus size={16} />
-            {t("overlay.addPeer")}
-          </Button>
+          <WriteLock permission="settings.write">
+            <Button onClick={() => setAdding(true)} disabled={notAdmin || !settings?.enabled}>
+              <Plus size={16} />
+              {t("overlay.addPeer")}
+            </Button>
+          </WriteLock>
         }
       />
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
@@ -161,7 +164,7 @@ export default function OverlayPage() {
               </p>
             )}
             {conflict && <ConflictNotice conflict={conflict} onReload={() => load(true)} />}
-            <Button type="submit" disabled={saving || notAdmin || !dirty} loading={saving}>{t("common.save")}</Button>
+            <WriteLock permission="settings.write"><Button type="submit" disabled={saving || notAdmin || !dirty} loading={saving}>{t("common.save")}</Button></WriteLock>
           </form>
         )}
       </Card>

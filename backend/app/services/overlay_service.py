@@ -33,7 +33,7 @@ from app.services import secure_files
 SINGLETON_ID = 1
 KEEPALIVE = 25
 CONNECTED_WITHIN = 180  # seconds since the last handshake
-_B64_KEY = re.compile(r"^[A-Za-z0-9+/]{43}=$")
+_B64_KEY = re.compile(r"^[A-Za-z0-9+/]{43}=\Z")
 
 _active_network: ipaddress.IPv4Network | None = None
 

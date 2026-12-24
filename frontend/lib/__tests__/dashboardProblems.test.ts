@@ -10,8 +10,8 @@ describe("the alarm types of the dashboard", () => {
     expect(new Set(HEALTH_PROBLEM_TYPES).size).toBe(HEALTH_PROBLEM_TYPES.length);
   });
   it("lead to the DHCP page of the firewall", () => {
-    expect(keaHaPartnerLink("0b3c")).toBe("/network/dhcp?host=0b3c");
-    expect(keaHaPartnerLink(undefined)).toBe("/network/dhcp?host=");
+    expect(keaHaPartnerLink("0b3c")).toBe("/network/dhcp/ha?host=0b3c");
+    expect(keaHaPartnerLink(undefined)).toBe("/network/dhcp/ha?host=");
   });
   it("have a line and a badge text in both languages", () => {
     for (const c of [de, en]) {

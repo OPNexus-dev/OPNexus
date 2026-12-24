@@ -1,6 +1,7 @@
 // Types and helpers of the address overview (1.44 Phase 2, P2-11). The answers come from the caches of the server; the lease search is live and is
 // never kept (no storage, no URL: the page holds it in component state only).
 import { NetLease } from "@/lib/dhcp";
+import { subPageHref } from "@/lib/networkSubpages";
 
 export type AddressSource = "interface" | "vip" | "kea_reservation" | "dnsmasq_host" | "isc_staticmap" | "dns_override" | "nat_target" | "firewall";
 
@@ -45,7 +46,7 @@ export function hitHref(hit: AddressHit): string {
     case "vip": return `/network/vips?${host}`;
     case "kea_reservation":
     case "dnsmasq_host":
-    case "isc_staticmap": return `/network/dhcp?${host}`;
+    case "isc_staticmap": return `${subPageHref("dhcp", "assignments")}?${host}`;
     case "dns_override": return `/network/dns?${host}&q=${encodeURIComponent(hit.name)}`;
     case "firewall": return `/hosts/${hit.host_id}`;
     case "nat_target": {

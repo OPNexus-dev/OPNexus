@@ -62,8 +62,8 @@ describe("inverseChange (plan 1.44 WP-18)", () => {
     expect(inverseChange("dhcp_range", "del", "r1", null, [row("description", "", null)])).toBeNull();
   });
 
-  it("every kind of the DNS and DHCP strand has an inverse, and no other kind has one", () => {
-    const strand: NetworkKind[] = ["dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_peer", "dhcrelay_relay", "dhcrelay_dest"];
+  it("every kind of the DNS and DHCP strand and the system rows has an inverse, and no other kind has one", () => {
+    const strand: NetworkKind[] = ["dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_peer", "dhcrelay_relay", "dhcrelay_dest", "tunable", "syslog_destination"];
     const settings: NetworkKind[] = ["unbound_settings", "dnsmasq_settings", "kea_settings", "kea_ctrl_agent", "kea_ddns"];
     expect([...UNDO_KINDS].sort()).toEqual([...strand, ...settings].sort());
     for (const kind of settings) {
@@ -71,7 +71,7 @@ describe("inverseChange (plan 1.44 WP-18)", () => {
       expect(inverseChange(kind, "del", "u", null, [row("a", "x", null)])).toBeNull();
     }
     for (const kind of strand) expect(inverseChange(kind, "add", null, "u", [])).not.toBeNull();
-    const others: NetworkKind[] = ["vlan", "vip", "gateway", "route", "interface", "tunable", "cron_job", "syslog_destination", "gateway_group", "lagg", "bridge", "loopback", "gre", "gif", "vxlan"];
+    const others: NetworkKind[] = ["vlan", "vip", "gateway", "route", "interface", "cron_job", "gateway_group", "lagg", "bridge", "loopback", "gre", "gif", "vxlan"];
     for (const kind of others) {
       expect(inverseChange(kind, "add", null, "u", [row("a", null, "b")])).toBeNull();
       expect(inverseChange(kind, "set", "u", "u", [row("a", "x", "y")])).toBeNull();

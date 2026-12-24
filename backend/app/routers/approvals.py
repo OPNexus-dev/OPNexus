@@ -12,6 +12,7 @@ Whether somebody may decide, and everything that decides a request, is in servic
 """
 import uuid
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select
@@ -24,7 +25,7 @@ from app.models.user import AdminUser
 from app.routers.auth import current_user, session_cookie_name, session_token
 from app.schemas.approval import (ApprovalCreate, ApprovalDecide, ApprovalDecision, ApprovalDetail, ApprovalItemRead, ApprovalRead,
                                   ApprovalReject, ApprovalSummary)
-from app.services import approval_policy, approval_registry as registry, approval_service as service
+from app.services import approval_policy, approval_registry as registry, approval_service as service, fw_account_live
 
 router = APIRouter(prefix="/approvals", tags=["approvals"])
 
@@ -35,14 +36,14 @@ def _held(request: Request) -> frozenset[str]:
     return getattr(request.state, "permissions", frozenset())
 
 
-def _read(row: ApprovalRequest, items) -> ApprovalRead:
+def _read(row: ApprovalRequest, items, result: dict | None = None) -> ApprovalRead:
     return ApprovalRead(
         id=str(row.id), status=row.status, route_key=row.route_key, call_method=row.call_method, call_path=row.call_path,
         host_ids=list(row.host_ids or []), summary=row.summary or {}, comment=row.comment or "",
         requested_by_id=str(row.requested_by_id) if row.requested_by_id else None, requested_by_name=row.requested_by_name,
         requested_via_token=row.requested_via_token_id is not None, requested_at=row.requested_at, expires_at=row.expires_at,
         decided_by_name=row.decided_by_name, decided_at=row.decided_at, decision_comment=row.decision_comment,
-        self_approved=bool(row.self_approved), close_reason=row.close_reason, result=row.result or {},
+        self_approved=bool(row.self_approved), close_reason=row.close_reason, result=(row.result or {}) if result is None else result,
         items=[ApprovalItemRead(position=i.position, object_kind=i.object_kind, object_id=i.object_id,
                                 action=i.action, host_id=str(i.host_id) if i.host_id else None, active=i.active) for i in items])
 
@@ -82,7 +83,8 @@ async def list_requests(request: Request, status: str | None = Query(default=Non
         query = query.where(ApprovalRequest.id.in_(match))
     rows = (await db.scalars(query.order_by(ApprovalRequest.requested_at.desc()).limit(limit))).all()
     items = await _items_by_request(db, rows)
-    return [_read(row, items[row.id]) for row in rows]
+    # RV21a C2: an executed request whose confirmation window was still open is read as current as the detail (taken back automatically is not "rolled out")
+    return [_read(row, items[row.id], await service.settled_result(db, row)) for row in rows]
 
 
 @router.get("/summary", response_model=ApprovalSummary)
@@ -98,6 +100,7 @@ async def summary(request: Request, db: AsyncSession = Depends(get_db), user: Ad
         return empty
     if mode == "selected":
         empty.host_ids = [str(h) for h in await approval_policy.expanded_host_ids(db, await approval_policy.selected_host_ids(db))]
+    empty.areas = approval_policy.areas_under_duty(settings)
     visible = ApprovalRequest.route_key.in_(service.readable_route_keys(held))
     opened = (ApprovalRequest.status == "open", visible)
     empty.open = await db.scalar(select(func.count()).select_from(ApprovalRequest).where(*opened)) or 0
@@ -118,18 +121,29 @@ async def detail(approval_id: uuid.UUID, request: Request, db: AsyncSession = De
     held = _held(request)
     row = await _visible(db, approval_id, held)
     base = _read(row, await service.items_of(db, row)).model_dump()
-    base["result"] = await service.current_result(db, row)
-    out = ApprovalDetail(**base, call_query=row.call_query or {}, call_body=row.call_body, preview=row.preview or {})
+    base["result"] = await service.settled_result(db, row)
+    about_accounts = getattr(registry.BY_KEY.get(row.route_key), "kind", None) in registry.ACCOUNT_KINDS
+    sees_accounts = registry.ACCOUNT_VIEW_PERMISSION in held        # RV2-3: the field tables of accounts are personal data
+    sees_personal = registry.PERSONAL_PERMISSION in held            # RV3-B1: the e-mail address and the note need the right /accounts needs for them
+    out = ApprovalDetail(**base, call_query=row.call_query or {}, call_body=row.call_body,
+                         preview=registry.strip_account_changes(row.preview or {}) if about_accounts and not sees_accounts else (row.preview or {}))
     if row.status == "open":
-        live = await service.live_view(db, row)
+        live = await service.live_view(db, row, account_changes=sees_accounts)
         out.live_preview, out.live_error, out.stale, out.hierarchy_order = live["live_preview"], live["live_error"], live["stale"], live["hierarchy_order"]
     else:
         out.stale = row.status == "stale"
+    if about_accounts and sees_accounts and not sees_personal:
+        out.preview, out.live_preview = registry.hide_personal_changes(out.preview), registry.hide_personal_changes(out.live_preview)
+    if about_accounts and sees_accounts:
+        shown = {**registry.account_changes_shown(out.preview), **registry.account_changes_shown(out.live_preview)}
+        for host_id, (host_name, count) in shown.items():                 # who looked at the accounts of which firewall: the firewall and the number of rows, never a value
+            await fw_account_live.audit_view("approval_changes_view", SimpleNamespace(id=host_id, name=host_name), count)
     problem = await service.decide_problem(db, row, user, held, await approval_policy.read_settings(db))
     if problem is None and out.stale:
         problem = ("stale", None)
     out.can_decide, out.cannot_decide, out.missing_permission = problem is None, problem[0] if problem else None, problem[1] if problem else None
     out.can_withdraw = row.status == "open" and row.requested_by_id == user.id and "approvals.request" in held
+    out.object_gone = await service.object_gone(db, row)
     return out
 
 

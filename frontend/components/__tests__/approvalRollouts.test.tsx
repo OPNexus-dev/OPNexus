@@ -139,6 +139,15 @@ describe("a refused rollout opens the request dialog and is not repeated", () =>
     });
   }
 
+  it("RV3-V4: behind the request dialog the button is no longer 'Requesting...' (the refusal has arrived, the call is over)", async () => {
+    render(<ApprovalProvider><AliasReview alias={obj} {...common} /></ApprovalProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "approvals.requestButton" }));
+    await screen.findByRole("dialog", { name: "approvals.request.title" });
+    expect(screen.queryByText("approvals.requesting")).toBeNull();
+    // Even with the dialog still open (nothing filed yet) the button behind it is back to its label.
+    expect(screen.getAllByText("approvals.requestButton").length).toBeGreaterThan(0);
+  });
+
   it("BulkDeployModal: one request for the whole selection, not one per rule", async () => {
     render(<ApprovalProvider><BulkDeployModal rules={[{ id: "r1", description: "R1", deployments: [] }, { id: "r2", description: "R2", deployments: [] }] as never} onClose={() => {}} onDone={() => {}} /></ApprovalProvider>);
     const button = await screen.findByRole("button", { name: "approvals.requestButton" });
@@ -160,6 +169,35 @@ describe("a refused rollout opens the request dialog and is not repeated", () =>
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "approvals.request.title" })).toBeNull());
     expect(onClose).not.toHaveBeenCalled();   // Escape closed the request dialog only
     expect(mocks.refused).toHaveLength(1);
+  });
+});
+
+describe("the label follows the kind of change (Q-1)", () => {
+  it("a rollout of an area that is taken out of the duty keeps the old label, one that is under it asks for an approval", async () => {
+    mocks.summary = { ...mocks.summary, areas: ["vpn", "network"] } as typeof mocks.summary;
+    const first = render(<ApprovalProvider><AliasReview alias={obj} {...common} /></ApprovalProvider>);
+    expect(await screen.findByRole("button", { name: "review.deployNow" })).toBeInTheDocument();     // "policy" is out
+    first.unmount();
+    resetApprovalStore();
+    mocks.summary = { ...mocks.summary, areas: ["policy"] } as typeof mocks.summary;
+    render(<ApprovalProvider><AliasReview alias={obj} {...common} /></ApprovalProvider>);
+    expect(await screen.findByRole("button", { name: "approvals.requestButton" })).toBeInTheDocument();
+  });
+
+  it("a network change follows the kind in the dialog: a VLAN is 'network', a tunable is 'system'", async () => {
+    mocks.summary = { ...mocks.summary, areas: ["system"] } as typeof mocks.summary;       // "network" is out
+    const vlan = render(<ApprovalProvider><NetworkChangeModal hostId="h1" hostName="fw-a" kind="vlan" action="del" uuid="u1" onClose={() => {}} onDone={() => {}} /></ApprovalProvider>);
+    expect(await screen.findByRole("button", { name: "network.change.apply" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "approvals.requestButton" })).toBeNull();
+    vlan.unmount();
+    resetApprovalStore();
+    render(<ApprovalProvider><NetworkChangeModal hostId="h1" hostName="fw-a" kind="tunable" action="del" uuid="u1" onClose={() => {}} onDone={() => {}} /></ApprovalProvider>);
+    expect(await screen.findByRole("button", { name: "approvals.requestButton" })).toBeInTheDocument();
+  });
+
+  it("a server that does not send the areas keeps every label as it was", async () => {
+    render(<ApprovalProvider><AliasReview alias={obj} {...common} /></ApprovalProvider>);
+    expect(await screen.findByRole("button", { name: "approvals.requestButton" })).toBeInTheDocument();
   });
 });
 

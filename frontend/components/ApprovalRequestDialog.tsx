@@ -8,8 +8,10 @@ import { useDeployCommentRequired } from "@/components/DeployCommentField";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { InfoTip } from "@/components/ui/Tooltip";
 import { api, ApprovalRequest } from "@/lib/api";
-import { ApprovalNeeded, ApprovalOutcome, AskApproval, refreshApprovals, useApprovalSummary, useOpenApproval, withApproval } from "@/lib/approval";
+import { isSecretTicket } from "@/lib/approvalView";
+import { ApprovalNeeded, ApprovalOutcome, AreaArg, AskApproval, refreshApprovals, useApprovalSummary, useOpenApproval, withApproval } from "@/lib/approval";
 
 /**
  * The dialog "Request approval" (R18). It opens when a rollout was refused with APPROVAL_REQUIRED: it files the refused call as a
@@ -64,8 +66,10 @@ export function ApprovalRequestDialog({ needed, onDone }: { needed: ApprovalNeed
         </div>
       ) : (
         <div className="space-y-4">
-          <p className="break-words text-sm text-slate-700">{needed.hosts ? t("approvals.request.intro", { hosts: needed.hosts }) : t("approvals.request.introNoHosts")}</p>
-          <p className="text-sm text-slate-500">{t("approvals.request.who")}</p>
+          <p className="break-words text-sm text-slate-700">
+            {isSecretTicket(needed.routeKey) ? t("approvals.request.ticketIntro", { hosts: needed.hosts || "—" }) : needed.hosts ? t("approvals.request.intro", { hosts: needed.hosts }) : t("approvals.request.introNoHosts")}
+            <InfoTip text={t("approvals.request.who")} size={13} className="ml-1 align-middle" />
+          </p>
           <p className="text-sm text-slate-500">{t("approvals.request.guardNote")}</p>
           {!needed.canRequest && <p role="alert" className="rounded-lg bg-flame-50 p-3 text-sm text-flame-800">{t("approvals.request.cannot")}</p>}
           {needed.canRequest && (
@@ -88,7 +92,7 @@ export function ApprovalRequestDialog({ needed, onDone }: { needed: ApprovalNeed
             </p>
           )}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {needed.canRequest && <span className="mr-auto text-xs text-slate-500">{t("approvals.request.shortcut")}</span>}
+            {needed.canRequest && <span className="mr-auto hidden text-xs text-slate-500 md:inline [@media(pointer:coarse)]:hidden">{t("approvals.request.shortcut")}</span>}
             <Button variant="ghost" disabled={busy} onClick={close}>{needed.canRequest ? t("common.cancel") : t("common.close")}</Button>
             {needed.canRequest && <Button loading={busy} disabled={busy || missingComment} onClick={() => void submit()}>{t("approvals.request.submit")}</Button>}
           </div>
@@ -133,14 +137,19 @@ export function ApprovalProvider({ children }: { children: ReactNode }) {
 export interface ApprovalHelper {
   /** Runs a rollout; a refusal for want of an approval opens the request dialog (``pending``) instead of failing. Never repeats the call. */
   guard: <T>(run: () => Promise<T>) => Promise<ApprovalOutcome<T>>;
-  /** Would a rollout to these firewalls need an approval for this account? (a label hint, the server decides) */
-  requires: (hostIds?: readonly string[]) => boolean;
+  /** Would a rollout to these firewalls need an approval for this account? ``area``: the kind of change (Q-1; none or unknown = strict). A label hint, the server decides. */
+  requires: (hostIds?: readonly string[], area?: AreaArg) => boolean;
 }
 
 /** What a rollout button needs: the guard around its call and the label hint. Works without the provider (the refusal is then an ordinary error). */
-export function useApproval(): ApprovalHelper {
-  const ask = useContext(AskContext);
+export function useApproval(options?: { onAsk?: () => void }): ApprovalHelper {
+  const baseAsk = useContext(AskContext);
   const { requires } = useApprovalSummary();
+  // RV3-V4: the refusal has arrived, the call is over: the button must not go on showing "Requesting..." behind the request dialog. ``onAsk`` (usually
+  // ``() => setBusy(false)``) runs right before the dialog opens; kept in a ref so the guard stays the same function between renders.
+  const onAsk = useRef(options?.onAsk);
+  onAsk.current = options?.onAsk;
+  const ask = useMemo<AskApproval | null>(() => (baseAsk ? (needed) => { onAsk.current?.(); return baseAsk(needed); } : null), [baseAsk]);
   const guard = useCallback(<T,>(run: () => Promise<T>) => withApproval(run, ask), [ask]);
   return useMemo(() => ({ guard, requires }), [guard, requires]);
 }

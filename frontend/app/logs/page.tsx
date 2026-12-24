@@ -156,22 +156,25 @@ export default function LogsPage() {
   useEffect(() => {
     setLoading(true);
     setError(null);
+    let live = true;      // an answer for an earlier filter must neither show nor switch the spinner off (RV15a M12)
     const timer = setTimeout(() => {
       api
         .searchLogs({ host_id: hostId, cluster_name: clusterName, q: search, action, interface: iface, protocol, src: srcIp.trim(), dst: dstIp.trim(), port: /^\d+$/.test(port.trim()) ? Number(port) : "", since, until, offset, limit: LIMIT })
-        .then(setResult)
-        .catch((e) => setError(errorMessage(e, "logs.loadFailed")))
-        .finally(() => setLoading(false));
+        .then((r) => { if (live) setResult(r); })
+        .catch((e) => { if (live) setError(errorMessage(e, "logs.loadFailed")); })
+        .finally(() => { if (live) setLoading(false); });
     }, 200);
-    return () => clearTimeout(timer);
+    return () => { live = false; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hostId, clusterName, search, action, iface, protocol, srcIp, dstIp, port, since, until, offset]);
 
   useEffect(() => {
+    let live = true;
     api
       .getLogStats({ host_id: hostId, cluster_name: clusterName, since, until })
-      .then(setStats)
-      .catch(() => setStats(null));
+      .then((s) => { if (live) setStats(s); })
+      .catch(() => { if (live) setStats(null); });
+    return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hostId, clusterName, since, until]);
 
@@ -215,7 +218,7 @@ export default function LogsPage() {
                 {Object.entries(stats.by_action).length === 0 && <p className="text-sm text-slate-400">{t("logs.noData")}</p>}
                 {Object.entries(stats.by_action).map(([a, count]) => (
                   <span key={a} className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium ${badgeToneClasses[actionTone(a)]}`}>
-                    {a}
+                    {a === "unknown" ? t("logs.unknown") : a}
                     <span className="tabular-nums">{count.toLocaleString(locale)}</span>
                   </span>
                 ))}
@@ -225,7 +228,7 @@ export default function LogsPage() {
                 {Object.entries(stats.by_interface).length === 0 && <p className="text-sm text-slate-400">{t("logs.noData")}</p>}
                 {Object.entries(stats.by_interface).map(([i, count]) => (
                   <span key={i} className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-600">
-                    {i}
+                    {i === "unknown" ? t("logs.unknown") : i}
                     <span className="tabular-nums">{count.toLocaleString(locale)}</span>
                   </span>
                 ))}

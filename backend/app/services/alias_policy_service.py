@@ -9,7 +9,7 @@ import json
 
 from app.models.policy import AliasRevision
 from app.services.alias_deploy_service import _build_payload
-from app.services import variables_service
+from app.services import category_wire, variables_service
 from app.services.policy_service import effective_hosts
 
 ALIAS_FIELDS = ("name", "type", "content", "description", "enabled")
@@ -21,6 +21,7 @@ def snapshot(alias):
         "target_host_ids": sorted(str(h.id) for h in alias.targets),
         "target_group_ids": sorted(str(g.id) for g in alias.groups),
         "policy_hierarchy_group_id": str(alias.policy_hierarchy_group_id) if alias.policy_hierarchy_group_id else None,
+        **category_wire.snapshot_part(alias),
     }
 
 
@@ -63,7 +64,7 @@ def preview(alias):
                          "changes": []})
     warnings = []
     if blocked:
-        warnings.append("Offene Bestätigung oder fehlgeschlagener Rollback: Push gesperrt.")
+        warnings.append("Offene Bestätigung oder fehlgeschlagener Rollback: Ausrollen gesperrt.")
     if any(r["action"] == "retained" for r in rows):
         warnings.append("Frühere Ziele behalten diesen Alias, bis du sie hier gezielt entfernst. Diese Löschung hat keinen automatischen Rollback.")
     if any(r["action"] == "missing_variable" for r in rows):
@@ -71,7 +72,7 @@ def preview(alias):
     if any(r["action"] == "disabled" for r in rows):
         warnings.append("Deaktivierte Hosts werden übersprungen.")
     if any(d.status == "error" for d in alias.deployments):
-        warnings.append("Vorheriger Push fehlgeschlagen. Vor erneutem Push den Firewall-Stand prüfen.")
+        warnings.append("Vorheriges Ausrollen fehlgeschlagen. Vor erneutem Ausrollen den Firewall-Stand prüfen.")
     state = {"snapshot": snapshot(alias), "rows": rows,
              "hosts": [(str(h.id), h.base_url, h.enabled, h.verify_tls) for h in hosts],
              "deployments": sorted([(str(d.host_id), d.opnsense_alias_uuid, d.last_payload, d.previous_payload,
@@ -79,7 +80,7 @@ def preview(alias):
     token = hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
     return {"token": token, "hosts": rows, "warnings": warnings,
             "can_deploy": not blocked and not any(r["action"] == "missing_variable" for r in rows) and any(r["action"] in ("create", "update") for r in rows),
-            "basis": "Zuletzt von OPNexus gespeicherter Deploy-Stand; kein Live-Abgleich."}
+            "basis": "Zuletzt von OPNexus gespeicherter Rollout-Stand; kein Live-Abgleich."}
 
 
 def workflow(alias, deployments):

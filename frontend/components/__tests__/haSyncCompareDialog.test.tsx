@@ -34,7 +34,7 @@ const identical: ClusterNetworkDrift = { ...waiting, differences: [] };
 
 const plan = {
   token: "t".repeat(64), item: "unbound", service: "unbound", host_id: "h1", host_name: "fw-a", receivers: ["fw-b"], ticked: ["dnsresolver"],
-  pending: { readable: true, unlisted: [], areas: [] }, risks: [], warnings: [], blocks: [], requires_acknowledgement: false, can_execute: true,
+  pending: { readable: true, unlisted: [], areas: [{ item: "dnsresolver", pending: 1, overdue: 0, other: 0, more: 0, rows: [{ category: "dns_hosts", key: "app.example.com|A", status: "sync_pending" }] }] }, risks: [], warnings: [], blocks: [], requires_acknowledgement: false, can_execute: true,
 };
 const result = {
   status: "applied", item: "unbound", service: "unbound", receivers: ["fw-b"], partner_state: { "fw-b": "running" }, backup_ids: { "fw-b": "b.xml" }, verified: true, mismatches: [],

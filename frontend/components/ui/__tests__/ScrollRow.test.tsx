@@ -56,4 +56,14 @@ describe("ScrollRow", () => {
     act(() => { row.dispatchEvent(new Event("scroll")); });
     expect(queryByTestId("scroll-hint")).toBeNull();
   });
+
+  it("R-C C10: the hint can sit above the content (a tall matrix), before the scrolling area, with the fade still at the right edge", () => {
+    const { container, getByTestId } = render(<ScrollRow hint="Scroll sideways" hintPosition="top"><table><tbody><tr><td>x</td></tr></tbody></table></ScrollRow>);
+    const row = container.querySelector<HTMLElement>("div.overflow-x-auto")!;
+    setGeometry(row, { scrollWidth: 900, clientWidth: 300 });
+    act(() => { row.dispatchEvent(new Event("scroll")); });
+    const hint = getByTestId("scroll-hint");
+    expect(hint.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();         // the hint comes first in the document
+    expect(container.querySelector('[data-fade="right"]')).not.toBeNull();
+  });
 });

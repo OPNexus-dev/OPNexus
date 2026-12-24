@@ -32,8 +32,36 @@ class SearchTextFilter(logging.Filter):
         return True
 
 
+# ── Firewall accounts (1.47, B-2a): what names a person or a key in a URL of the firewall API never reaches the log ─────────────────
+# httpx logs every request as `HTTP Request: POST https://fw/api/auth/user/addApiKey/jdoe "HTTP/1.1 200 OK"`. The segment after set/del/addApiKey/delApiKey of
+# the user endpoints is the id of an account (set, del), the NAME of an account (addApiKey) or the id of an API key (delApiKey, the Base64 of the key).
+HTTPX_LOGGER = "httpx"
+_ACCOUNT_PATH = re.compile(r"(/api/auth/user/(?:add|set|del|addApiKey|delApiKey|searchApiKey|get)/)[^\s/?\"]+")
+
+
+def blank_account_path(text: str) -> str:
+    """``text`` with the last segment of a user endpoint of the firewall replaced (`.../addApiKey/jdoe` -> `.../addApiKey/***`)."""
+    return _ACCOUNT_PATH.sub(lambda m: m.group(1) + BLANK, text)
+
+
+class AccountPathFilter(logging.Filter):
+    """For httpx's request records: the URL is part of the message."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except (TypeError, ValueError):
+            return True
+        if "/api/auth/user/" in message:
+            record.msg, record.args = blank_account_path(message), None
+        return True
+
+
 def install() -> None:
-    """Put the filter on the access logger once (idempotent; uvicorn has configured its loggers before the application module is imported)."""
+    """Put the filters on their loggers once (idempotent; uvicorn has configured its loggers before the application module is imported)."""
     logger = logging.getLogger(ACCESS_LOGGER)
     if not any(isinstance(f, SearchTextFilter) for f in logger.filters):
         logger.addFilter(SearchTextFilter())
+    httpx_logger = logging.getLogger(HTTPX_LOGGER)
+    if not any(isinstance(f, AccountPathFilter) for f in httpx_logger.filters):
+        httpx_logger.addFilter(AccountPathFilter())

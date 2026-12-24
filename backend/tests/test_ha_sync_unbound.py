@@ -132,11 +132,23 @@ async def test_preview_lists_what_is_pending_per_area_with_keys_and_counts_only(
     dns, kea = by_item["dnsresolver"], by_item["kea"]
     assert (dns["pending"], dns["overdue"], dns["other"]) == (1, 1, 0)
     assert [r["key"] for r in dns["rows"]] == ["app.example.com|A", "old.example.com|A"]
-    assert kea["rows"] == [{"category": "kea_reservations", "key": "192.0.2.50", "status": "sync_pending"}], "a reservation is named by its address, never by the hardware address"
+    assert kea["rows"] == [{"category": "kea_reservations", "key": "192.0.2.50", "status": "sync_pending", "removed": False}], "a reservation is named by its address, never by the hardware address"
     assert pending["unlisted"] == ["nat", "rules"], "ticked areas the comparison does not know are named, not hidden"
     text = json.dumps(plan)
     assert "192.0.2.10" not in text and "aa:bb:cc" not in text and "printer" not in text, "no value of any row leaves the preview"
     assert "_rows" not in pending and "_rows" not in plan
+
+
+@pytest.mark.asyncio
+async def test_preview_marks_a_row_the_sync_will_remove_so_a_removal_does_not_read_like_an_addition(client, respx_mock, facts):
+    """RV18a, F-8: an entry deleted on the source is still on the partner, `sync_pending` with the reason `deleted_on_source`: the row says `removed` (key and flag only)."""
+    a, _b = await _unbound_pair(client, respx_mock)
+    _firewall(respx_mock)
+    gone = {"category": "dns_hosts", "key": "gone.example.com|A", "status": "sync_pending", "reason": "deleted_on_source", "present_on": ["fw-b"], "missing_from": ["fw-a"], "signatures": {"fw-b": "192.0.2.9|1"}}
+    facts["rows"] = [gone, NEW_RECORD]
+    rows = (await _preview(client, a, item="unbound")).json()["pending"]["areas"][0]["rows"]
+    assert {r["key"]: r["removed"] for r in rows} == {"app.example.com|A": False, "gone.example.com|A": True}
+    assert "192.0.2.9" not in json.dumps(rows)
 
 
 @pytest.mark.asyncio
@@ -561,7 +573,8 @@ async def test_the_route_is_still_the_gated_one_of_the_register(client, respx_mo
     from app.route_permissions import ROUTES
     from app.services import approval_registry
     rows = [r for r in ROUTES if "/ha-sync/" in r[1]]
-    assert sorted((m, p, perm) for m, p, perm, _x in rows) == [("POST", "/api/hosts/{host_id}/ha-sync/restart", "hosts.operate"),
+    assert sorted((m, p, perm) for m, p, perm, _x in rows) == [("GET", "/api/hosts/{host_id}/ha-sync/role", "hosts.read"),      # RV30: reads who the source is, writes nothing
+                                                              ("POST", "/api/hosts/{host_id}/ha-sync/restart", "hosts.operate"),
                                                               ("POST", "/api/hosts/{host_id}/ha-sync/restart/preview", "hosts.prepare")]
     assert approval_registry.BY_KEY["ha_sync.restart"].body >= {"item", "preview_token"}
     a, _b = await _unbound_pair(client, respx_mock)

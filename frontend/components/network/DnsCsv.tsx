@@ -7,7 +7,7 @@ import { TableProps } from "./shared";
 
 export function DnsCsv({ network, readOnly }: TableProps) {
   return (
-    <Card className="mb-4 overflow-hidden">
+    <Card id="dns-csv" className="mb-4 scroll-mt-4 overflow-hidden">
       <CsvCard hostId={network.host_id} hostName={network.host_name} kinds={["dns_host"]} readOnly={readOnly} testId="dns-csv" />
     </Card>
   );

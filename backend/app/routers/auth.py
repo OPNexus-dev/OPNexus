@@ -9,6 +9,7 @@ from app import permissions, runtime_settings
 from app.errors import ErrorCode, api_error
 from app.config import settings
 from app.database import get_db
+from app.models.role import Role
 from app.models.user import AdminUser
 from app.services import api_token_service, auth_service, permission_service, totp_service
 
@@ -305,6 +306,12 @@ async def logout(request: Request, response: Response, db: AsyncSession = Depend
     return {"authenticated": False}
 
 
+async def _role_name(db: AsyncSession, role_key: str) -> str:
+    """The name a person gave a custom role (the key for a built-in one or one that was removed): lock texts show it instead of the key."""
+    row = None if role_key in permissions.BUILTIN_ROLES else await db.get(Role, role_key)
+    return permission_service.role_label(role_key, row)
+
+
 @router.get("/me")
 async def me(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
     raw = api_token_service.bearer_from_header(request.headers.get("authorization", ""))
@@ -314,7 +321,7 @@ async def me(request: Request, response: Response, db: AsyncSession = Depends(ge
             return {"authenticated": False}
         user, api_token = resolved
         held = permissions.effective(await permission_service.role_permissions(db, user.role), api_token.scope)
-        return {"authenticated": True, "username": user.username, "role": user.role, "permissions": sorted(held),
+        return {"authenticated": True, "username": user.username, "role": user.role, "role_name": await _role_name(db, user.role), "permissions": sorted(held),
                 "read_only": permissions.read_only(held), "via": "token", "scope": api_token.scope, "token_name": api_token.name}
     token = session_token(request)
     user = await auth_service.resolve_session(db, token)
@@ -322,8 +329,8 @@ async def me(request: Request, response: Response, db: AsyncSession = Depends(ge
         return {"authenticated": False}
     # What this account may do (frontends show or grey out controls by it; the server decides again on every request).
     held = await permission_service.role_permissions(db, user.role)
-    return {"authenticated": True, "username": user.username, "role": user.role, "permissions": sorted(held),
-            "read_only": permissions.read_only(held)}
+    return {"authenticated": True, "username": user.username, "role": user.role, "role_name": await _role_name(db, user.role),
+            "permissions": sorted(held), "read_only": permissions.read_only(held)}
 
 
 @router.post("/change-password")

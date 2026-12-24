@@ -24,6 +24,7 @@ WORDS = {
     "approvals_disabled": ("approval duty", "freigabepflicht"),
     "network_batch_partial": ("network batch", "netzwerk-stapel"),
     "maintenance_unknown": ("maintenance state", "wartungszustand"),
+    "setting_api_damaged": ("disturbed after a tunable change", "nach einer tunable-änderung gestört"),
     "alarm_muted": ("change of a mute", "änderung einer stummschaltung"),
 }
 
@@ -41,7 +42,7 @@ def _text(lang: str) -> str:
 
 def test_the_dialog_names_every_type_that_is_never_muted():
     types = _never_muted()
-    assert len(types) == 8, types
+    assert len(types) == 9, types
     assert types == set(WORDS), f"NEVER_MUTED changed: update the dialog text (alarms.neverMuted, EN and DE) and WORDS here: {types ^ set(WORDS)}"
     for index, lang in enumerate(("en", "de")):
         text = _text(lang)

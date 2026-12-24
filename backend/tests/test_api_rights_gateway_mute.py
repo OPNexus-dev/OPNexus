@@ -451,3 +451,32 @@ async def test_deleting_a_host_removes_its_gateway_mutes(client):
         assert (await client.put(f"/api/hosts/{h['id']}/gateways/WAN_GW/alert", json={"enabled": False})).status_code == 200
     assert (await delete_host(client, gone['id'])).status_code == 204
     assert (await client.get("/api/notifications/settings")).json()["gateway_alert_muted"] == [f"{keep['id']}:WAN_GW"]
+
+
+# ── RV27 F-4: a firewall deleted while the poll runs costs neither the other samples nor an ERROR line ───────────────
+
+@pytest.mark.asyncio
+async def test_the_resource_poll_skips_a_host_that_was_deleted_while_it_was_read(client, respx_mock, monkeypatch, caplog):
+    import logging
+    _mock_vip(respx_mock)
+    gone = await _create_host(client, "fw-gone", "https://fw1.test")
+    kept = await _create_host(client, "fw-kept", "https://fw2.test")
+
+    async def fake_sample(db, host):
+        if host.name == "fw-gone":                               # the operator deletes the firewall in the middle of its reading
+            async with SessionLocal() as other:
+                await other.execute(OpnsenseHost.__table__.delete().where(OpnsenseHost.id == host.id))
+                await other.commit()
+        db.add(HostResourceSample(host_id=host.id, sampled_at=resource_monitor_service._now(), mem_used_pct=1.0, load_avg_1m=None,
+                                  disk_used_pct=None, raw={"denied": [], "ok": ["base"]}))
+
+    monkeypatch.setattr(resource_monitor_service, "sample_host", fake_sample)
+    with caplog.at_level(logging.DEBUG, logger="app.services.resource_monitor_service"):
+        async with SessionLocal() as db:
+            result = await resource_monitor_service.poll_all_hosts(db)
+    assert result["sampled"] == 1 and result["hosts_failed"] == 0
+    async with SessionLocal() as db:
+        stored = (await db.scalars(select(HostResourceSample.host_id))).all()
+    assert [str(h) for h in stored] == [kept["id"]]              # the other firewall's sample survived
+    assert gone["id"] not in [str(h) for h in stored]
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]   # nothing above debug for the vanished host

@@ -292,3 +292,14 @@
 @media (min-width: 1024px) {
   html.wallboard-active { font-size: clamp(14px, min(0.8333vw, 1.4815vh), 48px); }
 }
+
+/* Print views of the reports (1.47, A-8): the same rules for every report page. The page wraps its content in `.print-sheet`; menus, buttons and filters carry `print:hidden`. */
+@media print {
+  @page { margin: 14mm; }
+  html, body { background: #fff !important; }
+  .print-sheet table { width: 100%; border-collapse: collapse; }
+  .print-sheet thead { display: table-header-group; }   /* the head is repeated on every page */
+  .print-sheet tr, .print-sheet li { break-inside: avoid; }
+  .print-sheet a { color: inherit; text-decoration: none; }
+  .print-sheet { color: #0f172a; }
+}

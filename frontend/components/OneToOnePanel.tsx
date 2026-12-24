@@ -11,6 +11,7 @@ import { useLanguage } from "@/components/LanguageProvider";
 import { OneToOneReview } from "@/components/OneToOneReview";
 import { AdoptObjectsModal } from "@/components/AdoptObjectsModal";
 import { Button } from "@/components/ui/Button";
+import { useCan } from "@/lib/usePermissions";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FieldGroup, Input, Select } from "@/components/ui/Field";
@@ -31,6 +32,7 @@ import {
   OneToOneCreate,
   PolicyHierarchyGroup,
 } from "@/lib/api";
+import { useRolledBackToast } from "@/lib/useRolledBackToast";
 import { useInterfaceRoleOptions } from "@/lib/useInterfaceRoleOptions";
 import {
   AlertTriangle,
@@ -49,9 +51,13 @@ import {
   Download,
 } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { streamHostLookups } from "@/lib/hostLookups";
 import { useReadOnlyFor } from "@/lib/useReadOnly";
+import { deploymentStillOpen } from "@/lib/deployOutcome";
 
 import { Loading } from "@/components/ui/Loading";
+import { WriteLock } from "@/components/ui/WriteLock";
+import { canConfirm, confirmToast, windowHasRunOut } from "@/lib/deployWindow";
 interface ComboOption {
   value: string;
   label: string;
@@ -125,6 +131,7 @@ function OneToOneContent() {
   const confirmAction = useConfirm();
   const approval = useApproval();
   const readOnly = useReadOnlyFor("policy.write");
+  const canDeploy = useCan("policy.deploy");
   const [showAdopt, setShowAdopt] = useState(false);
   const toast = useToast();
   const router = useRouter();
@@ -134,6 +141,7 @@ function OneToOneContent() {
   const [stateFilter, setStateFilter] = useState("");
   const autoOpened = useRef("");
   const [rules, setRules] = useState<OneToOne[] | null>(null);
+  useRolledBackToast(rules, (rule) => rule.description);          // the same warning toast as the rules page when the window ran out and the server took the change back
   const [hosts, setHosts] = useState<Host[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
@@ -212,6 +220,8 @@ function OneToOneContent() {
   // the host-id set rather than re-run on every load(), since load() also
   // polls every 5s while a deployment is pending and this hits each
   // firewall's own API.
+  const hostsRef = useRef(hosts);
+  hostsRef.current = hosts;
   const enabledHostIdsKey = useMemo(
     () => hosts.filter((h) => h.enabled).map((h) => h.id).sort().join(","),
     [hosts]
@@ -224,68 +234,14 @@ function OneToOneContent() {
       setProtocolOptions([]);
       return;
     }
-    let cancelled = false;
-    (async () => {
-      const ids = enabledHostIdsKey.split(",");
-      const [interfaceResults, aliasResults, protocolResults] = await Promise.all([
-        Promise.allSettled(ids.map((id) => api.getHostInterfaces(id))),
-        Promise.allSettled(ids.map((id) => api.getHostAliases(id))),
-        Promise.allSettled(ids.map((id) => api.getHostProtocols(id))),
-      ]);
-      if (cancelled) return;
-
-      const merged = new Map<string, string>();
-      let failures = 0;
-      for (const r of interfaceResults) {
-        if (r.status === "fulfilled") {
-          for (const opt of r.value) {
-            const existing = merged.get(opt.name);
-            if (!existing) merged.set(opt.name, opt.label);
-            else if (!existing.split(" / ").includes(opt.label)) merged.set(opt.name, `${existing} / ${opt.label}`);
-          }
-        } else {
-          failures++;
-        }
-      }
-      setInterfaceOptions(
-        Array.from(merged, ([name, label]) => ({ name, label })).sort((a, b) => a.label.localeCompare(b.label))
-      );
-      setInterfacesError(
-        failures > 0 ? t("rules.interfacesUnavailable", { failed: failures, total: ids.length }) : null
-      );
-
-      // Aliases are config-synced across the fleet in practice, so unlike
-      // interfaces this doesn't try to detect/merge conflicting content —
-      // just offers every distinct name once, first host wins. The deploy
-      // endpoint still checks live content-consistency before any push.
-      const aliasMerged = new Map<string, AliasOption>();
-      for (const r of aliasResults) {
-        if (r.status === "fulfilled") {
-          for (const a of r.value) {
-            if (!aliasMerged.has(a.name)) aliasMerged.set(a.name, a);
-          }
-        }
-      }
-      setAliasOptions(Array.from(aliasMerged.values()).sort((a, b) => a.name.localeCompare(b.name)));
-
-      // Protocol names are IANA constants baked into OPNsense itself, not
-      // host config, so — unlike interfaces — no cross-host conflict is
-      // possible here; first host to answer wins.
-      const protocolMerged = new Map<string, string>();
-      for (const r of protocolResults) {
-        if (r.status === "fulfilled") {
-          for (const p of r.value) if (!protocolMerged.has(p.name)) protocolMerged.set(p.name, p.label);
-        }
-      }
-      setProtocolOptions(
-        Array.from(protocolMerged, ([name, label]) => ({ name, label })).sort((a, b) =>
-          a.name === "any" ? -1 : b.name === "any" ? 1 : a.label.localeCompare(b.label)
-        )
-      );
-    })();
-    return () => {
-      cancelled = true;
-    };
+    // RV27: the choices are built from the firewalls that answered, as each one answers; an unreachable one only adds the note below the field.
+    const ids = enabledHostIdsKey.split(",");
+    return streamHostLookups(ids, { aliases: true, protocols: true }, (state) => {
+      setInterfaceOptions(state.interfaces);
+      setInterfacesError(state.failedHostIds.length > 0 ? t("rules.interfacesUnavailable", { hosts: state.failedHostIds.map((id) => hostsRef.current.find((h) => h.id === id)?.name ?? id).join(", ") }) : null);
+      setAliasOptions(state.aliases);
+      setProtocolOptions(state.protocols);
+    });
   }, [enabledHostIdsKey, t]);
 
   // Live countdown display, ticking independently of the network poll below.
@@ -301,7 +257,7 @@ function OneToOneContent() {
   rulesRef.current = rules;
   useEffect(() => {
     const t = setInterval(() => {
-      const hasPending = rulesRef.current?.some((r) => r.deployments.some((d) => d.status === "pending"));
+      const hasPending = rulesRef.current?.some((r) => r.deployments.some(deploymentStillOpen));
       if (hasPending) load();
     }, 5000);
     return () => clearInterval(t);
@@ -346,9 +302,9 @@ function OneToOneContent() {
   async function handleConfirm(id: string) {
     setConfirmingId(id);
     try {
-      await api.confirmOneToOne(id);
+      const out = await api.confirmOneToOne(id);
       await load();
-      toast.show(t("rules.confirmed"), "success");
+      toast.show(...confirmToast(out, t));
     } catch (err) {
       setError(errorMessage(err, "rules.confirmFailed"));
     } finally {
@@ -356,8 +312,20 @@ function OneToOneContent() {
     }
   }
 
+  // One delete at a time (RV15a N5): a second DELETE of the same rule answered 404 and "Delete failed" after the success.
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const deletingRef = useRef(false);
   async function handleDelete(id: string) {
-    if (!(await confirmAction(t("rules.deleteConfirm"), { danger: true }))) return;
+    if (deletingRef.current) return;
+    deletingRef.current = true;
+    setDeletingId(id);
+    try { await deleteConfirmed(id); } finally { deletingRef.current = false; setDeletingId(null); }
+  }
+
+  async function deleteConfirmed(id: string) {
+    // A draft that never reached a firewall is only deleted here: the question says so (RV18a, U2).
+    const neverRolledOut = (rules?.find((r) => r.id === id)?.deployments.length ?? 1) === 0;
+    if (!(await confirmAction(t(neverRolledOut ? "rules.deleteConfirmDraft" : "rules.deleteConfirm"), { danger: true }))) return;
     const description = rules?.find((r) => r.id === id)?.description;
     try { const out = await approval.guard(() => api.deleteOneToOne(id)); if (out.pending) return; await load(); toast.show(description ? t("rules.deletedNamed", { name: description }) : t("rules.deleted"), "success"); }
     catch (e) { setError(errorMessage(e, "common.deleteFailed")); }
@@ -419,14 +387,18 @@ function OneToOneContent() {
         </div>
         {activeTab === "managed" && (
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => setShowAdopt(true)} disabled={readOnly}>
-              <Download size={16} />
-              {t("adopt.button")}
-            </Button>
-            <Button disabled={readOnly} onClick={() => openEditor(null)}>
-              <Plus size={16} />
-              {t("rules.new")}
-            </Button>
+            <WriteLock permission="policy.write">
+              <Button variant="outline" onClick={() => setShowAdopt(true)} disabled={readOnly}>
+                <Download size={16} />
+                {t("adopt.button")}
+              </Button>
+            </WriteLock>
+            <WriteLock permission="policy.write">
+              <Button disabled={readOnly} onClick={() => openEditor(null)}>
+                <Plus size={16} />
+                {t("rules.new")}
+              </Button>
+            </WriteLock>
           </div>
         )}
       </div>
@@ -464,13 +436,14 @@ function OneToOneContent() {
             icon={Network}
             title={groupFilter && !selectedGroup ? t("rules.groupGone") : groupRules.length === 0 ? (selectedGroup ? t("rules.groupEmpty") : t("rules.none")) : t("rules.noMatch")}
             action={groupRules.length === 0 && (!groupFilter || selectedGroup)
-              ? <Button disabled={readOnly} onClick={() => openEditor(null)}>{selectedGroup ? t("rules.createFirstForGroup") : t("rules.createFirst")}</Button>
+              ? <WriteLock permission="policy.write"><Button disabled={readOnly} onClick={() => openEditor(null)}>{selectedGroup ? t("rules.createFirstForGroup") : t("rules.createFirst")}</Button></WriteLock>
               : <Button variant="ghost" onClick={() => { setSearch(""); setStateFilter(""); setGroupFilter(selectedGroup ? groupFilter : ""); }}>{t("rules.resetSelection")}</Button>}
           />
         )}
         <fieldset disabled={readOnly} className="contents">
         {visibleRules.map((rule) => {
-          const hasPending = rule.deployments.some((d) => d.status === "pending");
+          // while a change waits for its confirmation (or a way back failed) the server refuses another roll-out and a delete (409): the buttons say so instead of failing on a click
+          const openChange = rule.deployments.some((d) => ["pending", "revert_failed"].includes(d.status));
           return (
             <Card key={rule.id} className="p-5">
               <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
@@ -481,10 +454,7 @@ function OneToOneContent() {
                     <ApprovalBadge kind="one_to_one" id={rule.id} />
                   </div>
                   <p className="mt-1 text-sm text-slate-500">
-                    {rule.interface} · 
-                    {rule.source_net}
-                     → {rule.destination_net}
-                     → {rule.external}
+                    {`${rule.interface} · ${rule.source_net} → ${rule.destination_net} → ${rule.external}`}
                   </p>
                   <p className="mt-2 text-xs text-slate-500">{t("rules.targets", { active: rule.workflow_counts.active_targets, total: rule.workflow_counts.targets })}{rule.workflow_counts.retained > 0 ? t("rules.retainedTargets", { count: rule.workflow_counts.retained }) : ""}{!rule.enabled ? t("rules.disabledSuffix") : ""}</p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
@@ -499,13 +469,14 @@ function OneToOneContent() {
                 </div>
                 <div className="flex shrink-0 flex-wrap gap-2">
                   <Button variant="outline" onClick={() => openEditor(rule)} disabled={rule.deployments.some(d => ["pending", "revert_failed"].includes(d.status))}><Pencil size={14} />{t("rules.edit")}</Button>
-                  <Button onClick={() => setReview({ rule, mode: "preview" })}><Rocket size={14} />{t("rules.reviewPush")}</Button>
+                  <WriteLock permission="policy.deploy"><Button onClick={() => setReview({ rule, mode: "preview" })} disabled={!canDeploy || openChange} aria-describedby={openChange ? `nat-open-${rule.id}` : undefined}><Rocket size={14} />{t("rules.reviewPush")}</Button></WriteLock>
                   <Tooltip content={t("rules.historyTitle")}><Button variant="ghost" onClick={() => setReview({ rule, mode: "history" })} aria-label={t("rules.historyTitle")}><History size={14} /></Button></Tooltip>
                   <Tooltip content={t("rules.duplicateTitle")}><Button variant="ghost" onClick={() => openEditor(rule, true)} aria-label={t("rules.duplicateTitle")}><Copy size={14} /></Button></Tooltip>
-                  <Button variant="dangerSubtle" onClick={() => handleDelete(rule.id)}>
+                  <Button variant="dangerSubtle" onClick={() => handleDelete(rule.id)} loading={deletingId === rule.id} disabled={openChange} aria-describedby={openChange ? `nat-open-${rule.id}` : undefined}>
                     <Trash2 size={14} />
                     {t("rules.delete")}
                   </Button>
+                  {openChange && <p id={`nat-open-${rule.id}`} className="basis-full text-xs text-slate-600" data-testid={`nat-open-reason-${rule.id}`}>{t("rules.openFirst")}</p>}
                 </div>
               </div>
 
@@ -519,12 +490,13 @@ function OneToOneContent() {
                       <DeploymentRow key={d.host_id} deployment={d} secondsLeft={secondsLeft} />
                     ))}
                   </ul>
-                  {hasPending && (
+                  {canConfirm(rule.deployments, now) && (
                     <Button className="ml-auto" variant="secondary" onClick={() => handleConfirm(rule.id)} disabled={confirmingId === rule.id}>
                       <ShieldCheck size={14} />
                       {confirmingId === rule.id ? t("rules.confirming") : t("rules.confirm")}
                     </Button>
                   )}
+                  {windowHasRunOut(rule.deployments, now) && <span className="ml-auto text-xs font-medium text-amber-800">{t("rules.windowRanOut")}</span>}
                 </div>
               )}
             </Card>
@@ -545,12 +517,12 @@ function OneToOneContent() {
                 required
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
-                placeholder="Allow SSH from management"
+                placeholder={t("rules.descriptionPlaceholder")}
               />
             </FieldGroup>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FieldGroup label="Interface">
+              <FieldGroup label={t("natReview.field.interface")}>
                 {manualInterface || interfaceOptions.length === 0 ? (
                   <Input
                     required
@@ -593,7 +565,7 @@ function OneToOneContent() {
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FieldGroup label="Source">
+              <FieldGroup label={t("natReview.field.source")}>
                 <ComboInput
                   value={form.source_net}
                   onChange={(v) => setForm({ ...form, source_net: v })}
@@ -604,7 +576,7 @@ function OneToOneContent() {
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FieldGroup label="Destination">
+              <FieldGroup label={t("natReview.field.destination")}>
                 <ComboInput
                   value={form.destination_net}
                   onChange={(v) => setForm({ ...form, destination_net: v })}
@@ -619,7 +591,7 @@ function OneToOneContent() {
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <FieldGroup label={t("nat.externalNet")}><ComboInput required value={form.external} onChange={v => setForm({...form, external: v})} options={[]} placeholder="192.0.2.10" /></FieldGroup>
-              <FieldGroup label="NAT Reflection"><Select value={form.natreflection} onChange={e => setForm({...form, natreflection: e.target.value})}><option value="">{t("nat.reflectionDefault")}</option><option value="enable">{t("nat.reflectionEnabled")}</option><option value="disable">{t("nat.reflectionDisabled")}</option></Select></FieldGroup>
+              <FieldGroup label={t("nat.reflection")}><Select value={form.natreflection} onChange={e => setForm({...form, natreflection: e.target.value})}><option value="">{t("nat.reflectionDefault")}</option><option value="enable">{t("nat.reflectionEnabled")}</option><option value="disable">{t("nat.reflectionDisabled")}</option></Select></FieldGroup>
             </div>
             <div className="flex flex-wrap gap-4 text-sm"><label><input type="checkbox" checked={form.source_not} onChange={e => setForm({...form, source_not: e.target.checked})} />{t("nat.invertSource")}</label><label><input type="checkbox" checked={form.destination_not} onChange={e => setForm({...form, destination_not: e.target.checked})} />{t("nat.invertDestination")}</label></div>
             <FieldGroup label={t("nat.type")}><Select value={form.type} onChange={e => setForm({...form, type: e.target.value as "binat" | "nat"})}><option value="binat">{t("nat.binat")}</option><option value="nat">{t("nat.natOutbound")}</option></Select></FieldGroup>

@@ -1,22 +1,28 @@
 "use client";
 
-// DHCP panel of Netzwerk › DHCP (dnsmasq hosts and ranges, Kea subnets and reservations). Moved from app/network/[tab]/page.tsx in 1.44
-// (WP-00); the DHCP strand (WP-11, 14, 16, 18) extends this file, nobody else touches the page.
-// WP-11: a bar names the DHCP service that really hands out addresses; the sections of a switched-off service are marked, not hidden.
-// WP-14: the lease table (only with the permission hosts.leases) and the ISC section (read only) sit in DhcpLeases.tsx.
-// WP-16: the card "Checks" (DhcpChecks.tsx) on top; "Show" scrolls to the row of the object and marks it for a moment.
-// WP-18: a dynamic lease can be taken over as a reservation (the lease card opens the normal change dialog with the lease's values).
+// The sub-pages of Netzwerk › DHCP (dnsmasq hosts and ranges, Kea subnets and reservations, ...). Moved from app/network/[tab]/page.tsx in 1.44 (WP-00); split into
+// sub-pages in 1.47 (A-16 part 2). Every card belongs to exactly one sub-page (lib/networkSubpages.ts, DHCP_CARD_SUBPAGE; networkSubpagesCards.test.tsx pins
+// "every card once, at most six per page"). What all sub-pages share (the bar "Active DHCP service", the overview, the jump of a check) is in DhcpFrame.tsx.
+//   - Overview (default):  the checks (WP-16), "Move from ISC" (only with ISC), the pool usage, the leases (WP-14, only with hosts.leases).
+//   - Assignments:         the dnsmasq hosts and ranges, the Kea subnets and reservations, the ISC configuration (read only), the CSV.
+//   - Service:             the Kea settings, the options (P2-14), the relay, the Control Agent, the DDNS agent, the other services (read only).
+//   - High availability:   the Kea HA card and the list of the HA peers.
+// WP-11: the sections of a switched-off service are marked, not hidden. WP-18: a dynamic lease can be taken over as a reservation.
 import { useLanguage } from "@/components/LanguageProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Column, DataTable } from "@/components/ui/DataTable";
 import { MenuAction } from "@/components/ui/ActionMenu";
-import { api, HostNetwork } from "@/lib/api";
-import { CheckRef, DHCP_SERVICES, DhcpOverview, DhcpServiceName, DhcpServices, refRowId } from "@/lib/dhcp";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { HostNetwork } from "@/lib/api";
+import { DhcpServiceName } from "@/lib/dhcp";
+import { currentSubPage } from "@/lib/networkSubpages";
 import { Globe } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ReactNode } from "react";
 import { DhcpChecksCard } from "./DhcpChecks";
 import { DhcpCsv } from "./DhcpCsv";
+import { useDhcpFrame } from "./DhcpFrame";
 import { DhcpKeaHa } from "./DhcpKeaHa";
+import { DhcpKeaPeers } from "./DhcpKeaPeers";
 import { IscSection, LeasesCard } from "./DhcpLeases";
 import { DhcpMigrationCard } from "./DhcpMigrationCard";
 import { DhcpMoreServices } from "./DhcpMoreServices";
@@ -26,65 +32,44 @@ import { DhcpKeaDdns } from "./DhcpKeaDdns";
 import { DhcpOptions } from "./DhcpOptions";
 import { DhcpPoolUsage } from "./DhcpPoolUsage";
 import { DhcpRelay } from "./DhcpRelay";
-import { Empty, SubHeader, TableProps, dash, objectActions } from "./shared";
+import { Empty, SubHeader, dash, objectActions } from "./shared";
 
-/** The bar "Active DHCP service: ..." with one chip per active service (or the reason there is none). */
-function ServiceBar({ services, failed }: { services: DhcpServices | null; failed: boolean }) {
+/** One sub-page: a named section (no heading with the tab's name: the page already has its h1 and the strip) with its cards one under the other. */
+function Page({ slug, children }: { slug: string; children: ReactNode }) {
   const { t } = useLanguage();
-  const active = services ? DHCP_SERVICES.filter((n) => services[n].enabled === true) : [];
+  const page = currentSubPage("dhcp", slug);
+  return <section aria-label={page ? t(page.labelKey) : undefined} data-testid={`dhcp-page-${slug || "overview"}`}>{children}</section>;
+}
+
+/** The sub-page of the path segment (undefined = the default, Overview). An unknown slug shows nothing: the layout sends the browser to the right address. */
+export function DhcpPanel({ sub }: { sub?: string }) {
+  switch (sub ?? "") {
+    case "": return <OverviewPage />;
+    case "assignments": return <AssignmentsPage />;
+    case "service": return <ServicePage />;
+    case "ha": return <HaPage />;
+    default: return null;
+  }
+}
+
+function OverviewPage() {
+  const { network, onChange, readOnly, services, jump } = useDhcpFrame();
+  const slot = { network, onChange, readOnly, services };
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-5 py-3 text-sm" data-testid="dhcp-service-bar">
-      <span className="font-semibold text-slate-700">{t("network.dhcp.active")}</span>
-      {!services ? (
-        <span className="text-slate-500">{failed ? t("network.dhcp.detectFailed") : t("common.loading")}</span>
-      ) : active.length > 0 ? (
-        active.map((n) => (
-          <Badge key={n} tone="success">
-            {t(`network.dhcp.service.${n}`)}
-          </Badge>
-        ))
-      ) : (
-        <span className="text-slate-600">{t(services.backend === "unknown" ? "network.dhcp.backendUnknown" : "network.dhcp.backendNone")}</span>
-      )}
-      {services && services.unavailable.length > 0 && (
-        <Badge tone="warning" title={services.unavailable.join(", ")}>
-          {t("network.dhcp.partlyUnreadable")}
-        </Badge>
-      )}
-    </div>
+    <Page slug="">
+      <DhcpChecksCard hostId={network.host_id} reloadToken={network} onJump={jump} />
+      {/* Mount points of 1.44 Phase 2 (P2-00) */}
+      <DhcpMigrationCard {...slot} />
+      <DhcpPoolUsage {...slot} />
+      <LeasesCard hostId={network.host_id} hostName={network.host_name} network={network} onChange={onChange} readOnly={readOnly} />
+    </Page>
   );
 }
 
-export function DhcpPanel({ network, onChange, readOnly, reloadKey = 0 }: TableProps & { reloadKey?: number }) {
+function AssignmentsPage() {
   const { t } = useLanguage();
-  const [overview, setOverview] = useState<DhcpOverview | null>(null);
-  const [failed, setFailed] = useState(false);
-  // WP-16: the row a check points at ("Show"), marked until the next one or for 4 seconds.
-  const [marked, setMarked] = useState<string | null>(null);
-  const root = useRef<HTMLDivElement>(null);
-  const services: DhcpServices | null = overview?.services ?? null;
-  useEffect(() => {
-    let cancelled = false;
-    setOverview(null);
-    setFailed(false);
-    api
-      .getDhcpOverview(network.host_id)
-      .then((o) => !cancelled && setOverview(o))
-      .catch(() => !cancelled && setFailed(true));
-    return () => {
-      cancelled = true;
-    };
-  }, [network.host_id]);
-  const jump = (ref: CheckRef) => {
-    const id = refRowId(ref);
-    const target = id
-      ? Array.from(root.current?.querySelectorAll<HTMLElement>("[data-row-id]") ?? []).find((el) => el.dataset.rowId === id)
-      : root.current?.querySelector<HTMLElement>('[data-testid="dhcp-isc"]');
-    setMarked(id);
-    target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
-    if (id) window.setTimeout(() => setMarked((m) => (m === id ? null : m)), 4000);
-  };
-  const markRow = (row: { uuid: string }) => (marked === row.uuid ? "bg-[rgb(var(--tone-warning-bg))]" : undefined);
+  const { network, onChange, readOnly, overview, services, markRow } = useDhcpFrame();
+  const slot = { network, onChange, readOnly, services };
   // Marked only when the service is known to be off (enabled === false); an unreadable one (null) gets no verdict.
   const off = (name: DhcpServiceName) => services?.[name].enabled === false;
   const hostEdit = objectActions("dhcp_host", onChange, readOnly, t);
@@ -133,36 +118,60 @@ export function DhcpPanel({ network, onChange, readOnly, reloadKey = 0 }: TableP
         {t("network.dhcp.serviceOff")}
       </p>
     );
+  return (
+    <Page slug="assignments">
+      <section data-testid="dhcp-dnsmasq-hosts">
+        <SubHeader title={t("network.dhcp.dnsmasq")} kind="dhcp_host" onChange={onChange} readOnly={readOnly} />
+        {sectionOff("dnsmasq")}
+        {network.dhcp_hosts.length === 0 ? <Empty text={t("network.empty")} /> : <DataTable bare label={t("network.dhcp.dnsmasq")} rows={network.dhcp_hosts} rowKey={(h) => h.uuid} rowClassName={markRow} columns={hostColumns} actions={(h) => hostEdit(h.uuid)} />}
+      </section>
+      <section data-testid="dhcp-dnsmasq-ranges">
+        <SubHeader title={t("network.dhcp.dnsmasqRanges")} kind="dhcp_range" onChange={onChange} readOnly={readOnly} />
+        {sectionOff("dnsmasq")}
+        {network.dhcp_ranges.length === 0 ? <Empty text={t("network.empty")} /> : <DataTable bare label={t("network.dhcp.dnsmasqRanges")} rows={network.dhcp_ranges} rowKey={(r) => r.uuid} rowClassName={markRow} columns={rangeColumns} actions={(r) => rangeEdit(r.uuid)} />}
+      </section>
+      <section data-testid="dhcp-kea-subnets">
+        <SubHeader title={t("network.dhcp.keaSubnets")} kind="kea_subnet" onChange={onChange} readOnly={readOnly} />
+        {sectionOff("kea")}
+        {network.kea_subnets.length === 0 ? <Empty text={t("network.empty")} /> : <DataTable bare label={t("network.dhcp.keaSubnets")} rows={network.kea_subnets} rowKey={(s) => s.uuid} rowClassName={markRow} columns={subnetColumns} actions={(s) => subnetEdit(s.uuid)} />}
+      </section>
+      <section data-testid="dhcp-kea-reservations">
+        <SubHeader title={t("network.dhcp.keaReservations")} kind="kea_reservation" onChange={onChange} readOnly={readOnly} />
+        {sectionOff("kea")}
+        {network.kea_reservations.length === 0 ? <Empty text={t("network.empty")} /> : <DataTable bare label={t("network.dhcp.keaReservations")} rows={network.kea_reservations} rowKey={(r) => r.uuid} rowClassName={markRow} columns={reservationColumns} actions={(r) => reservationEdit(r.uuid)} />}
+      </section>
+      <IscSection isc={overview?.isc} status={overview?.isc_status} />
+      <DhcpCsv {...slot} />
+    </Page>
+  );
+}
+
+function ServicePage() {
+  const { network, onChange, readOnly, reloadKey, services } = useDhcpFrame();
   const slot = { network, onChange, readOnly, services };
   return (
-    <div ref={root}>
-      <ServiceBar services={services} failed={failed} />
-      <DhcpChecksCard hostId={network.host_id} reloadToken={network} onJump={jump} />
-      {/* Mount points of 1.44 Phase 2 (P2-00): empty until their package; each package changes its own file only. */}
-      <DhcpMigrationCard {...slot} />
-      <DhcpPoolUsage {...slot} />
-      <LeasesCard hostId={network.host_id} hostName={network.host_name} network={network} onChange={onChange} readOnly={readOnly} />
-      <SubHeader title={t("network.dhcp.dnsmasq")} kind="dhcp_host" onChange={onChange} readOnly={readOnly} />
-      {sectionOff("dnsmasq")}
-      {network.dhcp_hosts.length === 0 ? <Empty text={t("network.empty")} /> : <DataTable bare label={t("network.dhcp.dnsmasq")} rows={network.dhcp_hosts} rowKey={(h) => h.uuid} rowClassName={markRow} columns={hostColumns} actions={(h) => hostEdit(h.uuid)} />}
-      <SubHeader title={t("network.dhcp.dnsmasqRanges")} kind="dhcp_range" onChange={onChange} readOnly={readOnly} />
-      {sectionOff("dnsmasq")}
-      {network.dhcp_ranges.length === 0 ? <Empty text={t("network.empty")} /> : <DataTable bare label={t("network.dhcp.dnsmasqRanges")} rows={network.dhcp_ranges} rowKey={(r) => r.uuid} rowClassName={markRow} columns={rangeColumns} actions={(r) => rangeEdit(r.uuid)} />}
-      <SubHeader title={t("network.dhcp.keaSubnets")} kind="kea_subnet" onChange={onChange} readOnly={readOnly} />
-      {sectionOff("kea")}
-      {network.kea_subnets.length === 0 ? <Empty text={t("network.empty")} /> : <DataTable bare label={t("network.dhcp.keaSubnets")} rows={network.kea_subnets} rowKey={(s) => s.uuid} rowClassName={markRow} columns={subnetColumns} actions={(s) => subnetEdit(s.uuid)} />}
-      <SubHeader title={t("network.dhcp.keaReservations")} kind="kea_reservation" onChange={onChange} readOnly={readOnly} />
-      {sectionOff("kea")}
-      {network.kea_reservations.length === 0 ? <Empty text={t("network.empty")} /> : <DataTable bare label={t("network.dhcp.keaReservations")} rows={network.kea_reservations} rowKey={(r) => r.uuid} rowClassName={markRow} columns={reservationColumns} actions={(r) => reservationEdit(r.uuid)} />}
-      <DhcpOptions {...slot} reloadKey={reloadKey} />
+    <Page slug="service">
       <DhcpKeaSettings {...slot} reloadKey={reloadKey} />
+      <DhcpOptions {...slot} reloadKey={reloadKey} />
       <DhcpRelay {...slot} reloadKey={reloadKey} />
       <DhcpKeaCtrlAgent {...slot} reloadKey={reloadKey} />
       <DhcpKeaDdns {...slot} reloadKey={reloadKey} />
+      <DhcpMoreServices {...slot} reloadKey={reloadKey} />
+    </Page>
+  );
+}
+
+function HaPage() {
+  const { t } = useLanguage();
+  const { network, onChange, readOnly, reloadKey, services, failed } = useDhcpFrame();
+  const slot = { network, onChange, readOnly, services };
+  // High availability exists only with Kea; without it this page says so instead of staying empty (and asks nothing of the firewall).
+  if (!services) return <Page slug="ha">{failed ? <Empty text={t("network.dhcp.detectFailed")} /> : <Skeleton className="h-24 w-full" />}</Page>;
+  if (services.kea.installed !== true) return <Page slug="ha"><Empty text={t(services.kea.installed === false ? "network.dhcp.keaHa.noKea" : "network.dhcp.keaHa.keaUnknown")} /></Page>;
+  return (
+    <Page slug="ha">
       <DhcpKeaHa {...slot} />
-      <DhcpCsv {...slot} />
-      <DhcpMoreServices {...slot} />
-      <IscSection isc={overview?.isc} status={overview?.isc_status} />
-    </div>
+      <DhcpKeaPeers {...slot} reloadKey={reloadKey} />
+    </Page>
   );
 }

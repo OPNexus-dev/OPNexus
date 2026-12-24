@@ -10,6 +10,8 @@ import { WorkflowBadge } from "@/components/WorkflowBadge";
 import { Badge } from "@/components/ui/Badge";
 import { WireguardTunnelReview } from "@/components/WireguardTunnelReview";
 import { Button } from "@/components/ui/Button";
+import { useCan } from "@/lib/usePermissions";
+import { WriteLock } from "@/components/ui/WriteLock";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FieldGroup, Input } from "@/components/ui/Field";
@@ -29,8 +31,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { useLanguage } from "@/components/LanguageProvider";
+import { isBlankSecret, withoutEmptySecrets } from "@/lib/vpnForm";
 
 import { Loading } from "@/components/ui/Loading";
+import { FormError } from "@/components/ui/FormError";
 const emptyForm: WireguardTunnelCreate = {
   server_name: "",
   server_public_key: "",
@@ -66,6 +70,7 @@ function WireguardContent() {
   const confirmAction = useConfirm();
   const approval = useApproval();
   const readOnly = useReadOnlyFor("vpn.write");
+  const canDeploy = useCan("vpn.deploy");
   const router = useRouter();
   const params = useSearchParams();
   const tunnelFilter = params.get("tunnel") ?? "";
@@ -77,6 +82,8 @@ function WireguardContent() {
   const [form, setForm] = useState<WireguardTunnelCreate>(emptyForm);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  // The named "private key is required" sentence stands under the key box itself (the dialog scrolls; a line at its end is out of sight).
+  const [keyError, setKeyError] = useState<string | null>(null);
   const [editing, setEditing] = useState<WireguardTunnel | null>(null);
   // One editor session per opening: editing an existing item, "Save" stays grey until the form differs from what the editor opened with.
   // A restored older revision opens different from the stored item, so it is savable at once.
@@ -105,28 +112,40 @@ function WireguardContent() {
     const base = restored ?? tunnel ?? emptyForm;
     setForm({ ...base, server_private_key: "", peer_psk_material: "" });
     setFormError(null);
+    setKeyError(null);
     setReview(null);
     setShowModal(true);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
     setFormError(null);
+    setKeyError(null);
+    // A tunnel without a stored private key needs one (create, and an edit of a draft that has none): the sentence names the field, in the language of the page.
+    if ((!editing || !editing.server_private_key_set) && isBlankSecret(form.server_private_key)) {
+      setKeyError(t("errors.SECRET_FIELD_REQUIRED", { field: "server_private_key" }));
+      document.getElementById("wg-private-key")?.focus();
+      return;
+    }
+    setSaving(true);
     try {
+      // An empty secret box means "nothing given" (edit: keep the stored one): it is left out, never sent as "".
+      const body = withoutEmptySecrets(form);
       if (editing) {
-        const { server_private_key, ...rest } = form;
-        await api.updateWireguardTunnel(editing.id, server_private_key ? form : rest, editing.updated_at);
+        await api.updateWireguardTunnel(editing.id, body, editing.updated_at);
         toast.show(t("wg.saved", { name: `${form.server_name} → ${form.peer_name}` }), "success");
       } else {
-        await api.createWireguardTunnel(form);
+        await api.createWireguardTunnel(body);
         toast.show(t("wg.created", { name: `${form.server_name} → ${form.peer_name}` }), "success");
       }
       setShowModal(false);
       setForm(emptyForm);
       await load();
     } catch (err) {
-      setFormError(errorMessage(err, "ipsec.saveFailed"));
+      // The server names a missing key by a code (SECRET_FIELD_REQUIRED): it belongs under the key box.
+      const named = err && typeof err === "object" && "code" in err && err.code === "SECRET_FIELD_REQUIRED" && "params" in err && (err.params as { field?: string } | undefined)?.field === "server_private_key";
+      if (named) setKeyError(errorMessage(err, "ipsec.saveFailed"));
+      else setFormError(errorMessage(err, "ipsec.saveFailed"));
     } finally {
       setSaving(false);
     }
@@ -134,7 +153,7 @@ function WireguardContent() {
 
   async function handleDelete(id: string) {
     // Without a way back a doubtful answer counts too (R12b-1); the server's 409 stays the safety net.
-    const ask = await confirmWithFinding({ check: () => api.wireguardManagementCheck(id, "delete"), plain: t("wg.deleteConfirm"), risky: (hosts) => t("rules.management.askAnywayVpn", { hosts }), confirm: confirmAction, strict: true, danger: true });
+    const ask = await confirmWithFinding({ check: () => api.wireguardManagementCheck(id, "delete"), plain: t(tunnels?.find((x) => x.id === id)?.deployments.length === 0 ? "wg.deleteConfirmDraft" : "wg.deleteConfirm"), risky: (hosts) => t("rules.management.askAnywayVpn", { hosts }), confirm: confirmAction, strict: true, danger: true });
     if (!ask.proceed) return;
     const target = tunnels?.find((tn) => tn.id === id);
     const name = target ? `${target.server_name} → ${target.peer_name}` : t("ipsec.tunnelFallback");
@@ -213,7 +232,7 @@ function WireguardContent() {
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" onClick={() => openEditor(tunnel)}><Pencil size={14} />{t("rules.edit")}</Button>
-                <Button onClick={() => setReview({ tunnel, mode: "preview" })}><Rocket size={14} />{t("rules.reviewPush")}</Button>
+                <WriteLock permission="vpn.deploy"><Button onClick={() => setReview({ tunnel, mode: "preview" })} disabled={!canDeploy}><Rocket size={14} />{t("rules.reviewPush")}</Button></WriteLock>
                 <Tooltip content={t("ipsec.historyTitle")}><Button variant="ghost" onClick={() => setReview({ tunnel, mode: "history" })} aria-label={t("ipsec.historyTitle")}><History size={14} /></Button></Tooltip>
                 <Button variant="dangerSubtle" onClick={() => handleDelete(tunnel.id)}><Trash2 size={14} />{t("rules.delete")}</Button>
               </div>
@@ -243,7 +262,8 @@ function WireguardContent() {
 
       {showModal && (
         <Modal title={editing ? t("ipsec.editTitle") : t("wg.newTitle")} onClose={() => setShowModal(false)}>
-          <form onSubmit={handleSubmit} className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+          <form onSubmit={handleSubmit} onChange={() => setFormError(null)} className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+            <FormError error={formError} />
             <p className="text-xs font-medium uppercase tracking-wide text-slate-400">{t("wg.serverSection")}</p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <FieldGroup label={t("wg.interfaceName")}>
@@ -269,13 +289,16 @@ function WireguardContent() {
             </FieldGroup>
             <FieldGroup label={editing ? t("wg.serverPrivateKeyEditing", { state: editing.server_private_key_set ? t("ipsec.pskSet") : t("ipsec.pskNotSet") }) : t("wg.serverPrivateKey")}>
               <Input
+                id="wg-private-key"
                 type="password"
-                required={!editing}
+                aria-required={!editing || !editing.server_private_key_set}
+                aria-invalid={keyError ? true : undefined}
                 value={form.server_private_key ?? ""}
-                onChange={(e) => setForm({ ...form, server_private_key: e.target.value })}
+                onChange={(e) => { setForm({ ...form, server_private_key: e.target.value }); setKeyError(null); }}
                 placeholder={editing ? t("ipsec.pskKeep") : t("wg.privateKeyPlaceholder")}
                 autoComplete="new-password"
               />
+              {keyError && <p role="alert" className="mt-1 text-sm text-red-600">{keyError}</p>}
             </FieldGroup>
             <p className="-mt-2 text-xs text-slate-500">
               {t("wg.keyNote", { cmd: "wg genkey" })}
@@ -351,7 +374,6 @@ function WireguardContent() {
               </div>
             </FieldGroup>
 
-            {formError && <p className="text-sm text-red-600">{formError}</p>}
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="ghost" onClick={() => setShowModal(false)}>{t("common.cancel")}</Button>
               <Button type="submit" disabled={saving || (!!editing && !session?.restored && !dirty)} loading={saving}>{saving ? t("common.saving") : t("rules.saveDraft")}</Button>

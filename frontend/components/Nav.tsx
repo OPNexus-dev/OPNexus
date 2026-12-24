@@ -2,8 +2,10 @@
 
 import { Logo } from "@/components/Logo";
 import { api } from "@/lib/api";
+import { docsPathFor, docsUrl } from "@/lib/docs";
 import clsx from "clsx";
 import {
+  BookOpen,
   Cable,
   FolderTree,
   Globe,
@@ -12,6 +14,7 @@ import {
   Activity,
   Clock,
   Camera,
+  LayoutGrid,
   Sliders,
   GitCompare,
   Boxes,
@@ -34,6 +37,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Tags,
+  Tag,
   Users,
   Waypoints,
   Waves,
@@ -43,6 +47,9 @@ import {
   ClipboardCheck,
   Copy,
   Puzzle,
+  FileCheck,
+  CalendarClock,
+  UserCog,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -56,6 +63,7 @@ import { IconButton } from "@/components/ui/IconButton";
 import { badgeToneClasses } from "@/components/ui/Badge";
 import { ScrollRow } from "@/components/ui/ScrollRow";
 import { useBreakpoint } from "@/lib/useBreakpoint";
+import { navPermission } from "@/lib/navPermission";
 import { OPEN_COMMAND_PALETTE_EVENT } from "@/lib/events";
 import { useLanguage } from "@/components/LanguageProvider";
 import { PresentationToggle } from "@/components/Presentation";
@@ -89,7 +97,8 @@ export const navGroups: NavGroup[] = [
       { href: "/policy-hierarchy", label: "Policy-Hierarchie", icon: GitBranch, keywords: ["Pre-Rules", "Post-Rules", "Vererbung", "Inheritance", "Hierarchische Policies"] },
       { href: "/groups", label: "Gruppen", icon: FolderTree, keywords: ["Gerätegruppen", "Device Groups"] },
       { href: "/aliases", label: "Aliase", icon: Tags, keywords: ["Netzwerk-Objekte", "Netzwerkgruppen"] },
-      { href: "/nat", label: "NAT", icon: ArrowLeftRight, keywords: ["Port Forward", "Portweiterleitung", "1:1 NAT", "Outbound NAT", "Masquerade"] },
+      { href: "/categories", label: "Kategorien", icon: Tag, keywords: ["Categories", "Kategorie", "Regel-Kategorien", "Labels", "Etiketten", "Farbe"] },
+      { href: "/nat", label: "NAT", icon: ArrowLeftRight, keywords: ["Port Forward", "Portweiterleitung", "1:1 NAT", "Outbound NAT", "NPTv6", "NPT", "IPv6 prefix translation", "Prefix-Übersetzung", "Masquerade"] },
     ],
   },
   {
@@ -103,7 +112,16 @@ export const navGroups: NavGroup[] = [
       { href: "/network/gateways", label: "Gateways", icon: Router, keywords: ["Standard-Gateway", "Uplink"] },
       { href: "/network/routes", label: "Routen", icon: Route, keywords: ["Routing", "Statische Routen"] },
       { href: "/network/dns", label: "DNS", icon: Globe, keywords: ["Unbound", "Host-Override", "Hostnamen"] },
-      { href: "/network/dhcp", label: "DHCP", icon: Server, keywords: ["Kea", "dnsmasq", "Reservierung", "Statische Zuweisung", "Subnetz", "Bereich", "Range"] },
+      // The sub-pages of DNS and DHCP (1.47, A-16): not in the menus (the page shows them as links), but found by the search with their own words.
+      { href: "/network/dns/forwards", label: "DNS › Weiterleitungen", icon: Globe, hideInNav: true, keywords: ["Weiterleitung", "Weiterleitungen", "Forwarding", "Forwarder", "DNS over TLS", "DoT", "Domain-Weiterleitung", "Domain override"] },
+      { href: "/network/dns/access", label: "DNS › Zugriff und Blocklisten", icon: Globe, hideInNav: true, keywords: ["Zugriffsliste", "Access list", "ACL", "Blockliste", "Blocklist", "DNSBL", "Werbeblocker", "Ad blocking"] },
+      { href: "/network/dns/settings", label: "DNS › Einstellungen", icon: Globe, hideInNav: true, keywords: ["DNSSEC", "DNS64", "Rebind-Schutz", "Rebind protection", "dnsmasq", "Wer nutzt diese Firewall als DNS", "Who uses this firewall as DNS", "Kernauslastung"] },
+      { href: "/network/dns/diagnostics", label: "DNS › Diagnose", icon: Globe, hideInNav: true, keywords: ["Diagnose", "Diagnostics", "Namenstest", "Name test", "Weiterleitungstest", "Statistik", "Cache", "Upstream", "Wirksame Namen", "Auslastungsverlauf"] },
+      { href: "/network/dns/fleet", label: "DNS › Alle Firewalls", icon: Globe, hideInNav: true, keywords: ["Alle Firewalls", "All firewalls", "Flotte", "Fleet", "Konsistenz", "Consistency", "Einträge aller Firewalls"] },
+      { href: "/network/dhcp", label: "DHCP", icon: Server, keywords: ["Kea", "dnsmasq", "Prüfungen", "Checks", "Lease", "Leases", "Auslastung", "Pool usage", "Umzug von ISC", "Migration"] },
+      { href: "/network/dhcp/assignments", label: "DHCP › Zuweisungen", icon: Server, hideInNav: true, keywords: ["Reservierung", "Reservation", "Statische Zuweisung", "Static mapping", "Subnetz", "Bereich", "Range", "Zuweisungen", "CSV", "ISC"] },
+      { href: "/network/dhcp/service", label: "DHCP › Dienst", icon: Server, hideInNav: true, keywords: ["Relay", "DHCP-Relay", "Optionen", "Options", "PXE", "Netzwerk-Boot", "TFTP", "Control Agent", "DDNS", "Router Advertisement", "Lease-Zeit"] },
+      { href: "/network/dhcp/ha", label: "DHCP › Hochverfügbarkeit", icon: Server, hideInNav: true, keywords: ["Hochverfügbarkeit", "High availability", "HA", "Kea-HA", "Failover", "Peer", "Partner", "Split-Brain"] },
       { href: "/addresses", label: "Adressen", icon: Network, keywords: ["IP-Adresse", "MAC-Adresse", "Wer hat die Adresse", "IPAM", "Adressübersicht", "Address overview", "Free address", "Freie Adresse", "Konflikt", "Lease suchen"] },
       { href: "/network/devices", label: "Geräte", icon: Boxes, keywords: ["LAGG", "Link Aggregation", "Bridge", "Brücke", "Loopback", "GRE", "Tunnel"] },
       { href: "/network/compare", label: "Abgleich", icon: GitCompare, keywords: ["Vergleich", "Cluster", "HA", "Abweichung", "Drift", "Unterschiede"] },
@@ -114,6 +132,8 @@ export const navGroups: NavGroup[] = [
     label: "Host-System",
     icon: HardDrive,
     items: [
+      { href: "/hostsystem/fleet", label: "Flotte", icon: LayoutGrid, keywords: ["Flottenmatrix", "Fleet settings", "Einstellungen vergleichen", "Abweichung", "Zeitzone", "NTP", "Hostname", "Benutzer", "Gruppen", "Kategorien", "Matrix"] },
+      { href: "/accounts", label: "Firewall-Konten", icon: UserCog, keywords: ["Benutzer", "Gruppen", "Rechte", "API-Schlüssel", "SSH", "SSH-Schlüssel", "2FA", "OTP", "Zweiter Faktor", "root-Passwort", "Offboarding", "Firewall accounts", "Users", "Groups", "Privileges", "API keys", "Second factor", "Passwort", "Konto", "Abgleich", "Übernehmen"] },
       { href: "/hostsystem/tunables", label: "Tunables", icon: Sliders, keywords: ["sysctl", "Kernel", "kTLS", "Systemparameter"] },
       { href: "/hostsystem/cron", label: "Cron", icon: Clock, keywords: ["Zeitplan", "Aufgaben", "Jobs", "geplante Aufgaben"] },
       { href: "/hostsystem/syslog", label: "Syslog", icon: ScrollText, keywords: ["Remote-Logging", "Log-Ziel", "Logserver"] },
@@ -129,6 +149,7 @@ export const navGroups: NavGroup[] = [
       { href: "/ipsec", label: "IPsec-VPN", icon: KeyRound, keywords: ["Site-to-Site", "PSK", "Pre-Shared Key", "Tunnel"] },
       { href: "/openvpn", label: "OpenVPN", icon: Cable, keywords: ["Server", "Client", "TLS-Auth", "TLS-Crypt"] },
       { href: "/wireguard", label: "WireGuard", icon: Waypoints, keywords: ["Peer", "Tunnel", "Endpoint"] },
+      { href: "/vpn/overview", label: "Übersicht", icon: Network, keywords: ["VPN-Übersicht", "Karte", "Topologie", "Diagramm", "Gegenstelle", "Tunnelübersicht", "Sternnetz", "VPN overview", "Map", "Topology", "Diagram", "Counterpart", "Remote site", "Management-Tunnel"] },
     ],
   },
   {
@@ -144,7 +165,12 @@ export const navGroups: NavGroup[] = [
     items: [
       { href: "/logs", label: "Logs", icon: ScrollText, keywords: ["Firewall-Logs", "Geblockt", "Blocked", "Top Ports"] },
       { href: "/security", label: "Sicherheitslage", icon: ShieldAlert, keywords: ["Compliance", "Härtung", "Score", "Regel-Hygiene", "Any-Any", "SSH", "Sicherheit", "Prüfung"] },
-      { href: "/plugins", label: "Plugins und IDS", icon: Puzzle, keywords: ["Plugin", "Plugins", "Pakete", "Suricata", "IDS", "IPS", "Einbruchserkennung", "Regelsätze", "Plugin-Inventar", "Plugin inventory", "Intrusion detection", "Rule sets", "HA-Vergleich", "Partner"] },
+      { href: "/plugins", label: "Plugins", icon: Puzzle, keywords: ["Plugin", "Plugins", "Pakete", "Packages", "Plugin-Inventar", "Plugin inventory", "Installieren", "Install", "Sperren", "Lock", "HA-Vergleich", "Partner"] },
+      { href: "/ids", label: "IDS/IPS", icon: ScanSearch, keywords: ["IDS", "IPS", "Suricata", "Einbruchserkennung", "Einbruchsschutz", "Intrusion detection", "Intrusion prevention", "Profil", "Profile", "Regelsätze", "Rule sets", "Signatur", "Signature"] },
+      { href: "/baselines", label: "Basislinien", icon: FileCheck, keywords: ["Baseline", "Baselines", "Abweichung", "Drift", "Soll-Stand", "Sollzustand", "Konfiguration vergleichen", "Configuration drift", "Deviation", "Reference state", "Nachtlauf"] },
+      { href: "/reports", label: "Berichte", icon: CalendarClock, keywords: ["Bericht", "Berichte", "Report", "Reports", "Zeitplan", "Schedule", "Scheduled report", "E-Mail-Bericht", "Versand", "PDF", "Drucken", "Print", "CSV", "Rezertifizierung", "Recertification", "Compliance-Bericht"] },
+      { href: "/reports/recertification", label: "Berichte › Rezertifizierung", icon: CalendarClock, hideInNav: true, keywords: ["Rezertifizierung", "Recertification", "Regelprüfung", "Rule review", "Überfällig", "Overdue", "Druckansicht", "Print view", "PDF"] },
+      { href: "/reports/baselines", label: "Berichte › Abweichung von der Basislinie", icon: CalendarClock, hideInNav: true, keywords: ["Basislinie", "Baseline", "Abweichung", "Deviation", "Druckansicht", "Print view", "PDF"] },
       { href: "/audit", label: "Audit", icon: History, keywords: ["Deploy-Historie", "Protokoll", "Verlauf", "Änderungsbericht", "Change report", "Stichtag"] },
     ],
   },
@@ -262,13 +288,14 @@ export function matchesNav(pathname: string | null | undefined, href: string): b
 }
 
 export function Nav() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const pathname = usePathname();
   const router = useRouter();
   const breakpoint = useBreakpoint();
   const compact = breakpoint !== "desktop";
   const [readOnly, setReadOnly] = useState(false);
   const [username, setUsername] = useState<string | undefined>();
+  const [customRole, setCustomRole] = useState<string | null>(null);   // the name of a custom role (a built-in role has no extra name)
   const [menuOpen, setMenuOpen] = useState(false);
   const menuId = useId();
 
@@ -279,7 +306,7 @@ export function Nav() {
   const closeMenu = useCallback(() => setMenuOpen(false), []);
 
   useEffect(() => {
-    api.me().then((state) => { setReadOnly(state.read_only ?? state.role === "read_only"); setUsername(state.username); }).catch(() => {});
+    api.me().then((state) => { setReadOnly(state.read_only ?? state.role === "read_only"); setUsername(state.username); setCustomRole(state.role && !["admin", "operator", "read_only"].includes(state.role) ? (state.role_name ?? state.role) : null); }).catch(() => {});
   }, []);
 
   // The menu closes on every navigation and when the screen grows into the desktop layout.
@@ -335,22 +362,33 @@ export function Nav() {
             title={t("nav.readOnlyDescription")}
             className="ml-auto shrink-0 rounded-full bg-flame-50 px-2.5 py-1 text-xs font-medium text-flame-800"
           >
-            {t("nav.readOnly")}
+            {customRole ? t("nav.readOnlyCustom", { role: customRole }) : t("nav.readOnly")}
           </span>
         )}
         <button
           onClick={() => window.dispatchEvent(new Event(OPEN_COMMAND_PALETTE_EVENT))}
           title={t("nav.search")}
-          aria-label={t("nav.search")}
           className={clsx(
             "flex shrink-0 items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 sm:px-3 [@media(pointer:coarse)]:min-h-11",
             !readOnly && "ml-auto"
           )}
         >
           <Search size={16} aria-hidden="true" />
+          {/* The name comes from the content, so it always holds the visible text (WCAG 2.5.3 label in name): "Search" + the shortcut where it is shown. */}
+          <span className="sr-only">{t("nav.searchName")}</span>
           <span className="hidden text-xs text-slate-400 sm:inline">⌘K</span>
         </button>
         {!compact && <PresentationToggle />}
+        <a
+          href={docsUrl(language, docsPathFor(pathname))}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={t("nav.docs")}
+          aria-label={t("nav.docs")}
+          className="flex shrink-0 items-center rounded-lg px-2.5 py-1.5 text-sm font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 [@media(pointer:coarse)]:min-h-11"
+        >
+          <BookOpen size={16} aria-hidden="true" />
+        </a>
         <button
           onClick={handleLogout}
           title={t("nav.logout")}
@@ -401,7 +439,7 @@ export function Nav() {
           onClose={closeMenu}
           pathname={pathname}
           username={username}
-          roleLabel={readOnly ? t("nav.readOnly") : undefined}
+          roleLabel={readOnly ? (customRole ? t("nav.readOnlyCustom", { role: customRole }) : t("nav.readOnly")) : undefined}
           onLogout={handleLogout}
         />
       )}
@@ -410,25 +448,7 @@ export function Nav() {
 }
 
 
-// The permission that lets an account look at a page (R29): without it the menu entry is not shown. The server refuses the data
-// anyway; this only spares people a page that would show an error. Longest matching prefix wins.
-const NAV_PERMISSION: [string, string][] = [
-  ["/dashboard", "hosts.read"], ["/hosts", "hosts.read"], ["/cluster", "hosts.read"], ["/network", "hosts.read"], ["/addresses", "hosts.read"], ["/hostsystem", "hosts.read"],
-  ["/rules", "policy.read"], ["/analysis", "policy.read"], ["/policy-hierarchy", "policy.read"], ["/groups", "policy.read"],
-  ["/aliases", "policy.read"], ["/nat", "policy.read"],
-  ["/ipsec", "vpn.read"], ["/openvpn", "vpn.read"], ["/wireguard", "vpn.read"],
-  ["/certificates", "certificates.read"], ["/logs", "logs.read"], ["/security", "security.read"], ["/audit", "audit.read"], ["/plugins", "hosts.read"],
-  ["/updates", "maintenance.read"], ["/rollouts", "maintenance.read"], ["/users", "users.read"], ["/config", "config.export"],
-  ["/overlay", "settings.read"], ["/approvals", "approvals.read"], ["/blueprints", "policy.read"],
-];
-
-export function navPermission(href: string): string | null {
-  let found: [string, string] | null = null;
-  for (const entry of NAV_PERMISSION) {
-    if ((href === entry[0] || href.startsWith(entry[0] + "/")) && (!found || entry[0].length > found[0].length)) found = entry;
-  }
-  return found ? found[1] : null;
-}
+export { navPermission };
 
 /** The menu groups with the pages this account may look at; before the answer is known (or from a server that does not say), all. */
 export function useVisibleNavGroups(): NavGroup[] {

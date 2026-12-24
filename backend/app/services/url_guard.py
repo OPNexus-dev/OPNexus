@@ -220,13 +220,48 @@ def _certificate_not_trusted(exc: BaseException) -> bool:
     return False
 
 
+def _chain(exc: BaseException):
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = current.__cause__ or current.__context__
+
+
+def failure_kind(exc: BaseException) -> str:
+    """The cause CLASS of a failed outgoing request, as a short machine code for the interface (U3b B4): ``http`` (the receiver answered with an error status),
+    ``blocked`` (the address is not allowed), ``tls`` (certificate or handshake), ``timeout``, ``dns`` (the name does not resolve), ``refused`` (nobody listens),
+    ``unreachable`` (no connection otherwise), ``other``. Never carries the address."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return "http"
+    chain = list(_chain(exc))
+    if any(isinstance(c, BlockedAddress) for c in chain):
+        return "blocked"
+    if _certificate_not_trusted(exc) or any(isinstance(c, ssl.SSLError) for c in chain):
+        return "tls"
+    if any(isinstance(c, (httpx.TimeoutException, httpcore.TimeoutException, asyncio.TimeoutError, TimeoutError)) for c in chain):
+        return "timeout"
+    if any(isinstance(c, socket.gaierror) or "name resolution failed" in str(c) for c in chain):
+        return "dns"
+    if any(isinstance(c, ConnectionRefusedError) for c in chain):
+        return "refused"
+    if isinstance(exc, (httpx.NetworkError, httpx.ProxyError)) or any(isinstance(c, (OSError, httpcore.NetworkError)) for c in chain):
+        return "unreachable"
+    return "other"
+
+
+_KIND_REASON = {"timeout": "Zeitüberschreitung", "dns": "Name nicht auflösbar", "refused": "Verbindung abgelehnt", "unreachable": "Verbindung fehlgeschlagen", "tls": "TLS-Fehler"}
+
+
 def failure_reason(exc: httpx.HTTPError) -> str:
-    """Short, URL-free reason for a failed request (the URL often is the credential)."""
+    """Short, URL-free reason for a failed request (the URL often is the credential): the cause in words, never the Python class of the error."""
     if isinstance(exc, httpx.HTTPStatusError):
         return f"HTTP {exc.response.status_code}"
-    if isinstance(exc.__cause__, BlockedAddress):
+    kind = failure_kind(exc)
+    if kind == "blocked":
         return BLOCKED_MESSAGE
     if _certificate_not_trusted(exc):
         # The backend trusts the public CA bundle only (no setting for an own CA: Slack and Teams are public services anyway), so the way out is a public certificate.
         return CERTIFICATE_REASON
-    return type(exc).__name__
+    return _KIND_REASON.get(kind) or type(exc).__name__

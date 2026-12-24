@@ -99,7 +99,7 @@ describe("ActionMenu", () => {
     const remove = vi.spyOn(window, "removeEventListener").mockImplementation(function (this: Window, type: string, fn: EventListenerOrEventListenerObject) { if (type === "scroll" || type === "resize") live.delete(fn); });
     render(<ActionMenu actions={actions()} label="More" />);
     const button = screen.getByRole("button", { name: "More" });
-    const cycle = () => { fireEvent.click(button); fireEvent.keyDown(document, { key: "Escape" }); };
+    const cycle = () => { fireEvent.click(button); fireEvent.keyDown(document, { key: "Escape" }); fireEvent.blur(button); };      // the blur dismisses the button's own tooltip, which has listeners of its own while it is open
     cycle();
     const afterOne = live.size;
     cycle(); cycle(); cycle();

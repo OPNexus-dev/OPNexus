@@ -1,34 +1,20 @@
 "use client";
 
-// DNS view of ALL firewalls (Netzwerk › DNS, switch "All firewalls"; 1.44, WP-12b). Three cards: one row per firewall with the counts of what its
+// DNS view of ALL firewalls (Netzwerk › DNS › All firewalls, a sub-page of its own since 1.47; 1.44, WP-12b). Three cards: one row per firewall with the counts of what its
 // Unbound holds, the consistency hints (DnsConsistency.tsx, WP-19) and the host overrides of all firewalls with a search. All read from the cache
 // the server keeps (refreshed every 15 minutes); nothing here asks a firewall. A firewall that could not be read stays in the table with the reason.
 import { useLanguage } from "@/components/LanguageProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Column, DataTable } from "@/components/ui/DataTable";
 import { FilterBar } from "@/components/ui/FilterBar";
-import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { api, ApiError } from "@/lib/api";
-import { DNS_RECORD_LIMIT, DnsFleetRow, DnsRecordRow, DnsScope, aliasNames, fqdn } from "@/lib/dns";
+import { DNS_RECORD_LIMIT, DnsFleetRow, DnsRecordRow, aliasNames, fqdn } from "@/lib/dns";
 import { ArrowRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { DnsConsistency } from "./DnsConsistency";
 import { Note, ReadErrorBadge, SectionCard, ageText, useNow } from "./DnsBits";
 import { Empty, dash } from "./shared";
-
-/** "This firewall / All firewalls" in the page header (plan B8). */
-export function DnsScopeToggle({ value, onChange }: { value: DnsScope; onChange: (scope: DnsScope) => void }) {
-  const { t } = useLanguage();
-  return (
-    <SegmentedControl
-      label={t("network.dns.scope.label")}
-      value={value}
-      onChange={onChange}
-      options={[{ value: "host", label: t("network.dns.scope.host") }, { value: "fleet", label: t("network.dns.scope.fleet") }]}
-    />
-  );
-}
 
 const RECORD_SEARCH_DELAY_MS = 250;
 
@@ -155,10 +141,10 @@ export function DnsFleet({ onOpenHost }: { onOpenHost: (hostId: string) => void 
   );
 
   return (
-    <div>
+    <section aria-label={t("network.subpages.dns.fleet")} data-testid="dns-page-fleet">
       {hostCard}
       <DnsConsistency />
       {recordCard}
-    </div>
+    </section>
   );
 }

@@ -11,7 +11,7 @@ import uuid
 from sqlalchemy import String, event
 from sqlalchemy.orm import Mapped, mapped_column
 
-CONFIG_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+CONFIG_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}\Z")
 
 
 def config_key_column() -> Mapped[str]:

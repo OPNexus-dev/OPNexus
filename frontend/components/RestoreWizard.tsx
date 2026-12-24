@@ -16,6 +16,12 @@ export function RestoreWizard({
   hostId, hostName, backupId, onClose, onChanged,
 }: { hostId: string; hostName: string; backupId: string; onClose: () => void; onChanged: () => void }) {
   const { t, ts, errorMessage } = useLanguage();
+  // The manifest of a backup file says null for what the file does not hold (previews stored before 1.47.0 hold the German word): the reader sees "unknown" in the language of the page.
+  const known = (value: string | null | undefined) => (!value || value === "unbekannt" ? t("restore.unknown") : value);
+  const webgui = (protocol: string | null, port: string | null) => {
+    const proto = protocol && protocol !== "unbekannt" ? protocol : "", number = port && port !== "unbekannt" ? port : "";
+    return proto || number ? `${proto}${number ? `:${number}` : ""}` : t("restore.unknown");
+  };
   const [op, setOp] = useState<RestoreOperation | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -69,11 +75,11 @@ export function RestoreWizard({
           {op.warnings.map((w) => <p key={w} className="rounded-lg bg-flame-50 p-3 text-sm text-flame-800">{ts(w)}</p>)}
           <div className="rounded-xl border border-slate-200 p-3 text-sm">
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
-              <dt className="text-slate-500">{t("restore.hostname")}</dt><dd>{op.manifest.hostname}</dd>
-              <dt className="text-slate-500">{t("restore.domain")}</dt><dd>{op.manifest.domain}</dd>
-              <dt className="text-slate-500">WebGUI</dt><dd>{op.manifest.webgui_protocol}:{op.manifest.webgui_port}</dd>
+              <dt className="text-slate-500">{t("restore.hostname")}</dt><dd>{known(op.manifest.hostname)}</dd>
+              <dt className="text-slate-500">{t("restore.domain")}</dt><dd>{known(op.manifest.domain)}</dd>
+              <dt className="text-slate-500">WebGUI</dt><dd>{webgui(op.manifest.webgui_protocol, op.manifest.webgui_port)}</dd>
               <dt className="text-slate-500">Interfaces</dt>
-              <dd>{op.manifest.interfaces.map((i) => `${i.name} (${i.if})`).join(", ") || t("restore.unknown")}</dd>
+              <dd>{op.manifest.interfaces.map((i) => `${i.name} (${known(i.if)})`).join(", ") || t("restore.unknown")}</dd>
               <dt className="text-slate-500">{t("restore.haSync")}</dt>
               <dd>{op.manifest.hasync_enabled ? `${t("restore.active")}${op.manifest.synchronize_to_ip ? ` → ${op.manifest.synchronize_to_ip}` : ""}` : t("restore.inactive")}</dd>
               <dt className="text-slate-500">{t("restore.secretFields")}</dt>

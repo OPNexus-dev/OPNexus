@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import type { ActivityItem, DashboardSummary } from "@/lib/api";
 import { activityStatusLabel, auditEntityLabel, auditLabel } from "@/lib/audit";
 import type { UpdateRow } from "@/lib/useWallboardData";
-import { ClusterHealth, ClusterRow, FleetSummary, fitCount, formatAgo, problemLabelKey, ProblemSummary, Severity, SEVERITIES } from "@/lib/wallboard";
+import { alarmRows, ClusterHealth, ClusterRow, FleetSummary, fitCount, formatAgo, ProblemSummary, Severity, SEVERITIES } from "@/lib/wallboard";
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 /** Rows of a list where the page scrolls (below 1024 px wide: phone, tablet). From there up the page fits the screen and a list shows as many rows as fit. */
@@ -150,20 +150,20 @@ export function AlarmsTile({ alarms, unavailable, t }: { alarms: ProblemSummary 
           </div>
           <div className="mt-4 flex min-h-0 flex-1 flex-col">
             <FitList
-              items={alarms.ordered}
-              keyOf={({ problem }) => problem.id}
+              items={alarmRows(t, alarms.ordered)}
+              keyOf={(row) => row.key}
               t={t}
               className={ROWS}
               rowClassName={clsx(ROW, "flex items-center justify-between gap-3")}
-              render={({ problem, severity }) => {
-                const where = String(problem.context.host_name ?? problem.context.cluster_name ?? "");
-                return (
-                  <>
-                    <span className="min-w-0 [overflow-wrap:anywhere]"><span className="font-semibold text-slate-900">{where}</span>{where ? " · " : ""}<span className="text-slate-700">{t(problemLabelKey(problem.problem_type))}</span></span>
-                    <Badge tone={SEVERITY_TONE[severity]} className={BADGE}>{t(`wallboard.severity.${severity}`)}</Badge>
-                  </>
-                );
-              }}
+              render={({ text, where, severity, count }) => (
+                <>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    <span className="font-semibold text-slate-900">{where}</span>{where ? " · " : ""}<span className="text-slate-700">{text}</span>
+                    {count > 1 && <span className="ml-2 font-semibold text-slate-500" data-testid="alarm-count">{t("wallboard.alarms.repeated", { count })}</span>}
+                  </span>
+                  <Badge tone={SEVERITY_TONE[severity]} className={BADGE}>{t(`wallboard.severity.${severity}`)}</Badge>
+                </>
+              )}
             />
           </div>
         </>
@@ -188,13 +188,14 @@ export function ClustersTile({ clusters, t }: { clusters: ClusterRow[] | null; t
                 <span className="min-w-0 text-lg font-semibold text-slate-900 [overflow-wrap:anywhere] lg:text-[1.25rem]">{cluster.name}</span>
                 <Badge tone={HEALTH_TONE[cluster.health]} className={BADGE}>{t(`wallboard.ha.health.${cluster.health}`)}</Badge>
               </div>
-              <ul className="mt-1 flex flex-wrap gap-x-6 text-base text-slate-700 lg:text-[1.125rem]">
+              {/* Each firewall of the pair is a row of its own: name on the left, its CARP role on the right (like the rows of the other tiles). */}
+              <ul className="mt-2 divide-y divide-slate-100 border-t border-slate-100">
                 {cluster.members.map((member) => (
-                  <li key={member.id} className="flex min-w-0 items-baseline gap-2">
+                  <li key={member.id} className="flex items-center justify-between gap-3 py-1.5 text-lg text-slate-800 lg:text-[1.1875rem]">
                     <span className="min-w-0 [overflow-wrap:anywhere]">{member.name}</span>
-                    <span className={clsx("shrink-0 font-medium", member.status === "online" ? "text-slate-700" : "text-[rgb(var(--tone-danger-text))]")}>
-                      {member.status === "online" ? (member.role ?? t("wallboard.ha.noRole")) : t("wallboard.fleet.offline")}
-                    </span>
+                    {member.status === "online"
+                      ? <Badge tone={member.role === "MASTER" ? "info" : member.role === "BACKUP" ? "neutral" : "warning"} className={BADGE}>{member.role ?? t("wallboard.ha.noRole")}</Badge>
+                      : <Badge tone="danger" className={BADGE}>{t("wallboard.fleet.offline")}</Badge>}
                   </li>
                 ))}
               </ul>

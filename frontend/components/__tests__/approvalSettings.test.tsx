@@ -215,3 +215,149 @@ describe("selected firewalls", () => {
     expect(save()).toBeEnabled();
   });
 });
+
+// ── Q-1: the kinds of change ───────────────────────────────────────────────────────────────────────────────────────────
+const ALL8 = ["policy", "vpn", "certificates", "network", "accounts", "system", "plugins", "ids"];
+const OFFERED = ["policy", "vpn", "certificates", "network", "system"];
+const withAreas = (over: Record<string, unknown> = {}) => cfg({ areas: ALL8, available_areas: OFFERED, ...over });
+const openAreas = () => fireEvent.click(screen.getByRole("button", { name: /approvals\.settings\.areasTitle/ }));
+const areaBox = (name: string) => screen.getByRole("checkbox", { name: `approvals.settings.area.${name}` }) as HTMLInputElement;
+
+describe("the kinds of change (Q-1)", () => {
+  it("is a closed section with the summary in its title, and lists the offered kinds when opened", async () => {
+    await open(withAreas());
+    const heading = screen.getByRole("button", { name: /approvals\.settings\.areasTitle/ });
+    expect(heading).toHaveAttribute("aria-expanded", "false");
+    expect(heading).toHaveTextContent("approvals.settings.areasAll");
+    expect(screen.queryByRole("list", { name: "approvals.settings.areasTitle" })).toBeNull();
+    openAreas();
+    const list = screen.getByRole("list", { name: "approvals.settings.areasTitle" });
+    expect(within(list).getAllByRole("checkbox").map((b) => (b as HTMLInputElement).checked)).toEqual([true, true, true, true, true]);   // only the five this version has routes for
+    expect(within(list).queryByRole("checkbox", { name: "approvals.settings.area.accounts" })).toBeNull();
+    expect(screen.getByText("approvals.settings.areasFuture")).toBeInTheDocument();
+    expect(screen.getByText("approvals.settings.areasRollouts")).toBeInTheDocument();
+  });
+
+  it("is not there while the duty is off", async () => {
+    await open(withAreas({ mode: "off" }));
+    expect(screen.queryByRole("button", { name: /areasTitle/ })).toBeNull();
+  });
+
+  it("an older server (no kinds in the answer) shows no section and sends no kinds", async () => {
+    await open(cfg());
+    expect(screen.queryByRole("button", { name: /areasTitle/ })).toBeNull();
+    fireEvent.change(expiry(), { target: { value: "24" } });
+    m.saveApprovalSettings.mockResolvedValue(cfg({ expiry_hours: 24, version: "v2" }));
+    fireEvent.click(save());
+    await waitFor(() => expect(m.saveApprovalSettings).toHaveBeenCalled());
+    expect(m.saveApprovalSettings.mock.calls[0][0]).not.toHaveProperty("areas");
+  });
+
+  it("unticking a kind asks once (the duty stays on), names it, and sends the kinds that are left", async () => {
+    await open(withAreas());
+    openAreas();
+    expect(save()).toBeDisabled();
+    fireEvent.click(areaBox("system"));
+    expect(screen.getByRole("button", { name: /areasTitle/ })).toHaveTextContent('approvals.settings.areasSome {"count":4,"total":5}');
+    expect(save()).toBeEnabled();
+    m.saveApprovalSettings.mockResolvedValue(withAreas({ areas: ALL8.filter((a) => a !== "system"), version: "v2" }));
+    fireEvent.click(save());
+    await waitFor(() => expect(m.saveApprovalSettings).toHaveBeenCalledTimes(1));
+    expect(confirmAnswer.asked).toHaveLength(1);
+    expect(confirmAnswer.asked[0]).toContain("approvals.settings.areasRemoveConfirm");
+    expect(confirmAnswer.asked[0]).toContain("approvals.settings.area.system");
+    expect(m.saveApprovalSettings.mock.calls[0][0]).toMatchObject({ areas: ["policy", "vpn", "certificates", "network"], expected_version: "v1" });
+    await screen.findByText("approvals.settings.saved");
+    expect(save()).toBeDisabled();
+  });
+
+  it("'no' to the question saves nothing and keeps the ticks", async () => {
+    confirmAnswer.value = false;
+    await open(withAreas());
+    openAreas();
+    fireEvent.click(areaBox("network"));
+    fireEvent.click(save());
+    await waitFor(() => expect(confirmAnswer.asked).toHaveLength(1));
+    await act(async () => {});
+    expect(m.saveApprovalSettings).not.toHaveBeenCalled();
+    expect(areaBox("network").checked).toBe(false);
+  });
+
+  it("ticking a kind again asks nothing, and switching the duty on together with fewer kinds asks nothing either", async () => {
+    await open(withAreas({ areas: ["policy", "vpn", "certificates", "accounts", "plugins", "ids"] }));
+    openAreas();
+    expect(areaBox("network").checked).toBe(false);
+    fireEvent.click(areaBox("network"));
+    m.saveApprovalSettings.mockResolvedValue(withAreas({ version: "v2" }));
+    fireEvent.click(save());
+    await waitFor(() => expect(m.saveApprovalSettings).toHaveBeenCalledTimes(1));
+    expect(confirmAnswer.asked).toHaveLength(0);                                    // taking a kind back in is no weakening
+    expect(m.saveApprovalSettings.mock.calls[0][0].areas).toEqual(["policy", "vpn", "certificates", "network"]);
+  });
+
+  it("the last ticked kind cannot be unticked and says how to need no approval at all", async () => {
+    await open(withAreas({ areas: ["policy", "accounts", "plugins", "ids"] }));
+    openAreas();
+    const last = areaBox("policy");
+    expect(last.checked).toBe(true);
+    expect(last).toBeDisabled();
+    expect(screen.getAllByText("approvals.settings.areasLastLocked").length).toBeGreaterThan(0);
+    fireEvent.click(last);
+    expect(last.checked).toBe(true);
+    expect(save()).toBeDisabled();
+  });
+
+  it("an account without settings.write sees the ticks but cannot change them, and the Save button says why", async () => {
+    await open(withAreas(), ["approvals.read"]);
+    openAreas();
+    expect(areaBox("vpn")).toBeDisabled();
+    expect(save()).toBeDisabled();
+    expect(screen.getByRole("group", { name: /permissionLock\.label/ })).toBeInTheDocument();
+  });
+
+  it("a refusal for 'none left' shows its own sentence", async () => {
+    await open(withAreas());
+    openAreas();
+    fireEvent.click(areaBox("system"));
+    m.saveApprovalSettings.mockRejectedValue(new ApiError(422, "x", "APPROVAL_SETTINGS_INVALID", { field: "areas", reason: "none_left" }));
+    fireEvent.click(save());
+    expect(await screen.findByRole("alert")).toHaveTextContent("approvals.settings.reason.none_left");
+  });
+});
+
+describe("nobody or only one can approve (Q-1)", () => {
+  it("no approver: a warning with a link to the roles, and the duty is still saved", async () => {
+    await open(withAreas({ approver_accounts: 0 }));
+    const hint = screen.getByTestId("approver-hint");
+    expect(hint).toHaveAttribute("role", "status");
+    expect(hint).toHaveTextContent("approvals.settings.noApprover");
+    expect(within(hint).getByRole("link", { name: "approvals.settings.noApproverRoles" })).toHaveAttribute("href", "#roles");
+    fireEvent.change(expiry(), { target: { value: "24" } });
+    m.saveApprovalSettings.mockResolvedValue(withAreas({ approver_accounts: 0, expiry_hours: 24, version: "v2" }));
+    fireEvent.click(save());
+    await waitFor(() => expect(m.saveApprovalSettings).toHaveBeenCalled());
+  });
+
+  it("one approver under 'all accounts' without self-approval: the button allows it (saved with Save), the hint goes away", async () => {
+    await open(withAreas({ approver_accounts: 1 }));
+    const hint = screen.getByTestId("approver-hint");
+    expect(hint).toHaveTextContent("approvals.settings.singleApprover");
+    expect(hint).toHaveTextContent("approvals.settings.singleApproverOr");
+    expect(save()).toBeDisabled();
+    fireEvent.click(within(hint).getByRole("button", { name: "approvals.settings.singleApproverAllow" }));
+    expect(screen.queryByTestId("approver-hint")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "approvals.settings.selfApproval" })).toBeChecked();
+    expect(m.saveApprovalSettings).not.toHaveBeenCalled();                          // nothing is saved until Save
+    expect(save()).toBeEnabled();
+  });
+
+  it.each([
+    ["a single approver who may approve their own requests", { approver_accounts: 1, allow_self_approval: true }],
+    ["'non-approvers only'", { approver_accounts: 1, applies_to: "non_approvers" }],
+    ["two approvers", { approver_accounts: 2 }],
+    ["the duty off", { approver_accounts: 0, mode: "off" }],
+  ])("no hint with %s", async (_name, over) => {
+    await open(withAreas(over));
+    expect(screen.queryByTestId("approver-hint")).toBeNull();
+  });
+});

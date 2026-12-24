@@ -67,6 +67,71 @@ describe("what is shown", () => {
     expect(screen.getByText(/approvals.expires.in/)).toBeInTheDocument();
   });
 
+  it("a field table of an account hides the personal rows' values with a word, leaves out unchanged empty rows and puts the identity first (RV3)", async () => {
+    const hosts = [{ host_id: "h1", host_name: "fw-a", action: "update", message: null, changes: [
+      { field: "shell", before: "", after: "/bin/sh" }, { field: "comment", before: "", after: "", personal_hidden: true }, { field: "expires", before: "", after: "" },
+      { field: "name", before: "jdoe", after: "jdoe2" }] }];
+    await open(detail({ id: "r1", preview: { hosts }, live_preview: null }));
+    const changes = screen.getByRole("group", { name: "approvals.diff.title" });
+    const labels = within(changes).getAllByRole("rowheader").map((th) => th.textContent);
+    expect(labels).toHaveLength(3);                                         // "expires" (empty before and after) is not a row
+    expect(within(changes).getAllByText("approvals.diff.personalHidden")).toHaveLength(2);
+    expect(labels[0]).toMatch(/name/i);                                     // the identity first, then comment, then shell
+    expect(labels[2]).toMatch(/shell/i);
+  });
+
+  it("a create request shows a dash, not the hidden word, in the BEFORE column; the hidden word is plain text, not monospace (RV4-V3)", async () => {
+    const hosts = [{ host_id: "h1", host_name: "fw-a", action: "create", message: null, changes: [
+      { field: "name", before: "", after: "jdoe" }, { field: "comment", before: "", after: "", personal_hidden: true }] }];
+    await open(detail({ id: "r1", preview: { hosts }, live_preview: null }));
+    const changes = screen.getByRole("group", { name: "approvals.diff.title" });
+    const hidden = within(changes).getAllByText("approvals.diff.personalHidden");
+    expect(hidden).toHaveLength(1);                                         // only the AFTER column
+    expect(hidden[0].className).not.toContain("font-mono");
+    const row = within(changes).getByRole("rowheader", { name: /comment/i }).closest("tr") as HTMLElement;
+    expect(within(row).getAllByRole("cell")[0]).toHaveTextContent("—");
+  });
+
+  it("a ticket for a secret action is a permission, not a roll-out: its own words and no change table (U1)", async () => {
+    await open(detail({ id: "r1", route_key: "fw_accounts.secret_ticket" }));
+    expect(screen.getByTestId("ticket-note")).toHaveTextContent("approvals.detail.ticketNote");
+    expect(screen.queryByRole("group", { name: "approvals.diff.title" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "approvals.detail.ticketChanges" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "approvals.decide.ticketButton" })).toBeInTheDocument();
+    expect(approveButton()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "approvals.decide.ticketButton" }));
+    expect(await screen.findByText("approvals.decide.ticketIntro")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "approvals.decide.ticketSubmit" })).toBeInTheDocument();
+  });
+
+  it("an approved permission ticket reads 'Permission granted' in the result and in the history, not 'Rolled out' (R1 re-test)", async () => {
+    await open(detail({ id: "r1", route_key: "fw_accounts.secret_ticket", status: "executed", decided_by_name: "admin", decided_at: "2026-12-05T09:00:00Z", self_approved: false, result: { status_code: 200, summary: { deployments: [] } } }));
+    expect(screen.getByRole("heading", { name: "approvals.result.ticketTitle" })).toBeInTheDocument();
+    expect(screen.getByText("approvals.result.ticketGranted")).toBeInTheDocument();
+    const history = screen.getByRole("heading", { name: "approvals.history.title" }).closest("section") as HTMLElement;
+    expect(history).toHaveTextContent("approvals.history.ticketGranted");
+    expect(history).not.toHaveTextContent("approvals.history.executed");
+  });
+
+  it("RV27 F-3a: the header badge of a roll-out that a firewall refused is red 'rolled out with errors', next to the red banner", async () => {
+    await open(detail({ id: "r1", status: "executed", can_decide: false, result: { summary: { deployments: [{ host_id: "h1", host_name: "fw-a", status: "error", message: "refused" }] } } }));
+    expect(screen.getAllByText("approvals.status.executedWithError").length).toBeGreaterThan(0);
+    expect(screen.queryByText("approvals.status.executed")).toBeNull();
+    expect(screen.getByText("approvals.result.executedWithError")).toBeInTheDocument();
+  });
+
+  it("RV27 F-1: 'Open the object' links to the object's page while it exists and says it is gone otherwise", async () => {
+    await open(detail({ id: "r1" }));
+    expect(screen.getByRole("link", { name: "approvals.detail.openObject" })).toHaveAttribute("href", "/rules");
+    expect(screen.queryByTestId("object-gone")).toBeNull();
+  });
+
+  it("RV27 F-1: a request whose object was deleted offers no link", async () => {
+    await open(detail({ id: "r1", status: "executed", can_decide: false, object_gone: true }));
+    expect(screen.queryByRole("link", { name: "approvals.detail.openObject" })).toBeNull();
+    expect(screen.getByTestId("object-gone")).toHaveTextContent("approvals.detail.objectGone");
+  });
+
   it("the history says who asked and what happened", async () => {
     await open(detail({ id: "r1", status: "executed", decided_by_name: "admin", decided_at: "2026-12-05T09:00:00Z", decision_comment: "fine", self_approved: false, result: { status_code: 200, summary: { deployments: [] } } }));
     const history = screen.getByRole("heading", { name: "approvals.history.title" }).closest("section") as HTMLElement;
@@ -128,6 +193,20 @@ describe("the decision buttons", () => {
     expect(document.getElementById("approve-reason")).toHaveTextContent("policy.deploy");
   });
 
+  it("RV21a A3: Reject is grey too when the right of the stored call is missing, with the same reason; for the own request it stays available", async () => {
+    await open(detail({ id: "r1", can_decide: false, cannot_decide: "permission", missing_permission: "accounts.deploy" }));
+    const reject = screen.getByRole("button", { name: "approvals.reject.button" });
+    expect(reject).toBeDisabled();
+    expect(reject).toHaveAttribute("aria-describedby", "approve-reason");
+    fireEvent.click(reject);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("RV21a A3: the own request can still be rejected (only the approval is refused)", async () => {
+    await open(detail({ id: "r1", can_decide: false, cannot_decide: "own_request", requested_by_name: "admin" }));
+    expect(screen.getByRole("button", { name: "approvals.reject.button" })).toBeEnabled();
+  });
+
   it("an expired request cannot be approved either, and says why", async () => {
     await open(detail({ id: "r1", can_decide: false, cannot_decide: "expired" }));
     expect(approveButton()).toBeDisabled();
@@ -175,6 +254,8 @@ describe("a phone", () => {
     expect(host.hasAttribute("open")).toBe(false);
     expect(document.querySelector("table")).toBeNull();                    // the changes read as blocks, not as a table
     expect(host).toHaveTextContent("10.1.0.0/16");
+    expect(host.querySelector("summary svg")).not.toBeNull();                // a visible expand control, not only a bare line (RV3, R14)
+    expect(host.querySelector("summary")).toHaveTextContent("approvals.diff.showChanges");
   });
 
   it("on a desktop the bar is part of the page head and the changes are a table", async () => {

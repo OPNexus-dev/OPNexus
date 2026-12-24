@@ -56,10 +56,10 @@ SLACK_HEADER_LIMIT = 150     # a header block's plain_text
 PUSHOVER_URL = "https://api.pushover.net/1/messages.json"
 PUSHOVER_MESSAGE_LIMIT = 1024
 PUSHOVER_TITLE_LIMIT = 250
-_PUSHOVER_DEVICES = re.compile(r"^[A-Za-z0-9_-]{1,25}(,[A-Za-z0-9_-]{1,25}){0,9}$")
-_PUSHOVER_SECRET = re.compile(r"^[A-Za-z0-9]{1,64}:[A-Za-z0-9]{1,64}$")
-_NTFY_TOPIC = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_MATRIX_ROOM = re.compile(r"^![^\s:]+:[^\s/]+$")
+_PUSHOVER_DEVICES = re.compile(r"^[A-Za-z0-9_-]{1,25}(,[A-Za-z0-9_-]{1,25}){0,9}\Z")
+_PUSHOVER_SECRET = re.compile(r"^[A-Za-z0-9]{1,64}:[A-Za-z0-9]{1,64}\Z")
+_NTFY_TOPIC = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
+_MATRIX_ROOM = re.compile(r"^![^\s:]+:[^\s/]+\Z")
 
 # type -> (required config keys, secret required?)
 _SPEC = {
@@ -117,7 +117,7 @@ def clean_config(channel_type: str, config: dict) -> dict:
         out["priority"] = integer("priority", 0, 10, 5)
     elif channel_type == "telegram":
         chat_id = str(config.get("chat_id") or "").strip()
-        if not re.match(r"^(-?\d{1,20}|@[A-Za-z0-9_]{4,64})$", chat_id):
+        if not re.match(r"^(-?\d{1,20}|@[A-Za-z0-9_]{4,64})\Z", chat_id):
             raise ValueError("Chat-ID: Zahl (z. B. -1001234567890) oder @Kanalname")
         out["chat_id"] = chat_id
         out["api_base"] = url("api_base", "https://api.telegram.org")
@@ -303,10 +303,10 @@ def _request_for(channel: NotificationChannel, secret: str, problem, transition:
 async def send(channel: NotificationChannel, problem: NotificationProblem, transition: str) -> None:
     problem_missing = missing_requirements(channel)
     if problem_missing:
-        raise NotificationDeliveryError(f"Kanal „{channel.name}“: {problem_missing}")
+        raise NotificationDeliveryError(f"Kanal „{channel.name}“: {problem_missing}", kind="not_configured")
     secret = notification_secret_store.read_secret(secret_name(channel.id)) or ""
     if channel.secret_set and not secret:
-        raise NotificationDeliveryError(f"Kanal „{channel.name}“: Zugangsdaten nicht lesbar – bitte neu setzen")
+        raise NotificationDeliveryError(f"Kanal „{channel.name}“: Zugangsdaten nicht lesbar – bitte neu setzen", kind="unreadable")
     method, url, headers, payload, ok_key = _request_for(channel, secret, problem, transition)
     label = f"Kanal „{channel.name}“ ({channel.channel_type})"
     with url_guard.muted():
@@ -314,19 +314,20 @@ async def send(channel: NotificationChannel, problem: NotificationProblem, trans
             url_guard.validate_url(url, max_length=2100)
             await url_guard.ensure_resolved_safe(url)
         except ValueError as exc:
-            raise NotificationDeliveryError(f"{label}: {exc}") from None
+            raise NotificationDeliveryError(f"{label}: {exc}", kind="address") from None
         try:
             async with url_guard.guarded_client(timeout=runtime_settings.value("opnsense_timeout"), follow_redirects=False) as client:
                 resp = await client.request(method, url, json=payload, headers=headers)
                 resp.raise_for_status()
                 if ok_key and not (resp.json() or {}).get(ok_key):
-                    raise NotificationDeliveryError(f"{label}: Zustellung abgelehnt")
+                    raise NotificationDeliveryError(f"{label}: Zustellung abgelehnt", kind="rejected")
         except httpx.HTTPError as exc:
             # str(exc) names the full URL, which for Telegram/Teams is the credential itself.
             reason = url_guard.failure_reason(exc)
-            raise NotificationDeliveryError(f"{label}: Zustellung fehlgeschlagen ({reason})") from None
+            raise NotificationDeliveryError(f"{label}: Zustellung fehlgeschlagen ({reason})", kind=url_guard.failure_kind(exc),
+                                            status=exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None) from None
         except ValueError:
-            raise NotificationDeliveryError(f"{label}: Antwort nicht lesbar") from None
+            raise NotificationDeliveryError(f"{label}: Antwort nicht lesbar", kind="rejected") from None
 
 
 async def send_test(channel: NotificationChannel) -> None:

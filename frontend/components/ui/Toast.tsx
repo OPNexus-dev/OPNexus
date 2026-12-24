@@ -1,7 +1,7 @@
 "use client";
 import clsx from "clsx";
 import { CheckCircle2, Info, X, XCircle } from "lucide-react";
-import { createContext, useCallback, useContext, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
 
 export type ToastTone = "success" | "danger" | "info";
@@ -58,8 +58,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     [dismiss]
   );
 
+  // One stable value: components list `toast` in effect dependencies, and a new object on every render made such an effect run again after each toast it showed (U3b B2: nine identical toasts).
+  const value = useMemo(() => ({ show }), [show]);
   return (
-    <ToastContext.Provider value={{ show }}>
+    <ToastContext.Provider value={value}>
       {children}
       <div className="pointer-events-none fixed inset-x-0 bottom-4 z-[100] flex flex-col items-center gap-2 px-4 sm:inset-x-auto sm:right-4 sm:items-end">
         {items.map((item) => {

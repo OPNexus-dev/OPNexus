@@ -13,7 +13,7 @@ from app.routers.auth import current_user
 from app.schemas.backup_settings import BackupSettingsRead, BackupSettingsUpdate, BackupStatusRead
 from app.services import backup_diff_service, backup_store, edit_version
 from app.services import backup_schedule_service as svc
-from app.services import notification_secret_store
+from app.services import notification_secret_store, secret_target_guard
 from app.services.s3_client import S3Error
 
 router = APIRouter(tags=["backups"])
@@ -51,6 +51,10 @@ async def read(db: AsyncSession = Depends(get_db), user: AdminUser = Depends(cur
 async def update(payload: BackupSettingsUpdate, db: AsyncSession = Depends(get_db), user: AdminUser = Depends(current_user)):
     row = await svc.get_settings(db)
     await edit_version.check(db, payload.expected_version, _version(row), "settings", "backups")
+    secret_target_guard.refuse_kept_secret(
+        "s3", target_changed=payload.s3_endpoint is not None and bool(payload.s3_endpoint.strip())
+        and not secret_target_guard.same_url(payload.s3_endpoint.strip().rstrip("/"), row.s3_endpoint),
+        secret_stored=row.s3_secret_set, typed=bool(payload.s3_secret_key), cleared=payload.clear_s3_secret)
     for field in ("scheduled_enabled", "interval_hours", "keep_count", "offsite_enabled", "s3_region", "s3_path_style"):
         value = getattr(payload, field)
         if value is not None:

@@ -7,8 +7,12 @@ Exits non-zero if
   * the two catalogs differ in keys or in {placeholders},
   * a backend ErrorCode has no `errors.<CODE>` entry,
   * the frontend references a static key (`t("a.b")`, `errorMessage(e, "a.b")`)
-    that does not exist.
+    that does not exist,
+  * a key built at run time (`t(`ids.field.${c.field}`)`) points to a prefix without any catalog entry, or - for the families listed in DYNAMIC_FAMILIES, whose
+    members the backend decides (the changed fields of a preview) - lacks a member in either language. A text that is only looked up at run time was missing
+    exactly once (`ids.field.schedule`, UI acceptance 1.47 U2) and showed up as a raw key in a dialog.
 """
+import ast
 import json
 import pathlib
 import re
@@ -45,6 +49,8 @@ def load_catalog(lang):
 
 def placeholders(text):
     """The {names} of a text; a plural `{n, plural, one {# row} other {# rows}}` counts as the placeholder `n` (its branches are text)."""
+    # a choice by a word `{object, select, a {..} other {..}}` counts as the placeholder `object` and as the placeholders its branches name
+    text = re.sub(r"\{(\w+), select,((?: \w+ \{(?:[^{}]|\{\w+\})*\})+)\}", lambda m: "{" + m.group(1) + "}" + "".join(re.findall(r"\{\w+\}", m.group(2))), text)
     return re.findall(r"\{(\w+)\}", re.sub(r"\{(\w+), plural, one \{[^{}]*\} other \{[^{}]*\}\}", r"{\1}", text))
 
 
@@ -76,6 +82,60 @@ for path in sources:
 for key in sorted(used):
     if key not in de or key not in en:
         problems.append(f"referenced but missing: {key}")
+
+
+
+def backend_dict_keys(rel_path, function, target="return"):
+    """The constant string keys of the dict a backend function returns, plus the constant keys assigned to its `payload[...]` variable (AST, nothing is imported)."""
+    tree = ast.parse((ROOT / rel_path).read_text(encoding="utf-8"))
+    keys = set()
+    for fn in ast.walk(tree):
+        if not (isinstance(fn, ast.FunctionDef) and fn.name == function):
+            continue
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Dict) and target == "return":
+                keys.update(k.value for k in node.keys if isinstance(k, ast.Constant) and isinstance(k.value, str))
+            if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "payload" and isinstance(node.slice, ast.Constant) and isinstance(node.ctx, ast.Store):
+                keys.add(node.slice.value)
+    return keys
+
+
+def backend_nested_keys(rel_path, function, skip=()):
+    """The "section_key" names of the nested dict a backend function returns (`{"server": {"port": ...}}` gives `server_port`), without the `skip`ped ones."""
+    tree = ast.parse((ROOT / rel_path).read_text(encoding="utf-8"))
+    names = set()
+    for fn in ast.walk(tree):
+        if not (isinstance(fn, ast.FunctionDef) and fn.name == function):
+            continue
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Return) and isinstance(node.value, ast.Dict):
+                for section, inner in zip(node.value.keys, node.value.values):
+                    if isinstance(section, ast.Constant) and isinstance(inner, ast.Dict):
+                        names.update(f"{section.value}_{k.value}" for k in inner.keys if isinstance(k, ast.Constant) and f"{section.value}_{k.value}" not in skip)
+    return names
+
+
+# prefix of a run-time key family -> the members the backend can send (every one needs a text in both languages)
+DYNAMIC_FAMILIES = {
+    # the changed fields of the VPN reviews (RV18a, B2): every field of the payloads the backend rolls out has a readable name; the secrets keep their own label
+    "review.vpnField.wireguard.": lambda: backend_nested_keys("backend/app/services/wireguard_deploy_service.py", "build_payloads"),
+    "review.vpnField.ipsec.": lambda: backend_nested_keys("backend/app/services/ipsec_deploy_service.py", "build_payloads", skip=("connection_connection",)),
+    "review.vpnField.openvpn.": lambda: backend_nested_keys("backend/app/services/openvpn_deploy_service.py", "build_payloads"),
+    "ids.field.": lambda: backend_dict_keys("backend/app/services/ids_profile_deploy_service.py", "_base_payload") | backend_dict_keys("backend/app/services/ids_profile_deploy_service.py", "_build_payload"),
+}
+for prefix, members in DYNAMIC_FAMILIES.items():
+    for member in sorted(members()):
+        for lang, catalog in (("de", de), ("en", en)):
+            if f"{prefix}{member}" not in catalog:
+                problems.append(f"run-time key family {prefix}*: {prefix}{member} missing in {lang}.json (the backend can send the field `{member}`)")
+
+dynamic_prefixes = set()
+for path in sources:
+    for match in re.finditer(r"""\b(?:t|translate)\(\s*(?:language\s*,\s*)?`([^`$]*)\$\{""", path.read_text(encoding="utf-8")):
+        dynamic_prefixes.add(match.group(1))
+for prefix in sorted(dynamic_prefixes):
+    if prefix.endswith(".") and not any(key.startswith(prefix) for key in de):
+        problems.append(f"run-time key family without any entry: {prefix}*")
 
 print(f"{len(de)} keys, {len(codes)} error codes, {len(used)} statically referenced keys")
 if problems:

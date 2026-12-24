@@ -11,6 +11,7 @@ from app.models.notification import DEFAULT_SERVICE_WATCHLIST
 SmtpSecurity = Literal["none", "starttls", "ssl"]
 ProblemType = Literal[
     "host_offline", "cert_expiry", "rule_drift", "revert_failed", "maintenance_unknown",
+    "fleet_job_attention",
     "carp_split_brain", "nat_drift", "carp_auto_revert_failed", "network_drift",
     "scheduled_maintenance_failed",
     "backup_stale",
@@ -24,6 +25,10 @@ ProblemType = Literal[
     "network_batch_partial",
     "dhcp_pool_exhausted",
     "kea_ha_partner",
+    "baseline_drift",
+    "git_export_failed",
+    "report_not_sent",
+    "setting_api_damaged",
 ]
 ChannelType = Literal["ntfy", "gotify", "telegram", "teams", "matrix", "slack", "pushover"]
 
@@ -66,6 +71,8 @@ class NotificationSettingsRead(BaseModel):
     server_disk_threshold_pct: int = 90
     rule_lifecycle_enabled: bool = True     # R22: review due / expiry alerts; only acts while the rule lifecycle itself is on
     approval_requests_enabled: bool = True  # R18: new / finished approval requests and "approval duty switched off"; only acts while the duty is on
+    report_problems_enabled: bool = True    # 1.47 A-8: a scheduled report was not sent (skipped because the planning account lost a right, or failed)
+    baseline_drift_enabled: bool = True     # 1.47 A-4: a firewall deviates from its configuration baseline (one alarm per firewall and deviation state)
     gateway_alert_muted: list[str] = Field(default_factory=list)
     gateway_loss_threshold_pct: int = 20
     gateway_delay_threshold_ms: int = 500
@@ -138,6 +145,8 @@ class NotificationSettingsUpdate(BaseModel):
     server_disk_enabled: bool | None = None
     rule_lifecycle_enabled: bool | None = None
     approval_requests_enabled: bool | None = None
+    baseline_drift_enabled: bool | None = None
+    report_problems_enabled: bool | None = None
     server_disk_threshold_pct: int | None = Field(default=None, ge=50, le=99)
     # 0 switches that single threshold off.
     gateway_loss_threshold_pct: int | None = Field(default=None, ge=0, le=100)
@@ -221,7 +230,19 @@ class MuteRead(BaseModel):
 
 
 class TestNotificationRequest(BaseModel):
+    """What to test. Without the optional fields the SAVED settings are tested; with them the values of the form (U3b B4: unsaved input is tested as typed).
+    Nothing here is stored. The two secrets are write-only like everywhere (used for this one test, never echoed); a secret left out falls back to the stored one."""
+
     channel: Literal["webhook", "email"]
+    webhook_url: str | None = Field(default=None, max_length=500)
+    webhook_signing_secret: str | None = Field(default=None, max_length=500)
+    smtp_host: str | None = Field(default=None, max_length=255)
+    smtp_port: int | None = Field(default=None, ge=1, le=65535)
+    smtp_security: SmtpSecurity | None = None
+    smtp_username: str | None = Field(default=None, max_length=255)
+    smtp_password: str | None = Field(default=None, max_length=1024)
+    smtp_from_address: str | None = Field(default=None, max_length=255)
+    smtp_to_addresses: list[str] | None = Field(default=None, max_length=50)
 
 
 class NotificationChannelRead(BaseModel):

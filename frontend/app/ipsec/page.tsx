@@ -10,6 +10,8 @@ import { WorkflowBadge } from "@/components/WorkflowBadge";
 import { Badge } from "@/components/ui/Badge";
 import { IpsecTunnelReview } from "@/components/IpsecTunnelReview";
 import { Button } from "@/components/ui/Button";
+import { useCan } from "@/lib/usePermissions";
+import { WriteLock } from "@/components/ui/WriteLock";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FieldGroup, Input, Select } from "@/components/ui/Field";
@@ -30,8 +32,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { useLanguage } from "@/components/LanguageProvider";
+import { isBlankSecret } from "@/lib/vpnForm";
 
 import { Loading } from "@/components/ui/Loading";
+import { FormError } from "@/components/ui/FormError";
 const emptyForm: IpsecTunnelCreate = {
   description: "",
   local_address: "",
@@ -63,6 +67,7 @@ function IpsecContent() {
   const confirmAction = useConfirm();
   const approval = useApproval();
   const readOnly = useReadOnlyFor("vpn.write");
+  const canDeploy = useCan("vpn.deploy");
   const router = useRouter();
   const params = useSearchParams();
   const tunnelFilter = params.get("tunnel") ?? "";
@@ -74,6 +79,7 @@ function IpsecContent() {
   const [form, setForm] = useState<IpsecTunnelCreate>(emptyForm);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [keyError, setKeyError] = useState<string | null>(null);      // the named "pre-shared key is required" sentence, under the key box
   const [editing, setEditing] = useState<IpsecTunnel | null>(null);
   // One editor session per opening: editing an existing item, "Save" stays grey until the form differs from what the editor opened with.
   // A restored older revision opens different from the stored item, so it is savable at once.
@@ -102,21 +108,28 @@ function IpsecContent() {
     const base = restored ?? tunnel ?? emptyForm;
     setForm({ ...base, pre_shared_key: "" });
     setFormError(null);
+    setKeyError(null);
     setReview(null);
     setShowModal(true);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
     setFormError(null);
+    setKeyError(null);
+    // A key of only blanks is no key (RV7 B2). A tunnel without a stored key needs one (create, and an edit of a draft that has none).
+    if ((!editing || !editing.pre_shared_key_set) && isBlankSecret(form.pre_shared_key)) {
+      setKeyError(t("errors.SECRET_FIELD_REQUIRED", { field: "pre_shared_key" }));
+      document.getElementById("ipsec-psk")?.focus();
+      return;
+    }
+    setSaving(true);
     try {
       if (editing) {
         const { pre_shared_key, ...rest } = form;
-        await api.updateIpsecTunnel(editing.id, pre_shared_key ? form : rest, editing.updated_at);
+        await api.updateIpsecTunnel(editing.id, isBlankSecret(pre_shared_key) ? rest : form, editing.updated_at);
         toast.show(t("ipsec.saved", { name: form.description }), "success");
       } else {
-        if (!form.pre_shared_key) { setFormError(t("ipsec.pskRequired")); setSaving(false); return; }
         await api.createIpsecTunnel(form);
         toast.show(t("ipsec.created", { name: form.description }), "success");
       }
@@ -124,7 +137,9 @@ function IpsecContent() {
       setForm(emptyForm);
       await load();
     } catch (err) {
-      setFormError(errorMessage(err, "ipsec.saveFailed"));
+      const named = err && typeof err === "object" && "code" in err && err.code === "SECRET_FIELD_REQUIRED";
+      if (named) setKeyError(errorMessage(err, "ipsec.saveFailed"));
+      else setFormError(errorMessage(err, "ipsec.saveFailed"));
     } finally {
       setSaving(false);
     }
@@ -132,7 +147,7 @@ function IpsecContent() {
 
   async function handleDelete(id: string) {
     // Without a way back a doubtful answer counts too (R12b-1); the server's 409 stays the safety net.
-    const ask = await confirmWithFinding({ check: () => api.ipsecManagementCheck(id, "delete"), plain: t("ipsec.deleteConfirm"), risky: (hosts) => t("rules.management.askAnywayVpn", { hosts }), confirm: confirmAction, strict: true, danger: true });
+    const ask = await confirmWithFinding({ check: () => api.ipsecManagementCheck(id, "delete"), plain: t(tunnels?.find((x) => x.id === id)?.deployments.length === 0 ? "ipsec.deleteConfirmDraft" : "ipsec.deleteConfirm"), risky: (hosts) => t("rules.management.askAnywayVpn", { hosts }), confirm: confirmAction, strict: true, danger: true });
     if (!ask.proceed) return;
     const name = tunnels?.find((tn) => tn.id === id)?.description ?? t("ipsec.tunnelFallback");
     try {
@@ -205,7 +220,7 @@ function IpsecContent() {
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" onClick={() => openEditor(tunnel)}><Pencil size={14} />{t("rules.edit")}</Button>
-                <Button onClick={() => setReview({ tunnel, mode: "preview" })}><Rocket size={14} />{t("rules.reviewPush")}</Button>
+                <WriteLock permission="vpn.deploy"><Button onClick={() => setReview({ tunnel, mode: "preview" })} disabled={!canDeploy}><Rocket size={14} />{t("rules.reviewPush")}</Button></WriteLock>
                 <Tooltip content={t("ipsec.historyTitle")}><Button variant="ghost" onClick={() => setReview({ tunnel, mode: "history" })} aria-label={t("ipsec.historyTitle")}><History size={14} /></Button></Tooltip>
                 <Button variant="dangerSubtle" onClick={() => handleDelete(tunnel.id)}><Trash2 size={14} />{t("rules.delete")}</Button>
               </div>
@@ -235,7 +250,8 @@ function IpsecContent() {
 
       {showModal && (
         <Modal title={editing ? t("ipsec.editTitle") : t("ipsec.newTitle")} onClose={() => setShowModal(false)}>
-          <form onSubmit={handleSubmit} className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+          <form onSubmit={handleSubmit} onChange={() => setFormError(null)} className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+            <FormError error={formError} />
             <FieldGroup label={t("common.description")}>
               <Input required value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder={t("ipsec.descPlaceholder")} />
             </FieldGroup>
@@ -285,13 +301,16 @@ function IpsecContent() {
 
             <FieldGroup label={editing ? t("ipsec.pskEditing", { state: editing.pre_shared_key_set ? t("ipsec.pskSet") : t("ipsec.pskNotSet") }) : t("ipsec.psk")}>
               <Input
+                id="ipsec-psk"
                 type="password"
-                required={!editing}
+                aria-required={!editing || !editing.pre_shared_key_set}
+                aria-invalid={keyError ? true : undefined}
                 value={form.pre_shared_key}
-                onChange={(e) => setForm({ ...form, pre_shared_key: e.target.value })}
+                onChange={(e) => { setForm({ ...form, pre_shared_key: e.target.value }); setKeyError(null); }}
                 placeholder={editing ? t("ipsec.pskKeep") : t("ipsec.pskPlaceholder")}
                 autoComplete="new-password"
               />
+              {keyError && <p role="alert" className="mt-1 text-sm text-red-600">{keyError}</p>}
             </FieldGroup>
 
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />{t("ipsec.active")}</label>
@@ -326,7 +345,6 @@ function IpsecContent() {
               </div>
             </FieldGroup>
 
-            {formError && <p className="text-sm text-red-600">{formError}</p>}
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="ghost" onClick={() => setShowModal(false)}>{t("common.cancel")}</Button>
               <Button type="submit" disabled={saving || (!!editing && !session?.restored && !dirty)} loading={saving}>{saving ? t("common.saving") : t("rules.saveDraft")}</Button>

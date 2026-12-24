@@ -16,14 +16,15 @@ import json
 import re
 import time
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
 from app import runtime_settings
 from app.config import settings
 from app.models.host import OpnsenseHost
-from app.services import firewall_url, opnsense_secret_store, overlay_service, tls_pin_service
-from app.services.redaction import redact_data, redact_text
+from app.services import firewall_errors, firewall_url, fw_account_wire, opnsense_secret_store, overlay_service, tls_pin_service
+from app.services.redaction import redact_data, redact_text, scrub
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,15 @@ class OpnsenseAmbiguousError(OpnsenseAPIError):
     reply, timeout while waiting, server error, no UUID returned). A refusal the
     firewall actually answered is a plain OpnsenseAPIError; this one means the
     outcome of a write is unknown and must be reconciled, not retried blindly."""
+
+
+class OpnsenseInUseError(OpnsenseAPIError):
+    """The firewall refused to delete a category that rules still use (HTTP 500 "in use by"). A refusal, never an unknown outcome. The message is
+    the German source sentence ("Kategorie wird noch von Regeln benutzt: a, b"), ``names`` the descriptions of the rules."""
+
+    def __init__(self, message: str, names: list[str]):
+        super().__init__(message)
+        self.names = names
 
 
 class OpnsenseNotFoundError(OpnsenseAPIError):
@@ -134,7 +144,25 @@ async def _do_request(host: OpnsenseHost, method: str, path: str, **kwargs) -> h
         _note_write(host, method, path)
 
 
+def _failure_detail(exc: Exception, path: str, kwargs: dict) -> str:
+    """The reason of a failed connection as a readable text: httpx gives an EMPTY text for a timeout, which left the message ending in a bare colon.
+    A timeout names the call and the seconds waited; anything else without a text names the kind of error."""
+    text = str(exc).strip()
+    if text:
+        return text
+    if isinstance(exc, httpx.TimeoutException):
+        limit = kwargs.get("timeout")
+        if isinstance(limit, httpx.Timeout):
+            seconds = limit.connect if isinstance(exc, httpx.ConnectTimeout) else limit.write if isinstance(exc, httpx.WriteTimeout) else limit.pool if isinstance(exc, httpx.PoolTimeout) else limit.read
+        else:
+            seconds = limit if isinstance(limit, (int, float)) else runtime_settings.value("opnsense_timeout")
+        return f"Zeitüberschreitung: keine Antwort von {path} innerhalb von {float(seconds):g} s" if seconds else f"Zeitüberschreitung: keine Antwort von {path}"
+    return type(exc).__name__
+
+
 async def _send(host: OpnsenseHost, method: str, path: str, **kwargs) -> httpx.Response:
+    # ``known_secrets``: values THIS call sends (a new password, an OTP seed): taken out of the answer's text next to the key and the stored secret (1.47 B-2)
+    known = tuple(s for s in (kwargs.pop("known_secrets", None) or ()) if s)
     async with _client(host) as client:
         try:
             resp = await client.request(method, path, **kwargs)
@@ -146,9 +174,12 @@ async def _send(host: OpnsenseHost, method: str, path: str, **kwargs) -> httpx.R
             status = exc.response.status_code
             error = OpnsenseAmbiguousError if status >= 500 else OpnsenseForbiddenError if status == 403 else OpnsenseAPIError
             refusal = error(
-                f"{exc.response.status_code} {path}: {redact_text(exc.response.text, host.api_key, secret)}"
+                f"{exc.response.status_code} {path}: {redact_text(exc.response.text, host.api_key, secret, *known)}"
             )
             refusal.status = status
+            # What the firewall said, parsed and scrubbed (None when it was no JSON object), and as one readable line (finding 2).
+            refusal.body = _error_body(exc.response, *known)
+            refusal.readable = firewall_errors.readable(refusal.body, host.api_key, secret, *known) if refusal.body else None
             raise refusal from exc
         except httpx.HTTPError as exc:
             if host.tls_ca_pem and "CERTIFICATE_VERIFY_FAILED" in str(exc):
@@ -169,7 +200,46 @@ async def _send(host: OpnsenseHost, method: str, path: str, **kwargs) -> httpx.R
             error = OpnsenseAmbiguousError if isinstance(
                 exc, (httpx.ReadTimeout, httpx.ReadError, httpx.WriteTimeout, httpx.WriteError)
             ) else OpnsenseAPIError
-            raise error(f"Verbindung zu {host.name} fehlgeschlagen: {exc}") from exc
+            raise error(f"Verbindung zu {host.name} fehlgeschlagen: {_failure_detail(exc, path, kwargs)}") from exc
+
+
+def _redact_known(value: Any, known: tuple[str, ...]) -> Any:
+    """The parsed structure with every value this call sent (a password, a seed) that the firewall echoes taken out of its strings (and keys): the structure is walked,
+    no JSON text is rebuilt by replacing characters."""
+    if isinstance(value, str):
+        for secret in known:
+            if secret and len(secret) >= 4:
+                value = value.replace(secret, "[redacted]")
+        return value
+    if isinstance(value, dict):
+        return {_redact_known(k, known): _redact_known(v, known) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_known(v, known) for v in value]
+    return value
+
+
+def _error_body(response: httpx.Response, *known_secrets: str) -> dict | None:
+    try:
+        parsed = response.json()
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return _redact_known(scrub(parsed), known_secrets)
+
+
+async def _request_readable(host: OpnsenseHost, method: str, path: str, **kwargs) -> Any:
+    """Like ``_request``; a refusal whose answer says what is wrong carries that as one readable line instead of the raw (cut) body. For the
+    objects that were built with finding 2 in mind (NPTv6, categories); the others keep their text."""
+    try:
+        return await _request(host, method, path, **kwargs)
+    except OpnsenseAPIError as exc:
+        text = getattr(exc, "readable", None)
+        if not text or getattr(exc, "status", None) is None:
+            raise
+        better = type(exc)(f"{exc.status} {path}: {text}")
+        better.status, better.body, better.readable = exc.status, exc.body, text
+        raise better from exc
 
 
 async def _request(host: OpnsenseHost, method: str, path: str, **kwargs) -> Any:
@@ -347,7 +417,7 @@ async def get_rule_template(host: OpnsenseHost) -> dict:
     return await _request(host, "GET", "/firewall/filter/getRule")
 
 
-def _mutation_result(data: Any, operation: str, results: set[str]) -> dict:
+def _mutation_result(data: Any, operation: str, results: set[str], *, secrets: tuple = ()) -> dict:
     # OPNsense's model API reports failures in JSON as well as HTTP errors.
     # See ApiMutableModelControllerBase::{add,set,del}Base and FilterBaseController::applyAction.
     if not isinstance(data, dict):
@@ -356,7 +426,7 @@ def _mutation_result(data: Any, operation: str, results: set[str]) -> dict:
     status = str(data.get("status", "")).strip().lower()
     accepted = result in results if "result" in data else status in {"ok", "done"}
     if data.get("validations") or not accepted or status in {"error", "failed"}:
-        raise OpnsenseAPIError(f"{operation} von Firewall nicht bestätigt: {redact_data(data)}")
+        raise OpnsenseAPIError(f"{operation} von Firewall nicht bestätigt: {firewall_errors.readable(data, *secrets)}")
     return data
 
 
@@ -425,7 +495,7 @@ async def del_rule(host: OpnsenseHost, rule_uuid: str) -> dict:
     return _mutation_result(await _request(host, "POST", f"/firewall/filter/delRule/{rule_uuid}"), "Regel entfernen", {"deleted", "not found"})
 
 
-_RULE_REF = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_RULE_REF = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 
 
 def _rule_ref(rule_uuid: str) -> str:
@@ -572,12 +642,20 @@ async def get_log(host: OpnsenseHost, limit: int = 200, digest: str | None = Non
     return await _request(host, "GET", "/diagnostics/firewall/log", params=params)
 
 
-async def get_firmware_info(host: OpnsenseHost) -> dict:
+# `info` asks the package mirror: on a firewall that cannot reach it the answer takes minutes (live: 30 s, 120 s; on a firewall without DNS 206 s, measured in the
+# second 1.47 live round: configd gives up on the mirror after 120 s, twice). The plugin jobs (B-4) wait for it on purpose, because it is their proof; everything
+# else keeps the normal time limit.
+INFO_READ_TIMEOUT = 300.0
+
+
+async def get_firmware_info(host: OpnsenseHost, *, read_timeout: float | None = None) -> dict:
     """`core/firmware/info` (FirmwareController::infoAction) — deliberately
     not `core/firmware/status`, which triggers a slow network update-check.
     Response includes a `package` array with hundreds of entries; callers
-    should only use product_id/product_version from it."""
-    return await _request(host, "GET", "/core/firmware/info")
+    should only use product_id/product_version from it. ``read_timeout``: wait this long for the answer (the plugin jobs: ``INFO_READ_TIMEOUT``)."""
+    if read_timeout is None:
+        return await _request(host, "GET", "/core/firmware/info")
+    return await _request(host, "GET", "/core/firmware/info", timeout=httpx.Timeout(runtime_settings.value("opnsense_timeout"), read=read_timeout))
 
 
 async def search_certificates(host: OpnsenseHost) -> dict:
@@ -669,6 +747,82 @@ async def apply_one_to_one(host: OpnsenseHost) -> dict:
     """Apply through the type-specific controller, using FilterBaseController reload."""
     await _before_reload(host)
     return _mutation_result(await _request(host, "POST", "/firewall/one_to_one/apply"), "Änderungen anwenden", set())
+
+
+# ── NPTv6 (1.47 B-6) ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+# NptController (opnsense/core 24.1 to master, read for the S0 result of docs/PLAN-1.47-DESIGN-B6.md), model Filter.xml npt.rule; right
+# page-firewall-nat-npt. camelCase paths as with 1:1 NAT. Before 24.1 there is no controller (404). Do NOT use GET firewall/npt/get: that is the
+# whole filter model.
+
+def _rule_uuid_path(rule_uuid: str) -> str:
+    return _rule_ref(rule_uuid)
+
+
+async def search_npt_rules(host: OpnsenseHost) -> dict:
+    """Read-only NptController::searchRuleAction. Up to 25.7 the answer holds only enabled, sequence, source_net, destination_net, trackif and
+    description (no interface, no log): npt_service.list_rules completes such rows."""
+    return await _request(host, "GET", "/firewall/npt/searchRule", params={"rowCount": -1})
+
+
+async def get_npt_rule(host: OpnsenseHost, rule_uuid: str) -> dict:
+    """The full model record of one NPTv6 rule (`getRule/{uuid}`, the inner `rule` dict in OPNsense's option form); an unknown UUID
+    answers `[]` and raises OpnsenseNotFoundError."""
+    data = await _request(host, "GET", f"/firewall/npt/getRule/{_rule_uuid_path(rule_uuid)}")
+    rule = data.get("rule") if isinstance(data, dict) else None
+    if isinstance(rule, dict) and rule:
+        return rule
+    if data == [] or data == {}:
+        raise OpnsenseNotFoundError(f"NPTv6-Regel {rule_uuid} gibt es auf {host.name} nicht")
+    raise OpnsenseAPIError(f"NPTv6-Regel lesen: Keine auswertbare Antwort von {host.name}")
+
+
+async def add_npt_rule(host: OpnsenseHost, payload: dict) -> dict:
+    return _mutation_result(await _request_readable(host, "POST", "/firewall/npt/addRule", json={"rule": payload}), "NPTv6-Regel anlegen", {"saved"})
+
+
+async def set_npt_rule(host: OpnsenseHost, rule_uuid: str, payload: dict) -> dict:
+    return _mutation_result(await _request_readable(host, "POST", f"/firewall/npt/setRule/{_rule_uuid_path(rule_uuid)}", json={"rule": payload}), "NPTv6-Regel ändern", {"saved"})
+
+
+async def del_npt_rule(host: OpnsenseHost, rule_uuid: str) -> dict:
+    return _mutation_result(await _request_readable(host, "POST", f"/firewall/npt/delRule/{_rule_uuid_path(rule_uuid)}"), "NPTv6-Regel entfernen", {"deleted", "not found"})
+
+
+async def apply_npt(host: OpnsenseHost) -> dict:
+    """`firewall/npt/apply` (FilterBaseController::applyAction: `filter reload`, which resets the rule counters: sample them first)."""
+    await _before_reload(host)
+    return _mutation_result(await _request_readable(host, "POST", "/firewall/npt/apply"), "Änderungen anwenden", set())
+
+
+# ── Categories (1.47 B-1a) ───────────────────────────────────────────────────────────────────────────────────────────────────
+# CategoryController (opnsense/core 23.7 to master, read for P2 of docs/PLAN-1.47-DESIGN-B1.md), model Category.xml (name, color, auto); right
+# page-firewall-categories for everything. The read pattern of the rights "Firewall: Rules" and "Destination NAT" knows only `search_item*`, so the list
+# is asked in snake_case first (what a user with only those rights may call) and in camelCase second. No apply: a category is only configuration.
+
+async def search_categories(host: OpnsenseHost) -> dict:
+    """Read-only CategoryController::searchItemAction: rows with uuid, name, color, auto (and a count of its uses)."""
+    return await _request_acl(host, "GET", ("/firewall/category/search_item", "/firewall/category/searchItem"), params={"rowCount": -1})
+
+
+async def add_category(host: OpnsenseHost, payload: dict) -> dict:
+    return _mutation_result(await _request_readable(host, "POST", "/firewall/category/addItem", json={"category": payload}), "Kategorie anlegen", {"saved"})
+
+
+async def set_category(host: OpnsenseHost, category_uuid: str, payload: dict) -> dict:
+    return _mutation_result(await _request_readable(host, "POST", f"/firewall/category/setItem/{_rule_ref(category_uuid)}", json={"category": payload}), "Kategorie ändern", {"saved"})
+
+
+async def del_category(host: OpnsenseHost, category_uuid: str) -> dict:
+    """The firewall refuses to delete a category a rule still uses. Live (26.7.10): HTTP 500 {"errorTitle": "Item categories.category {x} in use by:",
+    "errorMessage": "Filter - <rule description> edited {Filter.rules.rule.<uuid>}\\n"}. That is raised as OpnsenseInUseError with the sentence."""
+    try:
+        data = await _request_readable(host, "POST", f"/firewall/category/delItem/{_rule_ref(category_uuid)}")
+    except OpnsenseAPIError as exc:
+        names = firewall_errors.in_use_rule_names(getattr(exc, "body", None))
+        if names is not None:
+            raise OpnsenseInUseError(firewall_errors.in_use_sentence(names), names) from exc
+        raise
+    return _mutation_result(data, "Kategorie entfernen", {"deleted", "not found"})
 
 
 async def search_outbound_nat_rules(host: OpnsenseHost) -> dict:
@@ -829,6 +983,28 @@ async def reboot_host(host: OpnsenseHost) -> dict:
 async def update_firmware(host: OpnsenseHost) -> dict:
     # Stable package updates within the current major release.
     return _mutation_result(await _request(host, "POST", "/core/firmware/update"), "Firmware-Update anfordern", set())
+
+
+# ── Plugins (1.47, B-4): the ONLY writing function for packages ─────────────────────────────────────────────────
+# `POST core/firmware/{install|remove|lock|unlock}/{os-...}` (FirmwareController, privilege "System: Firmware" = page-system-firmware-manualupdate). That privilege
+# also covers update, upgrade, reboot, poweroff and reinstall, and there is no narrower one, so the protection is HERE: a fixed list of four actions, and a
+# package name that is `os-` plus lower-case letters, digits and `_ . + -` only (no `/`, `%`, `?`, `#`, no upper case, no blank), so the path cannot be bent
+# to another action. Tests (test_plugin_client_allowlist, test_no_upgrade_or_reboot_path) keep it that way.
+PLUGIN_ACTIONS = frozenset({"install", "remove", "lock", "unlock"})
+PLUGIN_NAME = re.compile(r"\Aos-[a-z0-9][a-z0-9_.+-]{0,62}\Z")
+
+
+async def plugin_action(host: OpnsenseHost, action: str, name: str) -> dict:
+    """Hand one plugin action to the firewall. ``{"status": "ok"}`` only means "accepted": the script runs in the background under a non-blocking lock
+    (`flock -n`), so a firewall that is busy with another firmware job still answers "ok" and does nothing, and a failure shows only in the log. The caller
+    therefore NEVER takes this answer for the result: it watches `running` / `upgradestatus` and proves the result with a fresh `info`
+    (services/plugin_job_service.py). A transport error after the request was sent is ``OpnsenseAmbiguousError``: never repeat the call."""
+    if action not in PLUGIN_ACTIONS or not isinstance(name, str) or not PLUGIN_NAME.fullmatch(name):
+        raise ValueError("plugin action or name not allowed")                  # before any network traffic
+    data = await _request(host, "POST", f"/core/firmware/{action}/{name}")
+    if not isinstance(data, dict) or str(data.get("status", "")).lower() != "ok":
+        raise OpnsenseAPIError(f"The firewall did not accept the plugin action {action}")      # "failure" = GET instead of POST, or an empty name
+    return {"msg_uuid": str(data.get("msg_uuid", ""))[:64]}
 
 
 async def upgrade_firmware(host: OpnsenseHost) -> dict:
@@ -2223,3 +2399,147 @@ SERVICE_STATUS_PATHS = {"unbound": "/unbound/service/status", "dnsmasq": "/dnsma
 
 async def service_status(host: OpnsenseHost, service: str) -> dict:
     return await _request(host, "GET", SERVICE_STATUS_PATHS[service])
+
+
+# ── Firewall accounts: users, groups, rights, API keys (1.47 B-2a) ───────────────────────────────────────────────────────────────
+# AuthController family `auth/user`, `auth/group`, `auth/priv` (opnsense/core 25.1 to master, read for S0 of docs/PLAN-1.47-DESIGN-B2.md; live read
+# on 26.7.10 by the P2 probe), right page-system-usermanager for all of it (UNRESTRICTED: whoever holds it can give itself page-all). Before 25.1 there
+# is no controller (404). The answers carry the password hash, the API key hashes, the OTP seed in clear: EVERY function here returns what
+# ``fw_account_wire`` reduced, never a raw answer (the allow list is the border). Writes always send ``name`` (without it OPNsense skips its
+# ``auth sync user`` and the account exists only in the config). A password, an OTP seed or a new API key is NOT written here (B-2b).
+ACCOUNTS_RESPONSE_LIMIT = 2 * 1024 * 1024
+
+
+class AccountsListTooLarge(OpnsenseAPIError):
+    """A firewall answered with more accounts than OPNexus accepts (a forged or a broken answer)."""
+
+
+async def _accounts_rows(host: OpnsenseHost, path: str, **params) -> list:
+    resp = await _do_request(host, "GET", path, params={"rowCount": -1, **params})
+    if len(resp.content) > ACCOUNTS_RESPONSE_LIMIT:
+        raise AccountsListTooLarge(f"{path}: Antwort von {host.name} zu groß")
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise OpnsenseAPIError(f"Ungültige API-Antwort von {host.name} bei {path}") from exc
+    rows = data.get("rows") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise OpnsenseAPIError(f"{path}: Keine auswertbare Antwort von {host.name}")
+    if len(rows) > fw_account_wire.MAX_ROWS:
+        raise AccountsListTooLarge(f"{path}: {host.name} liefert mehr als {fw_account_wire.MAX_ROWS} Zeilen")
+    return rows
+
+
+async def search_fw_users(host: OpnsenseHost) -> list[dict]:
+    """The users of the firewall, reduced (``fw_account_wire.reduce_user``)."""
+    return [fw_account_wire.reduce_user(row) for row in await _accounts_rows(host, "/auth/user/search")]
+
+
+async def get_fw_user(host: OpnsenseHost, user_uuid: str) -> dict:
+    """One user, reduced, with ``otp_present`` (the only place that reads it). An unknown uuid answers an empty form: OpnsenseNotFoundError."""
+    data = await _request(host, "GET", f"/auth/user/get/{quote(user_uuid, safe='')}")
+    row = data.get("user") if isinstance(data, dict) else None
+    if not isinstance(row, dict) or not str(row.get("name") or "").strip():
+        raise OpnsenseNotFoundError(f"Konto {user_uuid} gibt es auf {host.name} nicht")
+    return fw_account_wire.reduce_user({**row, "uuid": user_uuid})
+
+
+async def search_fw_groups(host: OpnsenseHost) -> list[dict]:
+    return [fw_account_wire.reduce_group(row) for row in await _accounts_rows(host, "/auth/group/search")]
+
+
+async def search_fw_privileges(host: OpnsenseHost) -> list[dict]:
+    """The rights catalogue of the firewall (id, name, authority)."""
+    return [row for row in (fw_account_wire.reduce_priv(r) for r in await _accounts_rows(host, "/auth/priv/search")) if row]
+
+
+async def search_fw_api_keys(host: OpnsenseHost, username: str | None = None) -> list[dict]:
+    """The API keys (no secret in the answer): username, last six characters, id, created, and ``is_management`` for the key OPNexus itself uses here."""
+    path = "/auth/user/searchApiKey" + (f"/{quote(username, safe='')}" if username else "")
+    return [row for row in (fw_account_wire.reduce_api_key(r, host.api_key) for r in await _accounts_rows(host, path)) if row]
+
+
+async def add_fw_group(host: OpnsenseHost, payload: dict) -> dict:
+    body = fw_account_wire.only_sent(payload, fw_account_wire.SENT_GROUP)
+    return _mutation_result(await _request(host, "POST", "/auth/group/add", json={"group": body}), "Gruppe anlegen", {"saved"})
+
+
+async def set_fw_group(host: OpnsenseHost, group_uuid: str, payload: dict) -> dict:
+    body = fw_account_wire.only_sent(payload, fw_account_wire.SENT_GROUP)
+    return _mutation_result(await _request(host, "POST", f"/auth/group/set/{quote(group_uuid, safe='')}", json={"group": body}), "Gruppe ändern", {"saved"})
+
+
+async def del_fw_group(host: OpnsenseHost, group_uuid: str) -> dict:
+    return _mutation_result(await _request(host, "POST", f"/auth/group/del/{quote(group_uuid, safe='')}"), "Gruppe entfernen", {"deleted", "not found"})
+
+
+async def add_fw_user(host: OpnsenseHost, payload: dict, *, scrambled_password: bool = True) -> dict:
+    """Create a user. It gets a random password nobody knows (``scrambled_password``): a password is set by B-2b, or the account logs in with a key."""
+    body = {**fw_account_wire.only_sent(payload, fw_account_wire.SENT_USER), **({"scrambled_password": "1"} if scrambled_password else {})}
+    return _mutation_result(await _request(host, "POST", "/auth/user/add", json={"user": body}), "Konto anlegen", {"saved"})
+
+
+async def set_fw_user(host: OpnsenseHost, user_uuid: str, payload: dict, *, scrambled_password: bool = False) -> dict:
+    """Change a user: only the fields sent are changed (the rest, password and keys included, stays)."""
+    body = {**fw_account_wire.only_sent(payload, fw_account_wire.SENT_USER), **({"scrambled_password": "1"} if scrambled_password else {})}
+    return _mutation_result(await _request(host, "POST", f"/auth/user/set/{quote(user_uuid, safe='')}", json={"user": body}), "Konto ändern", {"saved"})
+
+
+async def del_fw_user(host: OpnsenseHost, user_uuid: str) -> dict:
+    return _mutation_result(await _request(host, "POST", f"/auth/user/del/{quote(user_uuid, safe='')}"), "Konto entfernen", {"deleted", "not found"})
+
+
+async def scramble_fw_user_password(host: OpnsenseHost, user_uuid: str, name: str) -> dict:
+    """Give the user a random password nobody knows (offboarding, a key-only account). Nothing secret travels."""
+    return _mutation_result(await _request(host, "POST", f"/auth/user/set/{quote(user_uuid, safe='')}", json={"user": {"name": name, "scrambled_password": "1"}}),
+                            "Zufallspasswort setzen", {"saved"})
+
+
+async def clear_fw_user_otp(host: OpnsenseHost, user_uuid: str, name: str) -> dict:
+    """Remove the OTP seed of the user (an empty ``otp_seed``)."""
+    return _mutation_result(await _request(host, "POST", f"/auth/user/set/{quote(user_uuid, safe='')}", json={"user": {"name": name, "otp_seed": ""}}),
+                            "OTP entfernen", {"saved"})
+
+
+# ── The three actions that carry a secret (B-2b) ────────────────────────────────────────────────────────────────────────────────
+# Shapes read live on OPNsense 26.7.10 (lab firewall, fixtures auth_user_*.json): ``set`` with ``password`` or ``otp_seed`` answers {"result": "saved"} and takes
+# ANY text (no check of the seed, no password policy unless the firewall has one); ``addApiKey/<name>`` (POST) answers {"result": "ok", "hostname", "key", "secret"}
+# once and the secret is not readable afterwards; an unknown name answers {"result": "failed"}. The value this call sends is given as ``known_secrets`` so that no
+# text of an error carries it, and it is never part of a log line (the httpx line has the path only, ``log_filters`` hides the account segment).
+
+async def set_fw_user_password(host: OpnsenseHost, user_uuid: str, name: str, password: str) -> dict:
+    """Replace the password of the user. Answers only whether it was saved; the password is in this call only."""
+    return _mutation_result(
+        await _request(host, "POST", f"/auth/user/set/{quote(user_uuid, safe='')}", json={"user": {"name": name, "password": password}}, known_secrets=(password,)),
+        "Passwort setzen", {"saved"}, secrets=(password,))
+
+
+async def set_fw_user_otp_seed(host: OpnsenseHost, user_uuid: str, name: str, seed: str) -> dict:
+    """Write a new OTP seed (Base32) for the user. The seed is in this call only."""
+    return _mutation_result(
+        await _request(host, "POST", f"/auth/user/set/{quote(user_uuid, safe='')}", json={"user": {"name": name, "otp_seed": seed}}, known_secrets=(seed,)),
+        "OTP-Seed setzen", {"saved"}, secrets=(seed,))
+
+
+async def add_fw_api_key(host: OpnsenseHost, username: str) -> fw_account_wire.ApiKeyOnce:
+    """Create an API key for the user. The key and the secret come back ONCE as ``ApiKeyOnce`` (no text of it shows a value); they are not stored anywhere.
+    Only a plain refusal (the firewall says ``failed`` and sends no key) is an ``OpnsenseAPIError``. Any other answer that cannot be used (no JSON, an empty body, a shape
+    nobody knows, a key or secret of an impossible length) is ``OpnsenseAmbiguousError``: the key MAY have been made on the firewall, nobody has it, and the caller must
+    neither give the permission back nor call it refused."""
+    resp = await _do_request(host, "POST", f"/auth/user/addApiKey/{quote(username, safe='')}")
+    try:
+        data = resp.json() if resp.content else None
+    except ValueError:
+        data = None
+    try:
+        return fw_account_wire.parse_new_api_key(data)
+    except fw_account_wire.Malformed as exc:
+        if isinstance(data, dict) and str(data.get("result", "")).lower() == "failed" and "key" not in data and "secret" not in data:
+            raise OpnsenseAPIError(f"API-Schlüssel anlegen von {host.name} nicht bestätigt") from exc          # the firewall answered: no key was made
+        raise OpnsenseAmbiguousError(f"API-Schlüssel anlegen von {host.name} nicht bestätigt") from exc
+
+
+async def del_fw_api_key(host: OpnsenseHost, key_id: str) -> dict:
+    """Revoke one API key by the id ``search_fw_api_keys`` gave (the Base64 of the key). OPNsense does not decode the path: ``=`` and ``+`` must go as they are
+    (``%3D`` made it answer "not found", live test C 1.47). "not found" is NOT a success: the caller has just seen the key on the firewall."""
+    return _mutation_result(await _request(host, "POST", f"/auth/user/delApiKey/{quote(key_id, safe='=+')}"), "API-Schlüssel widerrufen", {"deleted"})

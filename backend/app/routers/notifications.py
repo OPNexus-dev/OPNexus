@@ -1,4 +1,8 @@
+import json
+import re
 import uuid
+from email.utils import parseaddr
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -25,7 +29,8 @@ from app.schemas.notification import (
     NotificationSettingsUpdate,
     TestNotificationRequest,
 )
-from app.services import approval_policy, audit_service, delivery_failures, edit_version, notification_channels, notification_dedup, notification_delivery, notification_i18n, notification_mute_service, notification_secret_store, notification_settings_service, url_guard
+from app.services import approval_policy, audit_service, delivery_failures, edit_version, notification_channels, notification_dedup, notification_delivery, notification_i18n, notification_mute_service, notification_secret_store, notification_settings_service, secret_target_guard, url_guard
+from app.services import dhcp_leases, dns_diagnostics
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
@@ -65,6 +70,12 @@ async def update_settings(payload: NotificationSettingsUpdate, request: Request,
             payload.webhook_url = url_guard.validate_url(payload.webhook_url)
         except ValueError as exc:
             raise api_error(422, ErrorCode.NOTIFICATION_WEBHOOK_URL_INVALID, reason=str(exc)) from None
+    if payload.smtp_from_address is not None:
+        _check_sender(payload.smtp_from_address.strip())
+    if payload.smtp_to_addresses is not None:
+        recipients = [a.strip() for a in payload.smtp_to_addresses if a.strip()]
+        if len(recipients) > 50 or not all(len(a) <= 254 and _ADDRESS.fullmatch(a) for a in recipients):
+            raise api_error(422, ErrorCode.NOTIFICATION_RECIPIENT_INVALID)
     row = await notification_settings_service.update_settings(db, payload)
     return NotificationSettingsRead.model_validate(row).model_copy(update={"version": notification_settings_service.version_of(row)})
 
@@ -195,8 +206,77 @@ async def delete_mute(mute_id: uuid.UUID, db: AsyncSession = Depends(get_db), us
     )
 
 
+def _test_failure(exc: notification_delivery.NotificationDeliveryError, channel: str, code: ErrorCode = ErrorCode.NOTIFICATION_TEST_FAILED):
+    """The refusal of a test: WHICH kind of failure (a code the interface words), never an address or a token (U3b B4)."""
+    details = json.dumps({"http": str(exc.status)}) if exc.status is not None else "{}"
+    return api_error(502, code, channel=channel, reason=exc.kind, reason_details=details)
+
+
+TEST_PER_MINUTE = 10                  # RV2-2: tests per account and minute (each one opens a connection to an address the caller typed)
+TEST_MAX_RECIPIENTS = 5
+_ADDRESS = re.compile(r"[^@\s<>,;\"']{1,64}@[^@\s<>,;\"']{1,255}\.[^@\s<>,;\"']{2,63}")
+# What a failed test towards a target other than the saved one may tell (RV2-2): only what is local or about the form itself. Every transport
+# failure (refused, timeout, dns, tls, unreachable, auth, rejected, other) becomes "generic", so the test is no scanner for the network behind OPNexus.
+_LOCAL_KINDS = {"not_configured", "unreadable", "insecure", "needs_secret", "recipients", "recipients_many", "address", "blocked"}
+
+
+_same = secret_target_guard.same_text
+
+
+_SENDER_LOCAL = re.compile(r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*")
+_SENDER_DOMAIN = re.compile(r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*")
+_SENDER_ANGLE = re.compile(r"(?P<name>[^<>@\",;()\[\]\\]*|\"[^<>\"\\]*\")\s*<(?P<addr>[^<>\s]+)>")
+
+
+def _plain_sender(address: str) -> bool:
+    """One mail address, bare (``ops@example.com``) or with a display name (``OPNexus <ops@example.com>``): a local part of plain characters, a domain of
+    letters, digits, dots and hyphens, no space inside the address, nothing after it (``ops@example.com Bcc: x@y.z`` is no address). Max 254 characters
+    for the address itself, 255 for the whole text. Checked once by hand and once by the standard parser, which must read the same address."""
+    if not address or len(address) > 255 or any(ord(char) < 32 or ord(char) == 127 for char in address):
+        return False
+    angle = _SENDER_ANGLE.fullmatch(address)
+    plain = angle.group("addr") if angle else address
+    return _address_ok(plain) and parseaddr(address)[1] == plain
+
+
+def _address_ok(plain: str) -> bool:
+    local, at, domain = plain.partition("@")
+    return bool(at) and len(plain) <= 254 and len(local) <= 64 and len(domain) <= 253 and bool(_SENDER_LOCAL.fullmatch(local)) and bool(_SENDER_DOMAIN.fullmatch(domain))
+
+
+def _check_sender(address: str | None) -> None:
+    """The sender address ends up in a mail header: anything that is not one plain address (optionally with a display name) is a named 422 here, not a bad
+    header later (late review L6: line breaks; RV19 B-N1: junk such as ``not an address``, ``<>``, ``a@b@c`` and ``ops@example.com Bcc: evil@example.com``).
+    An empty sender is no sender (the e-mail channel then stays unusable) and passes."""
+    if address and not _plain_sender(address):
+        raise api_error(422, ErrorCode.NOTIFICATION_SENDER_INVALID)
+
+
+def _webhook_target(url: str | None) -> str | None:
+    """Where a webhook test goes, for the audit row: host and port, never the path or query (they often are the credential)."""
+    parts = urlsplit(url or "")
+    try:
+        return f"{parts.hostname}:{parts.port}" if parts.hostname and parts.port else parts.hostname
+    except ValueError:
+        return None
+
+
+def _note_target(target: str | None) -> None:
+    ctx = audit_service.context.get()
+    if ctx is not None and target:
+        ctx["test_target"] = target[:300]
+
+
 @router.post("/test")
-async def test_notification(payload: TestNotificationRequest, db: AsyncSession = Depends(get_db)):
+async def test_notification(payload: TestNotificationRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Sends one test message. The values of the form (``webhook_url``, ``smtp_*``) take the place of the saved ones for this one call when given; the saved settings are never changed.
+
+    A stored secret (SMTP password, signing key) is used ONLY when the target is exactly the saved one (webhook URL; SMTP host, port, user name and
+    security): the test must not be a way to hand a stored secret to another server. For any other target the secret has to be typed (RV2-1).
+    The target host is written to the audit entry. Limited to ten tests per account and minute."""
+    wait = dns_diagnostics.claim_per_minute(f"notification-test:{dhcp_leases.account_key(request)}", TEST_PER_MINUTE)
+    if wait:
+        raise api_error(429, ErrorCode.NOTIFICATION_TEST_THROTTLED, wait=wait)
     settings_row = await notification_settings_service.get_settings(db)
     notification_i18n.set_current(await notification_i18n.effective_language(db, settings_row.language))
     fake_problem = NotificationProblem(
@@ -204,14 +284,55 @@ async def test_notification(payload: TestNotificationRequest, db: AsyncSession =
         dedup_key="test",
         context={"message": "Dies ist eine Testbenachrichtigung von OPNexus."},
     )
+    columns = {c.key: getattr(settings_row, c.key) for c in settings_row.__table__.columns}
+    collapse = False
     try:
         if payload.channel == "webhook":
-            await notification_delivery.send_webhook(settings_row, fake_problem, "opened")
+            if payload.webhook_url is not None:
+                columns["webhook_url"] = payload.webhook_url.strip() or None
+            same_target = secret_target_guard.same_url(columns["webhook_url"], settings_row.webhook_url)
+            collapse = not same_target      # L3: an unsaved address is told only as "could not be delivered", like the mail test (no probing of internal services)
+            typed = payload.webhook_signing_secret or None
+            _note_target(_webhook_target(columns["webhook_url"]))
+            if not same_target and not typed and settings_row.webhook_signing_secret_set:
+                raise notification_delivery.NotificationDeliveryError("Signaturschlüssel muss für eine andere Adresse neu eingegeben werden", kind="needs_secret")
+            draft = SimpleNamespace(**columns)
+            await notification_delivery.send_webhook(draft, fake_problem, "opened", signing_secret=typed, use_stored_secret=same_target)
         else:
+            for field in ("smtp_host", "smtp_username", "smtp_from_address"):
+                value = getattr(payload, field)
+                if value is not None:
+                    columns[field] = value.strip() or None
+            if payload.smtp_from_address is not None:
+                _check_sender(columns["smtp_from_address"])
+            if payload.smtp_port is not None:
+                columns["smtp_port"] = payload.smtp_port
+            if payload.smtp_security is not None:
+                columns["smtp_security"] = payload.smtp_security
+            if payload.smtp_to_addresses is not None:
+                recipients = [a.strip() for a in payload.smtp_to_addresses if a.strip()]
+                if len(recipients) > TEST_MAX_RECIPIENTS:
+                    raise notification_delivery.NotificationDeliveryError("Zu viele Empfänger", kind="recipients_many")          # RV3: told apart from an invalid address
+                if not all(len(a) <= 254 and _ADDRESS.fullmatch(a) for a in recipients):
+                    raise notification_delivery.NotificationDeliveryError("Empfänger ungültig", kind="recipients")
+                columns["smtp_to_addresses"] = recipients
+            host_changed = not _same(columns["smtp_host"], settings_row.smtp_host)
+            same_target = (not host_changed and columns["smtp_port"] == settings_row.smtp_port and columns["smtp_security"] == settings_row.smtp_security
+                           and (columns["smtp_username"] or "") == (settings_row.smtp_username or ""))
+            collapse = host_changed or columns["smtp_port"] != settings_row.smtp_port
+            typed = payload.smtp_password or None
+            _note_target(f"{columns['smtp_host']}:{columns['smtp_port']}" if columns["smtp_host"] else None)
+            if not same_target and not typed and columns["smtp_username"] and settings_row.smtp_password_set:
+                raise notification_delivery.NotificationDeliveryError("SMTP-Passwort muss für einen anderen Server neu eingegeben werden", kind="needs_secret")
+            draft = SimpleNamespace(**columns)
             subject, body = notification_delivery.render_message(fake_problem, "opened")
-            await notification_delivery.send_email(settings_row, subject, body)
+            if host_changed and columns["smtp_host"] and columns["smtp_to_addresses"] and columns["smtp_from_address"]:
+                await notification_delivery.ensure_smtp_target_safe(columns["smtp_host"], int(columns["smtp_port"]))
+            await notification_delivery.send_email(draft, subject, body, password=typed, use_stored_password=same_target)
     except notification_delivery.NotificationDeliveryError as exc:
-        raise api_error(502, ErrorCode.UPSTREAM_REQUEST_FAILED) from exc
+        if collapse and exc.kind not in _LOCAL_KINDS:
+            exc = notification_delivery.NotificationDeliveryError("Zustellung fehlgeschlagen", kind="generic")
+        raise _test_failure(exc, payload.channel) from None
     return {"success": True}
 
 
@@ -279,7 +400,12 @@ async def update_channel(
     await edit_version.check(db, payload.expected_updated_at, row.updated_at, "notification", str(row.id), named=False)
     try:
         if payload.config is not None:
-            row.config = notification_channels.clean_config(row.channel_type, payload.config)
+            cleaned = notification_channels.clean_config(row.channel_type, payload.config)
+            # the saved credential goes to the server named in the config: not to a different one without being typed again (late review M1)
+            moved = any(not secret_target_guard.same_url(cleaned.get(key), (row.config or {}).get(key))
+                        for key in ("server_url", "api_base", "homeserver_url") if cleaned.get(key))
+            secret_target_guard.refuse_kept_secret("channel", target_changed=moved, secret_stored=row.secret_set, typed=bool(payload.secret), cleared=payload.clear_secret)
+            row.config = cleaned
         new_secret = notification_channels.clean_secret(row.channel_type, payload.secret) if payload.secret else None
     except ValueError as exc:
         raise _invalid(exc) from None
@@ -319,6 +445,6 @@ async def test_channel(channel_id: uuid.UUID, db: AsyncSession = Depends(get_db)
     except notification_delivery.NotificationDeliveryError as exc:
         # The text names the channel and the HTTP status; it never contains a URL or a token.
         delivery_failures.record_failure(row.id, str(exc))
-        raise api_error(502, ErrorCode.NOTIFICATION_CHANNEL_TEST_FAILED, reason=str(exc)) from None
+        raise _test_failure(exc, f"{row.name} ({row.channel_type})", ErrorCode.NOTIFICATION_CHANNEL_TEST_FAILED) from None
     delivery_failures.record_success(row.id)
     return {"success": True}

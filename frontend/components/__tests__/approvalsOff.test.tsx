@@ -22,7 +22,7 @@ vi.mock("@/lib/api", async () => {
     // The summary of the approval duty: off.
     approvalSummary: () => Promise.resolve({ enabled: false, mode: "off", applies_to: "everyone", exempt: false, host_ids: [], open: 0, waiting_for_me: 0, mine_open: 0 }),
     listApprovals: () => Promise.resolve([]),
-    me: () => Promise.resolve({ authenticated: true, permissions: ["approvals.read", "approvals.request"] }),
+    me: () => Promise.resolve({ authenticated: true, permissions: ["approvals.read", "approvals.request", "policy.deploy", "vpn.deploy"] }),   // (a role without the roll-out right gets locked buttons, U3b B1: the markup below is that of an account that may roll out)
     getOutboundMode: () => Promise.resolve({ host_name: "fw-a", mode: "automatic", can_deploy: true }),
   };
   // What a dialog asks beyond that (overlap hints and the like) fails like an unreachable server; none of it changes the picture.

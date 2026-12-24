@@ -74,20 +74,25 @@ async function readNode(host: { id: string; name: string; base_url: string }): P
 function Checklist({ checks, sync }: { checks: SetupCheck[]; sync: Loaded["syncBlocks"] }) {
   const { t } = useLanguage();
   return (
-    <ul className="space-y-1 text-sm" data-testid="kea-setup-checks">
-      {checks.map((c) => (
-        <li key={c.id} data-testid={`kea-setup-check-${c.id}`}>
-          <Badge tone={c.state === "ok" ? "success" : c.state === "fail" ? "danger" : c.id === "addresses" ? "warning" : "neutral"}>{t(`dhcp.kea.setup.state.${c.state}`)}</Badge>{" "}
-          <span className="font-medium text-slate-800">{t(`dhcp.kea.setup.check.${c.id}.title`)}</span>
-          {c.state === "fail" && <p className="pl-1 text-xs text-red-700">{t(`dhcp.kea.setup.check.${c.id}.fail${c.params.reason ? `.${c.params.reason}` : ""}`, c.params)}</p>}
-          {c.state === "ok" && c.id === "existing" && c.params.reuse && <p className="pl-1 text-xs text-slate-600" data-testid="kea-setup-existing-reuse">{t("dhcp.kea.setup.check.existing.reuse", c.params)}</p>}
-          {c.state === "ok" && c.id === "existing" && c.params.kept && <p className="pl-1 text-xs text-slate-600" data-testid="kea-setup-existing-kept">{t("dhcp.kea.setup.check.existing.kept", c.params)}</p>}
-          {c.state === "ok" && c.id === "names" && c.params.differs && <p className="pl-1 text-xs text-slate-600" data-testid="kea-setup-names-differs">{t("dhcp.kea.setup.check.names.differs", c.params)}</p>}
-          {c.state === "unknown" && <p className="pl-1 text-xs text-slate-500">{c.params.reason ? t(`dhcp.kea.setup.check.${c.id}.unknown`, c.params) : t("dhcp.kea.setup.unknownText")}</p>}
-          {c.id === "sync" && c.state === "fail" && sync.map((b) => <p key={b.code} className="pl-1 text-xs text-red-700">{blockText(t, b)}</p>)}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="space-y-1 text-sm" data-testid="kea-setup-checks">
+        {checks.map((c) => (
+          <li key={c.id} data-testid={`kea-setup-check-${c.id}`}>
+            <Badge tone={c.state === "ok" ? "success" : c.state === "fail" ? "danger" : c.id === "addresses" ? "warning" : "neutral"}>{t(`dhcp.kea.setup.state.${c.state}`)}</Badge>{" "}
+            <span className="font-medium text-slate-800">{t(`dhcp.kea.setup.check.${c.id}.title`)}</span>
+            {c.state === "fail" && <p className="pl-1 text-xs text-red-700">{t(`dhcp.kea.setup.check.${c.id}.fail${c.params.reason ? `.${c.params.reason}` : ""}`, c.params)}</p>}
+            {c.state === "ok" && c.id === "existing" && c.params.reuse && <p className="pl-1 text-xs text-slate-600" data-testid="kea-setup-existing-reuse">{t("dhcp.kea.setup.check.existing.reuse", c.params)}</p>}
+            {c.state === "ok" && c.id === "existing" && c.params.kept && <p className="pl-1 text-xs text-slate-600" data-testid="kea-setup-existing-kept">{t("dhcp.kea.setup.check.existing.kept", c.params)}</p>}
+            {c.state === "ok" && c.id === "names" && c.params.differs && <p className="pl-1 text-xs text-slate-600" data-testid="kea-setup-names-differs">{t("dhcp.kea.setup.check.names.differs", c.params)}</p>}
+            {c.state === "unknown" && c.params.reason && <p className="pl-1 text-xs text-slate-500">{t(`dhcp.kea.setup.check.${c.id}.unknown`, c.params)}</p>}
+            {c.id === "sync" && c.state === "fail" && sync.map((b) => <p key={b.code} className="pl-1 text-xs text-red-700">{blockText(t, b)}</p>)}
+          </li>
+        ))}
+      </ul>
+      {checks.some((c) => c.state === "unknown" && !c.params.reason) && (
+        <p className="pt-1 text-xs text-slate-500" data-testid="kea-setup-unknown-note">{t("dhcp.kea.setup.unknownText")}</p>
+      )}
+    </>
   );
 }
 
@@ -104,7 +109,9 @@ export function DhcpKeaHaSetup({ hostId, hostName, onClose, onDone, resume }: { 
   const [urls, setUrls] = useState<[string, string]>(["", ""]);
   const [batchId, setBatchId] = useState<string | null>(resume ?? null);
   const [saved, setSaved] = useState(!!resume);
-  const [copied, setCopied] = useState(false);
+  // The sync dialog also reports a copy that is NOT confirmed (Kea does not run on the partner, the rows did not arrive): that must not read as "copied" nor free the next step.
+  const [copied, setCopied] = useState<"ok" | "unverified" | null>(null);
+  const [ackUnverified, setAckUnverified] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [applied, setApplied] = useState<"applied" | "unverified" | null>(null);
@@ -190,7 +197,7 @@ export function DhcpKeaHaSetup({ hostId, hostName, onClose, onDone, resume }: { 
     );
   }
   if (step === "copy" && syncOpen) {
-    return <SyncDialog hostId={hostId} hostName={hostName} onClose={() => setSyncOpen(false)} onDone={() => setCopied(true)} />;
+    return <SyncDialog hostId={hostId} hostName={hostName} onClose={() => setSyncOpen(false)} onDone={(r) => { setCopied(r?.verified ? "ok" : "unverified"); setAckUnverified(false); }} />;
   }
 
   const partner = loaded?.nodes[1];
@@ -233,11 +240,20 @@ export function DhcpKeaHaSetup({ hostId, hostName, onClose, onDone, resume }: { 
           <div className="space-y-3" data-testid="kea-setup-copy">
             <p className="text-sm text-slate-700">{t("dhcp.kea.setup.saved")}</p>
             <p className="text-sm text-slate-700">{t("dhcp.kea.setup.copyText", { partner: partner?.hostName ?? "" })}</p>
-            {copied && <Badge tone="success">{t("dhcp.kea.setup.copied")}</Badge>}
+            {copied === "ok" && <Badge tone="success">{t("dhcp.kea.setup.copied")}</Badge>}
+            {copied === "unverified" && (
+              <div className="space-y-2" data-testid="kea-setup-copy-unverified">
+                <Badge tone="warning">{t("dhcp.kea.setup.copiedUnverified")}</Badge>
+                <label className="flex items-start gap-2 text-sm text-amber-900">
+                  <input type="checkbox" className="mt-1" checked={ackUnverified} onChange={(e) => setAckUnverified(e.target.checked)} data-testid="kea-setup-ack-unverified" />
+                  <span>{t("dhcp.kea.setup.copiedUnverifiedAck", { host: hostName })}</span>
+                </label>
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={onClose}>{t("dhcp.kea.setup.later")}</Button>
-              <Button type="button" variant={copied ? "outline" : "primary"} onClick={() => setSyncOpen(true)} data-testid="kea-setup-copy-button">{t("hasync.button")}</Button>
-              <Button type="button" onClick={() => setStep("apply")} disabled={!copied} data-testid="kea-setup-to-apply">{t("dhcp.kea.setup.toApply")}</Button>
+              <Button type="button" variant={copied === "ok" ? "outline" : "primary"} onClick={() => setSyncOpen(true)} data-testid="kea-setup-copy-button">{t("hasync.button")}</Button>
+              <Button type="button" onClick={() => setStep("apply")} disabled={copied === null || (copied === "unverified" && !ackUnverified)} data-testid="kea-setup-to-apply">{t("dhcp.kea.setup.toApply")}</Button>
             </div>
           </div>
         )}
@@ -303,7 +319,6 @@ export function DhcpKeaHaSetupButton({ hostId, hostName, onDone, haOn = false, s
       {open === null && !savedBatch && !haOn && (
         <div className="px-5 py-3" data-testid="kea-setup-entry">
           <Button type="button" variant="outline" onClick={() => show("new")}>{t("dhcp.kea.setup.button")}</Button>
-          <p className="pt-1 text-xs text-slate-500">{t("dhcp.kea.setup.buttonHint")}</p>
         </div>
       )}
       {open && <DhcpKeaHaSetup hostId={hostId} hostName={hostName} resume={resume} onClose={close} onDone={onDone} />}

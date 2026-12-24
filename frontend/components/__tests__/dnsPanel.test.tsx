@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setViewport } from "@/test/viewport";
 import type { HostNetwork } from "@/lib/api";
@@ -39,6 +39,7 @@ vi.mock("@/components/NetworkObjectSection", () => ({
   NetworkObjectSection: (p: { kind: string; readOnly: boolean }) => <div data-testid={`obj-${p.kind}`} data-readonly={String(p.readOnly)} />,
 }));
 
+import { DnsFrame } from "@/components/network/DnsFrame";
 import { DnsPanel } from "@/components/network/DnsPanel";
 import { ApiError } from "@/lib/api";
 
@@ -77,6 +78,22 @@ const inventory = (over: Partial<HostDns> = {}): HostDns => ({
   ...over,
 });
 
+type Sub = undefined | "forwards" | "access" | "settings" | "diagnostics";
+interface Opts { network?: HostNetwork; onChange?: () => void; readOnly?: boolean; reloadKey?: number }
+// Since 1.47 (A-16) the page is split: DnsFrame (the "Updated" line, refresh, the inventory) around one sub-page of DnsPanel, like the layout and [sub]/page.tsx do.
+function renderDns(sub: Sub, o: Opts = {}) {
+  const ui = (p: Opts) => (
+    <DnsFrame network={p.network ?? network} onChange={p.onChange ?? vi.fn()} readOnly={p.readOnly ?? false} reloadKey={p.reloadKey ?? 0}>
+      <DnsPanel sub={sub} />
+    </DnsFrame>
+  );
+  const view = render(ui(o));
+  return { ...view, again: (p: Opts) => view.rerender(ui({ ...o, ...p })) };
+}
+// The frame says "Updated ..." once the inventory is there (or "not read" after a failure).
+const loaded = () => waitFor(() => expect(screen.getByTestId("dns-age")).not.toHaveTextContent("common.loading"));
+
+
 beforeEach(() => {
   search = "";
   setViewport(1440);
@@ -84,10 +101,10 @@ beforeEach(() => {
   refreshHostDns.mockReset();
 });
 
-describe("DnsPanel: entries", () => {
+describe("DnsPanel: entries (the default sub-page)", () => {
   it("lists the entries live with record type, address, the disabled badge and the alias names of the inventory", async () => {
     getHostDns.mockResolvedValue(inventory());
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    renderDns(undefined);
     expect(screen.getByText("host-a")).toBeInTheDocument();
     expect(screen.getByText("192.0.2.10")).toBeInTheDocument();
     expect(screen.getByText("TXT")).toBeInTheDocument();
@@ -99,94 +116,183 @@ describe("DnsPanel: entries", () => {
   it("shows the empty text without entries and still offers the add button", async () => {
     getHostDns.mockResolvedValue(inventory({ overrides: [] }));
     const onChange = vi.fn();
-    render(<DnsPanel network={empty} onChange={onChange} readOnly={false} />);
+    renderDns(undefined, { network: empty, onChange });
     expect(screen.getByText("network.empty")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /network.rowAdd/ }));
     expect(onChange).toHaveBeenCalledWith({ kind: "dns_host", action: "add" });
-    await screen.findByRole("heading", { name: "network.dns.acls" });
+    await loaded();
   });
 
-  it("mounts the two forward lists as live lists of their kinds", async () => {
+  it("carries the host aliases and the CSV card next to the entries (one page, three cards)", async () => {
     getHostDns.mockResolvedValue(inventory());
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
-    expect(screen.getByTestId("obj-dns_forward")).toHaveAttribute("data-readonly", "false");
-    expect(screen.getByTestId("obj-dns_dot")).toBeInTheDocument();
-    await screen.findByRole("heading", { name: "network.dns.acls" });
+    renderDns(undefined);
+    expect(screen.getByTestId("obj-dns_host_alias")).toHaveAttribute("data-readonly", "false");
+    expect(screen.getByTestId("dns-csv")).toBeInTheDocument();
+    await loaded();
   });
 
   it("gives a read-only account no write buttons", async () => {
     getHostDns.mockResolvedValue(inventory());
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly />);
+    renderDns(undefined, { readOnly: true });
     expect(screen.getByRole("button", { name: /network.rowAdd/ })).toBeDisabled();
-    expect(screen.getByTestId("obj-dns_forward")).toHaveAttribute("data-readonly", "true");
+    expect(screen.getByTestId("obj-dns_host_alias")).toHaveAttribute("data-readonly", "true");
     // the row actions of the entries are disabled too
     for (const edit of screen.getAllByRole("button", { name: /network.rowEdit/ })) expect(edit).toBeDisabled();
-    // the inventory cards have no write buttons at all: no add, edit or delete button inside them
-    const acl = (await screen.findByRole("heading", { name: "network.dns.acls" })).closest("[id=dns-acls]") as HTMLElement;
-    expect(within(acl).queryAllByRole("button").filter((b) => /rowAdd|rowEdit|rowDelete/.test(b.getAttribute("aria-label") ?? b.textContent ?? ""))).toHaveLength(0);
+    await loaded();
+  });
+
+  it("names the page as a section, without a heading of its own with the tab's name", async () => {
+    getHostDns.mockResolvedValue(inventory());
+    renderDns(undefined);
+    const section = screen.getByTestId("dns-page-entries");
+    expect(section).toHaveAccessibleName("network.subpages.dns.entries");
+    expect(screen.queryByRole("heading", { name: "network.subpages.dns.entries" })).not.toBeInTheDocument();
+    await loaded();
   });
 });
 
-describe("DnsPanel: inventory cards", () => {
-  it("shows access lists, blocklists (counts only) and settings read-only", async () => {
+describe("DnsPanel: forwarding", () => {
+  it("mounts the two forward lists and the dnsmasq domain overrides as live lists of their kinds", async () => {
     getHostDns.mockResolvedValue(inventory());
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    renderDns("forwards");
+    expect(screen.getByTestId("obj-dns_forward")).toHaveAttribute("data-readonly", "false");
+    expect(screen.getByTestId("obj-dns_dot")).toBeInTheDocument();
+    expect(screen.getByTestId("obj-dnsmasq_domain")).toBeInTheDocument();
+    await loaded();
+  });
+
+  it("hands the read-only state to the lists", async () => {
+    getHostDns.mockResolvedValue(inventory());
+    renderDns("forwards", { readOnly: true });
+    expect(screen.getByTestId("obj-dns_forward")).toHaveAttribute("data-readonly", "true");
+    expect(screen.getByTestId("obj-dnsmasq_domain")).toHaveAttribute("data-readonly", "true");
+    await loaded();
+  });
+});
+
+describe("DnsPanel: access and blocklists", () => {
+  it("shows access lists and blocklists (counts only) read-only, each next to the list that changes it", async () => {
+    getHostDns.mockResolvedValue(inventory());
+    const { container } = renderDns("access");
     expect(await screen.findByText("lan")).toBeInTheDocument();
     expect(screen.getByText("192.0.2.0/24, 198.51.100.0/24")).toBeInTheDocument();
     expect(screen.getByText("network.dns.aclDefault deny")).toBeInTheDocument();
     expect(screen.getByText("ads")).toBeInTheDocument();
     expect(screen.queryByText("network.dns.manageInOpnsense")).toBeNull();      // 1.44 (P2-18): the blocklists are not "managed in OPNsense" any more
-    const settings = screen.getByTestId("dns-settings");
-    expect(within(settings).getByText("lan.example.test")).toBeInTheDocument();
-    expect(within(settings).getByText("network.dns.privateRanges 7")).toBeInTheDocument();
-    expect(within(settings).getByText("network.dns.allInterfaces")).toBeInTheDocument();
-    expect(within(screen.getByTestId("dns-dnsmasq")).getByText("5353")).toBeInTheDocument();
+    expect(screen.getByTestId("obj-dns_acl")).toBeInTheDocument();
+    expect(screen.getByTestId("obj-dns_dnsbl")).toBeInTheDocument();
+    // view and list of a topic stand next to each other: access list view, its list, blocklist view, its policies
+    const ids = Array.from(container.querySelectorAll("[id^='dns-']")).map((el) => el.id);
+    expect(ids).toEqual(["dns-acls", "dns-acl-edit", "dns-blocklists", "dns-dnsbl-edit"]);
   });
 
   it("says honestly what the firewall did not deliver instead of showing an empty list", async () => {
     getHostDns.mockResolvedValue(inventory({ source: "search_fallback", acls: [], blocklists: [], settings: null, dnsmasq: null, unavailable: ["forwards", "acls", "blocklists", "settings", "dnsmasq"] }));
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
-    await waitFor(() => expect(screen.getAllByTestId("dns-unavailable").length).toBeGreaterThanOrEqual(4));
-    expect(screen.getAllByText("network.dns.unavailable").length).toBeGreaterThanOrEqual(4);
+    renderDns("access");
+    await waitFor(() => expect(screen.getAllByTestId("dns-unavailable").length).toBeGreaterThanOrEqual(2));
+    expect(screen.getAllByText("network.dns.unavailable").length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText("network.dns.noAcls")).not.toBeInTheDocument();
     expect(screen.getByText("network.dns.fallback")).toBeInTheDocument();
   });
 
   it("shows empty lists as empty (the firewall delivered them)", async () => {
     getHostDns.mockResolvedValue(inventory({ acls: [], blocklists: [] }));
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    renderDns("access");
     expect(await screen.findByText("network.dns.noAcls")).toBeInTheDocument();
     expect(screen.getByText("network.dns.noBlocklists")).toBeInTheDocument();
     expect(screen.queryByTestId("dns-unavailable")).not.toBeInTheDocument();
   });
 
-  it("shows the reason when the firewall was never read and no cards at all", async () => {
+  it("gives the inventory cards no write buttons at all (only the lists beside them have)", async () => {
+    getHostDns.mockResolvedValue(inventory());
+    renderDns("access", { readOnly: true });
+    const acl = (await screen.findByRole("heading", { name: "network.dns.acls" })).closest("[id=dns-acls]") as HTMLElement;
+    expect(within(acl).queryAllByRole("button").filter((b) => /rowAdd|rowEdit|rowDelete/.test(b.getAttribute("aria-label") ?? b.textContent ?? ""))).toHaveLength(0);
+    expect(screen.getByTestId("obj-dns_acl")).toHaveAttribute("data-readonly", "true");
+  });
+
+  it("shows the reason when the firewall was never read and no cards of the inventory", async () => {
     getHostDns.mockResolvedValue(inventory({ fetched_at: null, error: "unreachable", overrides: [], forwards: [], acls: [], blocklists: [], settings: null, dnsmasq: null }));
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    renderDns("access");
     expect(await screen.findByTestId("dns-never-read")).toHaveTextContent("network.dns.readError.unreachable");
     expect(screen.queryByRole("heading", { name: "network.dns.acls" })).not.toBeInTheDocument();
   });
 
   it("keeps the older data and marks a failed last reading", async () => {
     getHostDns.mockResolvedValue(inventory({ error: "forbidden" }));
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    renderDns("access");
     expect(await screen.findByText("network.dns.lastFailed")).toBeInTheDocument();
     expect(screen.getByText("lan")).toBeInTheDocument();
   });
 });
 
+describe("DnsPanel: settings", () => {
+  it("shows the settings of Unbound and dnsmasq read-only, with the buttons that change them and the card 'who uses it' on the same page", async () => {
+    getHostDns.mockResolvedValue(inventory());
+    renderDns("settings");
+    const settings = await screen.findByTestId("dns-settings");
+    expect(within(settings).getByText("lan.example.test")).toBeInTheDocument();
+    expect(within(settings).getByText("network.dns.privateRanges 7")).toBeInTheDocument();
+    expect(within(settings).getByText("network.dns.allInterfaces")).toBeInTheDocument();
+    expect(within(screen.getByTestId("dns-dnsmasq")).getByText("5353")).toBeInTheDocument();
+    expect(screen.getByTestId("edit-unbound_settings")).toBeEnabled();
+    expect(document.getElementById("dns-core")).not.toBeNull();
+  });
+
+  it("opens the change dialog of the settings, and greys the buttons out for a read-only account", async () => {
+    getHostDns.mockResolvedValue(inventory());
+    const onChange = vi.fn();
+    const view = renderDns("settings", { onChange });
+    fireEvent.click(screen.getByTestId("edit-unbound_settings"));
+    expect(onChange).toHaveBeenCalledWith({ kind: "unbound_settings", action: "set" });
+    view.unmount();
+    renderDns("settings", { readOnly: true });
+    expect(screen.getByTestId("edit-unbound_settings")).toBeDisabled();
+    expect(screen.getByTestId("edit-dnsmasq_settings")).toBeDisabled();
+    await loaded();
+  });
+
+  it("says what the firewall did not deliver", async () => {
+    getHostDns.mockResolvedValue(inventory({ settings: null, dnsmasq: null, unavailable: ["settings", "dnsmasq"] }));
+    renderDns("settings");
+    await waitFor(() => expect(screen.getAllByTestId("dns-unavailable")).toHaveLength(2));
+  });
+});
+
+describe("DnsPanel: diagnostics", () => {
+  it("stacks the diagnosis, the 24 hour course and the upstreams", async () => {
+    getHostDns.mockResolvedValue(inventory());
+    renderDns("diagnostics");
+    expect(document.getElementById("dns-diagnose")).not.toBeNull();
+    expect(await screen.findByTestId("dns-live-diag")).toBeInTheDocument();
+    await loaded();
+  });
+});
+
 describe("DnsPanel: errors", () => {
-  it("answers 403 with the missing-right note, no refresh button, and keeps the entries", async () => {
+  it("answers 403 with the missing-right note on the pages that show the inventory, no refresh button, and keeps the entries on their page", async () => {
     getHostDns.mockRejectedValue(new ApiError(403, "no", "PERMISSION_MISSING"));
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    const view = renderDns("access");
     expect(await screen.findByTestId("dns-forbidden")).toHaveTextContent("network.dns.forbidden");
     expect(screen.queryByRole("button", { name: "network.dns.refresh" })).not.toBeInTheDocument();
+    view.unmount();
+    renderDns("settings");
+    expect(await screen.findByTestId("dns-forbidden")).toBeInTheDocument();
+
+    expect(screen.getByTestId("edit-unbound_settings")).toBeInTheDocument();       // changing the settings does not need the inventory
+  });
+
+  it("keeps the entries visible when the inventory is forbidden", async () => {
+    getHostDns.mockRejectedValue(new ApiError(403, "no", "PERMISSION_MISSING"));
+    renderDns(undefined);
+    await waitFor(() => expect(getHostDns).toHaveBeenCalled());
     expect(screen.getByText("host-a")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "network.dns.refresh" })).not.toBeInTheDocument();
   });
 
   it("answers another failure with the load-failed note and lets you try again", async () => {
     getHostDns.mockRejectedValue(new ApiError(502, "down"));
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    renderDns("access");
     expect(await screen.findByTestId("dns-failed")).toBeInTheDocument();
     refreshHostDns.mockResolvedValue(inventory({ fetched_at: secondsAgo(1) }));
     fireEvent.click(screen.getByRole("button", { name: "network.dns.refresh" }));
@@ -195,11 +301,11 @@ describe("DnsPanel: errors", () => {
   });
 });
 
-describe("DnsPanel: refresh", () => {
+describe("DnsPanel: refresh (the frame around every sub-page)", () => {
   it("reads the firewall again and says so when the data is new", async () => {
-    getHostDns.mockResolvedValue(inventory({ fetched_at: minutesAgo(10) }));
+    getHostDns.mockResolvedValue(inventory({ fetched_at: secondsAgo(30) }));
     refreshHostDns.mockResolvedValue(inventory({ fetched_at: secondsAgo(1) }));
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    renderDns("access");
     await screen.findByRole("heading", { name: "network.dns.acls" });
     fireEvent.click(screen.getByRole("button", { name: "network.dns.refresh" }));
     expect(await screen.findByText("network.dns.refreshed")).toBeInTheDocument();
@@ -211,7 +317,7 @@ describe("DnsPanel: refresh", () => {
     const same = inventory({ fetched_at: secondsAgo(20) });
     getHostDns.mockResolvedValue(same);
     refreshHostDns.mockResolvedValue({ ...same });
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    renderDns("access");
     await screen.findByRole("heading", { name: "network.dns.acls" });
     fireEvent.click(screen.getByRole("button", { name: "network.dns.refresh" }));
     const notice = await screen.findByTestId("dns-notice");
@@ -226,7 +332,7 @@ describe("DnsPanel: refresh", () => {
     const same = inventory({ fetched_at: minutesAgo(5), error: "unreachable" });
     getHostDns.mockResolvedValue(same);
     refreshHostDns.mockResolvedValue({ ...same });
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    renderDns("access");
     await screen.findByRole("heading", { name: "network.dns.acls" });
     fireEvent.click(screen.getByRole("button", { name: "network.dns.refresh" }));
     expect(await screen.findByTestId("dns-notice")).toHaveTextContent("network.dns.throttledSoon");
@@ -235,7 +341,7 @@ describe("DnsPanel: refresh", () => {
   it("treats a 429 like the throttle", async () => {
     getHostDns.mockResolvedValue(inventory());
     refreshHostDns.mockRejectedValue(new ApiError(429, "slow down"));
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    renderDns("access");
     await screen.findByRole("heading", { name: "network.dns.acls" });
     fireEvent.click(screen.getByRole("button", { name: "network.dns.refresh" }));
     expect(await screen.findByTestId("dns-notice")).toHaveTextContent("network.dns.throttledSoon");
@@ -244,7 +350,7 @@ describe("DnsPanel: refresh", () => {
   it("reports a firewall that could not be read and keeps the old copy on screen", async () => {
     getHostDns.mockResolvedValue(inventory({ fetched_at: minutesAgo(10) }));
     refreshHostDns.mockResolvedValue(inventory({ fetched_at: minutesAgo(10), error: "unreachable" }));
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    renderDns("access");
     await screen.findByRole("heading", { name: "network.dns.acls" });
     fireEvent.click(screen.getByRole("button", { name: "network.dns.refresh" }));
     expect(await screen.findByTestId("dns-notice")).toHaveTextContent("network.dns.refreshFailed network.dns.readError.unreachable");
@@ -253,20 +359,113 @@ describe("DnsPanel: refresh", () => {
 
   it("works for a read-only account (a refresh only reads)", async () => {
     getHostDns.mockResolvedValue(inventory());
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly />);
+    renderDns("access", { readOnly: true });
     await screen.findByRole("heading", { name: "network.dns.acls" });
     expect(screen.getByRole("button", { name: "network.dns.refresh" })).toBeEnabled();
   });
 
   it("reads again quietly after a change on the page (reloadKey), so alias lines are not a quarter of an hour old", async () => {
-    getHostDns.mockResolvedValue(inventory());
+    getHostDns.mockResolvedValue(inventory({ fetched_at: secondsAgo(5) }));      // a fresh copy: nothing is read on opening (RV13)
     refreshHostDns.mockResolvedValue(inventory());
-    const view = render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} reloadKey={0} />);
+    const view = renderDns("access", { reloadKey: 0 });
     await screen.findByRole("heading", { name: "network.dns.acls" });
     expect(refreshHostDns).not.toHaveBeenCalled();
-    view.rerender(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} reloadKey={1} />);
+    view.again({ reloadKey: 1 });
     await waitFor(() => expect(refreshHostDns).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId("dns-notice")).not.toBeInTheDocument();
+  });
+
+  it("shows the same frame on every sub-page and reads the inventory once, not once per page", async () => {
+    getHostDns.mockResolvedValue(inventory());
+    const ui = (sub: Sub) => (
+      <DnsFrame network={network} onChange={vi.fn()} readOnly={false} reloadKey={0}>
+        <DnsPanel sub={sub} />
+      </DnsFrame>
+    );
+    const view = render(ui(undefined));
+    await loaded();
+    for (const sub of ["forwards", "access", "settings", "diagnostics"] as Sub[]) {
+      view.rerender(ui(sub));
+      expect(screen.getByTestId("dns-age")).toHaveTextContent("network.dns.updated");
+      expect(screen.getByRole("button", { name: "network.dns.refresh" })).toBeInTheDocument();
+    }
+    expect(getHostDns).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("DnsPanel: the stored copy is read again once when the page opens (RV13)", () => {
+  it("reads an old copy again in the background and the line says 'just now' afterwards, with the old copy on screen meanwhile", async () => {
+    getHostDns.mockResolvedValue(inventory({ fetched_at: minutesAgo(10) }));
+    let done: (d: HostDns) => void = () => {};
+    refreshHostDns.mockReturnValue(new Promise<HostDns>((r) => { done = r; }));
+    renderDns("access");
+    await screen.findByRole("heading", { name: "network.dns.acls" });
+    expect(screen.getByTestId("dns-age")).toHaveTextContent("network.dns.age.minutes");
+    await waitFor(() => expect(refreshHostDns).toHaveBeenCalledWith("h1"));
+    expect(screen.getByText("lan")).toBeInTheDocument();                         // the old copy stays while the read runs
+    expect(screen.queryByTestId("dns-notice")).not.toBeInTheDocument();           // no toast-like note, no spinner on the button
+    expect(screen.getByRole("button", { name: "network.dns.refresh" })).toBeEnabled();
+    done(inventory({ fetched_at: secondsAgo(1) }));
+    await waitFor(() => expect(screen.getByTestId("dns-age")).toHaveTextContent("network.dns.age.justNow"));
+    expect(screen.queryByTestId("dns-notice")).not.toBeInTheDocument();
+  });
+
+  it("does not read a fresh copy (younger than a minute)", async () => {
+    getHostDns.mockResolvedValue(inventory({ fetched_at: secondsAgo(20) }));
+    renderDns("access");
+    await loaded();
+    await act(async () => { await Promise.resolve(); });
+    expect(refreshHostDns).not.toHaveBeenCalled();
+  });
+
+  it("reads once, not again on a re-render or a step to another sub-page", async () => {
+    getHostDns.mockResolvedValue(inventory({ fetched_at: minutesAgo(10) }));
+    refreshHostDns.mockResolvedValue(inventory({ fetched_at: secondsAgo(1) }));
+    const ui = (sub: Sub) => (
+      <DnsFrame network={network} onChange={vi.fn()} readOnly={false} reloadKey={0}>
+        <DnsPanel sub={sub} />
+      </DnsFrame>
+    );
+    const view = render(ui(undefined));
+    await waitFor(() => expect(refreshHostDns).toHaveBeenCalledTimes(1));
+    for (const sub of ["forwards", "access", "settings"] as Sub[]) view.rerender(ui(sub));
+    await act(async () => { await Promise.resolve(); });
+    expect(refreshHostDns).toHaveBeenCalledTimes(1);
+    expect(getHostDns).toHaveBeenCalledTimes(1);
+  });
+
+  it("also reads a firewall that was never read (no time yet)", async () => {
+    getHostDns.mockResolvedValue(inventory({ fetched_at: null }));
+    refreshHostDns.mockResolvedValue(inventory({ fetched_at: secondsAgo(1) }));
+    renderDns("access");
+    await waitFor(() => expect(refreshHostDns).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId("dns-age")).toHaveTextContent("network.dns.age.justNow"));
+  });
+
+  it.each([
+    ["an error", () => Promise.reject(new ApiError(502, "down"))],
+    ["a throttled answer (the same copy)", () => Promise.resolve(inventory({ fetched_at: minutesAgo(10) }))],
+    ["a failed reading (old time, error)", () => Promise.resolve(inventory({ fetched_at: minutesAgo(10), error: "unreachable" }))],
+    ["a 403", () => Promise.reject(new ApiError(403, "no"))],
+  ])("keeps the old copy silently on %s", async (_name, answer) => {
+    getHostDns.mockResolvedValue(inventory({ fetched_at: minutesAgo(10) }));
+    refreshHostDns.mockImplementation(answer);
+    renderDns("access");
+    await waitFor(() => expect(refreshHostDns).toHaveBeenCalledTimes(1));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByTestId("dns-age")).toHaveTextContent("network.dns.age.minutes");
+    expect(screen.getByText("lan")).toBeInTheDocument();
+    expect(screen.queryByTestId("dns-notice")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("dns-failed")).not.toBeInTheDocument();
+  });
+
+  it("is quiet when the read answers nothing at all", async () => {
+    getHostDns.mockResolvedValue(inventory({ fetched_at: minutesAgo(10) }));
+    refreshHostDns.mockReturnValue(undefined);
+    renderDns("access");
+    await waitFor(() => expect(refreshHostDns).toHaveBeenCalledTimes(1));
+    await screen.findByRole("heading", { name: "network.dns.acls" });
+    expect(screen.queryByTestId("dns-failed")).not.toBeInTheDocument();
   });
 });
 
@@ -274,10 +473,15 @@ describe("DnsPanel: small screen", () => {
   it("renders the same sections as cards on a phone", async () => {
     setViewport(375, { coarse: true });
     getHostDns.mockResolvedValue(inventory());
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
-    expect(await screen.findByRole("heading", { name: "network.dns.acls" })).toBeInTheDocument();
+    const entries = renderDns(undefined);
     expect(screen.getByText("host-a")).toBeInTheDocument();
-    expect(screen.getByTestId("dns-settings")).toBeInTheDocument();
+    await loaded();
+    entries.unmount();
+    const access = renderDns("access");
+    expect(await screen.findByRole("heading", { name: "network.dns.acls" })).toBeInTheDocument();
+    access.unmount();
+    renderDns("settings");
+    expect(await screen.findByTestId("dns-settings")).toBeInTheDocument();
   });
 });
 
@@ -286,19 +490,19 @@ describe("DnsPanel: filter from the URL (?q=)", () => {
 
   it("shows every entry and an empty filter without ?q=", async () => {
     getHostDns.mockResolvedValue(inventory());
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    renderDns(undefined);
     expect(filterBox().value).toBe("");
     expect(screen.getByText("host-a")).toBeInTheDocument();
     expect(screen.getByText("host-c")).toBeInTheDocument();
-    await screen.findByRole("heading", { name: "network.dns.acls" });
+    await loaded();
   });
 
   it("starts the filter with the name of the link and shows only the matching entry", async () => {
     search = "host=h1&q=host-c.example.test";
     getHostDns.mockResolvedValue(inventory());
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    renderDns(undefined);
     expect(filterBox().value).toBe("host-c.example.test");
-    await screen.findByRole("heading", { name: "network.dns.acls" });
+    await loaded();
     expect(screen.getByText("host-c")).toBeInTheDocument();
     expect(screen.queryByText("host-a")).not.toBeInTheDocument();
   });
@@ -307,7 +511,7 @@ describe("DnsPanel: filter from the URL (?q=)", () => {
     search = "q=www.example.test";
     let release: (d: HostDns) => void = () => undefined;
     getHostDns.mockReturnValue(new Promise<HostDns>((resolve) => { release = resolve; }));
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    renderDns(undefined);
     expect(screen.queryByText("network.dns.filter.noMatch")).not.toBeInTheDocument();
     expect(screen.queryByText("host-a")).not.toBeInTheDocument();
     release(inventory());
@@ -319,8 +523,8 @@ describe("DnsPanel: filter from the URL (?q=)", () => {
   it("says so when nothing matches and still offers the add button", async () => {
     search = "q=nothing.example.test";
     getHostDns.mockResolvedValue(inventory());
-    render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
-    await screen.findByRole("heading", { name: "network.dns.acls" });
+    renderDns(undefined);
+    await loaded();
     expect(screen.getByText("network.dns.filter.noMatch")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /network.rowAdd/ })).toBeEnabled();
   });
@@ -331,8 +535,8 @@ describe("DnsPanel: filter from the URL (?q=)", () => {
     const push = vi.spyOn(window.history, "pushState");
     const replace = vi.spyOn(window.history, "replaceState");
     try {
-      render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
-      await screen.findByRole("heading", { name: "network.dns.acls" });
+      renderDns(undefined);
+      await loaded();
       push.mockClear();
       replace.mockClear();
       fireEvent.change(filterBox(), { target: { value: " HOST-A " } });
@@ -352,11 +556,11 @@ describe("DnsPanel: filter from the URL (?q=)", () => {
   it("takes over a new ?q= while the page stays open (another hit of the global search)", async () => {
     search = "q=host-c.example.test";
     getHostDns.mockResolvedValue(inventory());
-    const { rerender } = render(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
-    await screen.findByRole("heading", { name: "network.dns.acls" });
+    const view = renderDns(undefined);
+    await loaded();
     fireEvent.change(filterBox(), { target: { value: "typed by hand" } });
     search = "q=host-a.example.test";
-    rerender(<DnsPanel network={network} onChange={vi.fn()} readOnly={false} />);
+    view.again({});
     await waitFor(() => expect(filterBox().value).toBe("host-a.example.test"));
     expect(screen.getByText("host-a")).toBeInTheDocument();
     expect(screen.queryByText("host-c")).not.toBeInTheDocument();
@@ -366,8 +570,8 @@ describe("DnsPanel: filter from the URL (?q=)", () => {
     search = "q=host-a.example.test";
     getHostDns.mockResolvedValue(inventory());
     const onChange = vi.fn();
-    render(<DnsPanel network={network} onChange={onChange} readOnly={false} />);
-    await screen.findByRole("heading", { name: "network.dns.acls" });
+    renderDns(undefined, { onChange });
+    await loaded();
     fireEvent.click(screen.getAllByRole("button", { name: /network.rowEdit/ })[0]);
     expect(onChange).toHaveBeenCalledWith({ kind: "dns_host", action: "set", uuid: "d1" });
   });

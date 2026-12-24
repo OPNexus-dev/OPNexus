@@ -11,6 +11,7 @@ from app.database import get_db
 from app.models.policy_hierarchy_group import PolicyHierarchyGroup
 from app.models.policy_hierarchy_rule import PolicyHierarchyRule
 from app.models.alias import FirewallAlias
+from app.models.npt import NptRule
 from app.models.one_to_one import OneToOneRule
 from app.models.outbound_nat import OutboundNatRule
 from app.models.port_forward import PortForwardRule
@@ -100,6 +101,7 @@ async def delete_group(group_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
         (FirewallAlias, "Aliase"),
         (PortForwardRule, "Port-Forward-Regeln"),
         (OneToOneRule, "1:1-NAT-Regeln"),
+        (NptRule, "NPTv6-Regeln"),
         (OutboundNatRule, "Outbound-NAT-Regeln"),
     )
     for model, label in inherited_resources:

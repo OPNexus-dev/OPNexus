@@ -76,6 +76,7 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.ref }}
       - run: python3 scripts/check_i18n.py
+      - run: python3 scripts/check_approval_areas.py
       # Deutsche Server-Texte brauchen eine englische Entsprechung (braucht TypeScript aus frontend/).
       - run: npm ci --no-audit --no-fund
         working-directory: frontend

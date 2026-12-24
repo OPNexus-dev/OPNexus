@@ -14,6 +14,7 @@ import { api } from "@/lib/api";
 import { announceMark, BlueprintRun, formatCountdown, itemsByStage, mainAction, progressOf, RunItem, secondsLeft, STAGES } from "@/lib/blueprints";
 import { withManagementAck } from "@/lib/managementAck";
 import { useCan } from "@/lib/usePermissions";
+import { useRequestSeq } from "@/lib/useRequestSeq";
 
 const POLL_MS = 5000;
 
@@ -36,6 +37,7 @@ export function BlueprintRolloutStep({ run, windowSeconds, onRun }: { run: Bluep
   const [asking, setAsking] = useState(false);
   const [mode, setMode] = useState<"keep" | "remove">("keep");
   const busyRef = useRef(false);
+  const beginRead = useRequestSeq();      // a slow poll that was asked before an action must not overwrite that action's answer (RV15a M8)
   const lastLeft = useRef<number | null>(null);
 
   const action = mainAction(run.status);
@@ -46,6 +48,7 @@ export function BlueprintRolloutStep({ run, windowSeconds, onRun }: { run: Bluep
   const call = useCallback(async (kind: "advance" | "confirm" | "verify", fn: () => Promise<BlueprintRun>) => {
     if (busyRef.current) return;
     busyRef.current = true;
+    beginRead();     // every poll that is still on its way is out of date now
     setBusy(kind);
     setError("");
     try {
@@ -58,7 +61,7 @@ export function BlueprintRolloutStep({ run, windowSeconds, onRun }: { run: Bluep
       busyRef.current = false;
       setBusy(null);
     }
-  }, [errorMessage, onRun]);
+  }, [errorMessage, onRun, beginRead]);
 
   // While the run is "running" and nothing stopped it, ask for the next few objects.
   useEffect(() => {
@@ -72,9 +75,13 @@ export function BlueprintRolloutStep({ run, windowSeconds, onRun }: { run: Bluep
   useEffect(() => {
     if (run.status !== "awaiting_confirm") return;
     const tick = setInterval(() => setNow(Date.now()), 1000);
-    const poll = setInterval(() => { api.getBlueprintRun(run.id).then(onRun).catch(() => {}); }, POLL_MS);
+    const poll = setInterval(() => {
+      if (busyRef.current) return;      // an action of this page is running: its answer is the news
+      const current = beginRead();
+      api.getBlueprintRun(run.id).then((fresh) => { if (current() && !busyRef.current) onRun(fresh); }).catch(() => {});
+    }, POLL_MS);
     return () => { clearInterval(tick); clearInterval(poll); };
-  }, [run.status, run.id, onRun]);
+  }, [run.status, run.id, onRun, beginRead]);
 
   // Spoken: only when the window crosses 60 and 30 seconds, and once when a section or the whole run changes state; never every second.
   useEffect(() => {

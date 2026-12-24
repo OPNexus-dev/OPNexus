@@ -1,25 +1,43 @@
 "use client";
 
+import { AlertTriangle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/Confirm";
 import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { Input } from "@/components/ui/Field";
+import { Collapsible } from "@/components/ui/Collapsible";
 import { Loading } from "@/components/ui/Loading";
-import { InfoTip } from "@/components/ui/Tooltip";
-import { api, ApprovalMode, ApprovalSettings, Host } from "@/lib/api";
+import { PermissionLock, useMissingPermission } from "@/components/ui/PermissionLock";
+import { InfoTip, Tooltip } from "@/components/ui/Tooltip";
+import { api, ApiError, ApprovalMode, ApprovalSettings, Host } from "@/lib/api";
 import { refreshApprovals } from "@/lib/approval";
+import { APPROVAL_AREAS } from "@/lib/approvalAreas";
 import { useEditConflict } from "@/lib/editConflict";
 import { useCan, usePermissions } from "@/lib/usePermissions";
 import { useDirty } from "@/lib/useDirty";
+import { useUnsavedGuard } from "@/lib/unsavedGuard";
 
 export const MIN_EXPIRY_HOURS = 1;
 export const MAX_EXPIRY_HOURS = 720;
 const MODES: ApprovalMode[] = ["off", "all", "selected"];
 
+/** The kinds of change this server offers, in catalogue order (a server that does not send them offers none: the section is then not shown). */
+function offered(cfg: ApprovalSettings): string[] {
+  const available = new Set(cfg.available_areas ?? []);
+  return APPROVAL_AREAS.filter((a) => available.has(a));
+}
+
+/** The offered kinds that are under the duty (positive view), in catalogue order. */
+function underDuty(cfg: ApprovalSettings): string[] {
+  const under = new Set(cfg.areas ?? []);
+  return offered(cfg).filter((a) => under.has(a));
+}
+
 /**
- * Settings > Access > Approvals (R18, DESIGN-APPROVAL 6 and 9.4): the duty off (the default), for all firewalls, or for selected ones; whom it
+ * Settings > Approvals (R18, DESIGN-APPROVAL 6 and 9.4; its own area of the settings page since 1.47): the duty off (the default), for all
+ * firewalls, or for selected ones; for which kinds of change (Q-1; untick one and it is rolled out directly); whom it
  * applies to; whether the one approver of a small installation may approve their own request; how long a request stays valid. Saving sends the
  * version the form was loaded with (R23), so a change made in the meantime is reported instead of overwritten. Only `settings.write` changes
  * anything; whoever may read approvals sees the values. The server decides again.
@@ -28,6 +46,7 @@ export function ApprovalSettingsSection() {
   const { t, errorMessage, locale } = useLanguage();
   const held = usePermissions();
   const writable = useCan("settings.write");
+  const lacksWrite = useMissingPermission("settings.write");
   const confirmAction = useConfirm();
   const visible = held.loaded && (!held.known || held.permissions.has("approvals.read"));
 
@@ -45,6 +64,7 @@ export function ApprovalSettingsSection() {
   const [expiry, setExpiry] = useState("72");
   const [picked, setPicked] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
+  const [areas, setAreas] = useState<string[]>([]);
 
   const apply = useCallback((data: ApprovalSettings) => {
     clear();
@@ -54,6 +74,7 @@ export function ApprovalSettingsSection() {
     setSelfApproval(data.allow_self_approval);
     setExpiry(String(data.expiry_hours));
     setPicked([...data.host_ids].sort());
+    setAreas(underDuty(data));
   }, [clear]);
 
   useEffect(() => {
@@ -72,8 +93,10 @@ export function ApprovalSettingsSection() {
 
   const hours = Number(expiry);
   const hoursValid = Number.isInteger(hours) && hours >= MIN_EXPIRY_HOURS && hours <= MAX_EXPIRY_HOURS;
-  const payload = { mode, applies_to: appliesTo, allow_self_approval: selfApproval, expiry_hours: hoursValid ? hours : expiry, host_ids: picked };
+  const hasAreas = !!cfg && offered(cfg).length > 0;
+  const payload = { mode, applies_to: appliesTo, allow_self_approval: selfApproval, expiry_hours: hoursValid ? hours : expiry, host_ids: picked, areas };
   const dirty = useDirty(payload, cfg);
+  useUnsavedGuard(dirty);
 
   // A CARP partner of a picked firewall is included by the server; showing it as such keeps nobody from wondering why it asks too.
   const partnerOf = useMemo(() => {
@@ -82,6 +105,7 @@ export function ApprovalSettingsSection() {
   }, [hosts, picked]);
 
   const shownHosts = hosts.filter((h) => !filter.trim() || h.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  const toggleArea = (area: string) => setAreas((prev) => (prev.includes(area) ? (prev.length > 1 ? prev.filter((x) => x !== area) : prev) : APPROVAL_AREAS.filter((a) => a === area || prev.includes(a))));
   const toggleHost = (id: string) => setPicked((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id].sort()));
 
   async function save(e: React.FormEvent) {
@@ -91,16 +115,21 @@ export function ApprovalSettingsSection() {
     setNotice("");
     // Switching the duty off withdraws every open request: that is asked first, with the number the person can see in the navigation.
     if (mode === "off" && cfg.mode !== "off" && !(await confirmAction(t("approvals.settings.offConfirm"), { danger: true }))) return;
+    // Taking a kind of change out of a duty that stays on is a weakening: it is asked once, and the administrators are told (the alarm is always on).
+    const removed = hasAreas && cfg.mode !== "off" && mode !== "off" ? underDuty(cfg).filter((a) => !areas.includes(a)) : [];
+    if (removed.length > 0 && !(await confirmAction(t("approvals.settings.areasRemoveConfirm", { areas: removed.map((a) => t(`approvals.settings.area.${a}`)).join(", ") }), { danger: true }))) return;
     setSaving(true);
     try {
       const data = await api.saveApprovalSettings({
-        mode, applies_to: appliesTo, allow_self_approval: selfApproval, expiry_hours: hours, host_ids: picked, expected_version: cfg.version,
+        mode, applies_to: appliesTo, allow_self_approval: selfApproval, expiry_hours: hours, host_ids: picked, ...(hasAreas ? { areas } : {}), expected_version: cfg.version,
       });
       apply(data);
       setNotice(t("approvals.settings.saved"));
       void refreshApprovals();
     } catch (err) {
-      if (!capture(err)) setError(errorMessage(err, "common.saveFailed"));
+      const reason = err instanceof ApiError ? err.params?.reason : undefined;
+      if (capture(err)) return;
+      setError(reason === "none_left" || reason === "unknown_area" ? t(`approvals.settings.reason.${reason}`) : errorMessage(err, "common.saveFailed"));
     } finally {
       setSaving(false);
     }
@@ -154,6 +183,35 @@ export function ApprovalSettingsSection() {
 
             {mode !== "off" && (
               <>
+                {hasAreas && (
+                  <div id="approval-areas" className="scroll-mt-4 rounded-lg border border-slate-100 p-4">
+                    <Collapsible
+                      title={`${t("approvals.settings.areasTitle")}: ${areas.length === offered(cfg).length ? t("approvals.settings.areasAll") : t("approvals.settings.areasSome", { count: areas.length, total: offered(cfg).length })}`}
+                    >
+                      <div className="space-y-2">
+                        <p className="text-xs text-slate-500">{t("approvals.settings.areasHint")}</p>
+                        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200" aria-label={t("approvals.settings.areasTitle")}>
+                          {offered(cfg).map((a) => {
+                            const last = areas.length === 1 && areas.includes(a);
+                            return (
+                              <li key={a} className="flex min-h-11 items-center gap-2 px-3 text-sm">
+                                <label className="flex min-w-0 flex-1 items-center gap-2">
+                                  <input type="checkbox" checked={areas.includes(a)} disabled={last} onChange={() => toggleArea(a)} />
+                                  <span className="min-w-0 flex-1 break-words">{t(`approvals.settings.area.${a}`)}</span>
+                                </label>
+                                {last && <Tooltip content={t("approvals.settings.areasLastLocked")} focusable><span className="text-xs text-slate-500">{t("approvals.settings.areasLastLocked")}</span></Tooltip>}
+                                <InfoTip text={t(`approvals.settings.areaHint.${a}`)} size={13} />
+                              </li>
+                            );
+                          })}
+                        </ul>
+                        <p className="text-xs text-slate-500">{t("approvals.settings.areasFuture")}</p>
+                        <p className="text-xs text-slate-500">{t("approvals.settings.areasRollouts")}</p>
+                      </div>
+                    </Collapsible>
+                  </div>
+                )}
+
                 <div className="space-y-2">
                   <p className="text-sm font-medium text-slate-700">{t("approvals.settings.appliesToLabel")}</p>
                   <div role="radiogroup" aria-label={t("approvals.settings.appliesToLabel")} className="space-y-1">
@@ -176,11 +234,26 @@ export function ApprovalSettingsSection() {
                     {t("approvals.settings.approvers", { count: approvers })}
                     {selfApproval && approvers > 1 && <> {t("approvals.settings.selfApprovalInactive")}</>}
                   </p>
+                  {approvers === 0 && (
+                    <p role="status" data-testid="approver-hint" className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                      <AlertTriangle size={16} aria-hidden="true" className="shrink-0" />
+                      <span>{t("approvals.settings.noApprover")}</span>
+                      <a href="#roles" className="font-medium underline">{t("approvals.settings.noApproverRoles")}</a>
+                    </p>
+                  )}
+                  {approvers === 1 && appliesTo === "everyone" && !selfApproval && (
+                    <p role="status" data-testid="approver-hint" className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                      <AlertTriangle size={16} aria-hidden="true" className="shrink-0" />
+                      <span>{t("approvals.settings.singleApprover")}</span>
+                      <Button type="button" variant="outline" onClick={() => setSelfApproval(true)} disabled={!writable}>{t("approvals.settings.singleApproverAllow")}</Button>
+                      <span className="text-xs">{t("approvals.settings.singleApproverOr")}</span>
+                    </p>
+                  )}
                 </div>
 
                 <label className="block max-w-xs text-sm">
                   <span className="mb-1 block font-medium text-slate-700">{t("approvals.settings.expiry")}</span>
-                  <Input type="number" inputMode="numeric" min={MIN_EXPIRY_HOURS} max={MAX_EXPIRY_HOURS} step={1} value={expiry} aria-invalid={!hoursValid} onChange={(e) => setExpiry(e.target.value)} />
+                  <Input type="number" aria-label={t("approvals.settings.expiry")} inputMode="numeric" min={MIN_EXPIRY_HOURS} max={MAX_EXPIRY_HOURS} step={1} value={expiry} aria-invalid={!hoursValid} onChange={(e) => setExpiry(e.target.value)} />
                   <span className={`mt-1 block text-xs ${hoursValid ? "text-slate-500" : "text-red-700"}`}>{t("approvals.settings.expiryHint", { min: MIN_EXPIRY_HOURS, max: MAX_EXPIRY_HOURS })}</span>
                 </label>
               </>
@@ -189,7 +262,9 @@ export function ApprovalSettingsSection() {
             {conflict && <ConflictNotice conflict={conflict} onReload={async () => { setError(""); apply(await api.approvalSettings()); }} />}
             {cfg.updated_by && cfg.updated_at && <p className="text-xs text-slate-500">{t("approvals.settings.lastChange", { by: cfg.updated_by, at: new Date(cfg.updated_at).toLocaleString(locale) })}</p>}
             <div className="flex justify-end border-t border-slate-100 pt-4">
-              <Button type="submit" disabled={saving || !dirty || !hoursValid}>{t("common.save")}</Button>
+              <PermissionLock missing={lacksWrite} text={t("approvals.settings.needsWrite")}>
+                <Button type="submit" disabled={saving || !dirty || !hoursValid}>{t("common.save")}</Button>
+              </PermissionLock>
             </div>
           </fieldset>
         </form>

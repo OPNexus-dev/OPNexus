@@ -41,7 +41,8 @@ UNDOABLE_STATUS = ("applied", "unverified")
 # is always one of the eight. Every other kind (interfaces, VLANs, ...) wires the network and stays refused as ``wrong_kind``.
 OBJECT_ONLY_KINDS = frozenset({"dns_host_alias", "dns_acl", "dnsmasq_domain", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag", "kea_peer",
                                "dhcrelay_relay", "dhcrelay_dest",
-                               "kea_subnet_ddns"})      # 1.46 V2a: only a change that did not send the TSIG secret (the history masks it: ``secret``)
+                               "kea_subnet_ddns",       # 1.46 V2a: only a change that did not send the TSIG secret (the history masks it: ``secret``)
+                               "tunable", "syslog_destination"})      # 1.47 B-5: the two system kinds; the protection rules of the normal route apply to the counter-change
 UNDO_KINDS = BATCH_KINDS | OBJECT_ONLY_KINDS | SINGLETON_KINDS
 # What identifies an object besides its uuid, per kind: (fields, fields that may be empty). Two objects of a kind that agree on all fields of one of
 # these keys are duplicates of each other. A MAC address field is a list: one shared address is enough.
@@ -61,6 +62,11 @@ NATURAL_KEYS: dict[str, list[tuple[tuple[str, ...], frozenset[str]]]] = {
     "kea_peer": [(("name",), frozenset()), (("url",), frozenset())],       # name and url are each unique (network_kinds_dhcp.UNIQUE_FIELDS; 1.45 K1)
     "dhcrelay_dest": [(("name",), frozenset())],                            # 1.46 V3a: the name of a destination is unique (the model's UniqueConstraint)
     "dhcrelay_relay": [(("interface", "destination"), frozenset())],        # the same destination twice on one interface would be the same relay twice
+    # RV30: an own DHCP option and a boot entry had no key: taking a delete back twice made a real duplicate (the firewall accepts both)
+    "dnsmasq_option": [(("type", "option", "option6", "interface", "tag"), frozenset({"option", "option6", "interface", "tag"}))],
+    "dnsmasq_boot": [(("interface", "tag", "filename"), frozenset({"interface", "tag"}))],
+    "tunable": [(("tunable",), frozenset())],                               # 1.47 B-5: one own row per name (the built-in row of the same name is not looked at, see ``_listings``)
+    "syslog_destination": [(("transport", "hostname", "port"), frozenset({"port"}))],      # the same target twice only sends every line twice (syslog_guard)
 }
 # (kind, field) -> kind of the object whose uuid(s) the field holds (a comma separated list for the options of a subnet). A counter-change that
 # writes such a field must not name an object that is gone (``parent_gone``); an id this same undo adds again is fine ($ref or its old uuid).
@@ -77,7 +83,7 @@ MAX_ROWS = 100                       # as many as a batch may carry
 READ_PARALLEL = 5
 CHECK_INTERVAL = 5                   # seconds between two checks of one firewall for a batch (it reads one object per row)
 _ID_FIELD_LIMIT = 200                # characters of the field list in an answer
-_UUID = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")       # what the item route accepts: the id goes into a URL path of the firewall
+_UUID = re.compile(r"^[A-Za-z0-9_.:-]{1,64}\Z")       # what the item route accepts: the id goes into a URL path of the firewall
 
 
 def refuse(reason: str, row: int | None = None, **extra) -> HTTPException:
@@ -187,7 +193,8 @@ def _duplicate(kind: str, wanted: dict, rows: list[dict], own: str | None, touch
 async def _listings(host: OpnsenseHost, kinds: set[str]) -> dict[str, list[dict]]:
     kinds = sorted(kinds)
     lists = await asyncio.gather(*(opnsense_client.search_network_objects(host, k) for k in kinds))
-    return dict(zip(kinds, lists))
+    # A tunable: only the firewall's OWN rows count (a UUID id); the list also holds the built-in row of every name, which an own row overrides (1.47 B-5).
+    return {k: [r for r in rows if "-" in str(r.get("uuid") or "")] if k == "tunable" else rows for k, rows in zip(kinds, lists)}
 
 
 def _kinds_to_list(items: list[dict]) -> set[str]:
@@ -336,6 +343,28 @@ async def undone_by(db: AsyncSession, host: OpnsenseHost, event_id) -> bool:
     redone = {r for r in (await db.scalars(select(marked).where(
         AuditEvent.host_id == str(host.id), marked.in_(ids), AuditEvent.status.in_(UNDOABLE_STATUS), AuditEvent.kind.in_(("network", "network_batch"))))).all()}
     return bool(set(ids) - redone)
+
+
+async def undone_at(db: AsyncSession, events: list[dict]) -> dict[str, object]:
+    """``{event id: when}`` for the finished entries among ``events`` (audit rows as dicts) that a later finished entry took back (RV33: the history marks them, the Undo button
+    goes away). Same rule as ``undone_by``: an undo that was itself taken back does not count. One query for the markers, one for their own markers."""
+    ids = [str(e["id"]) for e in events if e.get("kind") in ("network", "network_batch") and e.get("status") in UNDOABLE_STATUS]
+    if not ids:
+        return {}
+    marked = AuditEvent.details["undo_of"].as_string()
+    undoers = (await db.execute(select(AuditEvent.id, AuditEvent.created_at, marked.label("target")).where(
+        marked.in_(ids), AuditEvent.status.in_(UNDOABLE_STATUS), AuditEvent.kind.in_(("network", "network_batch"))))).all()
+    if not undoers:
+        return {}
+    redone = {r for r in (await db.scalars(select(marked).where(
+        marked.in_([str(u.id) for u in undoers]), AuditEvent.status.in_(UNDOABLE_STATUS), AuditEvent.kind.in_(("network", "network_batch"))))).all()}
+    out: dict[str, object] = {}
+    for u in undoers:
+        if str(u.id) in redone:
+            continue
+        if u.target not in out or u.created_at > out[u.target]:
+            out[u.target] = u.created_at
+    return out
 
 
 def _counter_of(spec: dict) -> dict:

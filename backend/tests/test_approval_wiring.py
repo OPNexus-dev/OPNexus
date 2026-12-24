@@ -20,7 +20,7 @@ APP_DIR = pathlib.Path(app_package.__file__).parent
 GATE_CALLS = {"enforce", "enforce_bulk"}
 # calls that write to a firewall (or start a write): the gate must come before the first of them in its function
 WRITES = re.compile(r"^(deploy_\w+|undeploy_\w+|push_\w+|revert_\w+|reassert_\w+|move_rule\w*|register_account|sign_certificate_request|delete_certificate\w*"
-                    r"|delete_account|delete_certificate_request|execute|del_\w+|add_\w+|set_\w+|apply\w*|reconfigure_\w+)$")
+                    r"|delete_account|delete_certificate_request|execute|del_\w+|add_\w+|set_\w+|apply\w*|reconfigure_\w+|scramble_\w+|remove_otp|revoke_api_key)$")
 SHARED_HELPER = {"rules.deploy": "_deploy_checked"}      # the single and the bulk deploy of rules share one function
 
 
@@ -65,9 +65,9 @@ def test_every_call_names_a_key_of_the_register_and_every_key_has_exactly_one_ca
 
 def test_the_gate_is_only_called_from_the_routers():
     assert {c["file"] for c in CALLS} <= {f"routers/{name}.py" for name in (
-        "rules", "aliases", "port_forward", "one_to_one", "outbound_nat", "policy_hierarchy", "rule_order", "ipsec", "openvpn", "wireguard",
-        "certificates", "network", "network_batch", "ha_sync", "dhcp_lease_delete")}
-    assert len({c["file"] for c in CALLS}) == 15                                      # the twelve routers of DESIGN-APPROVAL 5.4, the batch change (1.44 P2-06), the sync trigger (1.45 K3) and forgetting a lease (1.46 K6)
+        "rules", "aliases", "port_forward", "one_to_one", "npt", "categories", "outbound_nat", "policy_hierarchy", "rule_order", "ipsec", "openvpn", "wireguard",
+        "certificates", "network", "network_batch", "ha_sync", "dhcp_lease_delete", "plugin_jobs", "ids_profiles", "ids_rollouts", "setting_rollouts", "baseline_fix", "fw_groups", "fw_accounts")}
+    assert len({c["file"] for c in CALLS}) == 24                                      # IDS/IPS profiles (1.47 B-3), the twelve routers of DESIGN-APPROVAL 5.4, NPTv6 (1.47 B-6), categories (1.47 B-1a), the batch change (1.44 P2-06), the sync trigger (1.45 K3) and forgetting a lease (1.46 K6)
 
 
 @pytest.mark.parametrize("key", sorted(registry.BY_KEY))
@@ -85,17 +85,19 @@ def test_the_arguments_fit_the_route(key):
     assert isinstance(call.args[1], ast.Name) and call.args[1].id == "db"
     assert len(call.args) == 3 and isinstance(call.args[2], (ast.Name, ast.Await, ast.Call)), key
     names = BY_KEY[key]["kwargs"]
-    assert ("host" in names) == (route.action == "remove"), (key, names)               # exactly the removes name the firewall they act on
-    assert ("payload" in names) == (route.kind in ("network", "network_batch", "rule_order", "ha_sync", "dhcp_lease")), (key, names)
+    assert ("host" in names) == (route.action in registry.HOST_ACTIONS), (key, names)               # exactly the removes (the revoking of a key and the undo of an IDS roll-out) name the firewall they act on
+    assert ("payload" in names) == (route.kind in ("network", "network_batch", "rule_order", "ha_sync", "dhcp_lease", "plugin_job", "ids_profile", "ids_rollout", "setting_rollout", "baseline_fix")
+                                    or (route.kind in registry.ACCOUNT_KINDS and route.action != "remove")), (key, names)
     assert names <= {"host", "payload"}
     for keyword in call.keywords:
         if keyword.arg == "host":
-            assert isinstance(keyword.value, ast.Attribute) and keyword.value.attr == "host"              # deployment.host
+            # deployment.host; the firewall accounts (1.47 B-2a) look the firewall up first and pass it by name
+            assert (isinstance(keyword.value, ast.Attribute) and keyword.value.attr == "host") or (route.kind in registry.ACCOUNT_KINDS and isinstance(keyword.value, ast.Name) and keyword.value.id == "host")
         else:
-            assert isinstance(keyword.value, ast.Name) and keyword.value.id == "payload"
-    if route.kind not in ("network", "network_batch", "rule_order", "ha_sync", "dhcp_lease") and not route.bulk:
-        assert isinstance(call.args[2], ast.Name) and call.args[2].id in ("rule", "alias", "tunnel", "instance", "group", "cert", "account", "req"), key
-    if route.kind in ("network", "network_batch", "rule_order", "ha_sync", "dhcp_lease"):
+            assert isinstance(keyword.value, ast.Name) and keyword.value.id in (("payload", "body") if route.kind in registry.ACCOUNT_KINDS else ("payload",))
+    if route.kind not in ("network", "network_batch", "rule_order", "ha_sync", "dhcp_lease", "baseline_fix", *registry.ACCOUNT_KINDS) and not route.bulk:
+        assert isinstance(call.args[2], ast.Name) and call.args[2].id in ("rule", "alias", "category", "tunnel", "instance", "group", "cert", "account", "req", "job", "profile"), key
+    if route.kind in ("network", "network_batch", "rule_order", "ha_sync", "dhcp_lease", "baseline_fix"):
         assert isinstance(call.args[2], ast.Name) and call.args[2].id == "host"
 
 
@@ -126,7 +128,10 @@ def test_nothing_that_writes_to_a_firewall_stands_after_a_missing_gate(key):
     names = {n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "") for n in after}
     if key in ("rules.bulk_deploy",):
         return                                                                                  # its writes are in the shared helper the loop calls
-    assert any(WRITES.match(n) or n in ("push_to_host", "_refuse_unacknowledged_removal", "execute", "execute_leased", "move_rule", "reassert_group_ordering") for n in names), (key, names)
+    if key == "fw_accounts.secret_ticket":
+        assert "create_ticket" in names                                                         # a ticket writes only its own row: it is the permission, the write comes later and holds the ticket
+        return
+    assert any(WRITES.match(n) or n in ("push_to_host", "_refuse_unacknowledged_removal", "execute", "execute_leased", "move_rule", "reassert_group_ordering", "start_job", "undo_deployment") for n in names), (key, names)
 
 
 def test_both_rule_deploys_go_through_the_shared_helper():

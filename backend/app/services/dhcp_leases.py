@@ -44,7 +44,7 @@ FRESH_THROTTLE_SECONDS = 30    # `/dhcp?fresh=1` reads the service detection aga
 GLOBAL_SHARE = 3               # a firewall-wide ceiling for a per-account read: one read per `interval / GLOBAL_SHARE`, whoever asks (see `claim`)
 
 BACKENDS = ("dnsmasq", "kea", "isc")
-_MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+_MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}\Z")
 
 _last_read: dict[tuple[str, str], float] = {}
 

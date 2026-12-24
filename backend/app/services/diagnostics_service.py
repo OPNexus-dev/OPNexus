@@ -17,7 +17,7 @@ from app.models.host import OpnsenseHost
 from app.services import audit_service, opnsense_client
 from app.services.opnsense_client import OpnsenseAPIError, OpnsenseDiagnosticRejected
 
-TARGET = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.:_-]{0,251}[A-Za-z0-9])?$")
+TARGET = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.:_-]{0,251}[A-Za-z0-9])?\Z")
 # At most a few probes at a time per OPNexus process, so the page cannot be used to hammer a firewall.
 _SLOTS = asyncio.Semaphore(4)
 

@@ -57,11 +57,11 @@ DELIMITERS = (",", ";", "\t")
 # Columns a file may leave out (an older export has none of them): the setting of an existing object stays as it is.
 OPTIONAL = {"dns_host": ("enabled",)}
 BOOL_COLUMNS = ("addptr", "enabled")
-MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}\Z")
 # The record types of a host override: opnsense/core src/opnsense/mvc/app/models/OPNsense/Unbound/Unbound.xml, `host/rr` OptionValues (A, AAAA, MX, TXT). The
 # `server` of an override is a NetworkField without a netmask (`NetMaskAllowed` N); the `ip` of a dnsmasq host (Dnsmasq.xml, `hosts/ip`) is one too, as a list.
 RR_TYPES = ("A", "AAAA", "MX", "TXT")
-UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z")
 NEWLINES = re.compile(r"\r\n|\r|\n")
 TRUE, FALSE = {"1", "true", "yes", "ja", "y"}, {"0", "false", "no", "nein", "n"}
 LABEL = "CSV {kind}"

@@ -35,4 +35,10 @@ describe("PageHeader", () => {
     const link = screen.getByRole("link", { name: "Back to hosts" });
     expect(link).toHaveAttribute("href", "/hosts");
   });
+
+  it("RV38: the back arrow and the info icon are not printed", () => {
+    render(<PageHeader title="Move" info="What this does" back={{ href: "/x", label: "Back" }} />);
+    expect(screen.getByRole("link", { name: "Back" }).className).toContain("print:hidden");
+    expect(screen.getByRole("heading", { level: 1 }).querySelector(".print\\:hidden")).not.toBeNull();
+  });
 });

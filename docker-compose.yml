@@ -145,6 +145,8 @@ services:
       # Leer = aus; das Backend lässt den Schalter dann nicht einschalten.
       OPNEXUS_GUI_SITES: ${OPNEXUS_GUI_SITES:-}
       GUI_GATEWAY_TOKEN: ${GUI_GATEWAY_TOKEN:-}
+      # Firewall-Konten, die OPNexus nie ändert (kommagetrennt), siehe Handbuch "Firewall-Konten".
+      FW_ACCOUNTS_PROTECTED: ${FW_ACCOUNTS_PROTECTED:-}
     volumes:
       - secrets:/data/opnsense-secrets
       - backups:/data/opnsense-backups

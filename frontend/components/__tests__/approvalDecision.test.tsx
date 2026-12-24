@@ -8,7 +8,7 @@ import { detail, plan, request } from "@/test/approvals";
 const m = vi.hoisted(() => ({
   approveApproval: vi.fn(), rejectApproval: vi.fn(), confirmRule: vi.fn(), bulkConfirmRules: vi.fn(), confirmAlias: vi.fn(), confirmOrder: vi.fn(),
   ruleManagementCheck: vi.fn(), ipsecManagementCheck: vi.fn(), bulkManagementCheck: vi.fn(), moveManagementCheck: vi.fn(),
-  approvalSummary: vi.fn(), listApprovals: vi.fn(),
+  approvalSummary: vi.fn(), listApprovals: vi.fn(), getApproval: vi.fn(),
 }));
 const confirmAnswer = vi.hoisted(() => ({ value: true, asked: [] as string[] }));
 const lang = vi.hoisted(() => ({
@@ -216,11 +216,56 @@ describe("reject", () => {
     expect(m.approveApproval).not.toHaveBeenCalled();
   });
 
+  it("does not complain about the missing reason before anything was typed, then does after the field was touched (R1 re-test)", () => {
+    open(detail({ id: "r1" }), "reject");
+    expect(screen.queryByText("approvals.reject.commentNeeded")).toBeNull();
+    const box = screen.getByRole("textbox");
+    fireEvent.change(box, { target: { value: "x" } });
+    expect(screen.queryByText("approvals.reject.commentNeeded")).toBeNull();
+    fireEvent.change(box, { target: { value: "" } });
+    const note = screen.getByText("approvals.reject.commentNeeded");
+    expect(note.className).toContain("block");          // its own line, not run together with the label ("Reason (required)A reason is required.")
+    expect(box).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("leaving the empty field, or trying Ctrl+Enter without a reason, shows the message too", () => {
+    open(detail({ id: "r1" }), "reject");
+    const box = screen.getByRole("textbox");
+    fireEvent.blur(box);
+    expect(screen.getByText("approvals.reject.commentNeeded")).toBeInTheDocument();
+  });
+
+  it("Ctrl+Enter on an empty reason shows the message and sends nothing", () => {
+    open(detail({ id: "r1" }), "reject");
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", ctrlKey: true });
+    expect(screen.getByText("approvals.reject.commentNeeded")).toBeInTheDocument();
+    expect(m.rejectApproval).not.toHaveBeenCalled();
+  });
+
   it("a reject dialog never shows the approval controls (no tick, no arming)", () => {
     open(detail({ id: "r1", route_key: "ipsec.deploy" }), "reject");
     expect(screen.queryByText("approvals.decide.vpnWarning")).toBeNull();
     expect(screen.queryByRole("button", { name: "review.armWarning" })).toBeNull();
     expect(m.ipsecManagementCheck).not.toHaveBeenCalled();
+  });
+});
+
+describe("a permission (ticket) approval", () => {
+  it("says 'Permission granted', not 'Approved and rolled out', and titles the result as the approval's", async () => {
+    m.approveApproval.mockResolvedValue(executed({}, { route_key: "fw_accounts.secret_ticket" }));
+    open(detail({ id: "t1", route_key: "fw_accounts.secret_ticket" }));
+    fireEvent.click(screen.getByRole("button", { name: "approvals.decide.ticketSubmit" }));
+    expect(await screen.findByText("approvals.result.ticketGranted")).toBeInTheDocument();
+    expect(screen.queryByText("approvals.result.executed")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "approvals.result.ticketTitle" })).toBeInTheDocument();
+  });
+
+  it("an ordinary change still reads 'Approved and rolled out'", async () => {
+    m.approveApproval.mockResolvedValue(executed());
+    open(detail({ id: "a1" }));
+    fireEvent.click(approveButton());
+    expect(await screen.findByText("approvals.result.executed")).toBeInTheDocument();
+    expect(screen.queryByText("approvals.result.ticketGranted")).toBeNull();
   });
 });
 
@@ -230,14 +275,56 @@ describe("after the roll-out", () => {
   it("a running window shows the countdown and 'Confirm now', which confirms the object", async () => {
     m.approveApproval.mockResolvedValue(executed({ summary: { deployments: [pending()] } }, { items: [{ object_kind: "rule", object_id: "r7", action: "deploy", host_id: null }] }));
     m.confirmRule.mockResolvedValue({});
+    m.getApproval.mockResolvedValue({ ...request({ id: "a1", status: "executed" }), result: { status_code: 200, summary: { deployments: [{ host_id: "h1", host_name: "fw-a", status: "success", revert_deadline: null }] } } });
     open(detail({ id: "a1" }));
     fireEvent.click(approveButton());
     await screen.findByText("approvals.result.windowOpen");
     expect(screen.getByText(/approvals.result.revertIn/)).toHaveTextContent(/1:\d\d/);
     fireEvent.click(screen.getByRole("button", { name: "approvals.result.confirmNow" }));
     await waitFor(() => expect(m.confirmRule).toHaveBeenCalledWith("r7"));
-    await screen.findByText("approvals.result.confirmed");
+    // RV15a H1: "confirmed" is what the server says after the call, not a flag set by the click
+    await waitFor(() => expect(m.getApproval).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "approvals.result.confirmNow" })).toBeNull());
+    expect(screen.queryByText("approvals.result.windowOpen")).toBeNull();
+  });
+
+  it("H1: after 'Confirm now' the result is read again, and a window that ran out in between shows 'taken back', never a green 'confirmed'", async () => {
+    m.approveApproval.mockResolvedValue(executed({ summary: { deployments: [pending()] } }, { id: "a1", items: [{ object_kind: "rule", object_id: "r7", action: "deploy", host_id: null }] }));
+    m.confirmRule.mockResolvedValue({});      // the server answers 200 even for a window that has run out
+    m.getApproval.mockResolvedValue({ ...request({ id: "a1", status: "executed" }), result: { status_code: 200, summary: { deployments: [{ host_id: "h1", host_name: "fw-a", status: "reverted", revert_deadline: null }] } } });
+    open(detail({ id: "a1" }));
+    fireEvent.click(approveButton());
+    fireEvent.click(await screen.findByRole("button", { name: "approvals.result.confirmNow" }));
+    await waitFor(() => expect(m.getApproval).toHaveBeenCalled());
+    await screen.findByText("reverted");      // the label of the status comes from the server's answer (the mock t returns the key)
+    expect(screen.queryByText("approvals.result.confirmed")).toBeNull();
     expect(screen.queryByRole("button", { name: "approvals.result.confirmNow" })).toBeNull();
+  });
+
+  it("H1: at 0:00 the button is gone and the dialog says the window ran out (the server takes the change back)", async () => {
+    const expired = { host_id: "h1", host_name: "fw-a", status: "pending", revert_deadline: new Date(Date.now() - 1000).toISOString() };
+    m.approveApproval.mockResolvedValue(executed({ summary: { deployments: [expired] } }, { items: [{ object_kind: "rule", object_id: "r7", action: "deploy", host_id: null }] }));
+    open(detail({ id: "a1" }));
+    fireEvent.click(approveButton());
+    await screen.findByText("approvals.result.windowRanOut");
+    expect(screen.queryByRole("button", { name: "approvals.result.confirmNow" })).toBeNull();
+    expect(screen.getByText("approvals.result.status.ranOut")).toBeInTheDocument();
+  });
+
+  it("H1: while a firewall is pending the dialog reads the result again every 5 seconds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      m.approveApproval.mockResolvedValue(executed({ summary: { deployments: [pending(30)] } }, { id: "a1" }));
+      m.getApproval.mockResolvedValue({ ...request({ id: "a1", status: "executed" }), result: { status_code: 200, summary: { deployments: [pending(30)] } } });
+      open(detail({ id: "a1" }));
+      fireEvent.click(approveButton());
+      await screen.findByText("approvals.result.windowOpen");
+      expect(m.getApproval).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+      expect(m.getApproval).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+      expect(m.getApproval).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
   });
 
   it("a firewall that refused the change is not announced as a success: warning banner and the reason of the firewall (V-03)", async () => {

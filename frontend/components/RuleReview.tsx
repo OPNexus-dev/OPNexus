@@ -9,14 +9,22 @@ import { OverlapHint } from "@/components/OverlapHint";
 import { ManagementGuardHint, ManagementGuardState, NO_GUARD, guardAcknowledged, guardPending } from "@/components/ManagementGuardHint";
 import { DeployCommentField, useDeployCommentRequired } from "@/components/DeployCommentField";
 import { Button } from "@/components/ui/Button";
+import { useCan } from "@/lib/usePermissions";
+import { WriteLock } from "@/components/ui/WriteLock";
 import { Modal } from "@/components/ui/Modal";
+import { deployToast } from "@/lib/deployOutcome";
 import { useToast } from "@/components/ui/Toast";
+import { categoryCell } from "@/lib/categoryAssign";
+import { useCategories } from "@/lib/useCategories";
 import { useLanguage } from "@/components/LanguageProvider";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 
 import { Loading } from "@/components/ui/Loading";
+import { reviewValue } from "@/lib/reviewValue";
+import { badAliasNames } from "@/lib/aliasName";
+import { reviewActionClass } from "@/lib/firewallTwins";
 export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChanged }: {
   rule: Rule; mode: "preview" | "history"; onClose: () => void;
   onDeployed: () => void; onChanged: () => void; onRestore: (snapshot: RuleCreate) => void;
@@ -38,9 +46,15 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
   const toast = useToast();
   const { t, ts, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
-  const approval = useApproval();
-  const needsApproval = approval.requires(plan?.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id));
+  const approval = useApproval({ onAsk: () => setBusy(false) });
+  const canDeploy = useCan("policy.deploy");
+  const needsApproval = approval.requires(plan?.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id), "policy");
+  const categories = useCategories();
+  const cell = (field: string, value: string | null) => (field === "categories" ? categoryCell(value, categories.byId) : reviewValue(t, field, value, value ?? undefined));
   const fieldLabel = (field: string) => (`fields.${field}` !== t(`fields.${field}`) ? t(`fields.${field}`) : field);
+  // A source, destination or port that looks like the name of an alias but cannot be one (it starts with a digit) is refused by the firewall only at the roll-out: say so here, amber, without blocking (RV21b U4).
+  const badNames = (["source_net", "destination_net", "source_port", "destination_port"] as const)
+    .map((field) => ({ field, names: badAliasNames(rule[field], field.endsWith("port") ? "port" : "address") })).filter((x) => x.names.length > 0);
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -66,8 +80,8 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
   async function push() {
     if (!plan) return;
     setBusy(true); setError(null);
-    try { const out = await approval.guard(() => api.deployRule(rule.id, plan.token, guardAcknowledged(guard), comment)); if (out.pending) return; toast.show(t("review.rule.deployed", { name: rule.description }), "success"); onDeployed(); }
-    catch (e) { setError(errorMessage(e, "review.pushFailed")); setPlan(null); }
+    try { const out = await approval.guard(() => api.deployRule(rule.id, plan.token, guardAcknowledged(guard), comment)); if (out.pending) return; deployToast(toast, t, t("review.rule.deployed", { name: rule.description }), out.value); onDeployed(); }
+    catch (e) { setError(errorMessage(e, "review.pushFailed")); setPlan(null); onChanged(); }
     finally { setBusy(false); }
   }
   async function act(host: RulePreview["hosts"][number], action: "remove" | "rollback") {
@@ -105,30 +119,32 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
     {plan && <div className="space-y-4">
       <p className="text-sm text-slate-500">{ts(plan.basis)}</p>
       {plan.warnings.map(w => <p key={w} className="rounded-lg bg-flame-50 p-3 text-sm text-flame-800">{ts(w)}</p>)}
+      {mode === "preview" && badNames.map((b) => <p key={b.field} data-testid="bad-alias-name" className="rounded-lg bg-flame-50 p-3 text-sm text-flame-800">{t(b.field.endsWith("port") ? "review.rule.badAliasPort" : "review.rule.badAliasAddress", { field: fieldLabel(b.field), names: b.names.join(", ") })}</p>)}
+      {(plan.category_blocks ?? []).map((b) => <p key={`${b.code}-${JSON.stringify(b.params)}`} role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{t(`network.blocks.${b.code}`, (b.params ?? {}) as Record<string, string | number>)}</p>)}
       {mode === "preview" && plan.hosts.length > 0 && <OverlapHint ruleId={rule.id} />}
       {mode === "preview" && plan.hosts.length > 0 && plan.can_deploy && <ManagementGuardHint ruleId={rule.id} onChange={onGuard} />}
       {plan.hosts.length === 0 && <div className="space-y-2"><p className="text-sm text-slate-500">{t("review.rule.noTargets")}</p><Button onClick={() => onRestore(rule)}>{t("review.assignTargets")}</Button></div>}
       {plan.hosts.map(h => <div key={h.host_id} className="rounded-xl border border-slate-200 p-3">
-        <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{h.host_name}</strong><span className="text-sky-700">{t(`review.actions.${h.action}`)}</span></div>
+        <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{h.host_name}</strong><span className={reviewActionClass(h.action)}>{t(`review.actions.${h.action}`)}</span></div>
         {h.message && <p className="mt-2 break-words text-sm text-red-700">{ts(h.message)}</p>}
-        {h.can_remove && <Button className="mt-3" variant="danger" disabled={busy || loading} onClick={() => act(h, "remove")}>{t("review.removeFromHost")}</Button>}
-        {h.can_retry_rollback && <Button className="mt-3" variant="secondary" disabled={busy || loading} onClick={() => act(h, "rollback")}>{t("review.retryRollback")}</Button>}
+        {h.can_remove && <WriteLock permission="policy.deploy"><Button className="mt-3" variant="danger" disabled={busy || loading || !canDeploy} onClick={() => act(h, "remove")}>{t("review.removeFromHost")}</Button></WriteLock>}
+        {h.can_retry_rollback && <WriteLock permission="policy.deploy"><Button className="mt-3" variant="secondary" disabled={busy || loading || !canDeploy} onClick={() => act(h, "rollback")}>{t("review.retryRollback")}</Button></WriteLock>}
         {(h.action === "disabled" || (h.action === "retained" && !h.can_remove && !h.can_retry_rollback)) && <p className="mt-2 text-sm text-slate-500">{t("review.actionsRequireHost")} <Link className="text-sky-700 underline" href={`/hosts/${h.host_id}`}>{t("review.viewHost")}</Link></p>}
         {h.changes.length > 0 && h.action !== "disabled" && <table className="mt-3 w-full table-fixed text-left text-xs"><thead><tr className="text-slate-400"><th className="w-1/3">{t("review.colField")}</th><th>{t("review.colBefore")}</th><th>{t("review.colDraft")}</th></tr></thead><tbody>
-          {h.changes.map(c => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-2 pr-2">{fieldLabel(c.field)}</td><td className="break-words pr-2 text-slate-500">{c.before ?? "—"}</td><td className="break-words text-blue-800">{c.after || "—"}</td></tr>)}
+          {h.changes.map(c => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-2 pr-2">{fieldLabel(c.field)}</td><td className="break-words pr-2 text-slate-500">{cell(c.field, c.before) || "—"}</td><td className="break-words text-blue-800">{cell(c.field, c.after) || "—"}</td></tr>)}
         </tbody></table>}
       </div>)}
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
-      {plan.can_deploy && <div className="space-y-2"><DeployCommentField value={comment} onChange={setComment} required={commentRequired} disabled={busy} /><Button disabled={busy || loading || guardPending(guard) || (commentRequired && !comment.trim())} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : "review.deployNow")}</Button><p className="flex items-center gap-1.5 text-xs text-slate-500">{t("review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
+      {plan.can_deploy && <div className="space-y-2"><DeployCommentField value={comment} onChange={setComment} required={commentRequired} disabled={busy} /><WriteLock permission="policy.deploy"><Button disabled={busy || loading || guardPending(guard) || (commentRequired && !comment.trim()) || !canDeploy} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : "review.deployNow")}</Button></WriteLock><p className="flex items-center gap-1.5 text-xs text-slate-500">{t(needsApproval ? "approvals.pushShort" : "review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
     </div>}
     {mode === "history" && !loading && draftPlan && <section className="mb-4 space-y-2" aria-label={t("review.rule.draftVsDeployed")}>
       <p className="text-sm font-medium text-slate-700">{t("review.rule.draftVsDeployed")}</p>
       {draftPlan.hosts.every((h) => h.changes.length === 0 || h.action === "disabled")
         ? <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t(draftPlan.hosts.length === 0 ? "review.rule.noTargets" : "review.rule.draftEqualsDeployed")}</p>
         : draftPlan.hosts.filter((h) => h.changes.length > 0 && h.action !== "disabled").map((h) => <div key={h.host_id} className="rounded-xl border border-slate-200 p-3">
-            <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{h.host_name}</strong><span className="text-sky-700">{t(`review.actions.${h.action}`)}</span></div>
+            <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{h.host_name}</strong><span className={reviewActionClass(h.action)}>{t(`review.actions.${h.action}`)}</span></div>
             <table className="mt-2 w-full table-fixed text-left text-xs"><thead><tr className="text-slate-400"><th className="w-1/3">{t("review.colField")}</th><th>{t("review.colDeployed")}</th><th>{t("review.colDraft")}</th></tr></thead><tbody>
-              {h.changes.map((c) => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-2 pr-2">{fieldLabel(c.field)}</td><td className="break-words pr-2 text-slate-500">{c.before ?? "—"}</td><td className="break-words text-blue-800">{c.after || "—"}</td></tr>)}
+              {h.changes.map((c) => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-2 pr-2">{fieldLabel(c.field)}</td><td className="break-words pr-2 text-slate-500">{cell(c.field, c.before) || "—"}</td><td className="break-words text-blue-800">{cell(c.field, c.after) || "—"}</td></tr>)}
             </tbody></table>
           </div>)}
     </section>}

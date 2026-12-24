@@ -20,8 +20,8 @@ from app.models.host import OpnsenseHost
 from app.models.alias import FirewallAlias
 from app.models.alias_deployment import AliasDeployment
 from app.services.audit_service import tracked_rollback
-from app.services import opnsense_client, variables_service
-from app.services.deploy_flow import push_to_host
+from app.services import category_wire, opnsense_client, variables_service
+from app.services.deploy_flow import push_to_host, reassert_push
 from app.services.opnsense_client import OpnsenseAmbiguousError, OpnsenseAPIError
 
 
@@ -85,6 +85,7 @@ def _base_payload(alias: FirewallAlias) -> dict:
         "type": alias.type,
         "content": alias.content,
         "description": alias.description,
+        **category_wire.payload_part(alias),   # only while the alias manages its categories; the central ids, translated per firewall when written
     }
 
 
@@ -108,10 +109,11 @@ async def _deploy_to_host(db: AsyncSession, alias: FirewallAlias, host: Opnsense
     prior_live_payload = existing.last_payload if existing else None
 
     async def write(uuid_):
+        wire, _ = await category_wire.wire_payload(db, host, payload)      # the category UUIDs of THIS firewall; the payload itself stays central
         if uuid_:
-            await opnsense_client.set_alias_item(host, uuid_, payload)
+            await opnsense_client.set_alias_item(host, uuid_, wire)
             return uuid_
-        result = await opnsense_client.add_alias_item(host, payload)
+        result = await opnsense_client.add_alias_item(host, wire)
         new_uuid = result.get("uuid") if isinstance(result, dict) else None
         if not new_uuid:
             raise OpnsenseAmbiguousError("Firewall hat keine Alias-UUID zurückgegeben; Stand manuell prüfen")
@@ -124,6 +126,21 @@ async def _deploy_to_host(db: AsyncSession, alias: FirewallAlias, host: Opnsense
         write=write, apply=lambda: opnsense_client.reconfigure_aliases(host),
     )
     return deployment
+
+
+
+async def reassert_to_host(db: AsyncSession, obj: FirewallAlias, host: OpnsenseHost) -> tuple[AliasDeployment, bool]:
+    """1.47 A-12: puts the state OPNexus last rolled out back on THIS firewall after it was changed by hand there. ``(deployment, written)``; nothing is
+    written when the firewall already says the same. Not ``_deploy_to_host``: that one skips the write when ``last_payload`` equals what it would send,
+    and it would take a revert back to ``last_payload``; here the revert goes back to what the firewall had (see ``deploy_flow.reassert_push``).
+    The checks in front of the push (maintenance, management path, sync receiver) are those of ``checked_deploy.reassert_checked``."""
+    existing = await db.scalar(select(AliasDeployment).where(AliasDeployment.alias_id == obj.id, AliasDeployment.host_id == host.id))
+    async def set_item(uuid_, payload):
+        wire, _ = await category_wire.wire_payload(db, host, payload)      # B-1b: the central category ids become the UUIDs of THIS firewall (nothing changes without the key)
+        return await opnsense_client.set_alias_item(host, uuid_, wire)
+
+    return await reassert_push(
+        db, kind="alias", existing=existing, uuid_attr="opnsense_alias_uuid", host=host, set_item=set_item, apply=lambda: opnsense_client.reconfigure_aliases(host))
 
 
 async def deploy_alias(db: AsyncSession, alias: FirewallAlias, hosts: list[OpnsenseHost]) -> list[AliasDeployment]:
@@ -224,11 +241,13 @@ async def revert_alias_deployment(db: AsyncSession, deployment: AliasDeployment)
                 await opnsense_client.reconfigure_aliases(host)
             await db.delete(deployment)
         else:
-            await opnsense_client.set_alias_item(host, deployment.opnsense_alias_uuid, deployment.previous_payload)
+            # A category that has gone from the firewall since is left out (a label never fails a rollback) and named in the message.
+            wire, missing = await category_wire.wire_payload(db, host, deployment.previous_payload, lenient=True)
+            await opnsense_client.set_alias_item(host, deployment.opnsense_alias_uuid, wire)
             await opnsense_client.reconfigure_aliases(host)
             deployment.last_payload = deployment.previous_payload
             deployment.status = "reverted"
-            deployment.message = None
+            deployment.message = f"Zurückgenommen ohne die Kategorie {', '.join(missing)} (nicht mehr auf der Firewall)" if missing else None
             deployment.revert_deadline = None
         return True
     except OpnsenseAPIError as exc:

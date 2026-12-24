@@ -7,6 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
 from app.models.config_key import config_key_column, register_config_key
+from app.models.category import rule_categories
 from app.models.rule_target import rule_targets
 from app.models.policy import rule_groups
 
@@ -35,6 +36,9 @@ class FirewallRule(Base):
     # Where a NEW rule lands in the firewall's rule list: "end" (OPNsense default: behind all existing rules of its
     # priority group) or "top" (in front of them, moveRuleBefore). A block rule behind a pass-any rule never matches.
     placement: Mapped[str] = mapped_column(String(8), default="end", server_default="end")
+    # Categories (1.47, B-1b). While ``categories_managed`` is false OPNexus never sends the field to a firewall: categories set by hand there stay
+    # as they are and the payload of the rule is what it was before categories existed. True (also with no category: "none") = OPNexus owns the field.
+    categories_managed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
@@ -46,6 +50,7 @@ class FirewallRule(Base):
 
     targets: Mapped[list["OpnsenseHost"]] = relationship("OpnsenseHost", secondary=rule_targets)
     groups: Mapped[list["DeviceGroup"]] = relationship("DeviceGroup", secondary=rule_groups)
+    categories: Mapped[list["FirewallCategory"]] = relationship("FirewallCategory", secondary=rule_categories, lazy="selectin", order_by="FirewallCategory.name")
     deployments: Mapped[list["RuleDeployment"]] = relationship(
         "RuleDeployment", back_populates="rule", cascade="all, delete-orphan"
     )

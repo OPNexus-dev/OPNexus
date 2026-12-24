@@ -10,8 +10,12 @@ import { ManagementGuardHint, ManagementGuardState, NO_GUARD } from "@/component
 import { DeployCommentField, useDeployCommentRequired } from "@/components/DeployCommentField";
 import { useToast } from "@/components/ui/Toast";
 import { useApproval } from "@/components/ApprovalRequestDialog";
+import { WriteLock } from "@/components/ui/WriteLock";
+import { useCan } from "@/lib/usePermissions";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useEffect, useState } from "react";
+import { reviewValue } from "@/lib/reviewValue";
+import { reviewActionClass } from "@/lib/firewallTwins";
 
 type Loaded = { rule: Rule; plan: RulePreview | null; error: string | null };
 
@@ -62,8 +66,9 @@ export function BulkDeployModal({ rules: initialRules, onClose, onDone }: { rule
   const unacknowledged = deployable.filter((l) => guards[l.rule.id]?.risk === "blocks" && !guards[l.rule.id]?.acknowledged).length
     + (togetherBlocks && !together.acknowledged ? 1 : 0);
   const byId = new Map(rules.map((r) => [r.id, r]));
-  const approval = useApproval();
-  const needsApproval = approval.requires(deployable.flatMap((l) => l.plan!.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id)));
+  const approval = useApproval({ onAsk: () => setBusy(false) });
+  const canDeploy = useCan("policy.deploy");
+  const needsApproval = approval.requires(deployable.flatMap((l) => l.plan!.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id)), "policy");
 
   async function deploy() {
     setBusy(true); setError(null);
@@ -84,7 +89,9 @@ export function BulkDeployModal({ rules: initialRules, onClose, onDone }: { rule
     try {
       const ids = result.results.filter((r) => r.status === "deployed").map((r) => r.rule_id);
       const done = await api.bulkConfirmRules(ids);
-      toast.show(t("rules.bulk.confirmedAll", { count: done.confirmed }), "success");
+      const skipped = done.results.filter((r) => r.status !== "deployed").length;
+      if (skipped > 0) toast.show(t("rules.bulk.confirmedSome", { ok: done.results.length - skipped, skipped }), "danger", 10000);   // 200 also for a window that ran out
+      else toast.show(t("rules.bulk.confirmedAll", { count: done.confirmed }), "success");
       onDone();
       onClose();
     } catch (e) { setError(errorMessage(e, "rules.confirmFailed")); }
@@ -103,18 +110,20 @@ export function BulkDeployModal({ rules: initialRules, onClose, onDone }: { rule
         {loaded !== null && <div className="space-y-3">
           {loaded.map(({ rule, plan, error: loadError }) => {
             const eligible = !!plan?.can_deploy;
+            // A rule that is already in sync is not a problem: a calm badge, not the one of a rule that cannot be rolled out (RV18a, O2).
+            const inSync = !!plan && !eligible && plan.warnings.length === 0 && !loadError;
             return (
               <div key={rule.id} className={`rounded-xl border p-3 ${eligible ? "border-slate-200" : "border-slate-100 opacity-80"}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                   <strong className="break-words">{rule.description}</strong>
-                  {!eligible && <Badge tone="neutral">{t("rules.bulk.notDeployable")}</Badge>}
+                  {!eligible && <Badge tone="neutral">{t(inSync ? "rules.bulk.inSync" : "rules.bulk.notDeployable")}</Badge>}
                 </div>
                 {loadError && <p className="mt-2 text-sm text-red-700">{t("rules.bulk.previewFailed", { error: loadError })}</p>}
                 {plan && !eligible && plan.warnings.length === 0 && <p className="mt-2 text-sm text-slate-500">{t("rules.bulk.noChange")}</p>}
                 {plan && plan.warnings.map((w) => <p key={w} className="mt-2 rounded-lg bg-flame-50 p-2 text-sm text-flame-800">{ts(w)}</p>)}
                 {plan && eligible && <>
                   <ul className="mt-2 space-y-1 text-sm">
-                    {plan.hosts.map((h) => <li key={h.host_id} className="flex justify-between gap-2"><span>{h.host_name}</span><span className="text-sky-700">{t(`review.actions.${h.action}`)}</span></li>)}
+                    {plan.hosts.map((h) => <li key={h.host_id} className="flex justify-between gap-2"><span>{h.host_name}</span><span className={reviewActionClass(h.action)}>{t(`review.actions.${h.action}`)}</span></li>)}
                   </ul>
                   <div className="mt-2"><OverlapHint ruleId={rule.id} compact /></div>
                   <div className="mt-2"><ManagementGuardHint ruleId={rule.id} compact onChange={setGuard(rule.id)} /></div>
@@ -124,7 +133,7 @@ export function BulkDeployModal({ rules: initialRules, onClose, onDone }: { rule
                       <table key={h.host_id} className="mt-2 w-full table-fixed text-left text-xs">
                         <caption className="mb-1 text-left font-medium text-slate-600">{h.host_name}</caption>
                         <thead><tr className="text-slate-400"><th className="w-1/3">{t("review.colField")}</th><th>{t("review.colBefore")}</th><th>{t("review.colDraft")}</th></tr></thead>
-                        <tbody>{h.changes.map((c) => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-1.5 pr-2">{fieldLabel(c.field)}</td><td className="break-words pr-2 text-slate-500">{c.before ?? "—"}</td><td className="break-words text-blue-800">{c.after || "—"}</td></tr>)}</tbody>
+                        <tbody>{h.changes.map((c) => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-1.5 pr-2">{fieldLabel(c.field)}</td><td className="break-words pr-2 text-slate-500">{reviewValue(t, c.field, c.before, c.before ?? "—")}</td><td className="break-words text-blue-800">{reviewValue(t, c.field, c.after, c.after || "—")}</td></tr>)}</tbody>
                       </table>
                     ))}
                   </details>
@@ -138,11 +147,11 @@ export function BulkDeployModal({ rules: initialRules, onClose, onDone }: { rule
           {deployable.length > 0 && <DeployCommentField value={comment} onChange={setComment} required={commentRequired} disabled={busy} />}
           <p className="text-sm text-slate-600">{deployable.length === 0 ? t("rules.bulk.nothingToDeploy") : t("rules.bulk.willDeploy", { count: deployable.length, total: loaded.length })}</p>
           <div className="flex flex-wrap gap-2">
-            <Button disabled={busy || deployable.length === 0 || unacknowledged > 0 || (commentRequired && !comment.trim())} loading={busy} onClick={deploy}>{busy ? t(needsApproval ? "approvals.requesting" : "rules.bulk.deploying") : needsApproval ? t("approvals.requestButton") : t("rules.bulk.deploy", { count: deployable.length })}</Button>
+            <WriteLock permission="policy.deploy"><Button disabled={!canDeploy || busy || deployable.length === 0 || unacknowledged > 0 || (commentRequired && !comment.trim())} loading={busy} onClick={deploy}>{busy ? t(needsApproval ? "approvals.requesting" : "rules.bulk.deploying") : needsApproval ? t("approvals.requestButton") : t("rules.bulk.deploy", { count: deployable.length })}</Button></WriteLock>
             <Button variant="ghost" disabled={busy} onClick={onClose}>{t("rules.bulk.close")}</Button>
           </div>
           {unacknowledged > 0 && <p className="text-xs text-red-700">{t("rules.management.needsAck")}</p>}
-          <p className="text-xs text-slate-500">{t("review.pushShort")}</p>
+          <p className="text-xs text-slate-500">{t(needsApproval ? "approvals.pushShort" : "review.pushShort")}</p>
         </div>}
       </>}
 

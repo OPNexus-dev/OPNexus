@@ -32,6 +32,8 @@ from app.models.alias import FirewallAlias
 from app.models.alias_deployment import AliasDeployment
 from app.models.host import OpnsenseHost
 from app.models.one_to_one import OneToOneRule
+from app.models.category import CategoryDeployment, FirewallCategory
+from app.models.npt import NptDeployment, NptRule
 from app.models.one_to_one_deployment import OneToOneDeployment
 from app.models.outbound_nat import OutboundNatRule
 from app.models.outbound_nat_deployment import OutboundNatDeployment
@@ -43,11 +45,15 @@ from app.models.port_forward import PortForwardRule
 from app.models.port_forward_deployment import PortForwardDeployment
 from app.models.rule import FirewallRule
 from app.models.rule_deployment import RuleDeployment
-from app.services import alias_policy_service, audit_service, capacity_check, management_guard, one_to_one_policy_service
-from app.services import outbound_nat_policy_service, policy_service, port_forward_policy_service, rule_management_guard_service
+from app.services import alias_policy_service, audit_service, capacity_check, category_policy_service, category_wire, ha_sync_service, management_guard, npt_policy_service, one_to_one_policy_service
+from app.services import firewall_twin_service, outbound_nat_policy_service, policy_service, port_forward_policy_service, rule_management_guard_service
+from app.services import alias_deploy_service, npt_deploy_service, one_to_one_deploy_service, outbound_nat_deploy_service, port_forward_deploy_service, rule_deploy_service
 from app.services.alias_deploy_service import deploy_alias
+from app.services.category_deploy_service import deploy_category
+from app.services.opnsense_client import OpnsenseAPIError
 from app.services.alias_service import check_alias_consistency, describe_alias_contents, ensure_aliases_settled
 from app.services.interface_service import check_interface_consistency, role_targets
+from app.services.npt_deploy_service import _build_payload as _npt_payload, deploy_npt
 from app.services.one_to_one_deploy_service import _build_payload as _one_to_one_payload, deploy_one_to_one
 from app.services.outbound_nat_deploy_service import _build_payload as _outbound_nat_payload, deploy_outbound_nat
 from app.services.outbound_nat_mode import require_manual_mode
@@ -87,6 +93,14 @@ def port_forward_load_options() -> list:
 
 def one_to_one_load_options() -> list:
     return _options(OneToOneRule, OneToOneDeployment)
+
+
+def npt_load_options() -> list:
+    return _options(NptRule, NptDeployment)
+
+
+def category_load_options() -> list:
+    return _options(FirewallCategory, CategoryDeployment)
 
 
 def outbound_nat_load_options() -> list:
@@ -130,6 +144,23 @@ async def load_one_to_one(db: AsyncSession, rule_id: uuid.UUID) -> OneToOneRule:
         raise api_error(404, ErrorCode.ERROR_1_1_NAT_REGEL_NICHT_GEFUNDEN)
     await hydrate_hierarchy_targets(db, [rule])
     return rule
+
+
+async def load_npt(db: AsyncSession, rule_id: uuid.UUID) -> NptRule:
+    await policy_lock(db)
+    rule = await db.get(NptRule, rule_id, options=npt_load_options())
+    if not rule:
+        raise api_error(404, ErrorCode.NPT_NOT_FOUND)
+    await hydrate_hierarchy_targets(db, [rule])
+    return rule
+
+
+async def load_category(db: AsyncSession, category_id: uuid.UUID) -> FirewallCategory:
+    await policy_lock(db)
+    category = await db.get(FirewallCategory, category_id, options=category_load_options())
+    if not category:
+        raise api_error(404, ErrorCode.CATEGORY_NOT_FOUND)
+    return category
 
 
 async def load_outbound_nat(db: AsyncSession, rule_id: uuid.UUID) -> OutboundNatRule:
@@ -182,6 +213,9 @@ class Kind:
     guard: Callable[[AsyncSession, Any, list], Awaitable[dict]] | None = None  # R12, the answer of the management-path check (fresh)
     takes_comment: bool = False                                              # R4: the comment of the deploy, mandatory when the admin says so
     clears_ack: bool = False                                                 # the acknowledgement is spent after the push (the next rule of a bulk run)
+    extra_interfaces: tuple[str, ...] = ()                                   # further attributes that name an interface: must mean the same on every target (NPT: trackif)
+    ha_sync_item: str | None = None                                          # the HA sync item that copies this kind: a target that only RECEIVES it is refused (NPT: "nat")
+    categories: bool = False                                                 # may carry categories (1.47 B-1b): each must be rolled out (and confirmed) on every firewall pushed to
 
 
 RULE = Kind(
@@ -189,12 +223,12 @@ RULE = Kind(
     lambda db, e, hosts: deploy_rule(db, e, hosts), ErrorCode.REGEL_HAT_KEINE_ZIEL_HOSTS,
     payload_builder=_rule_payload,
     fields=(("Source", "source_net"), ("Destination", "destination_net"), ("Source-Port", "source_port"), ("Destination-Port", "destination_port")),
-    guard=lambda db, e, hosts: rule_management_guard_service.check_rule(db, e, hosts, fresh=True), takes_comment=True, clears_ack=True)
+    guard=lambda db, e, hosts: rule_management_guard_service.check_rule(db, e, hosts, fresh=True), takes_comment=True, clears_ack=True, categories=True)
 
 ALIAS = Kind(
     "alias", lambda db, i: load_alias(db, i), lambda e, g: alias_policy_service.preview(e), lambda e, g: effective_hosts(e),
     lambda db, e, hosts: deploy_alias(db, e, hosts), ErrorCode.ALIAS_HAT_KEINE_ZIEL_HOSTS,
-    capacity=True, guard=lambda db, e, hosts: rule_management_guard_service.check_alias(db, e, hosts, fresh=True))
+    capacity=True, guard=lambda db, e, hosts: rule_management_guard_service.check_alias(db, e, hosts, fresh=True), categories=True)
 
 PORT_FORWARD = Kind(
     "port_forward", lambda db, i: load_port_forward(db, i), lambda e, g: port_forward_policy_service.preview(e), lambda e, g: effective_hosts(e),
@@ -210,6 +244,19 @@ ONE_TO_ONE = Kind(
     fields=(("Source", "source_net"), ("Destination", "destination_net"), ("Externes Netz", "external")),
     guard=lambda db, e, hosts: rule_management_guard_service.check_one_to_one(db, e, hosts, fresh=True))
 
+NPT = Kind(
+    "npt", lambda db, i: load_npt(db, i), lambda e, g: npt_policy_service.preview(e), lambda e, g: effective_hosts(e),
+    lambda db, e, hosts: deploy_npt(db, e, hosts), ErrorCode.REGEL_HAT_KEINE_ZIEL_HOSTS,
+    payload_builder=_npt_payload,
+    fields=(("Internes Präfix", "source_net"), ("Externes Präfix", "destination_net")),
+    guard=lambda db, e, hosts: rule_management_guard_service.check_npt(db, e, hosts, fresh=True),
+    extra_interfaces=("trackif",), ha_sync_item=ha_sync_service.NAT)
+
+CATEGORY = Kind(
+    "category", lambda db, i: load_category(db, i), lambda e, g: category_policy_service.preview(e), lambda e, g: effective_hosts(e),
+    lambda db, e, hosts: deploy_category(db, e, hosts), ErrorCode.CATEGORY_NO_TARGETS,
+    ha_sync_item=ha_sync_service.CATEGORIES)
+
 OUTBOUND_NAT = Kind(
     "outbound_nat", lambda db, i: load_outbound_nat(db, i), lambda e, g: outbound_nat_policy_service.preview(e), lambda e, g: effective_hosts(e),
     lambda db, e, hosts: deploy_outbound_nat(db, e, hosts), ErrorCode.REGEL_HAT_KEINE_ZIEL_HOSTS,
@@ -223,7 +270,7 @@ HIERARCHY_RULE = Kind(
     fields=(("Source", "source_net"), ("Destination", "destination_net"), ("Source-Port", "source_port"), ("Destination-Port", "destination_port")),
     guard=lambda db, e, hosts: rule_management_guard_service.check_hierarchy_rule(db, e, hosts, fresh=True))
 
-KINDS: dict[str, Kind] = {k.name: k for k in (RULE, ALIAS, PORT_FORWARD, ONE_TO_ONE, OUTBOUND_NAT, HIERARCHY_RULE)}
+KINDS: dict[str, Kind] = {k.name: k for k in (RULE, ALIAS, PORT_FORWARD, ONE_TO_ONE, NPT, CATEGORY, OUTBOUND_NAT, HIERARCHY_RULE)}
 
 
 def _hierarchy_preview(rule, groups):
@@ -293,8 +340,12 @@ async def deploy_checked(db: AsyncSession, kind: Kind, object_id: uuid.UUID, *, 
             await require_manual_mode(host)
     if kind.fields:
         if len(targets) > 1:
-            await _ensure_equal_on_all(targets, entity, kind.fields)
+            await _ensure_equal_on_all(targets, entity, kind.fields, kind.extra_interfaces)
         await ensure_aliases_settled(db, pushed, [getattr(entity, attr) for _label, attr in kind.fields])
+    if kind.categories:
+        await category_wire.ensure_settled(db, entity, pushed)      # every category of the object is on every firewall it is written to (no read, no write)
+    if kind.ha_sync_item:
+        await _ensure_no_sync_receiver(db, kind.ha_sync_item, pushed, targets)
     if kind.capacity:
         # The tables of a firewall hold a limited number of entries: a sure overflow is refused (R19, no override). Read again.
         await capacity_check.enforce_alias(db, entity, pushed)
@@ -307,8 +358,13 @@ async def deploy_checked(db: AsyncSession, kind: Kind, object_id: uuid.UUID, *, 
         audit_ctx = audit_service.context.get()
         if audit_ctx is not None:
             audit_ctx["comment"] = comment   # picked up by the deployment audit entries written by the push
+    # RV30: a firewall that already holds the same object (made by hand) gets it LINKED instead of a second copy; one that would refuse the name is refused here, before any write
+    to_push = await firewall_twin_service.link_or_refuse(db, kind.name, entity, pushed)
+    if len(to_push) != len(pushed):
+        await db.commit()      # the links are saved even when nothing is left to push
     try:
-        await kind.deploy(db, entity, pushed)
+        if to_push:
+            await kind.deploy(db, entity, to_push)
     finally:
         if kind.clears_ack:
             management_guard.clear_ack()
@@ -318,13 +374,29 @@ async def deploy_checked(db: AsyncSession, kind: Kind, object_id: uuid.UUID, *, 
     return CheckedDeploy(entity=entity, hosts=pushed)
 
 
-async def _ensure_equal_on_all(hosts: list, entity, fields: tuple[tuple[str, str], ...]) -> None:
+async def _ensure_no_sync_receiver(db: AsyncSession, item: str, pushed: list, targets: list) -> None:
+    """The object is copied by OPNsense's own HA config sync (``item``): writing to the node that only RECEIVES it is overwritten by the next
+    sync, so it is refused unless the node it receives from is a target too (then that node's write wins and this one is just the same).
+    An unreadable HA state ("unknown") is only a warning of the target check, never a refusal."""
+    names = {h.name for h in targets}
+    for host in pushed:
+        sync = await ha_sync_service.sync_role(db, host, item)
+        if sync.role == "receiver" and sync.source_host not in names:
+            code = ErrorCode.CATEGORY_HA_SYNC_RECEIVER if item == ha_sync_service.CATEGORIES else ErrorCode.NPT_HA_SYNC_RECEIVER
+            raise api_error(409, code, host=host.name, source=sync.source_host)
+
+
+async def _ensure_equal_on_all(hosts: list, entity, fields: tuple[tuple[str, str], ...], extra_interfaces: tuple[str, ...] = ()) -> None:
     """More than one target: the interface must mean the same on all of them, and so must every alias the object names."""
-    labels = await check_interface_consistency(hosts, entity.interface)
-    distinct = set(labels.values())
-    if len(distinct) > 1:
-        detail = ", ".join(f"{name}={label}" for name, label in sorted(labels.items()))
-        raise api_error(409, ErrorCode.INTERFACE_MEANING_DIFFERS, interface=entity.interface, detail=detail)
+    for interface in ("interface", *extra_interfaces):
+        value = getattr(entity, interface)
+        if not value:
+            continue
+        labels = await check_interface_consistency(hosts, value)
+        distinct = set(labels.values())
+        if len(distinct) > 1:
+            detail = ", ".join(f"{name}={label}" for name, label in sorted(labels.items()))
+            raise api_error(409, ErrorCode.INTERFACE_MEANING_DIFFERS, interface=value, detail=detail)
     for field_label, attr in fields:
         value = getattr(entity, attr)
         if not value:
@@ -333,3 +405,99 @@ async def _ensure_equal_on_all(hosts: list, entity, fields: tuple[tuple[str, str
         if len(set(contents.values())) > 1:
             detail = describe_alias_contents(contents)
             raise api_error(409, ErrorCode.ALIAS_CONTENT_DIFFERS, field_label=field_label, alias=value, detail=detail)
+
+
+# ── 1.47 A-12: put the rolled-out state back on ONE firewall (the repair of a deviation from the baseline) ───────────────────────
+
+# The kinds a repair of a deployed object works for, with the HA sync item that copies them and the function that writes. Looked up when called (tests replace them).
+REASSERT_KINDS: dict[str, tuple[str, Callable[..., Awaitable[Any]]]] = {
+    "rule": (ha_sync_service.RULES, lambda *a: rule_deploy_service.reassert_to_host(*a)),
+    "alias": (ha_sync_service.ALIASES, lambda *a: alias_deploy_service.reassert_to_host(*a)),
+    "port_forward": (ha_sync_service.NAT, lambda *a: port_forward_deploy_service.reassert_to_host(*a)),
+    "one_to_one": (ha_sync_service.NAT, lambda *a: one_to_one_deploy_service.reassert_to_host(*a)),
+    "outbound_nat": (ha_sync_service.NAT, lambda *a: outbound_nat_deploy_service.reassert_to_host(*a)),
+    "npt": (ha_sync_service.NAT, lambda *a: npt_deploy_service.reassert_to_host(*a)),
+}
+
+
+@dataclass
+class Reasserted:
+    entity: Any
+    host: OpnsenseHost
+    deployment: Any
+    written: bool           # False: the firewall already had this state, nothing was sent
+
+
+def _payload_of(kind: Kind, entity, host: OpnsenseHost) -> dict:
+    return kind.payload_builder(entity, host) if kind.payload_builder is not None else alias_deploy_service._build_payload(entity, host)     # noqa: SLF001
+
+
+_UNCONFIRMED = {
+    "rule": "Regel wurde übernommen, Hierarchie-Reihenfolge aber nicht bestätigt: ",
+    "alias": "Alias wurde übernommen, Hierarchie-Reihenfolge aber nicht bestätigt: ",
+    "port_forward": "Port Forward wurde übernommen, Hierarchie-Reihenfolge aber nicht bestätigt: ",
+    "outbound_nat": "Outbound NAT wurde übernommen, Hierarchie-Reihenfolge aber nicht bestätigt: ",
+    "one_to_one": "1:1 NAT wurde übernommen, Hierarchie-Reihenfolge aber nicht bestätigt: ",
+    "npt": "NPTv6 wurde übernommen, Hierarchie-Reihenfolge aber nicht bestätigt: ",
+}
+
+
+async def reassert_checked(db: AsyncSession, kind_name: str, object_id: uuid.UUID, host: OpnsenseHost, *, acknowledge: bool = False,
+                           strict_guard: bool = False, dry_run: bool = False) -> Reasserted:
+    """Writes what OPNexus last rolled out for ``object_id`` back onto ``host`` (repairs a hand change there), through the checks of a deploy.
+
+    The order is that of ``deploy_checked`` where a step applies: load, the object is still a target of this firewall, no open deployment of the object,
+    the object in OPNexus is still what was rolled out (a draft that was never rolled out would make the management-path check answer for something that is
+    not written: such an object is refused, ``BASELINE_FIX_CENTRAL_CHANGED``), maintenance and cleanup locks, outbound NAT mode, the HA sync receiver block,
+    the R12 management-path guard (``acknowledge``), then the write (``<kind>_deploy_service.reassert_to_host``: reads the firewall, writes only when it
+    differs, confirmation window, revert target = what the firewall had). The caller owns the approval gate and the audit entry.
+    ``dry_run`` runs every check up to and including the management-path guard and stops before the write (the preview of the fix): ``deployment`` is None.
+    Raises the 4xx of the check that refused (nothing written) or ``deploy_flow.ReassertRefused``."""
+    from app.services.deploy_flow import ReassertRefused
+    from app.services.host_maintenance_service import ensure_no_maintenance
+    from app.services.policy_hierarchy_deploy_service import reassert_after_managed_change
+    sync_item, write = REASSERT_KINDS[kind_name]
+    kind = KINDS[kind_name]
+    entity = await kind.load(db, object_id)
+    targets = [h for h in kind.hosts_of(entity, None) if h.enabled]
+    if host.id not in {h.id for h in targets}:
+        raise api_error(409, ErrorCode.BASELINE_FIX_NOT_TARGET, host=host.name)
+    if any(d.status in ("pending", "revert_failed") for d in entity.deployments):
+        raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN)
+    deployment = next((d for d in entity.deployments if d.host_id == host.id), None)
+    if deployment is None or not isinstance(deployment.last_payload, dict):
+        raise ReassertRefused("not_deployed")
+    if _payload_of(kind, entity, host) != deployment.last_payload:
+        raise api_error(409, ErrorCode.BASELINE_FIX_CENTRAL_CHANGED, host=host.name)
+    await ensure_no_maintenance(db, [host])
+    if kind.manual_mode:
+        await require_manual_mode(host)
+    await _ensure_no_sync_receiver_of(db, sync_item, host, targets)
+    if kind.guard is not None:
+        try:
+            await management_guard.checked(lambda: kind.guard(db, entity, [host]), acknowledge, strict=strict_guard, unavailable_is_risky=strict_guard)
+        finally:
+            if dry_run and kind.clears_ack:
+                management_guard.clear_ack()
+    if dry_run:
+        return Reasserted(entity=entity, host=host, deployment=None, written=False)
+    try:
+        row, written = await write(db, entity, host)
+    finally:
+        if kind.clears_ack:
+            management_guard.clear_ack()
+    if written and row.status == "pending":
+        try:
+            await reassert_after_managed_change(db, host, {_payload_of(kind, entity, host)["interface"]} if kind_name != "alias" else None)
+        except OpnsenseAPIError as exc:
+            row.status = "error"
+            row.message = _UNCONFIRMED[kind_name] + str(exc)          # the change is live: the revert deadline stays armed
+    await db.commit()
+    return Reasserted(entity=entity, host=host, deployment=row, written=written)
+
+
+async def _ensure_no_sync_receiver_of(db: AsyncSession, item: str, host: OpnsenseHost, targets: list) -> None:
+    """The firewall only RECEIVES this kind of object by OPNsense's own HA sync: a write here is overwritten by the next sync, so the repair belongs on the source."""
+    sync = await ha_sync_service.sync_role(db, host, item)
+    if sync.role == "receiver" and sync.source_host not in {h.name for h in targets}:
+        raise api_error(409, ErrorCode.BASELINE_FIX_HA_SYNC_RECEIVER, host=host.name, source=sync.source_host)

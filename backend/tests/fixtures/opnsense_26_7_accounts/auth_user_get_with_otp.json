@@ -1,0 +1,25 @@
+{
+  "user": {
+    "uid": "2001",
+    "name": "opnx-probe",
+    "disabled": "0",
+    "scope": "user",
+    "expires": "",
+    "authorizedkeys": "",
+    "otp_seed": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+    "shell": "",
+    "password": "",
+    "scrambled_password": "0",
+    "pwd_changed_at": "1797696453.9314",
+    "landing_page": "",
+    "comment": "",
+    "email": "",
+    "apikeys": "",
+    "priv": {},
+    "language": {},
+    "group_memberships": {},
+    "descr": "",
+    "dashboard": "",
+    "otp_uri": "otpauth://totp/opnx-probe@OPNsense.internal?secret=ABCDEFGHIJKLMNOPQRSTUVWXYZ234567&issuer=OPNsense.internal"
+  }
+}

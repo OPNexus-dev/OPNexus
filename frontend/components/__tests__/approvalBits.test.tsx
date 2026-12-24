@@ -24,6 +24,12 @@ describe("the small pieces of the approvals pages", () => {
     expect(screen.getByText("approvals.status.open").className).toContain("tone-warning");
   });
 
+  it("a granted ticket for a secret action reads \"Permission granted\", not \"Rolled out\" (U1)", () => {
+    render(<ApprovalStatusBadge status="executed" routeKey="fw_accounts.secret_ticket" />);
+    expect(screen.getByText("approvals.status.ticketGranted")).toBeInTheDocument();
+    expect(screen.queryByText("approvals.status.executed")).toBeNull();
+  });
+
   it("the summary line is written from the code the server sent, and a kind this front end does not know still reads as a line", () => {
     const { rerender } = render(<Probe r={{ route_key: "rules.deploy", summary: { code: "approvals.summary.rules.deploy", params: { name: "Web" } } }} />);
     expect(screen.getByText(/approvals.summary.rules.deploy/)).toHaveTextContent('"name":"Web"');
@@ -66,5 +72,36 @@ describe("the small pieces of the approvals pages", () => {
     expect(screen.getByText("cannot be reached")).toBeInTheDocument();
     expect(screen.getByText("fw-b")).toBeInTheDocument();
     expect(document.querySelector("table")).toBeNull();
+  });
+
+  it("an account roll-out shows its field table with the rights by name (R1-5, R1-1)", () => {
+    setViewport(1440);
+    render(<ApprovalChangeTable preview={{ hosts: [{ host_id: "h1", host_name: "fw-a", action: "update", message: null, changes: [
+      { field: "comment", before: "old", after: "new" },
+      { field: "priv", before: "", after: "page-diagnostics-ping,page-unknown", names: { "page-diagnostics-ping": "Diagnostics: Ping" } },
+    ] }] }} />);
+    expect(screen.getByText("new")).toBeInTheDocument();
+    expect(screen.getByText("Diagnostics: Ping, page-unknown")).toBeInTheDocument();       // a known right by name, an unknown one as its id
+    expect(screen.queryByText(/page-diagnostics-ping/)).toBeNull();
+  });
+
+  it("the disabled flag of an account is yes or no, not the raw 0 or 1 (T1)", () => {
+    setViewport(1440);
+    render(<ApprovalChangeTable preview={{ hosts: [{ host_id: "h1", host_name: "fw-a", action: "create", message: null, changes: [{ field: "disabled", before: null, after: "0" }] }] }} />);
+    expect(screen.getByText("accounts.rollout.no")).toBeInTheDocument();
+    expect(screen.queryByText("0")).toBeNull();
+  });
+  it("the switches of a policy change and of a network change read Yes/No, the numbers stay (RV12)", () => {
+    setViewport(1440);
+    const { unmount } = render(<ApprovalChangeTable preview={{ hosts: [{ host_id: "h1", host_name: "fw-a", action: "update", message: null, changes: [
+      { field: "enabled", before: "0", after: "1" }, { field: "log", before: "1", after: "0" }, { field: "destination_port", before: "0", after: "1" },
+    ] }] }} />);
+    expect(screen.getAllByText("review.yes")).toHaveLength(2);
+    expect(screen.getAllByText("review.no")).toHaveLength(2);
+    expect(screen.getByText(/destination_port$/).closest("tr")?.textContent).toMatch(/01$/);          // the port is a port
+    unmount();
+    render(<ApprovalChangeTable preview={{ changes: [{ field: "general.dnssec", before: "0", after: "1" }, { field: "ttl", before: "1", after: "2" }], can_execute: true }} />);
+    expect(screen.getByText("network.field.general.dnssec").closest("tr")?.textContent).toMatch(/review\.noreview\.yes$/);
+    expect(screen.getByText("network.field.ttl").closest("tr")?.textContent).toMatch(/12$/);
   });
 });

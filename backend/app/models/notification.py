@@ -87,6 +87,10 @@ class NotificationSettings(Base):
     # Rule lifecycle (R22): review due, expiry near, expiry problem. On by default but only acts while the feature itself is on
     # (governance_settings.rule_lifecycle_enabled).
     rule_lifecycle_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    # A firewall deviates from its configuration baseline (1.47, A-4): one alarm per firewall and deviation state.
+    baseline_drift_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    # A scheduled report was not sent (1.47, A-8): skipped because the planning account lost a right, or failed.
+    report_problems_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     server_disk_threshold_pct: Mapped[int] = mapped_column(Integer, nullable=False, default=90, server_default="90")
     # Resources (0 = that threshold is off). Load is per CPU thread.
     disk_threshold_pct: Mapped[int] = mapped_column(Integer, nullable=False, default=90, server_default="90")

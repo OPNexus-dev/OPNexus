@@ -5,12 +5,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-_PORT_RE = re.compile(r"^\d{1,5}$")
+from app.schemas import _checks
+from app.schemas._secrets import blank_secret_is_empty, blank_secret_is_none
+
+_PORT_RE = re.compile(r"^\d{1,5}\Z")
 # Same mask OPNsense's own Server.name/Client.name fields enforce
 # (Wireguard\Server.xml / Wireguard\Client.xml, both
 # `/^([0-9a-zA-Z._\-]){1,64}$/u`) — re-validated here so a bad name fails
 # fast in this app's own form rather than only on push.
-_NAME_RE = re.compile(r"^[0-9a-zA-Z._-]{1,64}$")
+_NAME_RE = re.compile(r"^[0-9a-zA-Z._-]{1,64}\Z")
 
 
 class WireguardTunnelBase(BaseModel):
@@ -40,9 +43,12 @@ class WireguardTunnelBase(BaseModel):
 
     @field_validator("server_name", "peer_name")
     @classmethod
-    def valid_name(cls, value):
+    def valid_name(cls, value, info):
         if not _NAME_RE.match(value):
-            raise ValueError("Nur alphanumerische Zeichen, Punkt, Bindestrich und Unterstrich, 1-64 Zeichen")
+            # RV11: each sentence starts with the visible label of its field (two similar fields share a dialog)
+            if info.field_name == "server_name":
+                raise ValueError("Interface-Name: Nur alphanumerische Zeichen, Punkt, Bindestrich und Unterstrich, 1-64 Zeichen")
+            raise ValueError("Peer-Name: Nur alphanumerische Zeichen, Punkt, Bindestrich und Unterstrich, 1-64 Zeichen")
         return value
 
     @field_validator("server_public_key", "peer_public_key", "server_tunnel_address", "peer_allowed_ips")
@@ -54,11 +60,13 @@ class WireguardTunnelBase(BaseModel):
 
     @field_validator("listen_port", "peer_endpoint_port")
     @classmethod
-    def valid_port(cls, value):
+    def valid_port(cls, value, info):
         if value == "":
             return value
         if not _PORT_RE.match(value) or not (1 <= int(value) <= 65535):
-            raise ValueError("Port muss leer sein oder eine Zahl zwischen 1 und 65535")
+            if info.field_name == "listen_port":
+                raise ValueError("Listen-Port: Bitte eine Portnummer zwischen 1 und 65535 eintragen")
+            raise ValueError("Endpoint-Port: Bitte eine Portnummer zwischen 1 und 65535 eintragen oder das Feld leer lassen")
         return value
 
     @model_validator(mode="after")
@@ -68,7 +76,82 @@ class WireguardTunnelBase(BaseModel):
         return self
 
 
-class WireguardTunnelCreate(WireguardTunnelBase):
+class _WireguardFormChecks(BaseModel):
+    """Format checks of the forms (RV9 B1): only the Create/Edit bodies carry them. The Read side inherits the plain base, so a draft stored
+    before these checks existed still loads and can be corrected."""
+
+    @field_validator("server_tunnel_address", check_fields=False)
+    @classmethod
+    def valid_tunnel_address(cls, value):
+        if not _checks.ip_or_cidr_list_ok(value.strip()):
+            raise ValueError("Tunnelnetz: Bitte eine IP-Adresse oder ein Netz eintragen, z. B. 192.0.2.1/24 (mehrere mit Komma getrennt)")
+        return value
+
+    @field_validator("peer_allowed_ips", check_fields=False)
+    @classmethod
+    def valid_allowed_ips(cls, value):
+        if not _checks.ip_or_cidr_list_ok(value.strip()):
+            raise ValueError("Allowed-IPs: Bitte IP-Adressen oder Netze eintragen, z. B. 192.0.2.2/32 (mehrere mit Komma getrennt)")
+        return value
+
+    @field_validator("mtu", check_fields=False)
+    @classmethod
+    def valid_mtu(cls, value):
+        if not _checks.mtu_ok(value.strip()):
+            raise ValueError("MTU: Bitte eine ganze Zahl zwischen 68 und 65535 eintragen oder das Feld leer lassen")
+        return value.strip()
+
+    @field_validator("peer_keepalive", check_fields=False)
+    @classmethod
+    def valid_keepalive(cls, value):
+        if not _checks.keepalive_ok(value.strip()):
+            raise ValueError("Keepalive in Sekunden: Bitte eine ganze Zahl zwischen 0 und 65535 eintragen oder das Feld leer lassen")
+        return value.strip()
+
+    @field_validator("dns", check_fields=False)
+    @classmethod
+    def valid_dns(cls, value):
+        if not _checks.ip_list_ok(value.strip()):
+            raise ValueError("DNS: Bitte eine oder mehrere IP-Adressen eintragen, z. B. 192.0.2.53 (mehrere mit Komma oder Leerzeichen getrennt)")
+        return value.strip()
+
+    @field_validator("server_public_key", check_fields=False)
+    @classmethod
+    def valid_server_public_key(cls, value):
+        if not _checks.key_ok(value.strip()):
+            raise ValueError("Server-Public-Key: Das ist kein gültiger WireGuard-Schlüssel (Base64, 44 Zeichen)")
+        return value
+
+    @field_validator("peer_public_key", check_fields=False)
+    @classmethod
+    def valid_peer_public_key(cls, value):
+        if not _checks.key_ok(value.strip()):
+            raise ValueError("Peer-Public-Key: Das ist kein gültiger WireGuard-Schlüssel (Base64, 44 Zeichen)")
+        return value
+
+    @field_validator("peer_endpoint_address", check_fields=False)
+    @classmethod
+    def valid_endpoint_address(cls, value):
+        if value.strip() and not _checks.address_or_host_ok(value.strip()):
+            raise ValueError("Endpoint-Adresse: Bitte eine IP-Adresse oder einen Hostnamen eintragen")
+        return value.strip()
+
+    @field_validator("server_private_key", check_fields=False)
+    @classmethod
+    def valid_private_key(cls, value):
+        if value and not _checks.key_ok(value.strip()):      # the text never names the value: a key stays out of every answer
+            raise ValueError("Server-Privatschlüssel: Das ist kein gültiger WireGuard-Schlüssel (Base64, 44 Zeichen)")
+        return value.strip() if value else value
+
+    @field_validator("peer_psk_material", check_fields=False)
+    @classmethod
+    def valid_psk(cls, value):
+        if value and not _checks.key_ok(value.strip()):
+            raise ValueError("Peer-PSK: Das ist kein gültiger WireGuard-Schlüssel (Base64, 44 Zeichen)")
+        return value.strip() if value else value
+
+
+class WireguardTunnelCreate(_WireguardFormChecks, WireguardTunnelBase):
     # Required on create — a WireGuard interface with no private key is
     # non-functional, even though OPNsense's own Server model would still
     # accept an add() call with a blank privkey (it would just fail at the
@@ -81,14 +164,19 @@ class WireguardTunnelCreate(WireguardTunnelBase):
     # already used for IPsec/OpenVPN.
     peer_psk_material: str | None = Field(default=None, min_length=1, max_length=8192)
 
+    _blank_psk = field_validator("peer_psk_material", mode="before")(blank_secret_is_none)
+    _blank_key = field_validator("server_private_key", mode="before")(blank_secret_is_empty)      # RV7 B2: only blanks = no key
 
-class WireguardTunnelEdit(WireguardTunnelBase):
+
+class WireguardTunnelEdit(_WireguardFormChecks, WireguardTunnelBase):
     expected_updated_at: datetime
     # Optional on edit: omitted (None) keeps the previously stored secret
     # unchanged, mirroring IpsecTunnelEdit.pre_shared_key/
     # OpenVpnInstanceEdit.tls_key_material.
     server_private_key: str | None = Field(default=None, min_length=1, max_length=8192)
     peer_psk_material: str | None = Field(default=None, min_length=1, max_length=8192)
+
+    _blank_secrets = field_validator("server_private_key", "peer_psk_material", mode="before")(blank_secret_is_none)
 
 
 class WireguardDeploymentResult(BaseModel):

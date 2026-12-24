@@ -44,7 +44,7 @@ describe("tn: a text with a count in the right form", () => {
   });
   it("the count fills {n} and {count} and further params come along", () => {
     expect(translateCount(DE, "rules.bulk.title", 1)).toBe("1 Regel ausrollen");
-    expect(translateCount(EN, "rules.bulk.title", 12)).toBe("Deploy 12 rules");
+    expect(translateCount(EN, "rules.bulk.title", 12)).toBe("Roll out 12 rules");
     expect(translateCount(DE, "variables.missing", 1)).toBe("1 Wert fehlt");
     expect(translateCount(DE, "variables.missing", 3)).toBe("3 Werte fehlen");
     expect(translateCount(EN, "audit.batchRows", 1)).toBe("1 row");
@@ -94,5 +94,41 @@ describe("the catalogs hold no '(n)' pseudo plural any more", () => {
         }
       }
     }
+  });
+});
+
+// 1.47 U1: a text may hold `{object, select, password {...} otp {...} other {...}}`; it was shown raw as the title of a secret-ticket request.
+describe("select in a catalog text", () => {
+  it("the approval line of a secret ticket names the action (English and German)", () => {
+    expect(translate(EN, "approvals.summary.fw_accounts.secret_ticket", { name: "u1lab", object: "password" })).toBe("Allow a person to set the password of firewall account “u1lab”");
+    expect(translate(EN, "approvals.summary.fw_accounts.secret_ticket", { name: "u1lab", object: "otp" })).toBe("Allow a person to set up the second factor of firewall account “u1lab”");
+    expect(translate(EN, "approvals.summary.fw_accounts.secret_ticket", { name: "u1lab", object: "api_key" })).toBe("Allow a person to create an API key of firewall account “u1lab”");
+    expect(translate(DE, "approvals.summary.fw_accounts.secret_ticket", { name: "u1lab", object: "password" })).toBe("Einer Person erlauben, bei Firewall-Konto „u1lab“ das Passwort zu setzen");
+    expect(translate(DE, "approvals.summary.fw_accounts.secret_ticket", { name: "u1lab", object: "api_key" })).toBe("Einer Person erlauben, bei Firewall-Konto „u1lab“ einen API-Schlüssel anzulegen");
+  });
+  it("an unknown or missing value takes the `other` form (a request filed before the parameter existed is never shown raw)", () => {
+    expect(translate(EN, "approvals.summary.fw_accounts.secret_ticket", { name: "x", object: "weird" })).toContain("run a secret action");
+    expect(translate(EN, "approvals.summary.fw_accounts.secret_ticket", { name: "x" })).toBe("Allow a person to run a secret action of firewall account “x”");
+  });
+  it("a boolean parameter (the server sends true/false) picks `true`", () => {
+    expect(translate(EN, "errors.ACCOUNTS_SECRET_FAILED", { host: "fw1", ambiguous: true })).toBe("The firewall fw1 did not accept the change. The answer was lost: it may have been applied. Check the firewall before you try again.");
+    expect(translate(EN, "errors.ACCOUNTS_SECRET_FAILED", { host: "fw1", ambiguous: false })).toBe("The firewall fw1 did not accept the change. Nothing was changed.");
+  });
+});
+
+describe("select with a placeholder inside a branch", () => {
+  it("the approval line of a rule delete says whether the rule stays on the firewalls", () => {
+    expect(translate(EN, "approvals.summary.rules.delete", { name: "Web", keep: "true" })).toBe("Stop managing rule “Web” (it stays on the firewalls)");
+    expect(translate(EN, "approvals.summary.rules.delete", { name: "Web" })).toBe("Delete rule “Web”");
+    expect(translate(EN, "approvals.summary.rules.delete", { name: "Web", keep: "false" })).toBe("Delete rule “Web”");
+    expect(translate(DE, "approvals.summary.rules.delete", { name: "Web", keep: "true" })).toBe("Regel „Web“ nicht mehr verwalten (sie bleibt auf den Firewalls)");
+    expect(translate(EN, "errors.ACCOUNTS_SECRET_ON_RECEIVER", { host: "fw-2", source: "fw-1", action: "api_key" })).toBe(
+      "fw-2 receives its accounts from fw-1 by the high availability sync: an API key made here would be overwritten by the next sync. Do it on fw-1. Nothing was changed.");
+    expect(translate(DE, "errors.ACCOUNTS_SECRET_ON_RECEIVER", { host: "fw-2", source: "fw-1", action: "password" })).toContain("Ein hier gesetztes Passwort");
+    expect(translate(EN, "errors.ACCOUNTS_SECRET_ON_RECEIVER", { host: "fw-2", source: "fw-1", action: "scramble" })).toContain("a random password given here would be overwritten");
+    expect(translate(EN, "errors.ACCOUNTS_SECRET_ON_RECEIVER", { host: "fw-2", source: "fw-1", action: "otp_remove" })).toContain("a second factor removed here would be overwritten");
+    expect(translate(EN, "errors.ACCOUNTS_SECRET_ON_RECEIVER", { host: "fw-2", source: "fw-1", action: "key_revoke" })).toContain("an API key revoked here would be overwritten");
+    expect(translate(DE, "errors.ACCOUNTS_SECRET_ON_RECEIVER", { host: "fw-2", source: "fw-1", action: "scramble" })).toContain("Ein hier vergebenes Zufallspasswort");
+    expect(translate(DE, "errors.ACCOUNTS_SECRET_ON_RECEIVER", { host: "fw-2", source: "fw-1", action: "otp_remove" })).toContain("Ein hier entfernter zweiter Faktor");
   });
 });

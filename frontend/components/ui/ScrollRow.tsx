@@ -16,6 +16,7 @@ export function ScrollRow({
   activeKey,
   layout = "row",
   hint,
+  hintPosition = "bottom",
 }: {
   children: ReactNode;
   className?: string;
@@ -29,6 +30,8 @@ export function ScrollRow({
   layout?: "row" | "block";
   /** A line under the row that says it scrolls sideways; shown only while content is cut off (the fade alone is easy to miss, esp. in dark mode). */
   hint?: string;
+  /** Where the hint line sits: under the content (default) or above it, for content that is very tall (a matrix of many rows), where a line at the bottom is never seen. */
+  hintPosition?: "top" | "bottom";
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
@@ -67,8 +70,12 @@ export function ScrollRow({
 
   const scrolls = edges.left || edges.right;
   const fade = `pointer-events-none absolute inset-y-0 w-8 from-0% to-transparent ${fadeFrom}`;
+  const hintLine = hint && scrolls ? (
+    <p data-testid="scroll-hint" className={clsx("px-4 py-1.5 text-xs text-slate-600", hintPosition === "top" ? "border-b border-slate-100" : "border-t border-slate-100")}>{hint}</p>
+  ) : null;
   return (
     <div className="relative">
+      {hintPosition === "top" && hintLine}
       <div
         ref={ref}
         onScroll={update}
@@ -83,7 +90,7 @@ export function ScrollRow({
       </div>
       {edges.left && <span aria-hidden="true" data-fade="left" className={clsx(fade, "left-0 bg-gradient-to-r")} />}
       {edges.right && <span aria-hidden="true" data-fade="right" className={clsx(fade, "right-0 bg-gradient-to-l")} />}
-      {hint && scrolls && <p data-testid="scroll-hint" className="border-t border-slate-100 px-4 py-1.5 text-xs text-slate-600">{hint}</p>}
+      {hintPosition === "bottom" && hintLine}
     </div>
   );
 }

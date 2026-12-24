@@ -126,6 +126,15 @@ describe("DataTable on a tablet", () => {
 });
 
 describe("DataTable on a phone", () => {
+  it("the sort control can shrink to the width of the screen, so a long German label does not make the page scroll sideways (RV18a, B5)", () => {
+    setViewport(390);
+    render(<DataTable {...base} />);
+    const select = screen.getByRole("combobox");
+    expect(select.className).toMatch(/\bmin-w-0\b/);
+    expect(select.className).toMatch(/\bmax-w-full\b/);
+    expect(select.closest("label")!.className).toMatch(/\bmax-w-full\b/);
+  });
+
   it("renders cards, not a table: title, badge, labelled values, nothing cut off", () => {
     setViewport(390);
     render(<DataTable {...base} />);
@@ -169,6 +178,22 @@ describe("DataTable on a phone", () => {
     fireEvent.change(select, { target: { value: "name:asc" } });
     const titles = screen.getAllByRole("listitem").map((li) => li.textContent);
     expect(titles[0]).toContain("Allow DNS");
+  });
+
+  it("the sort select shows a named default entry, not an empty box (U4 U3)", () => {
+    setViewport(390);
+    render(<DataTable {...base} />);
+    const select = screen.getByRole("combobox") as HTMLSelectElement;
+    expect(select.selectedOptions[0]).toHaveTextContent("common.sortDefault");
+    expect(Array.from(select.options).every((o) => (o.textContent ?? "").trim() !== "")).toBe(true);
+  });
+
+  it("the badges of a card keep to half of its width, so a long status text cannot squeeze the name to one syllable per line (U4 B4)", () => {
+    setViewport(390);
+    render(<DataTable {...base} />);
+    const first = screen.getAllByRole("listitem")[0];
+    const badges = within(first).getByText("active").closest("div.flex-wrap") as HTMLElement;
+    expect(badges.className).toContain("max-w-[55%]");
   });
 
   it("list mode is compact and has no card chrome", () => {

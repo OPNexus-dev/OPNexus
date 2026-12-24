@@ -13,6 +13,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Input, Label, Select } from "@/components/ui/Field";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useLanguage } from "@/components/LanguageProvider";
+import { PrintLogo, usePrintLight } from "@/components/PrintSheet";
 
 const DEFAULT_DAYS = 30;
 
@@ -37,16 +38,7 @@ export default function ChangeReportPage() {
     since: dayBoundary(from, "start"), until: dayBoundary(until, "end"), host_id: hostId, actor: actor.trim(), kind, include_refused: refused,
   }), [from, until, hostId, actor, kind, refused]);
 
-  // A report is printed on white paper whatever theme the screen uses (same as the security report).
-  useEffect(() => {
-    const root = document.documentElement;
-    let previous = root.dataset.theme;
-    const before = () => { previous = root.dataset.theme; root.dataset.theme = "light"; };
-    const after = () => { if (previous === undefined) delete root.dataset.theme; else root.dataset.theme = previous; };
-    window.addEventListener("beforeprint", before);
-    window.addEventListener("afterprint", after);
-    return () => { window.removeEventListener("beforeprint", before); window.removeEventListener("afterprint", after); after(); };
-  }, []);
+  usePrintLight();   // a report is printed on white paper whatever theme the screen uses
 
   useEffect(() => { api.listHosts().then(setHosts).catch(() => setHosts([])); }, []);
 
@@ -73,19 +65,23 @@ export default function ChangeReportPage() {
   const day = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString(locale);
   const hostName = hosts.find((h) => h.id === hostId)?.name;
   const activeFilters = [hostName && `${t("audit.report.firewall")}: ${hostName}`, actor.trim() && `${t("audit.report.user")}: ${actor.trim()}`, kind && `${t("audit.typeLabel")}: ${lbl("kind", kind)}`, refused && t("audit.report.includeRefused")].filter(Boolean) as string[];
+  // A firewall name (test-fw-3) stays on one line, also on paper; only the "+2 more" behind it may wrap.
   const hostsText = (op: AuditOperation) => {
     const names = op.hosts.map((h) => h.name).filter(Boolean) as string[];
-    return names.length === 0 ? "—" : names.length === 1 ? names[0] : `${names[0]} ${t("audit.moreHosts", { count: names.length - 1 })}`;
+    if (names.length === 0) return "—";
+    return names.length === 1 ? <span className="whitespace-nowrap">{names[0]}</span> : <><span className="whitespace-nowrap">{names[0]}</span> {t("audit.moreHosts", { count: names.length - 1 })}</>;
   };
 
+  // The time is a "high" column, not a primary one: on a phone the first primary column is the title of the card, and the operation (it carries names a person typed,
+  // which can be one long unbroken word) belongs there, not among the badges at the side.
   const columns: Column<AuditOperation>[] = [
-    { key: "time", header: t("audit.col.time"), priority: "primary", tabular: true, className: "whitespace-nowrap", cell: (op) => new Date(op.started_at).toLocaleString(locale) },
+    { key: "time", header: t("audit.col.time"), priority: "high", tabular: true, className: "whitespace-nowrap", cell: (op) => new Date(op.started_at).toLocaleString(locale) },
     {
       key: "operation", header: t("audit.col.operation"), priority: "primary",
       cell: (op) => (
         <div className="min-w-0">
-          <span className="font-medium text-slate-900">{lbl("action", op.action)} · {auditEntityLabel(t, op.entity_name) || lbl("kind", op.kind)}{op.batch_rows != null ? <span className="font-normal text-slate-500"> ({tn("audit.batchRows", op.batch_rows)})</span> : op.entities > 1 && <span className="font-normal text-slate-500"> {t("audit.moreEntities", { count: op.entities - 1 })}</span>}</span>
-          {(op.comment || op.message) && <span className="block break-words text-xs font-normal text-slate-500">{op.comment ? `“${op.comment}”` : ts(op.message!)}</span>}
+          <span className="font-medium text-slate-900 [overflow-wrap:anywhere]">{lbl("action", op.action)} · {auditEntityLabel(t, op.entity_name) || lbl("kind", op.kind)}{op.batch_rows != null ? <span className="font-normal text-slate-500"> ({tn("audit.batchRows", op.batch_rows)})</span> : op.entities > 1 && <span className="font-normal text-slate-500"> {t("audit.moreEntities", { count: op.entities - 1 })}</span>}</span>
+          {(op.comment || op.message) && <span className="block min-w-0 [overflow-wrap:anywhere] text-xs font-normal text-slate-500">{op.comment ? `“${op.comment}”` : ts(op.message!)}</span>}
         </div>
       ),
     },
@@ -95,7 +91,7 @@ export default function ChangeReportPage() {
   ];
 
   return (
-    <div>
+    <div className="print-sheet">
       <div className="print:hidden">
         <PageHeader
           title={t("audit.report.title")}
@@ -132,6 +128,7 @@ export default function ChangeReportPage() {
 
       {/* What a printed page shows above the table: the title, the period and the filters, so the paper stands on its own. */}
       <div className="mb-4 hidden print:block">
+        <PrintLogo />
         <h1 className="text-2xl font-semibold text-slate-900">{t("audit.report.title")}</h1>
         <p className="text-sm text-slate-600">{t("audit.report.generated", { when: asked.toLocaleString(locale), version: APP_VERSION })}</p>
       </div>

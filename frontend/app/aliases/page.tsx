@@ -28,10 +28,15 @@ import {
 import { WorkflowBadge, workflowStates } from "@/components/WorkflowBadge";
 import { useLanguage } from "@/components/LanguageProvider";
 import { AliasReview } from "@/components/AliasReview";
+import { CategoryPicker } from "@/components/CategoryPicker";
+import { CategoryTags } from "@/components/CategoryTags";
+import { categoryIdsOf, categoryIdsOfSnapshot } from "@/lib/categoryAssign";
+import { useCategories } from "@/lib/useCategories";
 import { AliasUsageModal } from "@/components/AliasUsageModal";
 import { LiveAliasesDrift } from "@/components/LiveAliasesDrift";
 import { AdoptObjectsModal } from "@/components/AdoptObjectsModal";
 import { Button } from "@/components/ui/Button";
+import { useCan } from "@/lib/usePermissions";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FieldGroup, Input, Select } from "@/components/ui/Field";
@@ -41,6 +46,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Tabs } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
 import { useReadOnlyFor } from "@/lib/useReadOnly";
+import { deploymentStillOpen } from "@/lib/deployOutcome";
 import { Loading } from "@/components/ui/Loading";
 import {
   api,
@@ -52,6 +58,11 @@ import {
   PolicyAliasType,
   PolicyHierarchyGroup,
 } from "@/lib/api";
+import { ALIAS_NAME_MAX, aliasNameProblem } from "@/lib/aliasName";
+import { useRolledBackToast } from "@/lib/useRolledBackToast";
+import { WriteLock } from "@/components/ui/WriteLock";
+import { FormError } from "@/components/ui/FormError";
+import { canConfirm, confirmToast, windowHasRunOut } from "@/lib/deployWindow";
 
 const emptyForm: PolicyAliasCreate = {
   name: "",
@@ -62,6 +73,7 @@ const emptyForm: PolicyAliasCreate = {
   target_host_ids: [],
   target_group_ids: [],
   policy_hierarchy_group_id: null,
+  category_ids: null,
 };
 
 const aliasTypes: PolicyAliasType[] = ["host", "network", "port", "networkgroup", "mac", "asn"];
@@ -82,6 +94,7 @@ function AliasesContent() {
   const typeLabel = (type: string) => (aliasTypes.includes(type as PolicyAliasType) ? t(`aliases.type.${type}`) : type);
   const typeHint = (type: PolicyAliasType) => t(`aliases.hint.${type}`);
   const readOnly = useReadOnlyFor("policy.write");
+  const canDeploy = useCan("policy.deploy");
   const [showAdopt, setShowAdopt] = useState(false);
   const [usageFor, setUsageFor] = useState<{ id: string; name: string } | null>(null);
   const toast = useToast();
@@ -90,8 +103,11 @@ function AliasesContent() {
   const groupFilter = params.get("group") ?? "";
   const aliasFilter = params.get("alias") ?? "";
   const [stateFilter, setStateFilter] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const categories = useCategories();
   const autoOpened = useRef("");
   const [aliases, setAliases] = useState<PolicyAlias[] | null>(null);
+  useRolledBackToast(aliases, (alias) => alias.name);          // the same warning toast as the rules page when the window ran out and the server took the change back
   const [hosts, setHosts] = useState<Host[]>([]);
   const [groups, setGroups] = useState<DeviceGroup[]>([]);
   const [hierarchyGroups, setHierarchyGroups] = useState<PolicyHierarchyGroup[]>([]);
@@ -100,6 +116,7 @@ function AliasesContent() {
   const [form, setForm] = useState<PolicyAliasCreate>(emptyForm);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const nameProblem = aliasNameProblem(form.name);
   const [editing, setEditing] = useState<PolicyAlias | null>(null);
   // One editor session per opening: editing an existing item, "Save" stays grey until the form differs from what the editor opened with.
   // A restored older revision opens different from the stored item, so it is savable at once.
@@ -143,7 +160,7 @@ function AliasesContent() {
   aliasesRef.current = aliases;
   useEffect(() => {
     const t = setInterval(() => {
-      const hasPending = aliasesRef.current?.some((a) => a.deployments.some((d) => d.status === "pending"));
+      const hasPending = aliasesRef.current?.some((a) => a.deployments.some(deploymentStillOpen));
       if (hasPending) load();
     }, 5000);
     return () => clearInterval(t);
@@ -181,10 +198,10 @@ function AliasesContent() {
   function openEditor(alias: PolicyAlias | null, copy = false, restored?: PolicyAliasCreate) {
     setEditing(copy ? null : alias);
     setSession({ restored: !!restored });
-    const candidate =
-      restored ??
+    const candidate: PolicyAliasCreate =
+      restored ? { ...restored, category_ids: categoryIdsOfSnapshot(restored) } :
       (alias
-        ? { ...alias, name: copy ? `${alias.name}_copy`.slice(0, 64) : alias.name }
+        ? { ...alias, category_ids: categoryIdsOf(alias), name: copy ? `${alias.name}_copy`.slice(0, 64) : alias.name }
         : { ...emptyForm, target_group_ids: groupFilter && groups.some((g) => g.id === groupFilter) ? [groupFilter] : [] });
     const available = restored
       ? {
@@ -209,9 +226,9 @@ function AliasesContent() {
   async function handleConfirm(id: string) {
     setConfirmingId(id);
     try {
-      await api.confirmAlias(id);
+      const out = await api.confirmAlias(id);
       await load();
-      toast.show(t("rules.confirmed"), "success");
+      toast.show(...confirmToast(out, t));
     } catch (err) {
       setError(errorMessage(err, "rules.confirmFailed"));
     } finally {
@@ -220,7 +237,8 @@ function AliasesContent() {
   }
 
   async function handleDelete(id: string) {
-    if (!(await confirmAction(t("aliases.deleteConfirm"), { danger: true }))) return;
+    const neverRolledOut = (aliases?.find((a) => a.id === id)?.deployments.length ?? 1) === 0;          // a draft that never reached a firewall (RV18a, U2)
+    if (!(await confirmAction(t(neverRolledOut ? "aliases.deleteConfirmDraft" : "aliases.deleteConfirm"), { danger: true }))) return;
     const name = aliases?.find((a) => a.id === id)?.name;
     try {
       const out = await approval.guard(() => api.deleteAlias(id));
@@ -249,6 +267,7 @@ function AliasesContent() {
     (a) =>
       (!aliasFilter || a.id === aliasFilter) &&
       (!stateFilter || a.workflow_state === stateFilter) &&
+      (!categoryFilter || (a.category_ids ?? []).includes(categoryFilter)) &&
       [a.name, a.description, a.content].join(" ").toLowerCase().includes(search.toLowerCase())
   );
 
@@ -266,14 +285,18 @@ function AliasesContent() {
             )}
             {activeTab === "managed" && (
               <>
-                <Button variant="outline" onClick={() => setShowAdopt(true)} disabled={readOnly}>
-                  <Download size={16} />
-                  {t("adopt.button")}
-                </Button>
-                <Button disabled={readOnly} onClick={() => openEditor(null)}>
-                  <Plus size={16} />
-                  {t("aliases.new")}
-                </Button>
+                <WriteLock permission="policy.write">
+                  <Button variant="outline" onClick={() => setShowAdopt(true)} disabled={readOnly}>
+                    <Download size={16} />
+                    {t("adopt.button")}
+                  </Button>
+                </WriteLock>
+                <WriteLock permission="policy.write">
+                  <Button disabled={readOnly} onClick={() => openEditor(null)}>
+                    <Plus size={16} />
+                    {t("aliases.new")}
+                  </Button>
+                </WriteLock>
               </>
             )}
           </>
@@ -314,8 +337,9 @@ function AliasesContent() {
         search={{ value: search, onChange: setSearch, placeholder: t("aliases.searchPlaceholder"), label: t("aliases.searchLabel") }}
         filters={[
           { key: "state", label: t("rules.stateFilter"), value: stateFilter, onChange: setStateFilter, allLabel: t("rules.allStates"), options: workflowStates.map((value) => ({ value, label: t(`workflow.${value}`) })) },
+          ...((categories.list ?? []).length > 0 ? [{ key: "category", label: t("categoryAssign.filter"), value: categoryFilter, onChange: setCategoryFilter, allLabel: t("categoryAssign.allCategories"), options: (categories.list ?? []).map((c) => ({ value: c.id, label: c.name })) }] : []),
         ]}
-        onReset={() => { setSearch(""); setStateFilter(""); }}
+        onReset={() => { setSearch(""); setStateFilter(""); setCategoryFilter(""); }}
       />
 
       <div className="flex flex-col gap-4">
@@ -325,9 +349,9 @@ function AliasesContent() {
             icon={Tags}
             title={groupAliases.length === 0 ? t("aliases.none") : t("aliases.noMatch")}
             action={groupAliases.length === 0 ? (
-              <Button disabled={readOnly} onClick={() => openEditor(null)}>{t("aliases.createFirst")}</Button>
+              <WriteLock permission="policy.write"><Button disabled={readOnly} onClick={() => openEditor(null)}>{t("aliases.createFirst")}</Button></WriteLock>
             ) : (
-              <Button variant="ghost" onClick={() => { setSearch(""); setStateFilter(""); }}>
+              <Button variant="ghost" onClick={() => { setSearch(""); setStateFilter(""); setCategoryFilter(""); }}>
                 {t("rules.resetSelection")}
               </Button>
             )}
@@ -335,7 +359,6 @@ function AliasesContent() {
         )}
         <fieldset disabled={readOnly} className="contents">
         {visibleAliases.map((alias) => {
-          const hasPending = alias.deployments.some((d) => d.status === "pending");
           return (
             <Card key={alias.id} className="p-5">
               <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
@@ -353,6 +376,7 @@ function AliasesContent() {
                     {alias.workflow_counts.retained > 0 ? t("rules.retainedTargets", { count: alias.workflow_counts.retained }) : ""}
                     {!alias.enabled ? t("aliases.disabledSuffix") : ""}
                   </p>
+                  <CategoryTags ids={alias.category_ids} categories={categories.byId} className="mt-2" />
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {alias.policy_hierarchy_group_id && (
                       <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-xs text-violet-800">
@@ -380,10 +404,10 @@ function AliasesContent() {
                     <Pencil size={14} />
                     {t("rules.edit")}
                   </Button>
-                  <Button onClick={() => setReview({ alias, mode: "preview" })}>
+                  <WriteLock permission="policy.deploy"><Button onClick={() => setReview({ alias, mode: "preview" })} disabled={!canDeploy}>
                     <Rocket size={14} />
                     {t("rules.reviewPush")}
-                  </Button>
+                  </Button></WriteLock>
                   <Tooltip content={t("aliases.historyTitle")}><Button variant="ghost" onClick={() => setReview({ alias, mode: "history" })} aria-label={t("aliases.historyTitle")}><History size={14} /></Button></Tooltip>
                   <Tooltip content={t("aliases.usage.button")}><Button variant="ghost" onClick={() => setUsageFor({ id: alias.id, name: alias.name })} aria-label={t("aliases.usage.button")}><Link2 size={14} /></Button></Tooltip>
                   <Tooltip content={t("aliases.duplicateTitle")}><Button variant="ghost" onClick={() => openEditor(alias, true)} aria-label={t("aliases.duplicateTitle")}><Copy size={14} /></Button></Tooltip>
@@ -402,12 +426,13 @@ function AliasesContent() {
                       <DeploymentRow key={d.host_id} deployment={d} secondsLeft={secondsLeft} />
                     ))}
                   </ul>
-                  {hasPending && (
+                  {canConfirm(alias.deployments, now) && (
                     <Button className="ml-auto" variant="secondary" onClick={() => handleConfirm(alias.id)} disabled={confirmingId === alias.id}>
                       <ShieldCheck size={14} />
                       {confirmingId === alias.id ? t("rules.confirming") : t("rules.confirm")}
                     </Button>
                   )}
+                  {windowHasRunOut(alias.deployments, now) && <span className="ml-auto text-xs font-medium text-amber-800">{t("rules.windowRanOut")}</span>}
                 </div>
               )}
             </Card>
@@ -434,17 +459,24 @@ function AliasesContent() {
       )}
       {showModal && (
         <Modal title={editing ? t("aliases.editDraft") : t("aliases.new")} onClose={() => setShowModal(false)}>
-          <form onSubmit={handleCreate} className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+          <form onSubmit={handleCreate} onChange={() => setFormError(null)} className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+            <FormError error={formError} />
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <FieldGroup label={t("hosts.name")}>
                 <Input
                   required
-                  pattern="[A-Za-z0-9_]+"
+                  pattern="[A-Za-z_][A-Za-z0-9_]{0,31}"
                   title={t("aliases.nameHint")}
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   placeholder="Web_Backends"
+                  aria-invalid={nameProblem ? true : undefined}
+                  aria-describedby="alias-name-rule"
                 />
+                {/* The rule stays on the page (not only in the browser's bubble); a name that is too long is not cut silently but named (RV21b U2/U3). */}
+                <p id="alias-name-rule" className={`mt-1 text-xs ${nameProblem ? "text-red-700" : "text-slate-500"}`} role={nameProblem ? "alert" : undefined}>
+                  {nameProblem === "tooLong" ? t("aliases.nameTooLong", { count: form.name.length, max: ALIAS_NAME_MAX }) : t("aliases.nameHint")}
+                </p>
               </FieldGroup>
               <FieldGroup label={t("aliases.typeLabel")}>
                 <Select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as PolicyAliasType })}>
@@ -473,6 +505,7 @@ function AliasesContent() {
               <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
               {t("aliases.active")}
             </label>
+            <CategoryPicker kind="alias" value={form.category_ids ?? null} onChange={(next) => setForm({ ...form, category_ids: next })} categories={categories.list} failed={categories.failed} />
             <FieldGroup label={t("rules.deviceGroups")}>
               <div className="space-y-2 rounded-lg border border-slate-200 p-3">
                 {groups.length === 0 && <p className="text-sm text-slate-500">{t("rules.createGroupsHint")}</p>}
@@ -519,7 +552,6 @@ function AliasesContent() {
               </div>
             </FieldGroup>
 
-            {formError && <p className="text-sm text-red-600">{formError}</p>}
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="ghost" onClick={() => setShowModal(false)}>
                 {t("common.cancel")}

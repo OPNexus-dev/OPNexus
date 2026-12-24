@@ -7,6 +7,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { StatusDot } from "@/components/ui/StatusDot";
 import { api, CarpEvent, Host } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
+import { HaStatusPanel } from "@/components/cluster/HaStatusPanel";
 import { PluginPairCard } from "@/components/plugins/PluginPairCard";
 import { groupHostsByCluster } from "@/lib/clusters";
 import { AlertTriangle, CheckCircle2, History, Network } from "lucide-react";
@@ -107,6 +108,7 @@ export default function ClusterPage() {
                 <HostCard key={host.id} host={host} ruleCount={ruleCounts[host.id]} />
               ))}
             </div>
+            <HaStatusPanel clusterName={clusterName} />
             <CarpEventTimeline clusterName={clusterName} />
             <PluginPairCard clusterName={clusterName} />
           </div>

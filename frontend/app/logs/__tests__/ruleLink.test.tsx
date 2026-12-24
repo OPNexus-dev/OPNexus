@@ -15,7 +15,7 @@ vi.mock("@/lib/api", async () => {
       entry("b", { rule: { kind: "hierarchy", id: "hier-1", name: "From the top" } }),
       entry("c", { label: "anti-lockout rule" }),
     ] }),
-    getLogStats: () => Promise.resolve({ by_action: {}, by_interface: {}, top_blocked_sources: [], top_destination_ports: [] }),
+    getLogStats: () => Promise.resolve({ by_action: { unknown: 2 }, by_interface: { unknown: 3 }, top_blocked_sources: [], top_destination_ports: [] }),
     getLogFilterOptions: () => Promise.resolve({ actions: [], interfaces: [], protocols: [] }),
     getLogSettings: () => Promise.resolve({}),
   };
@@ -39,5 +39,11 @@ describe("Log lines and the rule behind them (R17)", () => {
     const plain = await screen.findByText("anti-lockout rule");
     expect(plain.closest("a")).toBeNull();
     await waitFor(() => expect(screen.getAllByRole("link").filter((l) => l.getAttribute("href")?.startsWith("/rules?rule="))).toHaveLength(1));
+  });
+
+  it("writes the stats of an entry without action or interface in the language of the page (the server sends the neutral word unknown)", async () => {
+    render(<LogsPage />);
+    await screen.findByText("Web in");
+    expect(screen.getAllByText("logs.unknown")).toHaveLength(2);
   });
 });

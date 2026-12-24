@@ -165,8 +165,8 @@ def test_every_search_category_is_a_conscious_mcp_decision():
     from app.routers.mcp import MCP_SEARCH_CATEGORIES
     from app.routers.search import CATEGORY_PERMISSION
     # a category added to the browser search must be either listed for MCP or named here as left out
-    assert set(MCP_SEARCH_CATEGORIES) | {"dns", "addresses"} == set(CATEGORY_PERMISSION)
-    assert "dns" not in MCP_SEARCH_CATEGORIES and "addresses" not in MCP_SEARCH_CATEGORIES      # addresses (P2-11): personal data stays away from the assistant
+    assert set(MCP_SEARCH_CATEGORIES) | {"dns", "addresses", "plugin-jobs", "accounts", "ids"} == set(CATEGORY_PERMISSION)
+    assert not {"dns", "addresses", "accounts"} & set(MCP_SEARCH_CATEGORIES)      # addresses (P2-11) and the names of firewall accounts (1.47 B-2a): personal data stays away from the assistant
 
 
 # ── 1.44 Phase 2, P2-04 (Q7-09): personal data does not go through the generic reader ───────────────────────────────────
@@ -181,6 +181,12 @@ PERSONAL = {
     "addresses": "/api/addresses/search",
     "localdata": f"/api/hosts/{HOST}/dns/localdata",
     "undo": f"/api/hosts/{HOST}/network/undo/{HOST}",         # P2-21: the history values next to the live object
+    "baseline_diff": f"/api/hosts/{HOST}/baseline/diff",       # 1.47 A-5: the values of a stored configuration against its baseline
+    "fleet_accounts": "/api/fleet-settings/accounts",         # 1.47 A-7: the user and group names of every firewall
+    "fw_accounts": "/api/fw-accounts",                          # 1.47 B-2: the accounts of the firewalls (names, e-mail, SSH key fingerprints)
+    "fw_accounts_fleet": "/api/fw-accounts/fleet",
+    "fw_groups": f"/api/fw-groups/{HOST}",
+    "fw_accounts_live": f"/api/hosts/{HOST}/accounts/live",
     "blocklist_item": f"/api/hosts/{HOST}/network/item/dns_dnsbl/bl-1",      # P2-18: one blocklist policy with its list URLs (they can carry a token)
 }
 
@@ -227,9 +233,10 @@ async def test_mcp_api_get_refuses_the_dhcp_overview_with_the_isc_assignments(cl
             assert (await _call(api, "api_get", path=neighbour))["content"][0]["text"] != REFUSED, neighbour
 
 
-def test_the_personal_patterns_are_the_documented_eight():
+def test_the_personal_patterns_are_the_documented_sixteen():
     from app.routers.mcp import _PERSONAL_PATTERNS
     assert [p.pattern for p in _PERSONAL_PATTERNS] == [
         r"^/api/hosts/[^/]+/dhcp/leases(?:/|$)", r"^/api/hosts/[^/]+/dhcp/migration(?:/|$)", r"^/api/hosts/[^/]+/dhcp/?$", r"^/api/hosts/[^/]+/csv(?:/|$)", r"^/api/addresses",
-        r"^/api/hosts/[^/]+/dns/localdata", r"^/api/hosts/[^/]+/network/undo(?:/|$)", r"^/api/hosts/[^/]+/backup-diff(?:/|$)", r"^/api/hosts/[^/]+/backups/[^/]+",
-        r"^/api/hosts/[^/]+/network/item/dns_dnsbl(?:/|$)"]
+        r"^/api/hosts/[^/]+/dns/localdata", r"^/api/hosts/[^/]+/network/undo(?:/|$)", r"^/api/hosts/[^/]+/backup-diff(?:/|$)", r"^/api/hosts/[^/]+/baseline/diff(?:/|$)", r"^/api/hosts/[^/]+/backups/[^/]+",
+        r"^/api/fw-accounts(?:/|$)", r"^/api/fw-groups(?:/|$)", r"^/api/hosts/[^/]+/accounts(?:/|$)", r"^/api/approvals(?:/|$)",
+        r"^/api/fleet-settings/accounts(?:/|$)", r"^/api/hosts/[^/]+/network/item/dns_dnsbl(?:/|$)"]

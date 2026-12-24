@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // 1.45 K2: the assistant "Set up HA". The server calls are mocked; the batch dialog and the sync dialog are stubs (they have their own tests): what is
@@ -25,7 +25,7 @@ vi.mock("@/components/network/NetworkBatchModal", () => ({
   },
 }));
 vi.mock("@/components/network/HaSyncNow", () => ({
-  SyncDialog: (props: { onClose: () => void; onDone: () => void }) => <div data-testid="sync-modal"><button onClick={props.onDone}>copy-it</button><button onClick={props.onClose}>close-sync</button></div>,
+  SyncDialog: (props: { onClose: () => void; onDone: (r?: { verified: boolean }) => void }) => <div data-testid="sync-modal"><button onClick={() => props.onDone({ verified: true })}>copy-it</button><button onClick={() => props.onDone({ verified: false })}>copy-unverified</button><button onClick={props.onClose}>close-sync</button></div>,
 }));
 vi.mock("@/components/network/DhcpKeaHaState", () => ({ DhcpKeaHaState: () => <div data-testid="ha-state" /> }));
 
@@ -157,6 +157,27 @@ describe("DhcpKeaHaSetup", () => {
     expect(screen.getByTestId("kea-setup-save")).toBeEnabled();
   });
 
+  it("1.47: several checks that could not be read share ONE 'could not be read' sentence under the list, not one per row", async () => {
+    setup();
+    api.getKeaHa.mockRejectedValue(new Error("down"));
+    api.getFirmwareInfo.mockRejectedValue(new Error("down"));
+    open();
+    await screen.findByTestId("kea-setup-checks");
+    const list = screen.getByTestId("kea-setup-checks");
+    const unknownRows = within(list).getAllByText("dhcp.kea.setup.state.unknown");
+    expect(unknownRows.length).toBeGreaterThan(1);
+    expect(screen.getAllByText("dhcp.kea.setup.unknownText")).toHaveLength(1);
+    expect(screen.getByTestId("kea-setup-unknown-note")).toHaveTextContent("dhcp.kea.setup.unknownText");
+    expect(within(list).queryByText("dhcp.kea.setup.unknownText")).toBeNull();
+  });
+
+  it("1.47: no note about unreadable checks while every check was read", async () => {
+    setup();
+    open();
+    await screen.findByTestId("kea-setup-checks");
+    expect(screen.queryByTestId("kea-setup-unknown-note")).toBeNull();
+  });
+
   it("shows the server's block when this firewall is not the source of the sync", async () => {
     setup({ syncBlocked: true });
     open();
@@ -251,6 +272,34 @@ describe("DhcpKeaHaSetup", () => {
     expect(api.applyNetworkBatch).toHaveBeenCalledWith("a", "b-1");
     expect(screen.getByTestId("kea-setup-ha-checks")).toBeInTheDocument();
     expect(screen.getByTestId("ha-state")).toBeInTheDocument();
+  });
+
+  it("an unconfirmed copy is not shown as copied and needs an extra confirmation before apply (RV15b M2)", async () => {
+    setup();
+    api.applyNetworkBatch.mockResolvedValue({ status: "applied", batch_id: "b-1", apply: { kea: "ok" }, duration_ms: 21000 });
+    api.getKeaHa.mockResolvedValue({ host_id: "a", status: "ok", kea_ha: ha({ enabled: true }), findings: [] });
+    open();
+    await screen.findByTestId("kea-setup-checks");
+    fireEvent.click(screen.getByTestId("kea-setup-save"));
+    fireEvent.click(screen.getByText("save-it"));
+    fireEvent.click(screen.getByText("close-batch"));
+    await screen.findByTestId("kea-setup-copy");
+    fireEvent.click(screen.getByTestId("kea-setup-copy-button"));
+    fireEvent.click(screen.getByText("copy-unverified"));
+    fireEvent.click(screen.getByText("close-sync"));
+    await screen.findByTestId("kea-setup-copy-unverified");
+    expect(screen.queryByText("dhcp.kea.setup.copied")).toBeNull();
+    expect(screen.getByText("dhcp.kea.setup.copiedUnverified")).toBeInTheDocument();
+    expect(screen.getByTestId("kea-setup-to-apply")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("kea-setup-ack-unverified"));
+    expect(screen.getByTestId("kea-setup-to-apply")).toBeEnabled();
+    // a second sync that is confirmed replaces the warning
+    fireEvent.click(screen.getByTestId("kea-setup-copy-button"));
+    fireEvent.click(screen.getByText("copy-it"));
+    fireEvent.click(screen.getByText("close-sync"));
+    await screen.findByText("dhcp.kea.setup.copied");
+    expect(screen.queryByTestId("kea-setup-copy-unverified")).toBeNull();
+    expect(screen.getByTestId("kea-setup-to-apply")).toBeEnabled();
   });
 
   it("goes back to the check when the batch dialog is closed without saving", async () => {

@@ -25,7 +25,7 @@ describe("NetworkCompare", () => {
     });
     render(<NetworkCompare />);
     const link = await screen.findByRole("link", { name: "network.compare.categories.dhcp_ranges" });
-    expect(link).toHaveAttribute("href", "/network/dhcp");
+    expect(link).toHaveAttribute("href", "/network/dhcp/assignments");
     expect(screen.getByText("lan: network.compare.fmt.rangeTo")).toBeInTheDocument();      // the key is written out (F-H8a), not shown as `lan|...|...`
     expect(tSpy).toHaveBeenCalledWith("network.compare.fmt.rangeTo", { start: "198.51.100.41", end: "198.51.100.245" });
   });
@@ -48,7 +48,7 @@ describe("NetworkCompare", () => {
     render(<NetworkCompare />);
     expect(await screen.findByText("network.compare.dhcpService.11")).toBeInTheDocument();
     expect(screen.getByText("network.compare.dhcpService.00")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "network.compare.categories.dhcp_service" })).toHaveAttribute("href", "/network/dhcp");
+    expect(screen.getByRole("link", { name: "network.compare.categories.dhcp_service" })).toHaveAttribute("href", "/network/dhcp/service");
   });
 
   const pending = (key: string): ClusterNetworkDrift["differences"][number] => ({
@@ -60,7 +60,7 @@ describe("NetworkCompare", () => {
       clusters: [cluster([{ category: "dns_forwards", key: "forward:internal|192.0.2.53@53", status: "missing", present_on: ["fw-a"], missing_from: ["fw-b"], signatures: { "fw-a": "True|" } }])],
     });
     render(<NetworkCompare />);
-    expect(await screen.findByRole("link", { name: "network.compare.categories.dns_forwards" })).toHaveAttribute("href", "/network/dns");
+    expect(await screen.findByRole("link", { name: "network.compare.categories.dns_forwards" })).toHaveAttribute("href", "/network/dns/forwards");
   });
 
   it("shows a difference on the sync receiver as pending, not as a difference, and counts it apart", async () => {
@@ -118,5 +118,19 @@ describe("NetworkCompare", () => {
     const [, params] = tSpy.mock.calls.filter(([key]) => key === "network.compare.overdueHint").at(-1)!;
     expect(params).toMatchObject({ hours: 24 });
     expect(String(params?.since)).toContain("2026");                                         // the date since when it has been waiting
+  });
+
+  it("leads each DHCP category to the sub-page that shows it (1.47, A-16)", async () => {
+    getNetworkDrift.mockResolvedValue({
+      clusters: [cluster([
+        { category: "kea_ha", key: "ha", status: "different", present_on: ["fw-a", "fw-b"], missing_from: [], signatures: { "fw-a": "1", "fw-b": "0" } },
+        { category: "kea_subnets", key: "192.0.2.0/24", status: "missing", present_on: ["fw-a"], missing_from: ["fw-b"], signatures: { "fw-a": "|" } },
+        { category: "dhcp_hosts", key: "host-a", status: "missing", present_on: ["fw-a"], missing_from: ["fw-b"], signatures: { "fw-a": "|" } },
+      ])],
+    });
+    render(<NetworkCompare />);
+    expect(await screen.findByRole("link", { name: "network.compare.categories.kea_ha" })).toHaveAttribute("href", "/network/dhcp/ha");
+    expect(screen.getByRole("link", { name: "network.compare.categories.kea_subnets" })).toHaveAttribute("href", "/network/dhcp/assignments");
+    expect(screen.getByRole("link", { name: "network.compare.categories.dhcp_hosts" })).toHaveAttribute("href", "/network/dhcp/assignments");
   });
 });

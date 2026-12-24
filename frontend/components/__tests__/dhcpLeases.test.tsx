@@ -1,12 +1,13 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setViewport } from "@/test/viewport";
-import { DhcpPanel } from "@/components/network/DhcpPanel";
+import { DhcpPage } from "@/test/dhcp";
 import { IscSection, LeasesCard } from "@/components/network/DhcpLeases";
 import type { HostNetwork } from "@/lib/api";
 import type { IscConfig, LeaseList, NetLease } from "@/lib/dhcp";
 import { forgetPermissions } from "@/lib/usePermissions";
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }));
 
 let held: string[];
@@ -244,7 +245,7 @@ describe("IscSection", () => {
   });
 });
 
-describe("DhcpPanel with the lease card", () => {
+describe("Netzwerk › DHCP with the lease card (Overview) and the ISC section (Assignments)", () => {
   const network: HostNetwork = {
     host_id: "h1", host_name: "fw", interfaces: [], vlans: [], vips: [], gateways: [], routes: [], dns_hosts: [], dhcp_hosts: [], kea_subnets: [], kea_reservations: [], dhcp_ranges: [],
     management_device: null, can_configure_interfaces: true, unavailable: [],
@@ -255,15 +256,19 @@ describe("DhcpPanel with the lease card", () => {
     held = ["hosts.read", "hosts.leases"];
     getDhcpOverview.mockResolvedValue({ host_id: "h1", services: { backend: "isc", dnsmasq: { ...state, enabled: false }, kea: { ...state, enabled: false }, isc: state, unavailable: [] },
       isc: { staticmaps_hidden: false, interfaces: [] }, isc_status: "ok" });
-    render(<DhcpPanel network={network} onChange={vi.fn()} readOnly />);
+    const overview = render(<DhcpPage network={network} readOnly />);
     expect(await screen.findByTestId("dhcp-leases")).toBeInTheDocument();
+    expect(screen.queryByTestId("dhcp-isc")).toBeNull();      // the ISC configuration is on Assignments
+    overview.unmount();
+    render(<DhcpPage network={network} readOnly sub="assignments" />);
     expect(await screen.findByTestId("dhcp-isc")).toBeInTheDocument();
+    expect(screen.queryByTestId("dhcp-leases")).toBeNull();
   });
 
   it("shows neither the lease card nor a request for it to an account without the permission", async () => {
     held = ["hosts.read"];
     getDhcpOverview.mockResolvedValue({ host_id: "h1", services: { backend: "dnsmasq", dnsmasq: state, kea: { ...state, enabled: false }, isc: { ...state, installed: false, enabled: false }, unavailable: [] } });
-    render(<DhcpPanel network={network} onChange={vi.fn()} readOnly />);
+    render(<DhcpPage network={network} readOnly />);
     await waitFor(() => expect(getDhcpOverview).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByTestId("dhcp-leases")).toBeNull();

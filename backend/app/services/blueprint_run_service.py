@@ -382,8 +382,11 @@ async def start_run(db: AsyncSession, run_id: uuid.UUID, *, preview_token: str, 
             raise api_error(409, ErrorCode.BLUEPRINT_RUN_STALE)
         _refuse_blockers(preview)
         findings = _management_findings(preview, host, acknowledge, confirm_name)
-        unproven = sorted({i["label"] for i in preview["items"] if i["verdict"] == blueprint_preview.CREATE and not i["approved_elsewhere"]})
-        approval = await approval_gate.initial_run(db, host, unproven=unproven)
+        unproven = await blueprint_preview.unproven_labels(db, preview["items"])
+        areas = blueprint_preview.run_areas(preview["items"])
+        approval = await approval_gate.initial_run(db, host, unproven=unproven, areas=areas)
+        if areas is not None and None not in areas and approval_policy.is_on(await approval_policy.read_settings(db)):
+            approval = {**approval, "areas": sorted(areas)}       # kept for the later steps (advance, abort): the run is judged by what it holds (duty on only)
         try:    # nothing else happens if the safety copy cannot be made: it is the last way back (10.1, S0)
             backup_id = backup_store.save_snapshot(host.id, await opnsense_client.download_backup(host))
         except OpnsenseAPIError as exc:
@@ -751,10 +754,18 @@ def _approval_required(run: BlueprintRun, route_key: str) -> HTTPException:
     return api_error(409, ErrorCode.APPROVAL_REQUIRED, hosts=run.host_name, host_ids=[str(run.host_id)], route_key=route_key, can_request=False)
 
 
+def _run_areas(run: BlueprintRun) -> frozenset | None:
+    """The areas of the objects of the run as they were when it started (Q-1), or None (a run from before the areas, an unknown kind): strict."""
+    kept = (run.approval or {}).get("areas")
+    if isinstance(kept, list) and kept and all(isinstance(a, str) for a in kept):
+        return frozenset(kept)
+    return None
+
+
 async def _duty_came_later(db: AsyncSession, run: BlueprintRun, host: OpnsenseHost) -> bool:
     """A run that began as ``not_required`` (the duty was off or did not cover the firewall) and the duty covers the firewall NOW: what the
     run still does is judged at the time of the call, not by what was true at the start."""
-    return (run.approval or {}).get("mode") == "not_required" and await approval_policy.requires(db, host)
+    return (run.approval or {}).get("mode") == "not_required" and await approval_policy.requires(db, host, approval_area=_run_areas(run))
 
 
 async def _require_owner_or_approver(db: AsyncSession, run: BlueprintRun, host: OpnsenseHost) -> None:
@@ -769,7 +780,7 @@ async def _require_owner_or_approver(db: AsyncSession, run: BlueprintRun, host: 
     if ctx is None:
         return
     mode = (run.approval or {}).get("mode")
-    if mode != "exempt_initial" and not await approval_policy.requires(db, host):
+    if mode != "exempt_initial" and not await approval_policy.requires(db, host, approval_area=_run_areas(run)):
         return
     if approval_policy.holds_decide(ctx.get("permissions")):
         return

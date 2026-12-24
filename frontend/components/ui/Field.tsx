@@ -33,3 +33,16 @@ export function FieldGroup({ label, hint, children }: { label: string; hint?: st
     </div></FieldLabel.Provider>
   );
 }
+
+/**
+ * A field with buttons beside it (eye / generate / copy for a password, save for a URL). The field keeps a usable width of its own (12 rem) and the buttons
+ * wrap UNDER it as soon as they do not fit next to it, so on a phone the field is never squeezed to a few pixels by the buttons (live test R1-7).
+ */
+export function InputWithActions({ input, actions, className }: { input: ReactNode; actions: ReactNode; className?: string }) {
+  return (
+    <div data-testid="input-with-actions" className={clsx("flex flex-wrap items-stretch gap-2", className)}>
+      <div className="min-w-0 flex-1 basis-[12rem]">{input}</div>
+      <div className="flex flex-wrap items-stretch gap-2">{actions}</div>
+    </div>
+  );
+}

@@ -75,12 +75,12 @@ async def create_rollback_point(host: OpnsenseHost, version: str | None) -> dict
     update: fail closed). Older OPNexus points beyond KEEP_ROLLBACK_POINTS are removed afterwards."""
     if not await supported(host):
         return None
-    clean_version = re.sub(r"[^A-Za-z0-9._-]", "-", version or "unbekannt")[:30] or "unbekannt"
+    clean_version = re.sub(r"[^A-Za-z0-9._-]", "-", version or "unknown")[:30] or "unknown"
     name = f"{ROLLBACK_PREFIX}{clean_version}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
     audit = {"kind": "snapshot", "action": "snapshot.rollback_point", "entity_name": name, "host_id": str(host.id), "host_name": host.name}
     await audit_service.persist(**audit, status="started", message=None, details={"version": version})
     try:
-        await opnsense_client.create_snapshot(host, name, f"OPNexus: Rückweg-Punkt vor dem Firmware-Update von {version}")
+        await opnsense_client.create_snapshot(host, name, f"OPNexus: Rückweg-Punkt vor dem Firmware-Update von {version or 'unbekannt'}")
         rows = await opnsense_client.list_snapshots(host)
     except OpnsenseAPIError as exc:
         await audit_service.persist(**audit, status="rejected", message=str(exc)[:500], details={})

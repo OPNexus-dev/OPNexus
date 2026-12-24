@@ -29,9 +29,9 @@ MARKS = ("LEAKMARK", OWNER, TICKET)
 
 # What these schemas accepted before R22: a new field in any of them is a leak of the lifecycle into the rule.
 RULE_FIELDS_OF_THE_API = {"description", "interface", "direction", "ipprotocol", "protocol", "action", "source_net", "source_port", "destination_net",
-                          "destination_port", "enabled", "log", "placement", "target_host_ids", "target_group_ids"}
+                          "destination_port", "enabled", "log", "placement", "target_host_ids", "target_group_ids", "category_ids"}
 CONFIG_DOC_FIELDS = {"key", "description", "interface", "direction", "ipprotocol", "protocol", "action", "source_net", "source_port",
-                     "destination_net", "destination_port", "enabled", "log", "placement", "targets"}
+                     "destination_net", "destination_port", "enabled", "log", "placement", "targets", "categories"}
 WIRE_KEYS = {"enabled", "action", "quick", "interface", "direction", "ipprotocol", "protocol", "source_net", "source_port", "destination_net",
              "destination_port", "log", "description"}
 
@@ -60,7 +60,7 @@ def test_no_rule_schema_knows_a_lifecycle_field():
     """RuleCreate/RuleEdit (and with them the validation in configuration as code) and RuleDoc are unchanged: the lifecycle is only ever
     written through its own routes."""
     assert set(RuleCreate.model_fields) == {"description", "interface", "direction", "ipprotocol", "protocol", "action", "source_net", "source_port",
-                                            "destination_net", "destination_port", "enabled", "log", "placement", "target_host_ids", "target_group_ids"}
+                                            "destination_net", "destination_port", "enabled", "log", "placement", "target_host_ids", "target_group_ids", "category_ids"}
     assert set(RuleEdit.model_fields) == RULE_FIELDS_OF_THE_API | {"expected_updated_at"}
     assert set(config_schema.RuleDoc.model_fields) == CONFIG_DOC_FIELDS
 
@@ -106,7 +106,7 @@ async def test_lifecycle_changes_nothing_in_wire_payload_snapshot_preview_revisi
     after = await _load_rule(rule_id)
     assert rule_deploy_service._wire_payload(after) == wire_before and set(wire_before) >= WIRE_KEYS
     assert rule_deploy_service._build_payload(after) == build_before
-    assert policy_service.snapshot(after) == snapshot_before and set(snapshot_before) == set(policy_service.RULE_FIELDS) | {"target_host_ids", "target_group_ids"}
+    assert policy_service.snapshot(after) == snapshot_before and set(snapshot_before) - {"category_ids", "categories_managed"} == set(policy_service.RULE_FIELDS) | {"target_host_ids", "target_group_ids"}
     assert (await client.get(f"/api/rules/{rule_id}/revisions")).json() == revisions_before and len(revisions_before) == 2
     preview_after = (await client.get(f"/api/rules/{rule_id}/preview")).json()
     assert preview_after == preview_before and preview_after["token"] == preview_before["token"]                   # the token a deploy needs is unchanged

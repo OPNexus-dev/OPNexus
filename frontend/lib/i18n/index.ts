@@ -2,7 +2,7 @@ import de from "./de.json";
 import en from "./en.json";
 
 export type Language = "de" | "en";
-export type TranslationParams = Record<string, string | number>;
+export type TranslationParams = Record<string, string | number | boolean>;
 
 export function isLanguage(value: unknown): value is Language {
   return value === "de" || value === "en";
@@ -63,6 +63,12 @@ export function translateServerText(language: Language, text: string): string {
   const whole = lookupServerText(text, 0);
   if (whole !== null) return whole;
   let result = text;
+  // Several blockers joined into one text ("<sentence>. <sentence>."): a sentence that has a name in it (a pattern entry) is translated on its own.
+  const parts = text.split(/(?<=\.)\s+/);
+  if (parts.length > 1) {
+    const translated = parts.map((part) => lookupServerText(part, 0) ?? part);
+    if (translated.some((part, index) => part !== parts[index])) result = translated.join(" ");
+  }
   for (const [german, english] of sentenceEntries) {
     if (result.includes(german)) result = result.split(german).join(english);
   }
@@ -82,14 +88,22 @@ const CODE_LIST_PARAMS: Record<string, { param: string; prefix: string }> = {
   ADOPT_LINK_TARGET_CHANGED: { param: "fields", prefix: "adopt.link.fields" },
   GUI_GATEWAY_NOT_CONFIGURED: { param: "reasons", prefix: "guiAccess.reason" },
   NETWORK_CHANGE_BLOCKED: { param: "reasons", prefix: "network.blocks" },
+  PLUGIN_JOB_BLOCKED: { param: "reasons", prefix: "network.blocks" },
+  BASELINE_FIX_BLOCKED: { param: "reasons", prefix: "errors" },
   NETWORK_ACK_REQUIRED: { param: "reasons", prefix: "network.risks" },
   NETWORK_ACK_STALE: { param: "now", prefix: "network.risks" },
   NETWORK_BATCH_INVALID: { param: "reason", prefix: "network.batch.invalid" },
   NETWORK_BATCH_ROLLED_BACK: { param: "reason", prefix: "network.batch.failure" },
   CSV_INVALID: { param: "reason", prefix: "network.csv.invalid" },
   PERMISSION_MISSING: { param: "permission", prefix: "accessRoles.perm" },
+  APPROVAL_PERMISSION_MISSING: { param: "permission", prefix: "accessRoles.perm" },     // RV21a A3: the right of the stored call of a request, in words
+  REPORT_KIND_NOT_READABLE: { param: "permission", prefix: "accessRoles.perm" },
+  READ_ONLY_ACCESS: { param: "permission", prefix: "accessRoles.perm" },     // RV7 B4: the right by the name the lock line and the roles page use
   ROLE_PERMISSION_NOT_YOURS: { param: "permissions", prefix: "accessRoles.perm" },
   HOST_CONNECTION_FAILED: { param: "reason", prefix: "hosts.connection" },
+  NOTIFICATION_TEST_FAILED: { param: "reason", prefix: "settings.notify.testReason" },
+  NOTIFICATION_CHANNEL_TEST_FAILED: { param: "reason", prefix: "settings.notify.testReason" },
+  ACCOUNTS_PASSWORD_INVALID: { param: "reason", prefix: "accounts.secrets.passwordReason" },
   BEREINIGUNG_REGEL_NICHT_AENDERBAR: { param: "reason", prefix: "cleanup.refuse" },
   BEREINIGUNG_OFFENE_OPERATION: { param: "reason", prefix: "cleanup.openReason" },
   BEREINIGUNG_CLUSTER_UNVOLLSTAENDIG: { param: "reason", prefix: "cleanup.clusterReason" },
@@ -109,6 +123,11 @@ function batchRowParams(params: Record<string, string>): Record<string, string> 
 /** `reasons: "name_exists, proto_set"` -> readable sentences joined by " · "; an unknown code stays as it is.
  *  `reason_details` (JSON, code -> text) fills {detail}; placeholders nobody can fill are dropped. */
 export function translateReasonParams(language: Language, code: string, params?: Record<string, string>): Record<string, string> | undefined {
+  // An invalid IDS/IPS profile names the field (`user_rules[0].source`) and a reason word: both in words, with the range of a number (never "observe_seconds: out_of_range").
+  if (code === "IDS_PROFILE_INVALID" && params && typeof params.field === "string") {
+    const text = profileInvalidText((key, p) => translate(language, key, p), params.field, String(params.reason ?? ""));
+    return { ...params, field: text.field, reason: text.reason };
+  }
   const spec = CODE_LIST_PARAMS[code];
   if (!spec || !params || typeof params[spec.param] !== "string") return params;
   let details: Record<string, string> = {};
@@ -144,9 +163,19 @@ export function translate(language: Language, key: string, params: TranslationPa
   // A count in the text: `{n, plural, one {# row} other {# rows}}` (a light form of ICU; `#` is the number). The form is chosen by Intl.PluralRules of the language
   // (German and English have "one" and "other"; 0 and 2 and 1.5 are "other"). The catalog texts that use it are the ones that show a number a person reads
   // ("1 row", not "1 rows"); the words of each form carry their own verb ("1 rule drifts" / "2 rules drift").
-  const text = value.replace(/\{(\w+), plural, one \{([^{}]*)\} other \{([^{}]*)\}\}/g, (match, name: string, one: string, other: string) => {
+  // An optional `=0 {...}` form in front (a sentence that has nothing to say about none, e.g. "{keys, plural, =0 {} one {...} other {...}}") is used for the number 0 only.
+  // A choice by a word: `{object, select, password {set the password} otp {...} other {...}}` (also `true`/`false` of a flag the server sends). The branch of the value
+  // is taken, `other` when the value is none of them or nobody gave one (a request filed before a parameter existed). Done first, then the plurals.
+  // A branch is plain text with at most one level of `{word}` placeholders of its own (`true {Stop managing “{name}”}`); it holds no plural and no nested select.
+  const chosen = value.replace(/\{(\w+), select,((?: \w+ \{(?:[^{}]|\{\w+\})*\})+)\}/g, (match, name: string, forms: string) => {
+    const branches = new Map<string, string>();
+    for (const m of forms.matchAll(/ (\w+) \{((?:[^{}]|\{\w+\})*)\}/g)) branches.set(m[1], m[2]);
+    return (Object.prototype.hasOwnProperty.call(params, name) ? branches.get(String(params[name])) : undefined) ?? branches.get("other") ?? "";
+  });
+  const text = chosen.replace(/\{(\w+), plural,(?: =0 \{([^{}]*)\})? one \{([^{}]*)\} other \{([^{}]*)\}\}/g, (match, name: string, zero: string | undefined, one: string, other: string) => {
     if (!Object.prototype.hasOwnProperty.call(params, name)) return match;
     const n = Number(params[name]);
+    if (zero !== undefined && n === 0) return zero;
     return (pluralForm(language, n) === "one" ? one : other).replace(/#/g, String(params[name]));
   });
   return text.replace(/\{([^}]+)\}/g, (match, name: string) =>
@@ -167,4 +196,19 @@ export function pluralForm(language: Language, n: number): "one" | "other" {
  *  fills `{n}` and `{count}` (and the `#` of the forms), further placeholders come from `params`. */
 export function translateCount(language: Language, key: string, n: number, params: TranslationParams = {}): string {
   return translate(language, key, { n, count: n, ...params });
+}
+
+/** The answer IDS_PROFILE_INVALID names a field (`user_rules[0].source`) and a reason word: both as text in the language (`ids.invalid.*`), the range of the number included. */
+export function profileInvalidText(t: (key: string, params?: Record<string, string | number>) => string, field: string, reason: string): { field: string; reason: string } {
+  const match = /^(\w+)(?:\[(\d+)\])?(?:\.(\w+))?$/.exec(field);
+  const base = match?.[1] ?? field;
+  const row = match?.[2] !== undefined ? Number(match[2]) + 1 : null;
+  const sub = match?.[3] ?? "";
+  const known = (key: string) => { const text = t(key); return text === key ? null : text; };
+  const baseLabel = known(`ids.invalid.field.${base}`) ?? base;
+  const subLabel = sub ? known(`ids.invalid.sub.${sub}`) ?? sub : "";
+  const label = `${baseLabel}${row !== null ? ` ${row}` : ""}${subLabel ? ` (${subLabel})` : ""}`;
+  const path = sub ? `${base}.${sub}` : base;
+  const text = known(`ids.invalid.special.${path}.${reason}`) ?? known(`ids.invalid.reason.${reason}`) ?? reason;
+  return { field: label, reason: text };
 }

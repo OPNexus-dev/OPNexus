@@ -29,7 +29,9 @@ from app.config_code.loader import MAX_VARIABLES_PER_HOST, ConfigError, Parsed, 
 from app.database import Base
 from app.services.deploy_flow import is_unsettled
 from app.models.alias import FirewallAlias
+from app.models.category import FirewallCategory
 from app.models.host import OpnsenseHost
+from app.models.npt import NptRule
 from app.models.one_to_one import OneToOneRule
 from app.models.outbound_nat import OutboundNatRule
 from app.models.policy import DeviceGroup
@@ -38,6 +40,8 @@ from app.models.policy_hierarchy_rule import PolicyHierarchyRule
 from app.models.port_forward import PortForwardRule
 from app.models.rule import FirewallRule
 from app.schemas.alias import AliasCreate
+from app.schemas.category import CategoryCreate
+from app.schemas.npt import NptCreate
 from app.schemas.one_to_one import OneToOneCreate
 from app.schemas.outbound_nat import OutboundNatCreate
 from app.schemas.policy_hierarchy import PolicyHierarchyRuleCreate
@@ -46,6 +50,7 @@ from app.schemas.rule import RuleCreate
 from app.services.variables_service import names_in
 
 DEPLOYED = ("success", "pending", "revert_failed")
+NAME_KINDS = ("aliases", "categories")      # kinds whose identity in the file is the name (the others have a key)
 
 
 @dataclass(frozen=True)
@@ -60,22 +65,24 @@ class Kind:
 KIND_SPECS = {
     "device_groups": Kind("device_groups", DeviceGroup, "name"),
     "policy_hierarchy_groups": Kind("policy_hierarchy_groups", PolicyHierarchyGroup, "name"),
+    "categories": Kind("categories", FirewallCategory, "name", CategoryCreate, True),
     "aliases": Kind("aliases", FirewallAlias, "name", AliasCreate, True),
     "rules": Kind("rules", FirewallRule, "key", RuleCreate, True),
     "port_forwards": Kind("port_forwards", PortForwardRule, "key", PortForwardCreate, True),
     "one_to_one": Kind("one_to_one", OneToOneRule, "key", OneToOneCreate, True),
+    "npt": Kind("npt", NptRule, "key", NptCreate, True),
     "outbound_nat": Kind("outbound_nat", OutboundNatRule, "key", OutboundNatCreate, True),
     "policy_hierarchy_rules": Kind("policy_hierarchy_rules", PolicyHierarchyRule, "key", PolicyHierarchyRuleCreate, True),
     "variables": Kind("variables", None, "key"),
 }
-TARGET_KINDS = ("aliases", "rules", "port_forwards", "one_to_one", "outbound_nat")
-HIERARCHY_TARGET_KINDS = ("aliases", "port_forwards", "one_to_one", "outbound_nat")
-RULE_KINDS = ("rules", "port_forwards", "one_to_one", "outbound_nat", "policy_hierarchy_rules")
+TARGET_KINDS = ("categories", "aliases", "rules", "port_forwards", "one_to_one", "npt", "outbound_nat")
+HIERARCHY_TARGET_KINDS = ("aliases", "port_forwards", "one_to_one", "npt", "outbound_nat")
+RULE_KINDS = ("rules", "port_forwards", "one_to_one", "npt", "outbound_nat", "policy_hierarchy_rules")
 # Fields whose value may name an alias (OPNsense resolves aliases by name in these).
 ALIAS_REF_FIELDS = ("source_net", "destination_net", "source_port", "destination_port", "target", "local_port", "target_port", "external")
 # Values in those fields that are not aliases: keywords, interface names/addresses, OPNsense's built-in aliases.
-_NOT_ALIAS = re.compile(r"^(?:any|\(self\)|(?:lan|wan|lo0|opt\d+)(?:ip|net)?|wanip|lanip|bogons|bogonsv6|sshlockout|virusprot|__.*)$", re.I)
-_ALIAS_LIKE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_NOT_ALIAS = re.compile(r"^(?:any|\(self\)|(?:lan|wan|lo0|opt\d+)(?:ip|net)?|wanip|lanip|bogons|bogonsv6|sshlockout|virusprot|__.*)\Z", re.I)
+_ALIAS_LIKE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
 @dataclass
@@ -172,6 +179,8 @@ def _normalize(kind: str, item: dict, loc: tuple, errors: list, lines: dict) -> 
         item["targets"] = targets
     if kind in ("device_groups", "policy_hierarchy_groups"):
         item["hosts"] = sorted_unique(item["hosts"], loc + ("hosts",))
+    if kind in ("aliases", "rules") and item.get("categories") is not None:
+        item["categories"] = sorted_unique(item["categories"], loc + ("categories",))
     return item
 
 
@@ -223,7 +232,7 @@ async def _load(db: AsyncSession) -> dict:
     for kind in TARGET_KINDS:
         model = KIND_SPECS[kind].model
         rows = (await db.execute(select(model).options(selectinload(model.deployments)))).scalars().all()
-        loaded[kind] = {(r.name if kind == "aliases" else r.config_key): r for r in rows}
+        loaded[kind] = {(r.name if kind in NAME_KINDS else r.config_key): r for r in rows}
     rows = (await db.execute(select(PolicyHierarchyRule).options(selectinload(PolicyHierarchyRule.deployments)))).scalars().all()
     loaded["policy_hierarchy_rules"] = {r.config_key: r for r in rows}
     loaded["device_groups"] = {g.name: g for g in (await db.execute(select(DeviceGroup))).scalars().all()}
@@ -250,12 +259,18 @@ async def build_plan(db: AsyncSession, parsed: Parsed, prune: bool) -> Plan:
     for kind in touched:
         spec = KIND_SPECS[kind]
         objects: dict[str, dict] = {}
+        folded: dict[str, str] = {}      # categories: two names that differ only in case are one name on the firewall (and in the database index)
+        if kind == "categories":
+            folded = {item["name"].lower(): item["name"] for item in db_canon["categories"]}
         for index, raw in enumerate(_file_items(doc, kind)):
             if kind == "variables":
                 ident, loc = raw["key"], ("variables", raw["host"], raw["name"])
             else:
                 ident, loc = raw[spec.ident], (kind, index)
-            if ident in objects:
+            same_in_other_case = kind == "categories" and folded.get(ident.lower(), ident) != ident
+            if kind == "categories" and ident not in objects:
+                folded[ident.lower()] = folded.get(ident.lower(), ident)
+            if ident in objects or same_in_other_case:
                 _err(errors, "duplicate_object_key", loc + ((spec.ident,) if kind != "variables" else ()), lines, key=display(ident))
                 continue
             objects[ident] = raw if kind == "variables" else _normalize(kind, raw, loc, errors, lines)
@@ -308,6 +323,10 @@ async def build_plan(db: AsyncSession, parsed: Parsed, prune: bool) -> Plan:
                                (item.get("group") if kind == "policy_hierarchy_rules" else None, ("group",))):
                 if ref is not None and ref not in hierarchy_names:
                     _err(errors, "unknown_hierarchy_group", loc + where, lines, group=display(ref))
+            if kind in ("aliases", "rules"):
+                for name in item.get("categories") or []:
+                    if name not in post["categories"]:
+                        _err(errors, "unknown_category", loc + ("categories",), lines, category=display(name))
             if kind == "policy_hierarchy_rules":
                 for name, value in item.items():
                     if name != "interface" and names_in(value):  # the interface may be an interface role ({{IF_NAME}}), nothing else
@@ -444,7 +463,7 @@ def _implicit(kind: str, post: dict, db_objects: dict, positions: dict, db_posit
 def _check_api_model(kind: str, item: dict, loc: tuple, errors: list, lines: dict) -> dict:
     """The real API schema on the same values (minus references), so a file can never store what the UI refuses.
     Returns the item with the values as the API would store them (stripped fields, cleaned alias entries)."""
-    values = {k: v for k, v in item.items() if k not in ("key", "targets", "group", "entries")}
+    values = {k: v for k, v in item.items() if k not in ("key", "targets", "group", "entries", "categories")}
     if kind == "aliases":
         values["content"] = "\n".join(item["entries"])
     if kind == "policy_hierarchy_rules":
@@ -459,6 +478,16 @@ def _check_api_model(kind: str, item: dict, loc: tuple, errors: list, lines: dic
     for name in item:
         if name in values and name != "content" and hasattr(cleaned, name):
             out[name] = getattr(cleaned, name)
+    if kind == "npt":
+        # The prefix rules of the NPTv6 router (IPv6, same length, track interface XOR external prefix); the canonical text is what is stored.
+        from fastapi import HTTPException
+        from app.services import npt_prefix
+        try:
+            out.update(npt_prefix.validate(cleaned.source_net, cleaned.destination_net, cleaned.trackif))
+        except HTTPException as exc:
+            field = (exc.detail.get("params") or {}).get("field", "destination_net")
+            _err(errors, "bad_value", loc + (field,), lines)
+            return item
     if kind == "aliases":
         out["entries"] = [e for e in cleaned.content.split("\n") if e]
     return out
@@ -475,7 +504,7 @@ async def _prune_references(db, items: list[Item], post: dict, loaded: dict, del
                 for group in item["targets"]["groups"]:
                     users.setdefault(group, []).append(f"{kind}:{ident}")
         ids = {loaded["device_groups"][n].id: n for n in deleted["device_groups"]}
-        skip = {"device_group_members", "rule_groups", "alias_groups", "port_forward_groups", "one_to_one_groups", "outbound_nat_groups"}
+        skip = {"device_group_members", "rule_groups", "alias_groups", "category_groups", "port_forward_groups", "one_to_one_groups", "npt_groups", "outbound_nat_groups"}
         for ref_id, tables in (await _generic_references(db, "device_groups", skip, list(ids))).items():
             users.setdefault(ids[ref_id], []).extend(tables)
         for name in deleted["device_groups"]:
@@ -497,13 +526,19 @@ async def _prune_references(db, items: list[Item], post: dict, loaded: dict, del
             if group:
                 users.setdefault(group, []).append(f"host:{host_name}")
         ids = {loaded["policy_hierarchy_groups"][n].id: n for n in deleted["policy_hierarchy_groups"]}
-        skip = {"policy_hierarchy_groups", "firewall_aliases", "port_forward_rules", "one_to_one_rules", "outbound_nat_rules",
+        skip = {"policy_hierarchy_groups", "firewall_aliases", "port_forward_rules", "one_to_one_rules", "npt_rules", "outbound_nat_rules",
                 "policy_hierarchy_rules", "opnsense_hosts"}
         for ref_id, tables in (await _generic_references(db, "policy_hierarchy_groups", skip, list(ids))).items():
             users.setdefault(ids[ref_id], []).extend(tables)
         for name in deleted["policy_hierarchy_groups"]:
             if users.get(name):
                 by_key[("policy_hierarchy_groups", name)].reasons.append("prune_referenced")
+
+    if deleted["categories"]:      # a category that a rule or alias of the post-import state still carries cannot go (the database refuses it, RESTRICT)
+        carried = {name for kind in ("aliases", "rules") for item in post[kind].values() for name in item.get("categories") or []}
+        for name in deleted["categories"]:
+            if name in carried:
+                by_key[("categories", name)].reasons.append("prune_referenced")
 
     if deleted["aliases"]:
         used: set[str] = set()

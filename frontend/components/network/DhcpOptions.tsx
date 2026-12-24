@@ -1,6 +1,6 @@
 "use client";
 
-// P2-14 (1.44 Phase 2): own DHCP options, network boot (PXE) and tags on Netzwerk › DHCP, as the generic object lists with add/edit/delete. A service that
+// P2-14 (1.44 Phase 2): own DHCP options, network boot (PXE) and tags on Netzwerk › DHCP › Service (the list of the Kea HA peers moved to › High availability in 1.47), as the generic object lists with add/edit/delete. A service that
 // is not installed has no list here (a firewall without Kea has no Kea options); one that is only switched off keeps its lists (the entries still exist).
 import { useLanguage } from "@/components/LanguageProvider";
 import { NetworkObjectSection } from "@/components/NetworkObjectSection";
@@ -16,7 +16,6 @@ export type DhcpOptionsProps = TableProps & {
 
 const LISTS: { kind: NetworkKind; service: "kea" | "dnsmasq" }[] = [
   { kind: "kea_option", service: "kea" },
-  { kind: "kea_peer", service: "kea" },
   { kind: "dnsmasq_option", service: "dnsmasq" },
   { kind: "dnsmasq_boot", service: "dnsmasq" },
   { kind: "dnsmasq_tag", service: "dnsmasq" },
@@ -32,7 +31,6 @@ export function DhcpOptions({ network, onChange, readOnly, services, reloadKey }
       {shown.map((l) => (
         <div key={l.kind}>
           <NetworkObjectSection hostId={network.host_id} kind={l.kind} title={t(`network.kinds.${l.kind}`)} reloadKey={reloadKey} readOnly={readOnly} onChange={onChange} />
-          {l.kind === "kea_peer" && <p className="px-5 pb-2 text-xs text-slate-500" data-testid="dhcp-kea-peer-hint">{t("dhcp.kea.peer.hint")}</p>}
         </div>
       ))}
     </div>

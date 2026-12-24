@@ -10,7 +10,7 @@ from app.models.user import AdminUser
 from app.routers.auth import current_user
 from app.schemas.audit_export import AuditExportRead, AuditExportUpdate
 from app.services import audit_export_service as svc
-from app.services import edit_version, notification_secret_store, url_guard
+from app.services import edit_version, notification_secret_store, secret_target_guard, url_guard
 
 router = APIRouter(prefix="/settings/audit-export", tags=["audit-export"])
 
@@ -40,6 +40,10 @@ async def update(payload: AuditExportUpdate, db: AsyncSession = Depends(get_db),
             raise api_error(422, ErrorCode.NOTIFICATION_WEBHOOK_URL_INVALID, reason=str(exc)) from None
     row = await svc.get_settings(db)
     await edit_version.check(db, payload.expected_version, _version(row), "settings", "audit-export")
+    new_url = row.webhook_url if payload.webhook_url is None else payload.webhook_url.strip() or None
+    secret_target_guard.refuse_kept_secret(
+        "webhook", target_changed=bool(new_url) and not secret_target_guard.same_url(new_url, row.webhook_url),
+        secret_stored=row.webhook_signing_secret_set, typed=bool(payload.webhook_signing_secret), cleared=payload.clear_webhook_signing_secret)
     was_active = svc.active(row)
     for field in ("syslog_enabled", "syslog_host", "syslog_port", "syslog_protocol", "webhook_enabled", "webhook_url"):
         value = getattr(payload, field)

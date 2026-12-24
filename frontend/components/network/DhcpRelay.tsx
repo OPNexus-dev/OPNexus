@@ -6,6 +6,7 @@
 // only for now, the sync receiver) is the server's and shows up as blocks and risks in the dialog. Not part of a batch (decision D6).
 import { useLanguage } from "@/components/LanguageProvider";
 import { NetworkObjectSection } from "@/components/NetworkObjectSection";
+import { InfoTip } from "@/components/ui/Tooltip";
 import { api } from "@/lib/api";
 import { useEffect, useState } from "react";
 import { HaSyncNow } from "./HaSyncNow";
@@ -29,8 +30,10 @@ export function DhcpRelay({ network, onChange, readOnly, reloadKey }: DhcpRelayP
   }, [network.host_id]);
   return (
     <section data-testid="dhcp-relay">
-      <p className="border-b border-slate-200 bg-slate-50 px-5 py-2 text-xs font-semibold uppercase text-slate-500">{t("network.dhcp.relay.title")}</p>
-      <p className="px-5 pt-2 text-xs text-slate-500" data-testid="dhcp-relay-hint">{t("network.dhcp.relay.hint")}</p>
+      <p className="border-b border-slate-200 bg-slate-50 px-5 py-2 text-xs font-semibold uppercase text-slate-500">
+        {t("network.dhcp.relay.title")}
+        <InfoTip text={t("network.dhcp.relay.hint")} size={13} className="ml-1 align-middle" />
+      </p>
       {/* the destination first: a relay names one */}
       <NetworkObjectSection hostId={network.host_id} kind="dhcrelay_dest" title={t("network.kinds.dhcrelay_dest")} reloadKey={reloadKey} readOnly={readOnly} onChange={onChange} />
       <NetworkObjectSection hostId={network.host_id} kind="dhcrelay_relay" title={t("network.kinds.dhcrelay_relay")} reloadKey={reloadKey} readOnly={readOnly} onChange={onChange} />

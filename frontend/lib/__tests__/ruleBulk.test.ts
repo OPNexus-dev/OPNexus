@@ -13,8 +13,18 @@ const dep = (status: string) => ({ host_id: "h1", host_name: "fw", status }) as 
 describe("ruleToCreate", () => {
   it("keeps exactly the editable fields and nothing server-side", () => {
     const out = ruleToCreate(rule("a"));
-    expect(Object.keys(out).sort()).toEqual(["action", "description", "destination_net", "destination_port", "direction", "enabled", "interface", "ipprotocol", "log", "placement", "protocol", "source_net", "source_port", "target_group_ids", "target_host_ids"]);
+    expect(Object.keys(out).sort()).toEqual(["action", "category_ids", "description", "destination_net", "destination_port", "direction", "enabled", "interface", "ipprotocol", "log", "placement", "protocol", "source_net", "source_port", "target_group_ids", "target_host_ids"]);
     expect(out).toMatchObject({ description: "Rule a", destination_port: "443", placement: "top", log: true });
+  });
+  it("keeps a rule that does not manage categories unmanaged (null) and one that does with exactly its ids", () => {
+    expect(ruleToCreate(rule("a")).category_ids).toBeNull();
+    expect(ruleToCreate(rule("a", { categories_managed: false, category_ids: [] })).category_ids).toBeNull();
+    const managed = rule("b", { categories_managed: true, category_ids: ["c1", "c2"] });
+    const out = ruleToCreate(managed);
+    expect(out.category_ids).toEqual(["c1", "c2"]);
+    out.category_ids!.push("c3");
+    expect(managed.category_ids).toEqual(["c1", "c2"]);
+    expect(ruleToCreate(rule("c", { categories_managed: true, category_ids: [] })).category_ids).toEqual([]);
   });
   it("applies overrides and copies the target lists", () => {
     const r = rule("a");

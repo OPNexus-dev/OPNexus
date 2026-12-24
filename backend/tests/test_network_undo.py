@@ -631,7 +631,8 @@ def test_the_route_is_one_audit_read_row_in_the_table_and_the_write_register_is_
     from app.route_permissions import ROUTES
     table = {(m, p): perm for m, p, perm, _f in ROUTES}
     assert table[("GET", "/api/hosts/{host_id}/network/undo/{event_id}")] == "audit.read"
-    assert not [k for k in table if "undo" in k[1] and k[0] != "GET"], "undo adds no write route"
+    # the history's undo adds no write route of its own (a fleet job's "undo" drafts a new job: its own routes, with their own rights and approval entry)
+    assert not [k for k in table if "undo" in k[1] and k[0] != "GET" and not k[1].startswith(("/api/plugin-jobs/", "/api/setting-rollouts/", "/api/ids/profiles/"))], "undo adds no write route"
 
 
 def test_the_mcp_reader_refuses_the_route():
@@ -667,11 +668,21 @@ async def test_a_delete_cannot_be_taken_back_twice_and_taking_back_the_undo_make
     again = await _single(client, host_id, first["items"][0], undo_of=original.id, expect=409)
     assert again["detail"]["params"]["reason"] == "already_undone"
     assert len(fw.state["dns_host"]) == 1, "no duplicate was made"
+    # RV33: the history marks the original as taken back (so the page shows a badge and no Undo button)
+    listed = {i["id"]: i for i in (await client.get("/api/audit", params={"host_id": host_id, "limit": 200})).json()["items"]}
+    assert listed[str(original.id)]["undone_at"] and "undone_at" not in listed[str(undo_entry.id)]
+    # RV35: the list of operations says it on the row too: the original's operation, not the undo's own
+    ops = {o["correlation_id"]: o for o in (await client.get("/api/audit", params={"group": "operation", "host_id": host_id, "limit": 200})).json()["items"]}
+    assert ops[original.correlation_id]["undone_at"] and "undone_at" not in ops[undo_entry.correlation_id]
     # the undo itself is taken back (its object deleted again): the original change is in effect again and can be taken back once more
     back = await _plan_of(client, host_id, undo_entry)
     await _single(client, host_id, back["items"][0], undo_of=undo_entry.id)
     assert fw.state["dns_host"] == {}
     assert (await _plan_of(client, host_id, original))["items"][0]["action"] == "add"
+    listed = {i["id"]: i for i in (await client.get("/api/audit", params={"host_id": host_id, "limit": 200})).json()["items"]}
+    assert "undone_at" not in listed[str(original.id)] and listed[str(undo_entry.id)]["undone_at"]      # the undo was taken back: the original is in effect again
+    ops = {o["correlation_id"]: o for o in (await client.get("/api/audit", params={"group": "operation", "host_id": host_id, "limit": 200})).json()["items"]}
+    assert "undone_at" not in ops[original.correlation_id] and ops[undo_entry.correlation_id]["undone_at"]
 
 
 @pytest.mark.asyncio
@@ -734,6 +745,12 @@ async def test_an_object_that_was_made_again_in_the_meantime_is_not_added_a_seco
     ("kea_reservation", {"subnet": "s1", "hw_address": "00:00:5e:00:53:01", "ip_address": "192.0.2.5"}, {"subnet": "s1", "hw_address": "00:00:5e:00:53:01", "ip_address": "192.0.2.6"}, True),
     ("kea_reservation", {"subnet": "s1", "hw_address": "00:00:5e:00:53:01", "ip_address": "192.0.2.5"}, {"subnet": "s2", "hw_address": "00:00:5e:00:53:09", "ip_address": "192.0.2.5"}, False),
     ("kea_reservation", {"subnet": "s1", "hw_address": "00:00:5e:00:53:01", "ip_address": "192.0.2.5"}, {"subnet": "s1", "hw_address": "00:00:5e:00:53:09", "ip_address": "192.0.2.5"}, True),
+    # RV30: an own DHCP option and a boot entry are the same twice when type, code, interface and tag agree
+    ("dnsmasq_option", {"type": "set", "option": "6", "option6": "", "interface": "lan", "tag": "", "value": "192.0.2.53"}, {"type": "set", "option": "6", "option6": "", "interface": "lan", "tag": "", "value": "192.0.2.54"}, True),
+    ("dnsmasq_option", {"type": "set", "option": "6", "interface": "lan"}, {"type": "set", "option": "6", "interface": "opt1"}, False),
+    ("dnsmasq_option", {"type": "match", "option": "6", "interface": "lan"}, {"type": "set", "option": "6", "interface": "lan"}, False),
+    ("dnsmasq_boot", {"interface": "lan", "tag": "", "filename": "pxelinux.0", "address": "192.0.2.69"}, {"interface": "lan", "tag": "", "filename": "pxelinux.0", "address": "192.0.2.70"}, True),
+    ("dnsmasq_boot", {"interface": "lan", "filename": "pxelinux.0"}, {"interface": "lan", "filename": "other.0"}, False),
 ])
 def test_the_natural_key_of_each_kind_decides_what_a_duplicate_is(kind, wanted, row, duplicate):
     assert svc._duplicate(kind, wanted, [{"uuid": "other", **row}], None, None) is duplicate
@@ -936,3 +953,36 @@ async def test_each_way_a_secret_can_show_up_in_an_entry_is_refused(client, resp
     assert (await _plan_of(client, host_id, plain))["items"][0]["fields"] == {"server": "192.0.2.10"}
     monkeypatch.setitem(svc.SECRET_FIELDS, "dns_host", {"server"})          # a field the kind declares secret is refused even with a plain-looking value
     assert _reason(await _plan_of(client, host_id, plain, 409))["reason"] == "secret"
+
+
+# ── RV30: the result of a change names its history entry, so an undo from the result dialog marks it ────────────────────────────
+
+@pytest.mark.asyncio
+async def test_the_result_of_a_single_change_names_its_history_entry_and_the_undo_marks_it(client, respx_mock):
+    host_id, fw = await _env(client, respx_mock, "fw-u60")
+    made = await _single(client, host_id, {"kind": "dns_host", "action": "add", "fields": dns(5)["fields"]})
+    entry = await _final(host_id)
+    assert made["event_id"] == str(entry.id), "the id of the entry the history shows, not of the 'started' row"
+    # what the result dialog does: the counter-change it worked out itself (a delete of the new object), with the entry id of the result
+    await _single(client, host_id, {"kind": "dns_host", "action": "del", "uuid": made["uuid"], "fields": {}}, undo_of=made["event_id"])
+    assert fw.state["dns_host"] == {}
+    assert (await _final(host_id)).details["undo_of"] == made["event_id"]
+    # the history knows: not offered again, a second undo (from a second tab) is refused as already taken back
+    assert _reason(await _plan_of(client, host_id, entry, 409))["reason"] == "already_undone"
+
+
+@pytest.mark.asyncio
+async def test_the_result_of_a_batch_names_its_end_entry_and_the_counter_batch_marks_it(client, respx_mock):
+    host_id, fw = await _env(client, respx_mock, "fw-u62")
+    _seed_a(fw)
+    items = [dns(7), change("dns_host", "set", A, server="192.0.2.99")]
+    done = (await _run(client, host_id, items, (await _plan(client, host_id, items))["token"])).json()
+    entry = await _final(host_id, "network_batch")
+    assert done["event_id"] == str(entry.id)
+    undo = await _plan_of(client, host_id, entry)
+    plan = await _plan(client, host_id, undo["items"], source="undo")
+    back = await _run(client, host_id, undo["items"], plan["token"], source="undo", undo_of=done["event_id"])
+    assert back.status_code == 200, back.text
+    assert back.json()["event_id"] != done["event_id"]
+    assert [e for e in await _events(host_id) if e.status == "applied"][-1].details["undo_of"] == done["event_id"]
+    assert _reason(await _plan_of(client, host_id, entry, 409))["reason"] == "already_undone"

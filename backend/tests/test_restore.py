@@ -209,3 +209,47 @@ async def test_open_restore_blocks_reboot_preview(client, respx_mock):
     await do_confirm(client, h, op_id)
     resp = await client.post(f"/api/hosts/{h['id']}/maintenance/preview", json={"action": "reboot"})
     assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.asyncio
+async def test_manifest_has_null_not_a_german_word_for_what_the_file_does_not_hold(client, respx_mock):
+    xml = b"<opnsense><system><webgui></webgui></system><interfaces><lan></lan></interfaces></opnsense>"
+    mock_backup_download(respx_mock, content=xml)
+    h = await _create_host(client, "fw1", "https://fw1.test")
+    backup_id = backup_store.save_snapshot(uuid.UUID(h["id"]), xml)
+
+    p = await do_preview(client, h, backup_id)
+    assert p.status_code == 200, p.text
+    manifest = p.json()["manifest"]
+    assert manifest["hostname"] is None and manifest["domain"] is None
+    assert manifest["webgui_protocol"] is None and manifest["webgui_port"] is None
+    assert manifest["interfaces"] == [{"name": "lan", "if": None}]
+    assert "unbekannt" not in str(p.json()["manifest"])
+
+
+def _xml_with_hasync(section: bytes) -> bytes:
+    return b"<opnsense><system><hostname>fw1</hostname></system>" + section + b"</opnsense>"
+
+
+def test_empty_hasync_section_is_not_an_active_ha_sync():
+    """RV39: the <hasync> section exists in every OPNsense config; empty, it configures nothing (no "HA sync: active", no warning)."""
+    from types import SimpleNamespace
+    from app.services import restore_service
+
+    for section in (b"<hasync/>", b"<hasync version='1.0.2'><synchronizetoip></synchronizetoip><pfsyncinterface/><syncitems/></hasync>", b""):
+        manifest = restore_service.parse_and_redact(_xml_with_hasync(section))
+        assert manifest["hasync_enabled"] is False
+        warnings = restore_service.diff_against_host(manifest, SimpleNamespace(name="fw1", cluster_name=None))
+        assert not any("HA-Synchronisation" in w for w in warnings)
+
+
+def test_configured_hasync_section_is_active_and_warns_without_cluster():
+    from types import SimpleNamespace
+    from app.services import restore_service
+
+    for body in (b"<synchronizetoip>192.0.2.2</synchronizetoip>", b"<pfsyncinterface>lan</pfsyncinterface>", b"<pfsyncpeerip>192.0.2.3</pfsyncpeerip>"):
+        manifest = restore_service.parse_and_redact(_xml_with_hasync(b"<hasync>" + body + b"</hasync>"))
+        assert manifest["hasync_enabled"] is True
+        warnings = restore_service.diff_against_host(manifest, SimpleNamespace(name="fw1", cluster_name=None))
+        assert any("HA-Synchronisation" in w for w in warnings)
+        assert not any("HA-Synchronisation" in w for w in restore_service.diff_against_host(manifest, SimpleNamespace(name="fw1", cluster_name="pair")))

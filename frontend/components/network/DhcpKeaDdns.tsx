@@ -59,7 +59,6 @@ export function DhcpKeaDdns({ network, onChange, readOnly, services, reloadKey }
           <dd data-testid="kea-ddns-port">{data["general.server_port"] || "–"}</dd>
         </dl>
       )}
-      <p className="px-5 pb-3 text-xs text-slate-500">{t("network.hint.keaDdnsAgent")}</p>
     </div>
   );
 }

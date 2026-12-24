@@ -37,7 +37,7 @@ describe("Fix in OPNexus on the security page", () => {
   it("links a failed DNS setting finding to the DNS page of the firewall", async () => {
     render(<SecurityPage />);
     const link = await screen.findByTestId("fix-dns_dnssec");
-    expect(link).toHaveAttribute("href", "/network/dns?host=h1&fix=dns_dnssec");
+    expect(link).toHaveAttribute("href", "/network/dns/settings?host=h1&fix=dns_dnssec");
     expect(link).toHaveTextContent("security.fixLink");
   });
 

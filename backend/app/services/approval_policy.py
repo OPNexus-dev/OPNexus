@@ -3,6 +3,10 @@
 Mode "off" (default): none. "all": every firewall. "selected": the firewalls in ``approval_hosts`` and every cluster partner of
 one of them (a CARP pair is always required together: an unselected node could otherwise take the change around the pair).
 Reading never writes: while the mode is off (or the row is missing, a freshly cleaned table) nothing is looked at beyond the row.
+
+Q-1 (1.47): besides the firewall the duty has an AREA (the kind of change: policy, vpn, certificates, network, ... see
+``approval_registry.APPROVAL_AREAS``). The settings name the areas that are NOT under the duty (``exempt_areas``, empty = all of them). A call
+whose area is unknown (None) is the strictest case: the duty applies to it whichever areas are exempt.
 """
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ from app.errors import ErrorCode, api_error
 from app.models.approval import ApprovalHost, ApprovalSettings
 from app.models.host import OpnsenseHost
 from app.models.user import AdminUser
+from app.services import approval_registry as registry
 from app.singleton import SINGLETON_ID
 
 DECIDE = "approvals.decide"
@@ -50,9 +55,37 @@ async def duty_active(db: AsyncSession, settings: ApprovalSettings | None = None
     return level_of(settings.mode, await selected_host_ids(db) if settings.mode == "selected" else None) > 0
 
 
+def exempt_of(settings: ApprovalSettings | None) -> frozenset[str]:
+    """The areas that are not under the duty. Reading is strict: a value that is not a list, an entry that is not a key of the catalogue (an area a
+    later release renamed or dropped) counts for nothing, so a damaged or outdated value can only make the duty larger, never smaller."""
+    raw = getattr(settings, "exempt_areas", None)
+    if not isinstance(raw, (list, tuple)):
+        return frozenset()
+    return frozenset(a for a in raw if isinstance(a, str) and a in registry.APPROVAL_AREAS)
+
+
+def covers_area(settings: ApprovalSettings | None, approval_area) -> bool:
+    """Is a call of this area under the duty (as far as the area goes: the firewall is a separate question, ``requires``)? ``approval_area`` is
+    one key, None (unknown: strict, always covered), or several (a batch of two areas: covered when any of them is; none named: strict)."""
+    if approval_area is None:
+        return True
+    areas = (approval_area,) if isinstance(approval_area, str) else tuple(approval_area)
+    if not areas:
+        return True
+    exempt = exempt_of(settings)
+    return any(a is None or a not in exempt for a in areas)
+
+
+def areas_under_duty(settings: ApprovalSettings | None) -> list[str]:
+    """The positive view of the settings: every area of the catalogue that is not exempt, in catalogue order."""
+    exempt = exempt_of(settings)
+    return [a for a in registry.APPROVAL_AREAS if a not in exempt]
+
+
 def weakenings(old: dict, new: dict) -> list[str]:
     """What a settings change takes away from the duty (F2). ``old``/``new``: mode, applies_to, allow_self_approval, hosts (the picked
-    firewalls with their cluster partners). Codes: switched_off, mode_lowered, hosts_removed, non_approvers, self_approval."""
+    firewalls with their cluster partners), exempt_areas (optional: the areas that are not under the duty). Codes: switched_off, mode_lowered,
+    hosts_removed, areas_removed, non_approvers, self_approval."""
     before, after = level_of(old["mode"], old["hosts"]), level_of(new["mode"], new["hosts"])
     out: list[str] = []
     if before > 0 and after == 0:
@@ -61,6 +94,10 @@ def weakenings(old: dict, new: dict) -> list[str]:
         out.append("mode_lowered")
     if after > 0 and before > 0 and new["mode"] == "selected" and old["mode"] == "selected" and set(old["hosts"]) - set(new["hosts"]):
         out.append("hosts_removed")
+    # An area taken out of the duty while it stays on. Not when it is switched on (the duty is stronger then: LD-3), not when it is switched off
+    # (that is "switched_off"), and an area taken back in is no weakening.
+    if before > 0 and after > 0 and set(new.get("exempt_areas") or ()) - set(old.get("exempt_areas") or ()):
+        out.append("areas_removed")
     # Switching the duty ON (nothing required before, something now) makes it stronger, whatever else is set with it: those settings take nothing away
     # from a duty that did not exist (live 1.44 LD-3: off -> selected with self-approval raised "approval duty switched off").
     switched_on = before == 0 and after > 0
@@ -71,10 +108,15 @@ def weakenings(old: dict, new: dict) -> list[str]:
     return out
 
 
-async def requires(db: AsyncSession, host: OpnsenseHost, settings: ApprovalSettings | None = None, selected: set[uuid.UUID] | None = None) -> bool:
-    """Does a change to this firewall need an approval? ``settings`` (and ``selected``, the picked firewalls) may be passed to save a read."""
+async def requires(db: AsyncSession, host: OpnsenseHost, settings: ApprovalSettings | None = None, selected: set[uuid.UUID] | None = None, *,
+                   approval_area=None) -> bool:
+    """Does a change to this firewall need an approval? ``settings`` (and ``selected``, the picked firewalls) may be passed to save a read.
+    ``approval_area`` is the area of the change (see ``covers_area``); the default None is the strictest case, so a caller that names no area
+    keeps the behaviour from before Q-1. Order: mode, area (only the row that is read already), firewall."""
     settings = settings if settings is not None else await read_settings(db)
     if not is_on(settings):
+        return False
+    if not covers_area(settings, approval_area):
         return False
     if settings.mode == "all":
         return True
@@ -89,17 +131,17 @@ async def requires(db: AsyncSession, host: OpnsenseHost, settings: ApprovalSetti
     return False
 
 
-async def required_hosts(db: AsyncSession, hosts, settings: ApprovalSettings | None = None) -> list[OpnsenseHost]:
-    """Of these firewalls, the ones that need an approval (in the order given, without duplicates)."""
+async def required_hosts(db: AsyncSession, hosts, settings: ApprovalSettings | None = None, *, approval_area=None) -> list[OpnsenseHost]:
+    """Of these firewalls, the ones that need an approval (in the order given, without duplicates). ``approval_area``: see ``requires``."""
     settings = settings if settings is not None else await read_settings(db)
-    if not is_on(settings):
+    if not is_on(settings) or not covers_area(settings, approval_area):
         return []
     out, seen = [], set()
     for host in hosts:
         if host is None or host.id in seen:
             continue
         seen.add(host.id)
-        if await requires(db, host, settings):
+        if await requires(db, host, settings, approval_area=approval_area):
             out.append(host)
     return out
 

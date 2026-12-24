@@ -137,7 +137,7 @@ export const DHCP_KIND_FIELDS: Record<DhcpKind, FieldDef[]> = {
     { name: "match_code", type: "select" },
     { name: "match_encoding", type: "select" },
     { name: "match_data", type: "text" },
-    { name: "description", type: "text" },
+    { name: "description", type: "text", required: true },
   ],
   dnsmasq_option: [
     { name: "type", type: "select" },
@@ -153,16 +153,16 @@ export const DHCP_KIND_FIELDS: Record<DhcpKind, FieldDef[]> = {
   dnsmasq_boot: [
     { name: "interface", type: "select" },
     { name: "tag", type: "multiselect", label: "network.field.dhcpTag" },
-    { name: "filename", type: "text" },
+    { name: "filename", type: "text", required: true },
     { name: "servername", type: "text" },
     { name: "address", type: "text" },
     { name: "description", type: "text" },
   ],
-  dnsmasq_tag: [{ name: "tag", type: "text", label: "network.field.dhcpTagName" }],
+  dnsmasq_tag: [{ name: "tag", type: "text", label: "network.field.dhcpTagName", required: true }],
   // 1.46 V3a: the DHCP relay (DHCRelay.xml 26.7.10). The destination is added first; the relay then names it and an interface. IPv4 only (the server refuses IPv6 for now).
   dhcrelay_dest: [
-    { name: "name", type: "text" },
-    { name: "server", type: "text", label: "network.field.relayServers", hint: "network.hint.relayServers" },
+    { name: "name", type: "text", required: true },
+    { name: "server", type: "text", label: "network.field.relayServers", hint: "network.hint.relayServers", required: true },
   ],
   dhcrelay_relay: [
     { name: "enabled", type: "check" },
@@ -228,8 +228,8 @@ export const DHCP_KIND_FIELDS: Record<DhcpKind, FieldDef[]> = {
   ],
   // 1.45 K1: a peer of the Kea HA pair. Exactly two (one primary, one standby); name and URL are each unique; the URL needs a port of its own (not the one of the Control Agent).
   kea_peer: [
-    { name: "name", type: "text", hint: "network.hint.keaPeerName" },
+    { name: "name", type: "text", hint: "network.hint.keaPeerName", required: true },
     { name: "role", type: "select" },
-    { name: "url", type: "text", hint: "network.hint.keaPeerUrl", pattern: /^https?:\/\/[^\s@]+$/ },
+    { name: "url", type: "text", hint: "network.hint.keaPeerUrl", required: true, pattern: /^https?:\/\/[^\s@]+$/ },
   ],
 };

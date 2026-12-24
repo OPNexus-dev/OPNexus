@@ -15,6 +15,7 @@ import { AnalysisResult, api, DeviceGroup, Host, InterfaceOption } from "@/lib/a
 import { Network, Search } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { streamHostLookups } from "@/lib/hostLookups";
 
 type Scope = "all" | "hosts" | "group";
 interface FormState {
@@ -119,14 +120,8 @@ function AnalysisContent() {
   // Interface choices: the union over the firewalls in scope (names differ per firewall; an unknown one is rejected per host).
   const scopeKey = scopedHosts.map((h) => h.id).join(",");
   useEffect(() => {
-    let active = true;
-    Promise.allSettled(scopedHosts.map((h) => api.getHostInterfaces(h.id))).then((all) => {
-      if (!active) return;
-      const merged = new Map<string, InterfaceOption>();
-      for (const item of all) if (item.status === "fulfilled") for (const o of item.value) if (!merged.has(o.name)) merged.set(o.name, o);
-      setInterfaces([...merged.values()]);
-    });
-    return () => { active = false; };
+    // RV27: as each firewall answers; one that does not answer does not hold the choices of the others back.
+    return streamHostLookups(scopedHosts.map((h) => h.id), {}, (state) => setInterfaces(state.interfaces));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopeKey]);
 

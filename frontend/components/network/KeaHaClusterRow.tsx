@@ -11,7 +11,8 @@ import { useEffect, useState } from "react";
 import { KeaHaFindingList } from "./DhcpKeaHa";
 import { DhcpKeaHaState } from "./DhcpKeaHaState";
 
-export function KeaHaClusterRow({ cluster }: { cluster: string }) {
+/** `reloadKey`: the page changes it after a sync or an apply started from it; the comparison and the state of the nodes are then read again (the old findings stay on screen meanwhile). */
+export function KeaHaClusterRow({ cluster, reloadKey = 0 }: { cluster: string; reloadKey?: number }) {
   const { t } = useLanguage();
   const [data, setData] = useState<KeaHaCluster | null>(null);
   const [states, setStates] = useState<Record<string, KeaHaState>>({});
@@ -24,7 +25,7 @@ export function KeaHaClusterRow({ cluster }: { cluster: string }) {
     return () => {
       cancelled = true;
     };
-  }, [cluster]);
+  }, [cluster, reloadKey]);
   const haNodes = data ? data.nodes.filter((n) => n.kea_ha?.enabled) : [];
   // A cluster with HA on is shown even when the comparison has nothing to say (one node is down: the state of the other is what matters then).
   if (!data || (data.findings.length === 0 && haNodes.length === 0)) return null;
@@ -46,6 +47,7 @@ export function KeaHaClusterRow({ cluster }: { cluster: string }) {
             hostId={n.host_id}
             nodeName={n.host_name}
             stale={!!n.saved_batch}
+            reloadKey={data}
             onState={(s) => setStates((prev) => ({ ...prev, [n.host_id]: s }))}
             partnerLive={other ? { name: other.host_name, state: states[other.host_id] ?? null } : undefined}
           />

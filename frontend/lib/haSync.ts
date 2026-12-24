@@ -46,7 +46,7 @@ export interface HaSyncArea {
   pending: number;
   overdue: number;
   other: number;
-  rows: { category: string; key: string; status: string }[];
+  rows: { category: string; key: string; status: string; /** the entry was deleted on the sync source: the sync will REMOVE it from the partner */ removed?: boolean }[];
   more: number;
 }
 

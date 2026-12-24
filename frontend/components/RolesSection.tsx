@@ -45,7 +45,14 @@ export function RolesSection() {
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function remove(role: RoleInfo) {
-    if (!(await confirmAction(t("accessRoles.deleteTitle", { name: role.name }) + " " + t("accessRoles.deleteBody"), { danger: true }))) return;
+    // Ask the server how many accounts use the role NOW (the table may be old): the question must not say "nobody" while somebody does (U3b B3).
+    let fresh = role;
+    try { fresh = (await api.listRoles()).find((r) => r.key === role.key) ?? role; } catch { /* the server still refuses a role in use */ }
+    const inUse = fresh.accounts + fresh.sso_groups > 0;
+    const body = inUse
+      ? t("accessRoles.deleteInUse", { accounts: fresh.accounts, sso_groups: fresh.sso_groups })
+      : t("accessRoles.deleteBody");
+    if (!(await confirmAction(t("accessRoles.deleteTitle", { name: role.name }) + " " + body, { danger: true, blocked: inUse }))) return;
     try {
       await api.deleteRole(role.key);
       toast.show(t("accessRoles.deleted"), "success");

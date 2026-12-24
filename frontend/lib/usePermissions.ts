@@ -17,9 +17,13 @@ export interface Held {
   known: boolean;
   /** Holds nothing that changes anything. */
   readOnly: boolean;
+  /** The key of the account's role (`admin`, `operator`, `read_only` or a custom role); empty while unknown. */
+  role: string;
+  /** What the role is called (the name a person gave a custom role; the key for a built-in one): lock texts name the role by it, never by its key. */
+  roleName: string;
 }
 
-const EMPTY: Held = { loaded: false, known: false, permissions: new Set(), readOnly: false };
+const EMPTY: Held = { loaded: false, known: false, permissions: new Set(), readOnly: false, role: "", roleName: "" };
 const MAX_AGE_MS = 60_000;
 let cache: { at: number; promise: Promise<Held> } | null = null;
 
@@ -36,13 +40,15 @@ export function forgetPermissions(): void {
 
 function load(): Promise<Held> {
   if (cache && Date.now() - cache.at < MAX_AGE_MS) return cache.promise;
-  const promise = api
-    .me()
+  const promise = Promise.resolve()
+    .then(() => api.me())      // inside the chain: a failing or missing call is "unknown" (nothing locked), never an exception in an effect
     .then((state): Held => ({
       loaded: true,
       known: state.permissions !== undefined,
       permissions: new Set(state.permissions ?? []),
       readOnly: state.read_only ?? state.role === "read_only",
+      role: state.role ?? "",
+      roleName: state.role_name ?? state.role ?? "",
     }))
     .catch((): Held => {
       cache = null;

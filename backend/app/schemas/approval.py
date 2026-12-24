@@ -11,6 +11,8 @@ class ApprovalSettingsRead(BaseModel):
     expiry_hours: int
     host_ids: list[str] = Field(default_factory=list)           # the firewalls that were picked
     effective_host_ids: list[str] = Field(default_factory=list)  # the picked ones and their cluster partners
+    areas: list[str] = Field(default_factory=list)              # Q-1: the kinds of change that are under the duty (catalogue order); the rest is exempt
+    available_areas: list[str] = Field(default_factory=list)    # Q-1: the kinds that have at least one route in this release (what the page offers)
     approver_accounts: int                                       # accounts that may decide (self-approval only works while this is 1)
     version: str                                                 # send back as expected_version (R23)
     updated_at: Optional[datetime] = None
@@ -23,6 +25,7 @@ class ApprovalSettingsUpdate(BaseModel):
     allow_self_approval: Optional[bool] = None
     expiry_hours: Optional[int] = None
     host_ids: Optional[list[str]] = Field(default=None, max_length=1000)
+    areas: Optional[list[str]] = Field(default=None, max_length=20)      # Q-1: the kinds of change UNDER the duty (None = unchanged)
     expected_version: Optional[str] = Field(default=None, max_length=64)
 
 
@@ -96,6 +99,7 @@ class ApprovalDetail(ApprovalRead):
     cannot_decide: Optional[str] = None                      # why not: own_request, permission, not_open, expired, stale, requester_invalid
     missing_permission: Optional[str] = None
     can_withdraw: bool = False
+    object_gone: bool = False                                # the object of the request was deleted since (the page offers no link to it)
     hierarchy_order: dict = Field(default_factory=dict)      # desired order of the hierarchy rules on the affected firewalls (database only)
 
 
@@ -110,6 +114,7 @@ class ApprovalSummary(BaseModel):
     applies_to: str
     exempt: bool                                              # the caller rolls out directly (applies to "non approvers" and holds the right)
     host_ids: list[str] = Field(default_factory=list)       # with mode "selected": the picked firewalls and their cluster partners
+    areas: list[str] = Field(default_factory=list)          # Q-1: the kinds of change under the duty (empty while the duty is off); the buttons read it
     open: int
     waiting_for_me: int
     mine_open: int

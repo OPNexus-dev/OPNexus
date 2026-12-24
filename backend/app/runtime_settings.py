@@ -60,6 +60,9 @@ SPECS: list[Spec] = [
     # Operation
     Spec("deploy_confirm_window_seconds", "operation", "int", "deploy_confirm_window_seconds", "seconds", 60, 1800),
     Spec("opnsense_timeout", "operation", "float", "opnsense_timeout", "seconds", 5, 120),
+    # 1.47 B-3: the confirmation window of an IDS/IPS change. It is longer than the general one: applying takes up to 28 s (51 000 rules), Suricata needs up to 90 s to start
+    # and the reachability check runs for its own 60 to 900 s before "confirm" is allowed.
+    Spec("ids_confirm_window_seconds", "operation", "int", "ids_confirm_window_seconds", "seconds", 300, 1800),
     Spec("migration_backup_keep", "operation", "int", "migration_backup_keep", "count", 1, 50),
     Spec("capacity_warn_percent", "operation", "int", "capacity_warn_percent", "percent", 50, 99),
     # 1.46: the HA pairs (cluster names) whose DNS, DHCP and Kea changes OPNexus carries to the partner itself right after they are applied on the sync source.
@@ -81,6 +84,8 @@ SPECS: list[Spec] = [
     # 1.45 K4: the alarm "Kea HA: partner not reachable" (on/off) and how long a node may be cut off from its partner before it opens
     Spec("kea_ha_alarm_enabled", "notifications", "bool", "kea_ha_alarm_enabled"),
     Spec("kea_ha_alarm_minutes", "notifications", "int", "kea_ha_alarm_minutes", "minutes", 1, 1440),
+    # 1.47 A-4: from which level a deviation from the configuration baseline raises an alarm (1 low, 2 medium, 3 high)
+    Spec("baseline_alarm_min_level", "notifications", "int", "baseline_alarm_min_level", "", 1, 3),
     # Integrations
     Spec("heartbeat_url", "integrations", "secret_url", "heartbeat_url", env="HEARTBEAT_URL"),
     Spec("smtp_ca_pem", "integrations", "pem", "smtp_ca_file", env="SMTP_CA_FILE"),

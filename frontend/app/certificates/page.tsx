@@ -168,13 +168,21 @@ function CertificatesContent() {
   const hostName = (id: string) => hosts?.find((h) => h.id === id)?.name ?? "?";
   const accountName = (id: string) => accounts?.find((a) => a.id === id)?.name ?? "?";
 
+  // The server answers 200 with status "error" when the firewall refused: a green toast would contradict the red row below it.
+  function outcomeToast(status: string | null | undefined, message: string | null | undefined, okText: string) {
+    if (status === "error") toast.show(message ? `${t("certs.pushFailed")}: ${ts(message)}` : t("certs.pushFailed"), "danger");
+    else toast.show(okText, "success");
+  }
+
   async function pushManagedCert(cert: ManagedCertificate) {
     setManagedBusy(cert.id);
     setManagedError(null);
     try {
       const out = await approval.guard(() => api.pushManagedCertificate(cert.id));
       if (out.pending) return;
-      toast.show(t("certs.certPushed", { name: cert.description }), "success");
+      if (out.value.nothing_to_change) toast.show(t("certs.certNothingToChange", { name: cert.description }), "info");
+      else outcomeToast(out.value.status, out.value.message, t("certs.certPushed", { name: cert.description }));
+      loadLive();   // the live tab and "expires soon" show what the firewalls hold now
       await loadManaged();
     } catch (e) {
       setManagedError(errorMessage(e, "certs.pushFailed"));
@@ -205,7 +213,7 @@ function CertificatesContent() {
     try {
       const out = await approval.guard(() => api.pushAcmeAccount(account.id));
       if (out.pending) return;
-      toast.show(t("certs.accountPushed", { name: account.name }), "success");
+      outcomeToast(out.value.status, out.value.message, t("certs.accountPushed", { name: account.name }));
       await loadAcme();
     } catch (e) {
       setAcmeError(errorMessage(e, "certs.pushFailed"));
@@ -236,7 +244,8 @@ function CertificatesContent() {
     try {
       const out = await approval.guard(() => api.pushAcmeCertificateRequest(req.id));
       if (out.pending) return;
-      toast.show(t("certs.requestPushed", { name: req.name }), "success");
+      outcomeToast(out.value.status, out.value.message, t("certs.requestPushed", { name: req.name }));
+      loadLive();
       await loadAcme();
     } catch (e) {
       setAcmeError(errorMessage(e, "certs.pushFailed"));
@@ -373,7 +382,7 @@ function CertificatesContent() {
                     <Button variant="ghost" disabled={managedBusy === cert.id} onClick={() => setManagedForm({ editing: cert })}>
                       <Pencil size={15} /> {t("certs.edit")}
                     </Button>
-                    <Button variant="primary" disabled={managedBusy === cert.id} onClick={() => pushManagedCert(cert)}>
+                    <Button variant="primary" disabled={managedBusy === cert.id || cert.in_sync === true} title={cert.in_sync ? t("certs.pushUpToDate") : undefined} onClick={() => pushManagedCert(cert)}>
                       <Rocket size={15} /> {managedBusy === cert.id ? "…" : t("certs.push")}
                     </Button>
                     <Button variant="dangerSubtle" disabled={managedBusy === cert.id} onClick={() => deleteManagedCert(cert)}>
@@ -559,10 +568,15 @@ function CertificatesContent() {
               busyLabel={t("certs.registering")}
               onClose={() => setRegisterTarget(null)}
               onConfirm={async () => {
-                const out = await approval.guard(() => api.registerAcmeAccount(registerTarget.id));
-                if (out.pending) return;
-                toast.show(t("certs.accountRegistered", { name: registerTarget.name }), "success");
-                await loadAcme();
+                // the card is read again whatever the outcome: a failed call leaves a status of its own there
+                try {
+                  const out = await approval.guard(() => api.registerAcmeAccount(registerTarget.id));
+                  if (out.pending) return;
+                  if (out.value.register_status === "error") toast.show(out.value.register_message ? `${t("acme.actionFailed")}: ${ts(out.value.register_message)}` : t("acme.actionFailed"), "danger");
+                  else toast.show(t("certs.accountRegistered", { name: registerTarget.name }), "success");
+                } finally {
+                  await loadAcme();
+                }
               }}
             />
           )}
@@ -573,10 +587,14 @@ function CertificatesContent() {
               busyLabel={t("certs.triggering")}
               onClose={() => setSignTarget(null)}
               onConfirm={async () => {
-                const out = await approval.guard(() => api.signAcmeCertificateRequest(signTarget.id));
-                if (out.pending) return;
-                toast.show(t("certs.issuanceTriggeredToast", { name: signTarget.name }), "success");
-                await loadAcme();
+                try {
+                  const out = await approval.guard(() => api.signAcmeCertificateRequest(signTarget.id));
+                  if (out.pending) return;
+                  if (out.value.sign_status === "error") toast.show(out.value.sign_message ? `${t("acme.actionFailed")}: ${ts(out.value.sign_message)}` : t("acme.actionFailed"), "danger");
+                  else toast.show(t("certs.issuanceTriggeredToast", { name: signTarget.name }), "success");
+                } finally {
+                  await loadAcme();
+                }
               }}
             />
           )}

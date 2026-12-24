@@ -7,6 +7,7 @@ import { FieldGroup, Input } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useApproval } from "@/components/ApprovalRequestDialog";
+import { areasOfNetworkBatch } from "@/lib/approvalAreas";
 import { HaSyncNotice } from "@/components/network/HaSyncNow";
 import { api } from "@/lib/api";
 import {
@@ -25,8 +26,10 @@ import {
   shownRiskCodes,
   throttleWait,
 } from "@/lib/networkBatch";
+import { runMarked } from "@/lib/networkUndo";
 import { AlertTriangle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { flagText, isCheckField } from "@/lib/reviewValue";
 
 interface Props {
   hostId: string;
@@ -38,8 +41,8 @@ interface Props {
   onClose: () => void;
   /** What each row is called instead of its position: the line of the file for a CSV import (P2-19), in the order of `request.items`. */
   lines?: number[];
-  /** Called after a batch was applied (written and applied; it may still be "unverified"), so the page reloads its inventory. */
-  onDone: () => void;
+  /** Called after a batch was applied (written and applied; it may still be "unverified"), so the page reloads its inventory. Gets the result: whether it was verified decides the colour of what the caller says afterwards. The caller must NOT close the dialog here (RV15a H2): the result view with the unconfirmed rows, the sync notice and "Undo" is what comes next; only `onClose` closes it. */
+  onDone: (result?: BatchResult) => void;
   /** 1.45 K2: a batch asked with `defer_apply` is written but NOT applied: the caller (the HA setup) takes it from here (`api.applyNetworkBatch`). Called after `onDone`. */
   onSaved?: (result: BatchResult) => void;
 }
@@ -126,12 +129,12 @@ function BatchDialog({ hostId, hostName, request, lines, banner, onClose, onDone
     try {
       // The codes of the risks on screen: the server wants exactly the ones it finds when it runs (NETWORK_ACK_STALE).
       const shown = shownRiskCodes(plan);
-      const out = await approval.guard(() => api.executeNetworkBatch(hostId, request, plan.token as string, acknowledged, shown));
+      const out = await approval.guard(() => runMarked((undoOf) => api.executeNetworkBatch(hostId, undoOf ? { ...request, undo_of: undoOf } : { ...request, undo_of: undefined }, plan.token as string, acknowledged, shown), request.undo_of));
       if (out.pending) return;
       setResult(out.value);
       setStep("done");
       toast.show(t(out.value.status === "saved" ? "network.batch.savedToast" : "network.batch.applied"), out.value.verified && out.value.status !== "saved" ? "success" : "info");
-      onDone();
+      onDone(out.value);
       if (out.value.status === "saved") onSaved?.(out.value);
     } catch (e) {
       setError(errorMessage(e, "network.batch.applyFailed"));
@@ -183,7 +186,7 @@ function BatchDialog({ hostId, hostName, request, lines, banner, onClose, onDone
                       <td className="py-1 pr-3 text-slate-500">{lines?.[row.index] ?? rowNumber(row.index)}</td>
                       <td className="py-1 pr-3">{t(`network.batch.action.${row.action}`)} · {t(`network.kinds.${row.kind}`)}</td>
                       <td className="break-all py-1 pr-3 font-mono text-xs">
-                        {row.error ? <span className="text-red-700">{rowErrorText(t, row.error)}</span> : rowSummary(row, (f) => t(`network.field.${f}`), t("network.batch.cleared")) || "–"}
+                        {row.error ? <span className="text-red-700">{rowErrorText(t, row.error)}</span> : rowSummary(row, (f) => t(`network.field.${f}`), t("network.batch.cleared"), (f, v) => flagText(t, f, v, isCheckField(row.kind, f))) || "–"}
                         {row.ref && <span className="block text-slate-500">{t("network.batch.refTo", { index: String(rowNumber(row.ref.index)) })}</span>}
                       </td>
                       <td className="py-1"><Badge tone={TONE[row.verdict]}>{t(`network.batch.verdict.${row.verdict}`)}</Badge></td>
@@ -208,7 +211,7 @@ function BatchDialog({ hostId, hostName, request, lines, banner, onClose, onDone
               <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>{t("common.cancel")}</Button>
               <Button type="button" variant="outline" onClick={() => void check()} disabled={busy}>{t("network.batch.restart")}</Button>
               <Button type="button" onClick={apply} disabled={!canApply} loading={busy}>
-                {approval.requires([hostId]) ? t("approvals.requestButton") : t("network.batch.apply")}
+                {approval.requires([hostId], areasOfNetworkBatch(request.items)) ? t("approvals.requestButton") : t("network.batch.apply")}
               </Button>
             </div>
           </div>
@@ -230,7 +233,7 @@ function BatchDialog({ hostId, hostName, request, lines, banner, onClose, onDone
             </p>
             {saved && <p className="text-sm text-slate-600" data-testid="batch-saved-hint">{t("network.batch.savedHint")}</p>}
             {!result.verified && <p className="text-sm text-amber-700">{t("network.batch.unverifiedRows", { rows: result.unverified_rows.map((i) => lines?.[i] ?? rowNumber(i)).join(", ") })}</p>}
-            <HaSyncNotice hostId={hostId} hostName={hostName} hints={result.ha_sync} />
+            <HaSyncNotice hostId={hostId} hostName={hostName} hints={result.ha_sync} onSynced={() => onDone()} />
             <p className="text-xs text-slate-500">{t("network.batch.doneRows", { count: String(result.rows.length), id: result.backup_id })}</p>
             <table className="w-full text-left text-sm" data-testid="batch-result-rows">
               <thead className="text-xs uppercase text-slate-500">

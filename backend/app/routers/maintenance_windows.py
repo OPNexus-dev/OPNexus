@@ -22,7 +22,7 @@ from app.services.policy_service import policy_lock
 
 router = APIRouter(prefix="/maintenance-windows", tags=["maintenance-windows"])
 
-_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)\Z")
 
 
 class WindowIn(BaseModel):

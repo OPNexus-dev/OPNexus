@@ -314,3 +314,38 @@ async def test_deploy_switches_on_the_global_wireguard_service_when_disabled(cli
     assert resp.status_code == 200, resp.text
     assert resp.json()["deployments"][0]["status"] == "success"
     assert json.loads(set_route.calls.last.request.content) == {"general": {"enabled": "1"}}
+
+
+@pytest.mark.asyncio
+async def test_a_second_tunnel_with_the_same_peer_key_and_endpoint_is_refused_before_anything_is_written(client, respx_mock):
+    """RV30 (audit 7): the firewall refuses a second peer with the same key only AFTER the server instance was written; the preview and the deploy say so first."""
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    same = {"peer_endpoint_address": "198.51.100.7", "peer_endpoint_port": "51820"}
+    first = (await client.post("/api/wireguard/tunnels", json=_tunnel_payload([host["id"]], **same))).json()
+    second = (await client.post("/api/wireguard/tunnels", json=_tunnel_payload([host["id"]], server_name="fw1-wg1", peer_name="other", **same))).json()
+    other_endpoint = (await client.post("/api/wireguard/tunnels", json=_tunnel_payload([host["id"]], server_name="fw1-wg2", peer_name="third", peer_endpoint_address="198.51.100.8", peer_endpoint_port="51820"))).json()
+    plan = (await client.get(f"/api/wireguard/tunnels/{second['id']}/preview")).json()
+    assert plan["can_deploy"] is False and any("Peer-Schlüssel und Endpunkt" in w for w in plan["warnings"])
+    assert all(h.get("blocked") is True for h in plan["hosts"])                                              # RV33: the review shows "Blocked", not "Create new"
+    assert any(f"„{first['server_name']}“" in w for w in plan["warnings"])                                  # RV33: names the tunnel (its server name), not its peer
+    other_plan = (await client.get(f"/api/wireguard/tunnels/{other_endpoint['id']}/preview")).json()
+    assert other_plan["can_deploy"] is True and not any(h.get("blocked") for h in other_plan["hosts"])      # another endpoint is no twin
+    add_server = respx_mock.post("https://fw1.test/api/wireguard/server/addServer").mock(return_value=httpx.Response(200, json={"result": "saved", "uuid": "server-1"}))
+    refused = await client.post(f"/api/wireguard/tunnels/{second['id']}/deploy", json={"preview_token": plan["token"]})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "WIREGUARD_PEER_DUPLICATE" and refused.json()["detail"]["params"]["host"] == "fw1"
+    assert not add_server.called
+    assert first["id"] != second["id"]
+
+
+@pytest.mark.asyncio
+async def test_a_peer_write_that_fails_after_the_server_instance_says_the_instance_stays(client, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    tunnel = (await client.post("/api/wireguard/tunnels", json=_tunnel_payload([host["id"]]))).json()
+    _mock_general(respx_mock, "https://fw1.test")
+    respx_mock.post("https://fw1.test/api/wireguard/server/addServer").mock(return_value=httpx.Response(200, json={"result": "saved", "uuid": "server-1"}))
+    respx_mock.post("https://fw1.test/api/wireguard/client/addClient").mock(return_value=httpx.Response(200, json={"result": "failed", "validations": {"client.pubkey": "A peer with this public key exists already"}}))
+    resp = await deploy_approved(client, f"/api/wireguard/tunnels/{tunnel['id']}/deploy")
+    dep = resp.json()["deployments"][0]
+    assert dep["status"] == "error" and "bleibt dort" in dep["message"] and "Server-Instanz" in dep["message"]

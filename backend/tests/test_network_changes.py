@@ -777,12 +777,13 @@ async def test_objects_list_reports_a_missing_api_instead_of_failing(client, res
 
 @pytest.mark.asyncio
 async def test_tunables_always_need_acknowledgement_and_defaults_cannot_be_edited(client, respx_mock):
+    from tests.system_support import FakeSystem      # 1.47 B-5: the preview reads the firewall's own list of tunables (type, default, names)
+    system = FakeSystem(respx_mock, MGMT)
     host_id = await _setup(client, respx_mock, "fw-o3")
-    add = (await _preview(client, host_id, kind="tunable", action="add", fields={"tunable": "vfs.read_max", "value": "128"})).json()
+    add = (await _preview(client, host_id, kind="tunable", action="add", fields={"tunable": "net.inet.icmp.icmplim", "value": "250"})).json()
     assert [r["code"] for r in add["risks"]] == ["tunable_change"] and add["requires_acknowledgement"] is True
-    _item(respx_mock, "/core/tunables/getItem/0add3c58db981d0d24d5d4ab322e3695", "sysctl",
-          {"tunable": "net.inet.tcp.drop_synfin", "value": "1", "descr": "built in"})
-    default = (await _preview(client, host_id, kind="tunable", action="set", uuid="0add3c58db981d0d24d5d4ab322e3695", fields={"value": "0"})).json()
+    builtin = next(u for u, r in system.rows.items() if r["tunable"] == "net.inet.tcp.drop_synfin")
+    default = (await _preview(client, host_id, kind="tunable", action="set", uuid=builtin, fields={"value": "0"})).json()
     assert [b["code"] for b in default["blocks"]] == ["tunable_default_row"] and default["can_execute"] is False
 
 
@@ -1095,7 +1096,7 @@ async def test_dns_change_on_the_sync_source_is_not_blocked(client, respx_mock):
     plan = (await _preview(client, ids["a"], kind="dns_host", action="add", fields=DNS_ADDS[0][1])).json()
     assert plan["blocks"] == [] and plan["can_execute"] is True
     assert plan["ha_sync"] == {"role": "source", "source_host": None}
-    assert "cluster_peers" in [w["code"] for w in plan["warnings"]]
+    assert "cluster_synced_by_ha" in [w["code"] for w in plan["warnings"]] and "cluster_peers" not in [w["code"] for w in plan["warnings"]]      # RV18b F-3
 
 
 @pytest.mark.asyncio
@@ -1103,7 +1104,7 @@ async def test_dns_change_on_a_pair_without_sync_is_as_before(client, respx_mock
     ids = await _pair(client, respx_mock, "h4", a_answer="receiver", b_answer="receiver")
     plan = (await _preview(client, ids["b"], kind="dns_host", action="add", fields=DNS_ADDS[0][1])).json()
     assert plan["blocks"] == [] and plan["ha_sync"] == {"role": "none", "source_host": None}
-    assert [w["code"] for w in plan["warnings"]] == ["cluster_peers"]
+    assert [w["code"] for w in plan["warnings"]] == ["cluster_peers_setting"]      # RV18b F-3: no VIPs and gateways sentence for DNS
 
 
 @pytest.mark.asyncio
@@ -1251,8 +1252,9 @@ async def test_other_changes_do_not_read_the_override_list_for_aliases(client, r
           {"hostname": "host-a", "domain": "example.test", "server": "192.0.2.10", "rr": {"A": {"selected": 1}}})
     await _preview(client, host_id, kind="dns_host", action="set", uuid="00000000-0000-4000-8000-000000000701", fields={"server": "192.0.2.11"})
     await _preview(client, host_id, kind="dns_host", action="add", fields={"hostname": "x", "domain": "example.test", "rr": "A", "server": "192.0.2.12"})
-    # `_mock` reads the same list once per preview for the page inventory; the alias lookup would be one more call than that
-    assert listing.call_count == 2
+    # `_mock` reads the same list once per preview for the page inventory; the alias lookup would be one more call than that. The preview of an ADD reads it once more
+    # to see whether the entry exists already (RV29): 2 + 1.
+    assert listing.call_count == 3
 
 
 # ── 1.44 DHCP strand: Kette A, WP-05 (Kea checks before the preview: S1, S6) ──
@@ -1263,7 +1265,7 @@ def _no_write(respx_mock):
 
 def _kea_reservation(**fields):
     return {"kind": "kea_reservation", "action": "add", "fields": {
-        "subnet": "s1", "ip_address": "192.168.77.120", "hw_address": "00:00:5e:00:53:01", "description": "printer", **fields}}
+        "subnet": "s1", "ip_address": "192.168.77.121", "hw_address": "00:00:5e:00:53:01", "description": "printer", **fields}}
 
 
 async def _kea_code(client, host_id, **change):
@@ -1535,7 +1537,7 @@ DHCP_CHANGES = [
     ("dhcp_host", "dnsmasq", {"host": "host-a", "domain": "example.test", "ip": "192.0.2.50", "hwaddr": "00:00:5e:00:53:01"}),
     ("dhcp_range", "dnsmasq", {"interface": "lan", "start_addr": "192.0.2.100", "end_addr": "192.0.2.150"}),
     ("kea_subnet", "kea", {"subnet": "192.0.2.0/24", "pools": "192.0.2.100-192.0.2.150"}),
-    ("kea_reservation", "kea", {"subnet": "s1", "ip_address": "192.168.77.120", "hw_address": "00:00:5e:00:53:01"}),
+    ("kea_reservation", "kea", {"subnet": "s1", "ip_address": "192.168.77.121", "hw_address": "00:00:5e:00:53:01"}),
     # P2-14: own options and network boot restart the service as well
     ("kea_option", "kea", {"code": "60", "encoding": "string", "data": "PXEClient", "description": "vendor class test"}),
     ("dnsmasq_option", "dnsmasq", {"type": "set", "option": "6", "value": "192.0.2.53", "description": "dns test"}),
@@ -1974,7 +1976,7 @@ async def test_the_sync_password_does_not_reach_the_dhcp_preview(client, respx_m
 # ── 1.44 DHCP strand: WP-18 (lock-out guard: a DHCP change that can cut OPNexus or a registered firewall off from its address) ──
 # `opnexus_seen` (top of the file) says which address the firewall sees OPNexus come from and which hardware address its lease has.
 
-OWN = {"dhcp_host": "192.0.2.50", "kea_reservation": "192.168.77.120"}      # an address inside the subnet "s1" for Kea (KEA_SUBNETS)
+OWN = {"dhcp_host": "192.0.2.50", "kea_reservation": "192.168.77.121"}      # an address inside the subnet "s1" for Kea (KEA_SUBNETS)
 OTHER_MAC = "00:00:5e:00:53:77"
 
 
@@ -2768,3 +2770,38 @@ async def test_dhcp_change_with_a_sync_target_that_is_no_node_warns_about_the_un
     assert "dhcp_ha_sync_target" not in _warning_codes(plan) and plan["blocks"] == [] and plan["can_execute"] is True
     assert "kea_ha_sync_unknown" not in _warning_codes(plan)        # nothing is unreadable here, the target is just nobody's
     assert "192.0.2.250" not in str(plan)
+
+
+# --- RV18b F-3: the cluster note of the preview -------------------------------------------------------------------------------------------------------
+
+def _plain_net():
+    from types import SimpleNamespace
+    return SimpleNamespace(management_device=None, interfaces=[], unavailable=set(), vlans=[], gateways=[], dns_hosts=[], can_configure_interfaces=True)
+
+
+@pytest.mark.parametrize("kind", ["dns_host", "dns_forward", "unbound_settings", "dhcp_range", "kea_subnet", "kea_reservation", "kea_settings", "dnsmasq_option"])
+def test_cluster_note_never_names_vips_and_gateways_for_dns_and_dhcp(kind):
+    from app.services.ha_sync_service import SyncRole
+    from app.services.network_change_service import assess
+    for role, expected in (("source", "cluster_synced_by_ha"), ("none", "cluster_peers_setting"), ("unknown", "cluster_peers_setting")):
+        sync = SyncRole(role=role)
+        ctx = {"ha_sync": sync} if kind.startswith("dns") or kind.startswith("unbound") else {"dhcp_ha_sync": sync}
+        _, warnings, _ = assess(kind, "add", None, {}, {}, _plain_net(), set(), ["fw-b"], ctx)
+        codes = [w["code"] for w in warnings]
+        assert "cluster_peers" not in codes, (kind, role, codes)
+        assert expected in codes, (kind, role, codes)
+        assert [w["params"]["hosts"] for w in warnings if w["code"] == expected] == ["fw-b"]
+
+
+def test_cluster_note_for_a_receiver_of_a_dns_sync_is_left_to_its_own_sentence():
+    from app.services.ha_sync_service import SyncRole
+    from app.services.network_change_service import assess
+    _, warnings, blocks = assess("dns_host", "add", None, {}, {}, _plain_net(), set(), ["fw-a"], {"ha_sync": SyncRole(role="receiver", source_host="fw-a")})
+    assert not [w for w in warnings if w["code"].startswith("cluster_")]
+    assert [b["code"] for b in blocks] == ["dns_ha_sync_target"]
+
+
+def test_cluster_note_with_vips_and_gateways_stays_for_kinds_the_sync_does_not_carry():
+    from app.services.network_change_service import assess
+    _, warnings, _ = assess("route", "add", None, {}, {"network": "198.51.100.0/24"}, _plain_net(), set(), ["fw-b"], {})
+    assert [w["code"] for w in warnings if w["code"].startswith("cluster_")] == ["cluster_peers"]

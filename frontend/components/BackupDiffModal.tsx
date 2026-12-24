@@ -7,8 +7,15 @@ import { api, BackupDiff } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useEffect, useState } from "react";
 
+/** The two header lines of the diff ("--- old", "+++ new") in the language of the page. */
+function headerLine(line: string, t: (key: string) => string): string {
+  if (line === "--- old") return `--- ${t("backupDiff.older")}`;
+  if (line === "+++ new") return `+++ ${t("backupDiff.newer")}`;
+  return line || " ";
+}
+
 /** What changed between two stored backups of a host. Secrets arrive already replaced by hashes. */
-export function BackupDiffModal({ hostId, older, newer, onClose }: { hostId: string; older: string; newer: string; onClose: () => void }) {
+export function BackupDiffModal({ hostId, older, newer, chosen = false, onClose }: { hostId: string; older: string; newer: string; chosen?: boolean; onClose: () => void }) {
   const { t, errorMessage } = useLanguage();
   const [diff, setDiff] = useState<BackupDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -18,7 +25,7 @@ export function BackupDiffModal({ hostId, older, newer, onClose }: { hostId: str
   }, [hostId, older, newer]);
 
   return (
-    <Modal title={t("backupDiff.title")} onClose={onClose}>
+    <Modal title={t(chosen ? "backupDiff.titleChosen" : "backupDiff.title")} onClose={onClose}>
       <div className="space-y-3">
         <p className="text-sm text-slate-500">{t("backupDiff.hint")}</p>
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
@@ -37,7 +44,7 @@ export function BackupDiffModal({ hostId, older, newer, onClose }: { hostId: str
                     : line.startsWith("@@") ? "text-sky-700" : "text-slate-600"
                   }
                 >
-                  {line || " "}
+                  {headerLine(line, t)}
                 </div>
               ))}
             </pre>

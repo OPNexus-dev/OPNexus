@@ -22,7 +22,7 @@ from app.models.ha_state import HaState
 from app.models.user import AdminUser
 from app.cli_lang import t
 
-ACTOR_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")   # the account's id; the name is looked up here
+ACTOR_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")   # the account's id; the name is looked up here
 MODES = {"normal": "Partner angehalten", "force": "erzwungen (Partner nicht erreichbar)"}
 
 

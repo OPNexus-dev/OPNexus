@@ -19,7 +19,7 @@ vi.mock("@/components/LanguageProvider", () => ({
   }),
 }));
 
-import { DnsFleet, DnsScopeToggle } from "@/components/network/DnsFleet";
+import { DnsFleet } from "@/components/network/DnsFleet";
 import { ApiError } from "@/lib/api";
 
 const row = (over: Partial<DnsFleetRow> = {}): DnsFleetRow => ({
@@ -149,12 +149,13 @@ describe("DnsFleet: records of all firewalls", () => {
   });
 });
 
-describe("DnsScopeToggle", () => {
-  it("switches between this firewall and all firewalls", () => {
-    const onChange = vi.fn();
-    render(<DnsScopeToggle value="host" onChange={onChange} />);
-    expect(screen.getByRole("radio", { name: "network.dns.scope.host" })).toBeChecked();
-    fireEvent.click(screen.getByRole("radio", { name: "network.dns.scope.fleet" }));
-    expect(onChange).toHaveBeenCalledWith("fleet");
+describe("DnsFleet: a sub-page of its own (1.47, A-16; it replaced the switch 'This firewall / All firewalls')", () => {
+  it("is a named section with its three cards and no heading with the tab's name", async () => {
+    render(<DnsFleet onOpenHost={vi.fn()} />);
+    const page = screen.getByTestId("dns-page-fleet");
+    expect(page).toHaveAccessibleName("network.subpages.dns.fleet");
+    expect(screen.queryByRole("heading", { name: "network.subpages.dns.fleet" })).not.toBeInTheDocument();
+    await screen.findByText("fw-b");
+    expect(["dns-fleet", "dns-consistency", "dns-records"].every((id) => page.querySelector(`#${id}`))).toBe(true);
   });
 });

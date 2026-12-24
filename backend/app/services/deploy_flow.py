@@ -41,6 +41,9 @@ UNKNOWN_OUTCOME = (
     "„Rollback wiederholen“ entfernt diesen Eintrag, ohne die Firewall anzusprechen."
 )
 
+# Shown on a deployment whose change was taken back by the sweeper because nobody confirmed it in time (German source text; serverMessages.ts has English).
+REVERTED_MESSAGE = "Automatisch zurückgenommen, weil nicht rechtzeitig bestätigt"
+
 _FIELDS = ("status", "message", "last_payload", "previous_payload", "revert_deadline", "deployed_at")
 
 
@@ -139,7 +142,78 @@ async def push_to_host(
             row.last_payload, row.revert_deadline = None, None
         return row
 
-    # 4. confirmed: the confirmation window starts now
+    # 4. confirmed: the confirmation window starts now. Only the window moves (the state is "pending" since step 3, whose history entry carries the
+    # payloads and the state before): written with the audit skipped, or the commit of the caller would add a second, identical "deploy pending" entry.
     row.status, row.message = "pending", None
     row.revert_deadline, row.deployed_at = _now() + window, _now()
+    row._skip_audit = True
+    await db.flush()
+    row._skip_audit = False
     return row
+
+
+# ── 1.47 A-12: write the stored state to a firewall that has been changed by hand ─────────────────────────────────────────────
+
+class ReassertRefused(Exception):
+    """Nothing was written. ``reason`` is a machine-readable code (the page translates it), ``details`` the extra facts (reasons of the translation)."""
+
+    def __init__(self, reason: str, details: dict | None = None):
+        super().__init__(reason)
+        self.reason, self.details = reason, details or {}
+
+
+async def reassert_push(
+    db: AsyncSession,
+    *,
+    kind: str,
+    existing: Any | None,
+    uuid_attr: str,
+    host: Any,
+    set_item: Callable[[str, dict], Awaitable[Any]],
+    apply: Callable[[], Awaitable[Any]],
+) -> tuple[Any, bool]:
+    """``(deployment, written)``: puts what OPNexus rolled out last (``existing.last_payload``) back on the firewall, even though that equals what the
+    ``_deploy_to_host`` of the kind would consider "unchanged" (it skips the write when ``last_payload`` is what it would send; a hand change on the firewall
+    does not show there). The firewall is READ first (one search call): when the object there already says what ``last_payload`` says, nothing is written
+    (``written`` False). Otherwise the write goes through ``push_to_host``, so the usual safety applies (durable intent first, confirmation window, revert
+    sweeper), with ONE difference that is the point of this function: the rollback target is what the firewall had a moment ago (the hand state), not
+    ``last_payload``; so an unconfirmed repair takes the firewall back to what it was.
+
+    Only a settled deployment of an object that is on the firewall is repaired. Raises ``ReassertRefused`` (nothing written) for: no deployment or no
+    identifier (``not_deployed``), a deployment that is not ``success`` (``deployment_not_settled``), an object that is no longer on the firewall
+    (``not_on_firewall``), an object whose state cannot be put into OPNexus's words without distortion (``live_not_translatable``)."""
+    from app.services import baseline_live, baseline_map                  # lazily: they import the deploy services that import this module
+
+    uuid_ = getattr(existing, uuid_attr, None) if existing is not None else None
+    if existing is None or not uuid_:
+        raise ReassertRefused("not_deployed")
+    if existing.status != "success" or not isinstance(existing.last_payload, dict):
+        raise ReassertRefused("deployment_not_settled")
+    desired = dict(existing.last_payload)
+    live = await baseline_live.live_payload(kind, host, uuid_)
+    if live == baseline_map.clean_payload(desired):
+        return existing, False
+
+    refused: list[OpnsenseAPIError] = []
+
+    async def write(prior_uuid):
+        try:
+            await set_item(prior_uuid, desired)
+        except OpnsenseAPIError as exc:
+            if not isinstance(exc, OpnsenseAmbiguousError):      # an answer that refuses: the firewall did not change (a lost answer keeps its armed rollback in push_to_host)
+                refused.append(exc)
+            raise
+        return prior_uuid
+
+    before = {name: getattr(existing, name) for name in _FIELDS}
+    row = await push_to_host(
+        db, existing=existing, make=lambda **fields: None, uuid_attr=uuid_attr, prior_uuid=uuid_, prior_live_payload=live, payload=desired,
+        write=write, apply=apply)
+    if refused:
+        # Nothing was written (the central category is missing on the firewall, or the firewall said no to the first call): a settled deployment must stay what it was and the
+        # caller must hear "refused", not "written" (1.47 review L4). ``push_to_host`` had turned the row into an "error" row; the intent it committed is undone here.
+        for name, value in before.items():
+            setattr(row, name, value)
+        await db.commit()
+        raise ReassertRefused("write_refused", {"reasons": [str(refused[0])[:200]]})
+    return row, True

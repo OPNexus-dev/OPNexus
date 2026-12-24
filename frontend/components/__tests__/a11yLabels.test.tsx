@@ -2,6 +2,9 @@
 // and a hint line that is not dimmed below the contrast limit by an opacity.
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import de from "@/lib/i18n/de.json";
 import en from "@/lib/i18n/en.json";
 
@@ -13,8 +16,16 @@ import { LoginInfoBanner } from "@/components/LoginInfoBanner";
 import { LOGIN_INFO_STORAGE_KEY } from "@/lib/loginInfo";
 
 describe("accessible names contain the visible text", () => {
-  it("the search button of the header shows ⌘K, so both languages' names contain it", () => {
+  it("the search button of the header shows ⌘K, so both languages' tooltips contain it", () => {
     for (const nav of [en.nav, de.nav]) expect(nav.search).toContain("⌘K");
+  });
+
+  it("the search button has no aria-label that could differ from its visible text: its name comes from the content (axe label-content-name-mismatch)", () => {
+    const source = readFileSync(join(__dirname, "..", "Nav.tsx"), "utf8");
+    const button = source.slice(source.indexOf("OPEN_COMMAND_PALETTE_EVENT))"), source.indexOf("<PresentationToggle"));
+    expect(button).not.toContain("aria-label");
+    expect(button).toContain('t("nav.searchName")');
+    for (const nav of [en.nav, de.nav]) expect(nav.searchName.length).toBeGreaterThan(2);
   });
 });
 

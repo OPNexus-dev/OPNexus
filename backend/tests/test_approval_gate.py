@@ -109,7 +109,20 @@ async def test_mode_all_refuses_every_gated_route_and_names_the_firewall(world):
             assert err.status_code == 409 and _code(err) == "APPROVAL_REQUIRED", key
             params = err.detail["params"]
             assert params["route_key"] == key and params["hosts"] and params["host_ids"] and isinstance(params["host_ids"], list)
-    assert len(await _audit("required")) == 12
+    assert len(await _audit("required")) == 14
+
+
+@pytest.mark.asyncio
+async def test_an_ids_deploy_is_refused_on_the_firewall_its_body_names(world):
+    """IDS: one firewall per call. The body names it; without a name the only target is meant (1.47 B-3b), so the duty applies on that one either way."""
+    await set_mode("all")
+    body = {"host_id": world["host_id"]}
+    with caller(OPERATOR, OPERATOR_PERMISSIONS):
+        unnamed = await _refused("ids_profile.deploy", world["ids_profile"], payload={})            # names no firewall: the only target is meant
+        err = await _refused("ids_profile.deploy", world["ids_profile"], payload=body)
+    assert _code(unnamed) == "APPROVAL_REQUIRED" and unnamed.detail["params"]["host_ids"] == [world["host_id"]]
+    assert err.status_code == 409 and _code(err) == "APPROVAL_REQUIRED"
+    assert err.detail["params"]["route_key"] == "ids_profile.deploy" and err.detail["params"]["host_ids"] == [world["host_id"]]
 
 
 @pytest.mark.asyncio
@@ -132,7 +145,7 @@ async def test_the_required_entry_in_the_audit_log_names_the_route_the_object_an
         await _refused("rules.deploy", world["rule"])
     (entry,) = await _audit("required")
     assert (entry.actor, entry.status, entry.entity_id) == ("olli", "refused", world["rule"])
-    assert entry.details == {"route_key": "rules.deploy", "hosts": ["fw1"]}
+    assert entry.details == {"route_key": "rules.deploy", "hosts": ["fw1"], "approval_area": "policy"}
 
 
 @pytest.mark.asyncio

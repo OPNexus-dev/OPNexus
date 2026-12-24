@@ -184,6 +184,19 @@ class NetworkChangeRequest(BaseModel):
     fields: dict[str, Any] = Field(default_factory=dict)
 
 
+class NetworkExistsRequest(BaseModel):
+    """RV29: does the object the fields describe exist on this firewall already? (reads only)"""
+    kind: str = Field(max_length=40)
+    fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class NetworkExists(BaseModel):
+    # same: same key and same values; different: same key, `differs` names the fields; absent; unknown: no natural key for the kind, or the firewall cannot be read
+    state: Literal["same", "different", "absent", "unknown"]
+    uuid: str | None = None
+    differs: list[str] = Field(default_factory=list)
+
+
 class NetworkChangeExecute(NetworkChangeRequest):
     preview_token: str = Field(min_length=64, max_length=64)
     acknowledge: bool = False
@@ -228,6 +241,7 @@ class NetworkChangePreview(BaseModel):
     management_device: str | None
     can_execute: bool
     ha_sync: NetworkChangeSyncRole | None = None
+    reboot_needed: bool = False                 # 1.47 B-5: a tunable of type "t" (boot) acts only after a reboot; OPNexus never reboots
 
 
 class NetworkChangeResult(BaseModel):
@@ -236,5 +250,8 @@ class NetworkChangeResult(BaseModel):
     verified: bool
     mismatches: list[str]
     backup_id: str
+    event_id: str | None = None                 # RV30: the history entry of this change: the result dialog passes it as `undo_of` when the person takes the change back
     live_check: DnsLiveCheck | None = None      # P2-12: only for a host override (A/AAAA); extra information, never part of `verified`
+    health: str | None = None                   # 1.47 B-5: "ok" after a runtime tunable (the API answered the small and the large read afterwards)
+    reboot_needed: bool = False                 # 1.47 B-5: a boot tunable acts only after a reboot
     ha_sync: list[dict] | None = None           # 1.46: the sync items whose partner does not have this change yet ([{item, receivers}]); None: nothing to say

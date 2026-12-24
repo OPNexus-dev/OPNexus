@@ -12,6 +12,10 @@ const OPERATION_BY_LABEL: Record<string, string> = {
   "Firmware-Rückweg": "firmware_rollback",
   "CARP-Übergabe": "carp_enter",
   "CARP-Normalbetrieb": "carp_leave",
+  "Plugin-Installation": "plugin_install",
+  "Plugin-Entfernung": "plugin_remove",
+  "Plugin-Sperre": "plugin_lock",
+  "Plugin-Freigabe": "plugin_unlock",
 };
 const PENDING = /^Eine frühere Wartungsaktion \((?<operations>.+)\) im Host\/Cluster muss zuerst geprüft und abgeschlossen werden\.$/;
 
@@ -53,3 +57,6 @@ export function noticeText(notice: MaintenanceNotice, t: Translate): string {
 export function isUpstreamFailure(error: unknown): boolean {
   return error instanceof ApiError && error.status === 502;
 }
+
+/** A read of one firewall's firmware status that has not answered after this long ends with "did not answer in time" and a retry, instead of "Reading status…" for ever. */
+export const STATUS_READ_TIMEOUT_MS = 45_000;

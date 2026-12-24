@@ -1,6 +1,6 @@
 "use client";
 
-// Plugins and IDS of the nodes of one HA pair, on the cluster view (1.46, P2): collapsed, with the number of differences in the summary. Read only.
+// Plugins and IDS/IPS of the nodes of one HA pair, on the cluster view (1.46, P2): collapsed, with the number of differences in the summary. Read only.
 import { useLanguage } from "@/components/LanguageProvider";
 import { api } from "@/lib/api";
 import { IdsFleet, PluginFleet, pairDifferenceCount } from "@/lib/plugins";
@@ -39,7 +39,10 @@ export function PluginPairCard({ clusterName }: { clusterName: string }) {
         <span className="font-normal text-slate-500">· {differences > 0 ? t("plugins.pair.cardDifferences", { n: differences }) : t("plugins.pair.cardSame")}</span>
       </summary>
       {items.length > 0 ? <FindingList items={items} /> : <p className="px-5 py-3 text-slate-500">{t("plugins.pair.none")}</p>}
-      <p className="border-t border-slate-100 px-5 py-2.5"><Link href="/plugins" className="text-sky-700 hover:underline">{t("plugins.pair.openPage")}</Link></p>
+      <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-100 px-5 py-2.5">
+        <Link href="/plugins" className="text-sky-700 hover:underline">{t("plugins.pair.openPage")}</Link>
+        <Link href="/ids" className="text-sky-700 hover:underline" data-testid="plugin-pair-open-ids">{t("plugins.pair.openIds")}</Link>
+      </p>
     </details>
   );
 }

@@ -75,6 +75,8 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
       const readable = translateReasonParams(language, error.code, translateServerParams(language, params));
       return translate(language, `errors.${error.code}`, readable as TranslationParams | undefined);
     }
+    // A request that never got an answer: the browser's own words ("Failed to fetch", "NetworkError when attempting to fetch resource.", "Load failed") mean nothing to a reader.
+    if (error instanceof TypeError && /failed to fetch|networkerror|load failed|network request failed/i.test(error.message)) return translate(language, "common.networkFailed");
     return error instanceof Error ? error.message : translate(language, fallbackKey);
   }, [language]);
 

@@ -18,6 +18,7 @@ import {
   BLOCKING_VERDICTS, BlueprintPreview, BlueprintRun, canStartRun, KIND_ORDER, managementAsCheck, nameMatches, PreviewItem, previewBlockers, SKIPPED_VERDICTS, startBody,
 } from "@/lib/blueprints";
 import { useCan } from "@/lib/usePermissions";
+import { reviewValue } from "@/lib/reviewValue";
 
 type Filter = "all" | "create" | "link" | "skipped" | "conflicts" | "blockers";
 
@@ -208,7 +209,7 @@ export function BlueprintPreviewStep({ run, hostName, onGoValues, onPreviewed, o
                 {i.changes.map((c) => (
                   <div key={c.field} className="contents">
                     <dt className="font-mono text-slate-500">{c.field}</dt>
-                    <dd className="break-words font-mono text-slate-800">{typeof c.after === "string" ? c.after : JSON.stringify(c.after)}</dd>
+                    <dd className="break-words font-mono text-slate-800">{reviewValue(t, c.field, c.after, typeof c.after === "string" ? c.after : JSON.stringify(c.after))}</dd>
                   </div>
                 ))}
               </dl>

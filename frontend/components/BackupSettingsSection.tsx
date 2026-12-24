@@ -9,6 +9,7 @@ import { api, BackupSettings } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useEditConflict } from "@/lib/editConflict";
 import { useDirty } from "@/lib/useDirty";
+import { useUnsavedGuard } from "@/lib/unsavedGuard";
 import { useEffect, useState } from "react";
 
 /** Scheduled backups, retention and the encrypted offsite copy. Admin only: renders nothing for other roles. */
@@ -35,6 +36,7 @@ export function BackupSettingsSection() {
 
   // Nothing to save while the form equals the stored settings (secrets are write-only: typing one counts as a change).
   const dirty = useDirty({ scheduled, interval, keep, offsite, endpoint, region, bucket, prefix, accessKey, pathStyle, secretKey, passphrase }, cfg);
+  useUnsavedGuard(dirty);
 
   function apply(d: BackupSettings) {
     clear();
@@ -132,7 +134,7 @@ export function BackupSettingsSection() {
             </label>
             <label className="block text-sm">
               {label("backupSettings.keep")}
-              <Input type="number" min={3} max={1000} value={keep} onChange={(e) => setKeep(Number(e.target.value))} />
+              <Input type="number" aria-label={t("backupSettings.keep")} min={3} max={1000} value={keep} onChange={(e) => setKeep(Number(e.target.value))} />
             </label>
           </fieldset>
         </div>
@@ -173,10 +175,11 @@ export function BackupSettingsSection() {
         {cfg?.last_run_at && <p className="text-sm text-slate-500">{t("backupSettings.lastRun", { when: new Date(cfg.last_run_at).toLocaleString(locale) })}</p>}
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         {conflict && <ConflictNotice conflict={conflict} onReload={async () => { setError(""); apply(await api.getBackupSettings()); }} />}
+        {!busy && cfg && dirty && <p className="text-xs text-slate-500" data-testid="backup-run-hint">{t("backupSettings.runNowDirty")}</p>}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={busy !== null || !cfg || !dirty} loading={busy === "save"}>{t("common.save")}</Button>
           <Button type="button" variant="ghost" disabled={busy !== null || !cfg || !offsite} loading={busy === "test"} onClick={test}>{t("backupSettings.test")}</Button>
-          <Button type="button" variant="ghost" disabled={busy !== null || !cfg} loading={busy === "run"} onClick={runNow}>{t("backupSettings.runNow")}</Button>
+          <Button type="button" variant="ghost" disabled={busy !== null || !cfg || dirty} loading={busy === "run"} onClick={runNow}>{t("backupSettings.runNow")}</Button>
         </div>
       </form>
     </section>

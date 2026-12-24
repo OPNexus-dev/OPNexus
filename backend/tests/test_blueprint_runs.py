@@ -1153,6 +1153,66 @@ async def test_initial_run_itself_refuses_an_unproven_object(client, respx_mock)
                 await approval_gate.initial_run(db, host, unproven=[])
 
 
+# ── Q-1: a run is judged by the areas of its objects ─────────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_a_run_whose_areas_are_exempt_needs_no_proof_and_remembers_its_areas(client, respx_mock):
+    """Alias and rule are "policy": with policy out of the duty the unproven objects are no blocker, the run is not_required (as with the duty off),
+    and when policy comes back under the duty LATER, the run is judged by what it holds (it is a duty that came later)."""
+    from app.services import blueprint_run_service
+    await approval_support.set_mode("all", exempt_areas=["policy"])
+    ctx = await _setup(client, respx_mock)
+    await _create(client, ctx)
+    preview = await _preview(client, ctx)
+    assert preview["can_start"] is True and not any(b["code"] == "BLUEPRINT_OBJECT_NEVER_APPROVED" for b in preview["blockers"])
+    started = (await _start(client, ctx)).json()
+    assert started["approval"] == {"mode": "not_required", "areas": ["policy"]}
+    async with SessionLocal() as db:
+        run, host = await db.get(BlueprintRun, uuid.UUID(ctx["run"])), await db.get(OpnsenseHost, uuid.UUID(ctx["new"]["id"]))
+        assert await blueprint_run_service._duty_came_later(db, run, host) is False
+    await approval_support.set_mode("all", exempt_areas=["vpn"])
+    async with SessionLocal() as db:
+        run, host = await db.get(BlueprintRun, uuid.UUID(ctx["run"])), await db.get(OpnsenseHost, uuid.UUID(ctx["new"]["id"]))
+        assert await blueprint_run_service._duty_came_later(db, run, host) is True
+
+
+@pytest.mark.asyncio
+async def test_a_run_of_policy_objects_is_not_freed_by_another_area_being_exempt(client, respx_mock):
+    await approval_support.set_mode("all", exempt_areas=["vpn", "network", "certificates", "system"])
+    ctx = await _setup(client, respx_mock)
+    await _create(client, ctx)
+    preview = await _preview(client, ctx)
+    assert any(b["code"] == "BLUEPRINT_OBJECT_NEVER_APPROVED" for b in preview["blockers"])
+
+
+@pytest.mark.asyncio
+async def test_initial_run_follows_the_areas_it_is_given(client, respx_mock):
+    from fastapi import HTTPException
+    from app.services import approval_registry as registry
+    await approval_support.set_mode("all", exempt_areas=["vpn"])
+    ctx = await _setup(client, respx_mock)
+    async with SessionLocal() as db:
+        host = await db.get(OpnsenseHost, uuid.UUID(ctx["new"]["id"]))
+        with approval_support.caller(uuid.uuid4(), actor="tester"):
+            assert (await approval_gate.initial_run(db, host, unproven=["web"], areas=frozenset({"vpn"})))["mode"] == "not_required"
+            with pytest.raises(HTTPException):                                                  # one object of an area under the duty: as before
+                await approval_gate.initial_run(db, host, unproven=["web"], areas=frozenset({"vpn", "policy"}))
+            with pytest.raises(HTTPException):                                                  # no areas known: strict
+                await approval_gate.initial_run(db, host, unproven=["web"], areas=None)
+            with pytest.raises(HTTPException):                                                  # an object of a kind nobody knows: strict
+                await approval_gate.initial_run(db, host, unproven=["web"], areas=registry.run_areas(["alias", "mystery"]))
+            assert await approval_gate.initial_run_needs_proof(db, host, frozenset({"vpn"})) is False
+            assert await approval_gate.initial_run_needs_proof(db, host, frozenset({"policy"})) is True
+
+
+def test_every_object_kind_of_a_blueprint_has_an_area():
+    from app.services import approval_registry as registry, blueprint_service
+    assert set(registry.BLUEPRINT_KIND_AREA) == set(blueprint_service.OBJECT_KINDS)
+    assert set(registry.BLUEPRINT_KIND_AREA.values()) <= set(registry.APPROVAL_AREAS)
+    assert registry.run_areas([]) is None and registry.run_areas(["rule", "ipsec_tunnel"]) == frozenset({"policy", "vpn"})
+    assert registry.run_areas(["rule", "unknown"]) == frozenset({"policy", None})
+
+
 @pytest.mark.asyncio
 async def test_somebody_who_cannot_decide_gets_a_clear_answer_and_nothing_happens(client, respx_mock, monkeypatch):
     await approval_support.set_mode("all")

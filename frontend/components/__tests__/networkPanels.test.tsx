@@ -1,12 +1,14 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setViewport } from "@/test/viewport";
-import { DhcpPanel } from "@/components/network/DhcpPanel";
+import { DhcpPage } from "@/test/dhcp";
 import type { HostNetwork } from "@/lib/api";
 import type { DhcpServices, DhcpServiceState } from "@/lib/dhcp";
 
 const getDhcpOverview = vi.fn();
-vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), api: { getDhcpUsage: () => Promise.resolve({ host_id: "h1", sampler_enabled: true, threshold_percent: 90, sampled_at: null, fresh: false, pools: [], leases_active: {} }), getKeaHa: () => Promise.resolve({ host_id: "h1", status: "ok", kea_ha: { enabled: false, this_server_name_effective: "", explicit_name: false, peers: [] }, findings: [] }), getDhcpOverview: (...a: unknown[]) => getDhcpOverview(...a), listNetworkObjects: () => Promise.resolve({ available: true, columns: ["description"], rows: [] }), getNetworkItem: () => Promise.resolve({}), getDhcpChecks: () => Promise.resolve({ host_id: "h1", findings: [], backend: "dnsmasq", isc_status: "none", unavailable: [] }), me: () => Promise.resolve({ authenticated: true, role: "read_only", permissions: ["hosts.read"] }) } }));   // WP-14: the lease card asks what the account holds
+const getKeaHa = vi.fn();
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
+vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), api: { getDhcpUsage: () => Promise.resolve({ host_id: "h1", sampler_enabled: true, threshold_percent: 90, sampled_at: null, fresh: false, pools: [], leases_active: {} }), getKeaHa: (...a: unknown[]) => getKeaHa(...a), getDhcpOverview: (...a: unknown[]) => getDhcpOverview(...a), listNetworkObjects: () => Promise.resolve({ available: true, columns: ["description"], rows: [] }), getNetworkItem: () => Promise.resolve({}), getDhcpChecks: () => Promise.resolve({ host_id: "h1", findings: [], backend: "dnsmasq", isc_status: "none", unavailable: [] }), me: () => Promise.resolve({ authenticated: true, role: "read_only", permissions: ["hosts.read"] }) } }));   // WP-14: the lease card asks what the account holds
 
 const state = (enabled: boolean | null, installed: boolean | null = true): DhcpServiceState => ({ installed, enabled, running: enabled, interfaces: [] });
 const overview = (over: Partial<DhcpServices> = {}): { host_id: string; services: DhcpServices } => ({
@@ -32,15 +34,16 @@ const full: HostNetwork = {
   kea_reservations: [{ uuid: "r1", subnet: "s1", ip_address: "192.0.2.60", hw_address: "00:00:5e:00:53:02", hostname: "host-b", description: "" }],
 };
 
-describe("DhcpPanel", () => {
+describe("DhcpPanel (sub-pages)", () => {
   beforeEach(() => {
     setViewport(1440);
     getDhcpOverview.mockReset();
     getDhcpOverview.mockResolvedValue(overview());
+    getKeaHa.mockReset().mockResolvedValue({ host_id: "h1", status: "ok", kea_ha: { enabled: false, this_server_name_effective: "", explicit_name: false, peers: [] }, findings: [] });
   });
 
-  it("shows the four sections with their rows", async () => {
-    render(<DhcpPanel network={full} onChange={vi.fn()} readOnly={false} />);
+  it("shows the four sections with their rows on Assignments", async () => {
+    render(<DhcpPage network={full} onChange={vi.fn()} readOnly={false} sub="assignments" />);
     expect(screen.getByRole("heading", { name: "network.dhcp.dnsmasqRanges" })).toBeInTheDocument();
     expect(screen.getByText("198.51.100.41 – 198.51.100.245")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "network.dhcp.dnsmasq" })).toBeInTheDocument();
@@ -54,33 +57,71 @@ describe("DhcpPanel", () => {
 
   it("gives each Kea subnet a row action DDNS that opens the DDNS dialog of that subnet (1.46 V2a), disabled for a reader", async () => {
     const onChange = vi.fn();
-    const view = render(<DhcpPanel network={full} onChange={onChange} readOnly={false} />);
+    const view = render(<DhcpPage network={full} onChange={onChange} readOnly={false} sub="assignments" />);
     fireEvent.click(screen.getByRole("button", { name: /network.dhcp.ddnsRow/ }));
     expect(onChange).toHaveBeenCalledWith({ kind: "kea_subnet_ddns", action: "set", uuid: "s1" });
     expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "kea_subnet", action: "set" }));
     await screen.findByText("network.dhcp.service.dnsmasq");
     view.unmount();
-    render(<DhcpPanel network={full} onChange={vi.fn()} readOnly />);
+    render(<DhcpPage network={full} onChange={vi.fn()} readOnly sub="assignments" />);
     expect(screen.getByRole("button", { name: /network.dhcp.ddnsRow/ })).toBeDisabled();
     await screen.findByText("network.dhcp.service.dnsmasq");
   });
 
   it("opens an add dialog per section with the kind of that section", async () => {
     const onChange = vi.fn();
-    render(<DhcpPanel network={base} onChange={onChange} readOnly={false} />);
+    render(<DhcpPage network={base} onChange={onChange} readOnly={false} sub="assignments" />);
     const add = screen.getAllByRole("button", { name: /network.rowAdd/ });
-    expect(add).toHaveLength(11);         // the four tables, then the five lists of own options, boot entries, tags (P2-14) and the HA peers (1.45 K1), then the two of the DHCP relay (1.46 V3a); their dialogs are tested apart
-    add.slice(0, 4).forEach((button) => fireEvent.click(button));
+    expect(add).toHaveLength(4);         // the four tables of Assignments; the lists of options, HA peers and the relay have their own sub-pages (tested below)
+    add.forEach((button) => fireEvent.click(button));
     expect(onChange.mock.calls.map((c) => c[0])).toEqual([
       { kind: "dhcp_host", action: "add" }, { kind: "dhcp_range", action: "add" }, { kind: "kea_subnet", action: "add" }, { kind: "kea_reservation", action: "add" },
     ]);
     await screen.findByText("network.dhcp.service.dnsmasq");
   });
 
+  it("has the five lists of own options, boot entries and tags and the two of the relay on Service, and the HA peers on High availability (1.45 K1, 1.46 V3a)", async () => {
+    const service = render(<DhcpPage network={base} sub="service" />);
+    expect(screen.getAllByRole("button", { name: /network.rowAdd/ })).toHaveLength(6);   // four option lists (Kea, dnsmasq: options, boot, tags) + destinations and relays, while the services are not yet known
+    await screen.findByText("network.dhcp.service.dnsmasq");
+    service.unmount();
+    getDhcpOverview.mockResolvedValue(overview({ backend: "kea", kea: state(true) }));
+    render(<DhcpPage network={base} sub="ha" />);
+    expect(await screen.findByTestId("dhcp-kea-peers")).toBeInTheDocument();
+    expect(screen.getByTestId("dhcp-kea-peer-hint")).toBeInTheDocument();
+  });
+
   it("disables the add buttons for a read-only account", async () => {
-    render(<DhcpPanel network={base} onChange={vi.fn()} readOnly />);
+    const first = render(<DhcpPage network={base} onChange={vi.fn()} readOnly sub="assignments" />);
     for (const button of screen.getAllByRole("button", { name: /network.rowAdd/ })) expect(button).toBeDisabled();
     await screen.findByText("network.dhcp.service.dnsmasq");
+    first.unmount();
+    render(<DhcpPage network={base} onChange={vi.fn()} readOnly sub="service" />);
+    for (const button of screen.getAllByRole("button", { name: /network.rowAdd/ })) expect(button).toBeDisabled();
+    await screen.findByText("network.dhcp.service.dnsmasq");
+  });
+
+  it("says on High availability that there is none without Kea, and does not ask the firewall for it", async () => {
+    getDhcpOverview.mockResolvedValue(overview({ kea: state(false, false) }));       // dnsmasq only, Kea not installed
+    render(<DhcpPage network={base} sub="ha" />);
+    expect(await screen.findByText("network.dhcp.keaHa.noKea")).toBeInTheDocument();
+    expect(screen.queryByTestId("dhcp-kea-ha")).toBeNull();
+    expect(screen.queryByTestId("dhcp-kea-peers")).toBeNull();
+    expect(getKeaHa).not.toHaveBeenCalled();
+  });
+
+  it("says on High availability that it could not be read whether Kea is installed, instead of staying empty", async () => {
+    getDhcpOverview.mockResolvedValue(overview({ kea: state(null, null) }));
+    render(<DhcpPage network={base} sub="ha" />);
+    expect(await screen.findByText("network.dhcp.keaHa.keaUnknown")).toBeInTheDocument();
+    expect(getKeaHa).not.toHaveBeenCalled();
+  });
+
+  it("shows the overview first: the service bar, the checks, no table of the assignments", async () => {
+    render(<DhcpPage network={full} />);
+    expect(await screen.findByTestId("dhcp-checks")).toBeInTheDocument();
+    expect(screen.getByTestId("dhcp-page-overview")).toHaveAccessibleName("network.subpages.dhcp.overview");
+    expect(screen.queryByText("host-a.example.test")).toBeNull();
   });
 });
 
@@ -88,11 +129,12 @@ describe("DhcpPanel service bar (WP-11)", () => {
   beforeEach(() => {
     setViewport(1440);
     getDhcpOverview.mockReset();
+    getKeaHa.mockReset().mockResolvedValue({ host_id: "h1", status: "ok", kea_ha: { enabled: false, this_server_name_effective: "", explicit_name: false, peers: [] }, findings: [] });
   });
 
   it("names the active service and asks the firewall of the network on screen", async () => {
     getDhcpOverview.mockResolvedValue(overview());
-    render(<DhcpPanel network={full} onChange={vi.fn()} readOnly={false} />);
+    render(<DhcpPage network={full} onChange={vi.fn()} readOnly={false} />);
     expect(await screen.findByText("network.dhcp.service.dnsmasq")).toBeInTheDocument();
     expect(getDhcpOverview).toHaveBeenCalledWith("h1");
     expect(screen.queryByText("network.dhcp.service.kea")).not.toBeInTheDocument();
@@ -100,7 +142,7 @@ describe("DhcpPanel service bar (WP-11)", () => {
 
   it("marks the sections of a switched-off service as having no effect, without hiding them", async () => {
     getDhcpOverview.mockResolvedValue(overview({ backend: "isc", dnsmasq: state(false), kea: state(false), isc: state(true) }));
-    render(<DhcpPanel network={full} onChange={vi.fn()} readOnly={false} />);
+    render(<DhcpPage network={full} onChange={vi.fn()} readOnly={false} sub="assignments" />);
     expect(await screen.findByText("network.dhcp.service.isc")).toBeInTheDocument();
     expect(screen.getAllByTestId("dhcp-off-dnsmasq")).toHaveLength(2);
     expect(screen.getAllByTestId("dhcp-off-kea")).toHaveLength(2);
@@ -110,7 +152,7 @@ describe("DhcpPanel service bar (WP-11)", () => {
 
   it("gives no verdict on a service that could not be read", async () => {
     getDhcpOverview.mockResolvedValue(overview({ backend: "unknown", dnsmasq: state(null, null), kea: state(false), isc: state(false, false), unavailable: ["dnsmasq"] }));
-    render(<DhcpPanel network={full} onChange={vi.fn()} readOnly={false} />);
+    render(<DhcpPage network={full} onChange={vi.fn()} readOnly={false} sub="assignments" />);
     expect(await screen.findByText("network.dhcp.backendUnknown")).toBeInTheDocument();
     expect(screen.getByText("network.dhcp.partlyUnreadable")).toBeInTheDocument();
     expect(screen.queryByTestId("dhcp-off-dnsmasq")).not.toBeInTheDocument();
@@ -119,11 +161,11 @@ describe("DhcpPanel service bar (WP-11)", () => {
 
   it("says so when no service is active and when the detection fails, and the tables still work", async () => {
     getDhcpOverview.mockResolvedValue(overview({ backend: "none", dnsmasq: state(false), kea: state(false), isc: state(false, false) }));
-    const view = render(<DhcpPanel network={full} onChange={vi.fn()} readOnly={false} />);
+    const view = render(<DhcpPage network={full} onChange={vi.fn()} readOnly={false} />);
     expect(await screen.findByText("network.dhcp.backendNone")).toBeInTheDocument();
     view.unmount();
     getDhcpOverview.mockRejectedValue(new Error("down"));
-    render(<DhcpPanel network={full} onChange={vi.fn()} readOnly={false} />);
+    render(<DhcpPage network={full} onChange={vi.fn()} readOnly={false} sub="assignments" />);
     await waitFor(() => expect(screen.getByText("network.dhcp.detectFailed")).toBeInTheDocument());
     expect(screen.queryByTestId("dhcp-off-dnsmasq")).not.toBeInTheDocument();
     expect(screen.getByText("192.0.2.60")).toBeInTheDocument();

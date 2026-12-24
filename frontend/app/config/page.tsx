@@ -15,6 +15,8 @@ import { api, ApiError, ConfigAction, ConfigFileError, ConfigPlan, ConfigPlanIte
 import { useCan } from "@/lib/usePermissions";
 import { CheckCircle2, Download, FileCode2, TriangleAlert, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { WriteLock } from "@/components/ui/WriteLock";
+import { reviewValue } from "@/lib/reviewValue";
 
 const MAX_BYTES = 1024 * 1024;
 const ROW_LIMIT = 200;
@@ -271,7 +273,7 @@ export default function ConfigCodePage() {
                               {item.implicit && <p className="mb-1 text-xs text-slate-500">{t("configCode.implicit")}</p>}
                               {item.planned_action === "update" && item.changes.map((change) => (
                                 <p key={change.field} className="break-words font-mono text-xs">
-                                  <span className="text-slate-500">{change.field}:</span> <span className="text-red-700">{show(change.before)}</span> → <span className="text-green-700">{show(change.after)}</span>
+                                  <span className="text-slate-500">{change.field}:</span> <span className="text-red-700">{reviewValue(t, change.field, change.before, show(change.before))}</span> → <span className="text-green-700">{reviewValue(t, change.field, change.after, show(change.after))}</span>
                                 </p>
                               ))}
                             </div>
@@ -287,7 +289,7 @@ export default function ConfigCodePage() {
                             {item.implicit && <p className="mb-1 text-xs text-slate-500">{t("configCode.implicit")}</p>}
                             {item.planned_action === "update" && item.changes.map((change) => (
                               <p key={change.field} className="break-words font-mono text-xs">
-                                <span className="text-slate-500">{change.field}:</span> <span className="text-red-700">{show(change.before)}</span> → <span className="text-green-700">{show(change.after)}</span>
+                                <span className="text-slate-500">{change.field}:</span> <span className="text-red-700">{reviewValue(t, change.field, change.before, show(change.before))}</span> → <span className="text-green-700">{reviewValue(t, change.field, change.after, show(change.after))}</span>
                               </p>
                             ))}
                           </td>
@@ -319,10 +321,11 @@ export default function ConfigCodePage() {
             {!plan.applicable && <p className="mt-4 text-sm text-amber-700">{t("configCode.blockedHint")}</p>}
             {differences > 0 && (
               <div className="mt-4 flex flex-wrap items-center gap-3">
-                <Button onClick={() => setConfirming(true)} disabled={notAdmin || !plan.applicable}>
-                  {t("configCode.import.apply")}
-                </Button>
-                {notAdmin && <span className="text-sm text-slate-500">{t("configCode.import.adminOnly")}</span>}
+                <WriteLock permission="config.apply">
+                  <Button onClick={() => setConfirming(true)} disabled={notAdmin || !plan.applicable}>
+                    {t("configCode.import.apply")}
+                  </Button>
+                </WriteLock>
               </div>
             )}
           </Card>

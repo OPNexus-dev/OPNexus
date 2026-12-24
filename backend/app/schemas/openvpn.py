@@ -5,11 +5,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas._secrets import blank_secret_is_none
+
 Role = Literal["server", "client"]
 Proto = Literal["udp", "tcp"]
 TlsKeyMode = Literal["auth", "crypt"]
 
-_PORT_RE = re.compile(r"^\d{1,5}$")
+_PORT_RE = re.compile(r"^\d{1,5}\Z")
 
 
 class OpenVpnInstanceBase(BaseModel):
@@ -73,12 +75,16 @@ class OpenVpnInstanceCreate(OpenVpnInstanceBase):
     # already used elsewhere in this app.
     tls_key_material: str | None = Field(default=None, min_length=1, max_length=8192)
 
+    _blank_key = field_validator("tls_key_material", mode="before")(blank_secret_is_none)
+
 
 class OpenVpnInstanceEdit(OpenVpnInstanceBase):
     expected_updated_at: datetime
     # Optional on edit: omitted (None) keeps the previously stored key
     # material unchanged, mirroring IpsecTunnelEdit.pre_shared_key.
     tls_key_material: str | None = Field(default=None, min_length=1, max_length=8192)
+
+    _blank_key = field_validator("tls_key_material", mode="before")(blank_secret_is_none)
 
 
 class OpenVpnDeploymentResult(BaseModel):

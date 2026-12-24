@@ -114,6 +114,15 @@ def _reset_p2_readings():
 
 
 @pytest.fixture(autouse=True)
+def _reset_minute_counters():
+    # RV2-2: the per-minute counters (DNS tests, notification tests) are module level by design; a test must not see the calls of an earlier one.
+    from app.services import dns_diagnostics
+    dns_diagnostics._calls.clear()
+    yield
+    dns_diagnostics._calls.clear()
+
+
+@pytest.fixture(autouse=True)
 def _reset_network_drift_cache():
     # 1.46 review K9: the comparison a page reads is kept for a short time per cluster (module level, by design); a test must not see the one of an earlier test.
     from app.services import network_drift_cache

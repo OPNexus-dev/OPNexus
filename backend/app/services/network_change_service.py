@@ -25,6 +25,7 @@ never written to the audit log.
 import asyncio
 import hashlib
 import json
+import logging
 import re
 
 from sqlalchemy import select
@@ -32,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
-from app.services import audit_service, backup_store, dns_e8_service, dhcrelay_guard, isc_source, network_kinds_dhcp, network_kinds_dns, network_service, opnsense_client
+from app.services import audit_service, backup_store, ha_sync_service, dns_e8_service, dhcrelay_guard, isc_source, network_kinds_dhcp, network_kinds_dns, network_service, opnsense_client, syslog_guard, tunable_guard, tunable_health
 from app.services.deploy_lease import resource_lease
 from app.services.host_maintenance_service import ensure_no_maintenance
 from app.services.network_kinds_core import SECRET_FIELDS, SINGLETON_KINDS, explode_deep, flatten, memoized, redact_secrets
@@ -53,6 +54,8 @@ from app.services.network_kinds_dns import (  # noqa: F401
 
 # Only these fields can be sent; anything else is rejected, never forwarded. The DNS and DHCP kinds bring their own tables
 # (network_kinds_dns / network_kinds_dhcp); the flow works on the merge of all three.
+logger = logging.getLogger(__name__)
+
 CORE_FIELDS: dict[str, set[str]] = {
     "vlan": {"if", "tag", "pcp", "proto", "descr"},
     "vip": {"interface", "mode", "network", "vhid", "advbase", "advskew", "password", "descr", "nosync", "peer", "peer6"},
@@ -82,7 +85,7 @@ SECTION = {"vlan": "vlans", "vip": "vips", "gateway": "gateways", "route": "rout
            **network_kinds_dns.SECTION, **network_kinds_dhcp.SECTION}
 # Columns the generic object lists show (the firewall's own field names). Lists never carry fields outside FIELDS.
 CORE_OBJECT_COLUMNS: dict[str, list[str]] = {
-    "tunable": ["tunable", "value", "default_value", "descr"],
+    "tunable": ["tunable", "value", "default_value", "type", "descr"],      # 1.47 B-5: `type` (w = runtime, t = boot) says whether a change acts at once
     "cron_job": ["enabled", "minutes", "hours", "days", "months", "weekdays", "command", "description"],
     "syslog_destination": ["enabled", "transport", "hostname", "port", "program", "level", "description"],
     "gateway_group": ["name", "item", "item2", "item3", "trigger", "descr"],
@@ -112,6 +115,7 @@ _CONTROL_LINES = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
 RANGES: dict[tuple[str, str], tuple[int, int]] = {
     ("vlan", "tag"): (1, 4094), ("vlan", "pcp"): (0, 7),
     ("vip", "vhid"): (1, 255), ("vip", "advbase"): (1, 254), ("vip", "advskew"): (0, 254),
+    ("syslog_destination", "port"): (1, 65535),      # 1.47 B-5; an empty port is the firewall's default (514)
 }
 
 
@@ -148,6 +152,46 @@ def validate_fields(kind: str, fields: dict) -> dict[str, str]:
         except ValueError as exc:
             raise api_error(422, ErrorCode.NETWORK_FIELD_INVALID, field=str(exc)[:40]) from exc
     return clean
+
+
+# 1.47 B-5: the HA sync item that copies a kind (the whole section is copied: a change on the receiver is lost at the next sync).
+SYSTEM_SYNC_ITEM = {"tunable": ha_sync_service.SYSCTL, "syslog_destination": ha_sync_service.SYSLOG}
+SYSTEM_SYNC_LABEL = {ha_sync_service.SYSCTL: "System Tunables", ha_sync_service.SYSLOG: "System logging"}      # the names OPNsense's sync page shows
+
+
+async def system_context(db: AsyncSession, host: OpnsenseHost, kind: str) -> dict:
+    """The role of the firewall in the config sync of the item that copies this kind (tunables, log targets): ``{"system_sync": SyncRole, "system_item": id, "system_receivers":
+    [names]}`` (the receivers only for a source), empty for another kind or a firewall that is in no cluster."""
+    item = SYSTEM_SYNC_ITEM.get(kind)
+    if item is None or not host.cluster_name:
+        return {}
+    sync = await ha_sync_service.sync_role(db, host, item)
+    context: dict = {"system_sync": sync, "system_item": item}
+    if sync.role == "source":
+        nodes = list((await db.scalars(select(OpnsenseHost).where(
+            OpnsenseHost.cluster_name == host.cluster_name, OpnsenseHost.enabled.is_(True)).order_by(OpnsenseHost.name))).all())
+        received = await ha_sync_service.receiver_items(nodes)
+        context["system_receivers"] = sorted(name for name, items in received.items() if item in items and name != host.name)
+    return context
+
+
+def assess_system_sync(context: dict, warnings: list, blocks: list) -> None:
+    """The HA rules of tunables and log targets: the receiver of the sync is blocked (the next sync overwrites the change), the source warns that the sync copies the change
+    to its partner, an unreadable role warns. ``context["written_too"]``: the firewalls the same job writes as well (a receiver whose source is one of them is not blocked, and
+    a partner that is written too is not told about)."""
+    sync = context.get("system_sync")
+    if sync is None:
+        return
+    item, name = SYSTEM_SYNC_LABEL[context["system_item"]], context.get("host_name") or ""
+    written = set(context.get("written_too") or ())
+    if sync.role == "receiver" and sync.source_host not in written:
+        blocks.append(_risk("system_ha_sync_receiver", host=name, item=item, source=sync.source_host))
+    elif sync.role == "unknown":
+        warnings.append(_risk("system_ha_sync_unclear", host=name, item=item, unreadable=", ".join(sync.unreadable) or name))
+    elif sync.role == "source":
+        receivers = [r for r in context.get("system_receivers") or [] if r not in written]
+        if receivers:
+            warnings.append(_risk("system_sync_copies_to_partner", host=name, item=item, receivers=", ".join(receivers)))
 
 
 def vault_fields(kind: str) -> set[str]:
@@ -210,6 +254,15 @@ def assess(kind: str, action: str, uuid: str | None, before: dict, after: dict,
             risks.append(_risk("management_member", device=mgmt_device))
         elif mgmt_device is None and action in ("set", "del"):
             pass  # already covered by management_unknown above
+    if kind == "cron_job":
+        # A job another service registered (IDS: "ids rule updates", origin "IDS") cannot be deleted, and its command and parameters cannot be changed: the firewall refuses
+        # both ("Cannot delete this automatically registered cron job."). Saying so now is better than a refusal after the preview said "can execute" (live test of 1.47 B-3).
+        origin = str(context.get("cron_origin") or "").strip()
+        if origin and origin != "cron":
+            if action == "del":
+                blocks.append(_risk("cron_service_job", origin=origin))
+            elif action == "set" and any(before.get(k, "") != after.get(k, "") for k in ("command", "parameters")):
+                blocks.append(_risk("cron_service_job_command", origin=origin))
     if kind == "tunable":
         # sysctl values can change how the whole system behaves (and some only apply after a reboot).
         risks.append(_risk("tunable_change"))
@@ -217,6 +270,11 @@ def assess(kind: str, action: str, uuid: str | None, before: dict, after: dict,
             # A built-in default (its id is not a UUID): the firewall would create a new entry instead of
             # changing it, so overriding one is an "add", not an edit.
             blocks.append(_risk("tunable_default_row"))
+        tunable_guard.assess(context.get("host_name") or "", action, before, after, context, risks, warnings, blocks)      # 1.47 B-5: protection rules
+        assess_system_sync(context, warnings, blocks)
+    if kind == "syslog_destination":
+        syslog_guard.assess(context.get("host_name") or "", action, uuid, before, after, context, warnings, blocks)      # 1.47 B-5: duplicates, cleartext, TLS
+        assess_system_sync(context, warnings, blocks)
     if kind == "gateway_group" and action == "del":
         warnings.append(_risk("gateway_group_in_use"))
 
@@ -257,7 +315,19 @@ def assess(kind: str, action: str, uuid: str | None, before: dict, after: dict,
                 break
 
     if peers:
-        warnings.append(_risk("cluster_peers", hosts=", ".join(peers)))
+        # A tunable or a log target is a setting of the whole system: the sentence about VIPs and gateways (which the HA sync does not carry) does not belong to it.
+        # RV18b F-3: nor does it belong to DNS and DHCP objects (the sync carries them, VIPs and gateways have nothing to do with them), and on the SOURCE of that sync the
+        # right sentence is that the HA sync carries the change to the partner.
+        sync = (context or {}).get("ha_sync") or (context or {}).get("dhcp_ha_sync")
+        if kind in DNS_KINDS or kind in DHCP_KINDS:
+            if sync is not None and sync.role == "source":
+                warnings.append(_risk("cluster_synced_by_ha", hosts=", ".join(peers)))
+            elif sync is not None and sync.role == "receiver":
+                pass      # the receiver has its own sentence (blocked or warned: the source carries it)
+            else:
+                warnings.append(_risk("cluster_peers_setting", hosts=", ".join(peers)))
+        else:
+            warnings.append(_risk("cluster_peers_setting" if kind in SYSTEM_SYNC_ITEM else "cluster_peers", hosts=", ".join(peers)))
     # De-duplicate while keeping order.
     seen, unique = set(), []
     for r in risks:
@@ -352,12 +422,13 @@ async def _isc_section_of(host: OpnsenseHost, identifier: str | None) -> dict | 
 
 
 async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict, *, fresh: bool = False,
-                  net=None, ahead: dict | None = None) -> dict:
-    """``fresh`` (only the execute step): the reads that are throttled for a preview are made anyway, because this call decides a write.
+                  net=None, ahead: dict | None = None, written_too: frozenset[str] = frozenset(), skip_uuids: frozenset[str] = frozenset()) -> dict:
+    """``skip_uuids`` (only the batch preview, RV30): the objects an earlier row of the batch deletes or edits; they are not "in the way" of an add that takes their place.
+    ``fresh`` (only the execute step): the reads that are throttled for a preview are made anyway, because this call decides a write.
     ``net`` (only the batch preview, P2-06): the inventory the change is judged against, when it differs from the firewall's own (a row that
     refers to an object an earlier row of the batch adds); None reads it. ``ahead`` (only the batch preview, 1.45 K2): what the rest of the batch
     does that the rules of the Kea high availability must know (``peers``: the peers as the rows before this one leave them; ``ha_on``: the switch is off at the end
-    of the batch); None reads the firewall's own state."""
+    of the batch); None reads the firewall's own state. ``written_too`` (1.47 A-13): the names of the other firewalls the same job writes (the HA sync rule of tunables and log targets)."""
     fields = validate_fields(kind, fields)
     network_kinds_dhcp.check_required(kind, action, fields)
     if kind in SINGLETON_KINDS:
@@ -370,6 +441,7 @@ async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
         raise api_error(422, ErrorCode.NETWORK_ACTION_INVALID, kind=kind, action=action)      # 1.46 V2a: the DDNS fields exist only on a subnet that exists
     net = net if net is not None else await network_service.get_host_network(host)
     before: dict[str, str] = {}
+    cron_origin = ""
     if kind in SINGLETON_KINDS:
         # Only the whitelisted paths are read, so nothing else (a secret next to a setting) reaches the token or the audit log.
         before = network_kinds_dhcp.normalize(kind, {k: v for k, v in flatten(kind, await opnsense_client.get_settings_item(host, kind, FIELDS[kind])).items() if k in FIELDS[kind]})
@@ -378,6 +450,7 @@ async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
         if not node or not any(v not in ("", None) for v in node.values() if not isinstance(v, dict)):
             raise api_error(404, ErrorCode.NETWORK_ITEM_NOT_FOUND)
         ensure_forward_type(kind, node)
+        cron_origin = str(node.get("origin") or "") if kind == "cron_job" else ""
         # Only the fields that may be sent (and the read-only flags of the kind): the rest never reaches the token or the audit log. The TSIG secret of a Kea subnet is not
         # among them, and the client has replaced it by a flag already.
         before = {k: v for k, v in flatten(kind, node).items() if k in network_kinds_dhcp.kept_fields(kind, FIELDS[kind])}
@@ -390,11 +463,20 @@ async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
     validate_dns(kind, fields)
     require_fields(kind, action, after)
     mgmt_addresses = await network_service.management_addresses(host)
-    context: dict = {"sent": fields}
+    context: dict = {"sent": fields, "host_name": host.name, "written_too": written_too}
+    if kind == "cron_job":
+        context["cron_origin"] = cron_origin
+    if kind == "tunable":
+        # 1.47 B-5: the firewall's own list (type, default, which names exist) decides the boot hint and the integer check; one read, no write
+        context["tunables"] = await tunable_guard.read(host)
+        tunable_guard.check_value(action, fields, before, context)
+    if kind == "syslog_destination":
+        context["syslog"] = await syslog_guard.read(host)
+    context.update(await system_context(db, host, kind))      # 1.47 B-5: the HA sync of tunables and log targets (nothing for another kind)
     # The reads of the DNS and DHCP kinds (nothing for any other kind): network_kinds_dns / network_kinds_dhcp.
     context.update(await dns_context(db, host, kind, action, uuid, fields, net=net))
     context.update(await dhcp_context(db, host, kind, action, uuid, fields, fresh=fresh, net=net, ahead=ahead, before=before))
-    ha_sync = context.get("ha_sync") or context.get("dhcp_ha_sync")      # the DNS kinds read the role of Unbound/dnsmasq, the Kea kinds that of Kea (LBC-11)
+    ha_sync = context.get("ha_sync") or context.get("dhcp_ha_sync") or context.get("system_sync")      # the DNS kinds read the role of Unbound/dnsmasq, the Kea kinds that of Kea (LBC-11)
     if kind == "interface":
         if net.can_configure_interfaces:
             context["pending"] = await opnsense_client.interface_changes_pending(host)
@@ -402,6 +484,8 @@ async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
             context["rules_using"] = await _rules_using(host, uuid)
             context["isc_section"] = await _isc_section_of(host, uuid)
     risks, warnings, blocks = assess(kind, action, uuid, before, after, net, mgmt_addresses, await _peers(db, host), context)
+    if action == "add":
+        await _entry_exists(host, kind, fields, warnings, blocks, skip_uuids)
     secret = SECRET_FIELDS.get(kind, set())
     changes = []
     for key in sorted(set(before) | set(fields)):
@@ -422,10 +506,31 @@ async def preview(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, 
         "changes": changes, "labels": {**change_labels(kind, changes, net, context), **dns_change_labels(kind, changes, context)}, "risks": risks, "warnings": warnings, "blocks": blocks,
         "requires_acknowledgement": bool(risks), "management_device": net.management_device,
         "can_execute": not blocks and (action == "del" or bool(changes)),
+        # 1.47 B-5: a tunable of type "t" (and one the firewall does not list) acts after a reboot; OPNexus never reboots
+        "reboot_needed": kind == "tunable" and any(tunable_guard.is_boot(context, n) for n in tunable_guard.names_of(before, after, action)),
+        "_tunable_types": {n: tunable_guard.type_of(context, n) for n in tunable_guard.names_of(before, after, action)} if kind == "tunable" else {},
         # Tells the dialog whether the firewall is the sync source of Unbound (then the sync spreads the change itself).
         "ha_sync": {"role": ha_sync.role, "source_host": ha_sync.source_host} if ha_sync else None,
         "_fields": fields, "_before": before,
     }
+
+
+async def _entry_exists(host: OpnsenseHost, kind: str, fields: dict, warnings: list, blocks: list, skip: frozenset[str]) -> None:
+    """RV29/RV30, ONE place for every caller of the preview (the dialog, the batch with its baseline fix and its undo, the transfer to a partner): the object an add is
+    about to create is there already with the same values (a warning: the person ticks that a second identical entry is wanted) or another object holds a key the
+    firewall enforces (a block: the firewall would refuse the write only after the backup, as a raw 502). A live read of the one list; a firewall that cannot be read
+    says nothing."""
+    from app.services import network_exists_service      # here, not on top: that module reads this one
+    found = await network_exists_service.check(host, kind, fields, skip)
+    if found.existence.state == "same":
+        # RV33: what writing it again does depends on the kind: the firewall refuses a second one where it enforces a key, otherwise it keeps two identical entries
+        outcome = "refused" if kind in network_exists_service.ENFORCED or kind == "tunable" else "twice"
+        warnings.append(_risk("entry_exists_same", host=host.name, outcome=outcome))
+    elif kind == "route" and found.existence.state == "different" and not found.taken:
+        # RV33: the firewall accepts two routes for one network (verified), so no block: a warning that names the one that is there
+        warnings.append(_risk("entry_route_network_exists", host=host.name, via=found.existence.via or "-"))
+    elif found.taken:
+        blocks.append(_risk("entry_key_taken", host=host.name, key=", ".join(found.taken), value=found.taken_value))
 
 
 def _same_value(kind: str, key: str, expected: str, actual: str) -> bool:
@@ -477,20 +582,22 @@ def network_lease(host: OpnsenseHost):
 
 
 async def execute(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict,
-                  token: str, acknowledged: bool, *, acknowledged_risks: list[str] | None = None, undo_of: str | None = None) -> dict:
+                  token: str, acknowledged: bool, *, acknowledged_risks: list[str] | None = None, undo_of: str | None = None,
+                  written_too: frozenset[str] = frozenset()) -> dict:
     async with network_lease(host):
-        return await _execute(db, host, kind, action, uuid, fields, token, acknowledged, acknowledged_risks=acknowledged_risks, undo_of=undo_of)
+        return await _execute(db, host, kind, action, uuid, fields, token, acknowledged, acknowledged_risks=acknowledged_risks, undo_of=undo_of, written_too=written_too)
 
 
 async def _execute(db: AsyncSession, host: OpnsenseHost, kind: str, action: str, uuid: str | None, fields: dict,
-                   token: str, acknowledged: bool, *, acknowledged_risks: list[str] | None = None, undo_of: str | None = None) -> dict:
+                   token: str, acknowledged: bool, *, acknowledged_risks: list[str] | None = None, undo_of: str | None = None,
+                   written_too: frozenset[str] = frozenset()) -> dict:
     """``acknowledged_risks`` (Q7-03): the risk codes the person was shown. Given, it must be exactly the risks of the plan computed now; absent, the
     plain ``acknowledged`` flag decides as before. The preview token does not cover it (so a pending approval keeps its fingerprint)."""
     await ensure_no_maintenance(db, [host])
     from app.services import network_undo_service      # here, not on top: that module reads this one
     await network_undo_service.check_marker(db, host, undo_of, change={"kind": kind, "action": action, "uuid": uuid, "fields": fields})
     try:
-        plan = await preview(db, host, kind, action, uuid, fields, fresh=True)
+        plan = await preview(db, host, kind, action, uuid, fields, fresh=True, written_too=written_too)
     except OpnsenseAPIError as exc:
         raise api_error(502, ErrorCode.HOST_REQUEST_FAILED, host=host.name) from exc
     address_lost = network_kinds_dhcp.own_address_lost(host)      # taken back at every execute
@@ -629,12 +736,54 @@ async def _execute(db: AsyncSession, host: OpnsenseHost, kind: str, action: str,
     loading = verified and kind in LOADING_KINDS      # after the check above: "applied, lists loading" is never said of a service that is stopped
     if action == "add" and new_uuid:
         details = {**details, "result_uuid": new_uuid}      # P2-21: the history must know which object an add made, or it cannot be taken back
-    await audit_service.persist(**audit, status="applied" if verified else "unverified",
-                                message="applied_loading" if loading else None if verified else ", ".join(mismatches)[:500], details=details)
+    health_ok = None
+    if kind == "tunable" and not plan["reboot_needed"]:
+        # 1.47 B-5: the one place where this flow takes a change back by itself: a runtime tunable after which the API shows damage (tunable_health)
+        health = await tunable_health.check(host)
+        if not health.ok:
+            await _revert_unhealthy(host, kind, action, uuid, new_uuid, plan, send, audit, details, backup_id, health.reason)
+        health_ok = True
+        _keep_after_backup(host, health.backup)
+        details = {**details, "health": "ok"}
+    event_id = await audit_service.persist(**audit, status="applied" if verified else "unverified",
+                                           message="applied_loading" if loading else None if verified else ", ".join(mismatches)[:500], details=details)
     # P2-12 (E8): one look at what Unbound answers now. Extra information about a change that is done: it never touches `verified`, never raises.
     live_check = await dns_e8_service.live_check(host, kind, action, expected)
     return {"status": "applied_loading" if loading else "applied", "uuid": new_uuid, "verified": verified, "mismatches": mismatches, "backup_id": backup_id,
-            "live_check": live_check.model_dump() if live_check else None}
+            "live_check": live_check.model_dump() if live_check else None, "event_id": event_id,
+            "health": "ok" if health_ok else None, "reboot_needed": bool(plan["reboot_needed"])}
+
+
+def _keep_after_backup(host: OpnsenseHost, data: bytes | None) -> None:
+    """The config.xml that proved the firewall healthy is kept as the backup AFTER the change (the settings matrix and the baselines read the newest copy). Never fails the change."""
+    if not data:
+        return
+    try:
+        backup_store.save_snapshot(host.id, data)
+    except Exception:  # noqa: BLE001 - a full disk must not turn a good change into an error
+        logger.warning("Could not keep the backup after the change of %s", host.name)
+
+
+async def _revert_unhealthy(host: OpnsenseHost, kind: str, action: str, uuid: str | None, new_uuid: str | None, plan: dict, send: dict, audit: dict, details: dict,
+                            backup_id: str, reason: str) -> None:
+    """The API of the firewall shows damage after a runtime tunable was applied (``tunable_health``): write the old state back, apply, look again. ALWAYS raises: 502
+    ``TUNABLE_REVERTED_UNHEALTHY`` when the firewall is healthy again, 502 ``TUNABLE_REVERT_FAILED`` (with the way back through the console) when not."""
+    name = (plan["_fields"].get("tunable") or plan["_before"].get("tunable") or "")[:120]
+    counter_action, counter_uuid, counter_fields = tunable_health.counter_of(action, uuid, new_uuid, plan["_before"], send)
+    again = tunable_health.Health(False, None, "not_tried")
+    try:
+        await opnsense_client.write_network_item(host, kind, counter_action, counter_uuid, counter_fields)
+        await opnsense_client.reconfigure_network(host, kind)
+        again = await tunable_health.check(host)
+    except OpnsenseAPIError as exc:
+        again = tunable_health.Health(False, None, type(exc).__name__)
+    if again.ok:
+        _keep_after_backup(host, again.backup)
+        await audit_service.persist(**audit, status="reverted_unhealthy", message=None, details={**details, "health": reason, "backup_id": backup_id})
+        raise api_error(502, ErrorCode.TUNABLE_REVERTED_UNHEALTHY, host=host.name, name=name, backup_id=backup_id)
+    await audit_service.persist(**audit, status="revert_failed", message=None, details={**details, "health": reason, "revert": again.reason, "backup_id": backup_id})
+    old = tunable_health.console_way_back(name, plan["_before"], action)["old"]
+    raise api_error(502, ErrorCode.TUNABLE_REVERT_FAILED, host=host.name, name=name, old=old, backup_id=backup_id, action=action)
 
 
 def _options(value: dict) -> list[dict]:

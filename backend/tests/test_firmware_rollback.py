@@ -259,7 +259,7 @@ async def test_after_a_rollback_newer_deployments_are_marked_so_the_next_deploy_
         ])
         await db.commit()
     r = await execute(client, h, (await preview(client, h, "firmware_rollback")).json())
-    assert r.json()["status"] == "submitted" and "1 Deployment(s) als unklar markiert" in r.json()["message"]
+    assert r.json()["status"] == "submitted" and "1 Rollout(s) als unklar markiert" in r.json()["message"]
     async with SessionLocal() as db:
         rows = {d.opnsense_rule_uuid: d for d in (await db.scalars(select(RuleDeployment))).all()}
     assert rows["u1"].status == "success" and rows["u1"].last_payload == {"x": 1}  # older than the point: untouched

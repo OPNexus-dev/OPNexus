@@ -10,6 +10,8 @@ import { api, GovernanceSettings, OidcRoleMapping, OidcSettings, RoleInfo } from
 import { useLanguage } from "@/components/LanguageProvider";
 import { useEditConflict } from "@/lib/editConflict";
 import { useDirty } from "@/lib/useDirty";
+import { useUnsavedGuard } from "@/lib/unsavedGuard";
+import { maskDisplayText } from "@/lib/presentation";
 import { announceVersion, useVersionSync } from "@/lib/versionSync";
 import { roleLabel } from "@/lib/roles";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
@@ -48,6 +50,8 @@ export function OidcSection() {
   useVersionSync("governance", govVersion, setGovVersion);
 
   const dirty = useDirty({ enabled, name, issuer, clientId, secret, scopes, claim, mappings }, cfg);
+
+  useUnsavedGuard(dirty);
 
   function apply(d: OidcSettings) {
     clear();
@@ -155,7 +159,8 @@ export function OidcSection() {
     }
   }
 
-  const redirectUri = typeof window === "undefined" ? "" : `${window.location.origin}/api/auth/oidc/callback`;
+  // Presentation mode replaces the address of this server (the page is shown to others): the real one is not for a screenshot.
+  const redirectUri = typeof window === "undefined" ? "" : maskDisplayText(`${window.location.origin}/api/auth/oidc/callback`);
   const field = (label: string, value: string, set: (v: string) => void, extra?: { placeholder?: string; type?: string }) => (
     <label className="block text-sm">
       <span className="mb-1 block font-medium text-slate-700">{label}</span>
@@ -192,7 +197,10 @@ export function OidcSection() {
               {field(t("sso.scopes"), scopes, setScopes)}
               {field(t("sso.claim"), claim, setClaim)}
             </div>
-            <h3 className="pt-1 text-sm font-medium text-slate-700">{t("sso.mapping")}</h3>
+            <h3 className="flex items-center gap-1 pt-1 text-sm font-medium text-slate-700">
+              {t("sso.mapping")}
+              <InfoTip text={t("sso.mappingInfo")} size={13} />
+            </h3>
             <ul className="space-y-2">
               {mappings.map((m, i) => (
                 <li key={i} className="grid grid-cols-[1fr_12rem_auto] items-end gap-2">

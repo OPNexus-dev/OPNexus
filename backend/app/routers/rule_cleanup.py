@@ -54,9 +54,10 @@ def _token(request: Request):
 async def _note_approval_exemption(db: AsyncSession, request: Request, host: OpnsenseHost) -> None:
     """The rule cleanup is the one write the approval duty does not gate (own 5-minute preview, typed host name; DESIGN-APPROVAL 3.3).
     When the duty applies to this firewall the exemption is for a person: a token is refused, and the audit entry of the call says
-    ``details.approval_exempt = "cleanup"``. With the duty off (the default) nothing changes."""
+    ``details.approval_exempt = "cleanup"``. With the duty off (the default) nothing changes, and the same holds when the area "policy" (rules)
+    is not under the duty (Q-1): what the cleanup changes are rules."""
     from app.services import approval_policy, audit_service
-    if not await approval_policy.requires(db, host):
+    if not await approval_policy.requires(db, host, approval_area="policy"):
         return
     if _token(request) is not None:
         raise api_error(403, ErrorCode.API_TOKEN_SCOPE_FORBIDDEN, scope="session")

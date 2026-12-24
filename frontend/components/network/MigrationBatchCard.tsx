@@ -18,7 +18,7 @@ import {
 import { NETWORK_CHANGED_EVENT } from "@/lib/events";
 import type { BatchRequest } from "@/lib/networkBatch";
 import { Wand2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { NetworkBatchModal } from "./NetworkBatchModal";
 
 interface Props {
@@ -41,9 +41,12 @@ export function MigrationBatchCard({ hostId, hostName, report, onApplied }: Prop
   const [error, setError] = useState<string | null>(null);
   // The answer belongs to the firewall and the interface it was made for; both are in the key, so a switch drops it.
   const [planned, setPlanned] = useState<{ host: string; at: number; answer: MigrationBatchAnswer } | null>(null);
-  const [applying, setApplying] = useState(false);
+  // The batch the dialog was opened with, frozen at the click: after the apply the plan is dropped, but the result view of the dialog (unconfirmed rows,
+  // sync notice, undo) must stay up. Only the dialog's own close ends it (RV15a H2).
+  const [applying, setApplying] = useState<BatchRequest | null>(null);
+  const appliedInDialog = useRef(false);
   // After an apply the plan is gone (what it planned exists now, and the report is read again); only what is left to do is kept.
-  const [applied, setApplied] = useState<{ remaining: number } | null>(null);
+  const [applied, setApplied] = useState<{ remaining: number; verified: boolean } | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   const iface: MigrationInterface | undefined = candidates.find((i) => i.key === key) ?? candidates[0];
@@ -128,7 +131,9 @@ export function MigrationBatchCard({ hostId, hostName, report, onApplied }: Prop
         </div>
         {applied && (
           <div className="space-y-1" role="status" data-testid="migration-batch-done">
-            <p className="text-green-700">{applied.remaining > 0 ? t("dhcp.migration.batch.doneMore", { n: String(applied.remaining) }) : t("dhcp.migration.batch.done")}</p>
+            <p className={applied.verified ? "text-green-700" : "text-amber-700"}>
+              {!applied.verified ? t("dhcp.migration.batch.doneUnverified") : applied.remaining > 0 ? t("dhcp.migration.batch.doneMore", { n: String(applied.remaining) }) : t("dhcp.migration.batch.done")}
+            </p>
             <p className="text-xs text-slate-600" data-testid="migration-batch-undo">{t("dhcp.migration.batch.undo")}</p>
           </div>
         )}
@@ -164,21 +169,24 @@ export function MigrationBatchCard({ hostId, hostName, report, onApplied }: Prop
             )}
             {stale && <p className="text-amber-700" role="status" data-testid="migration-batch-stale">{t("dhcp.migration.batch.stale")}</p>}
             {request && (
-              <Button onClick={() => setApplying(true)} disabled={stale} data-testid="migration-batch-apply">{t("dhcp.migration.batch.apply", { n: String(plan.items.length) })}</Button>
+              <Button onClick={() => setApplying(request)} disabled={stale} data-testid="migration-batch-apply">{t("dhcp.migration.batch.apply", { n: String(plan.items.length) })}</Button>
             )}
           </div>
         )}
       </div>
-      {applying && request && (
+      {applying && (
         <NetworkBatchModal
-          hostId={hostId} hostName={hostName} request={request}
-          onClose={() => setApplying(false)}
-          onDone={() => {
-            setApplying(false);
-            setApplied({ remaining: plan?.remaining ?? 0 });
+          hostId={hostId} hostName={hostName} request={applying}
+          onClose={() => {
+            setApplying(null);
+            // The page reads the report again only now: with nothing left to plan this card turns into a note, which would take the open result view with it.
+            if (appliedInDialog.current) { appliedInDialog.current = false; onApplied(); }
+          }}
+          onDone={(result) => {
+            appliedInDialog.current = true;
+            setApplied({ remaining: plan?.remaining ?? 0, verified: result?.verified !== false });
             setPlanned(null);
             window.dispatchEvent(new Event(NETWORK_CHANGED_EVENT));
-            onApplied();
           }}
         />
       )}

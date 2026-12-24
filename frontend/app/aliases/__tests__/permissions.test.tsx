@@ -25,8 +25,10 @@ describe("aliases page write buttons follow policy.write (R29b)", () => {
   it("a role that can only look has no usable New alias / Adopt buttons", async () => {
     held = ["hosts.read", "policy.read"];
     render(<AliasesPage />);
-    const create = await screen.findByRole("button", { name: /aliases\.new/ });
-    await waitFor(() => expect(create).toBeDisabled());
+    await screen.findByRole("button", { name: /aliases\.new/ });
+    // the lock wraps the button once the rights are known (a new element), so it is looked up again
+    await waitFor(() => expect(screen.getByRole("button", { name: /aliases\.new/ })).toBeDisabled());
+    expect(screen.getAllByRole("group").length).toBeGreaterThan(0);       // the lock with the reason (U4 U1)
     expect(screen.getByRole("button", { name: /adopt\.button/ })).toBeDisabled();
   });
 

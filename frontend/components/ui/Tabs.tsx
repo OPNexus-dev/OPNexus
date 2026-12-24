@@ -17,7 +17,7 @@ interface TabsProps {
  * Accessible tab strip (role="tablist"/"tab", arrow-key navigation) matching the
  * existing hand-rolled TabButton visual style used across rules/nat/logs/etc —
  * a drop-in replacement for that pattern with real ARIA semantics and keyboard
- * support, which the ad hoc version never had.
+ * support, which the ad hoc version never had. A strip wider than the screen (six tabs on a phone) scrolls inside itself; it never widens the page.
  */
 export function Tabs({ items, active, onChange, className }: TabsProps) {
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -32,7 +32,7 @@ export function Tabs({ items, active, onChange, className }: TabsProps) {
   }
 
   return (
-    <div role="tablist" className={clsx("flex gap-1 border-b border-slate-200", className)}>
+    <div role="tablist" className={clsx("flex max-w-full gap-1 overflow-x-auto border-b border-slate-200 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden", className)}>
       {items.map((item, index) => {
         const isActive = item.key === active;
         return (
@@ -45,7 +45,7 @@ export function Tabs({ items, active, onChange, className }: TabsProps) {
             onClick={() => onChange(item.key)}
             onKeyDown={(e) => onKeyDown(e, index)}
             className={clsx(
-              "border-b-2 px-3 py-2 text-sm font-medium transition-colors",
+              "shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition-colors",
               isActive ? "border-brand-500 text-brand-600" : "border-transparent text-slate-500 hover:text-slate-700"
             )}
           >

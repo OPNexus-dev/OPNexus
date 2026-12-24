@@ -2,7 +2,14 @@ import type { BadgeTone } from "@/components/ui/Badge";
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
-/** Text of an audit `kind`, `action` or `status`; the raw value when nothing is known for it. A change of a network object is written as `<kind>.<add|set|del>`
+/** An internal id as readable words, for a value the catalogs have no text for yet: `api-keys` -> "Api keys", `fleet.view` -> "Fleet view", `ids_profile` -> "Ids profile".
+ *  A safety net, not the goal: `scripts/check_audit_texts.py` keeps the catalogs complete for every id the backend writes. */
+export function humanizeId(value: string): string {
+  const words = value.replace(/[._/-]+/g, " ").replace(/\s+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : value;
+}
+
+/** Text of an audit `kind`, `action` or `status`; readable words made from the id when nothing is known for it (never the raw id). A change of a network object is written as `<kind>.<add|set|del>`
  *  (`dns_host.set`): there is one text per verb and the name of the kind comes from `network.kinds`, so a new kind needs no entry here.
  *  A status can mean something else for one kind (`saved`: a network batch is saved and NOT applied, a maintenance window exception is saved and live): give the
  *  kind of the event as well and `audit.statusByKind.<kind>.<status>` wins over `audit.status.<status>`. */
@@ -15,6 +22,9 @@ export function auditLabel(t: Translate, ns: "kind" | "action" | "status", value
   const text = t(key);
   if (text !== key) return text;
   if (ns === "action") {
+    // an action word that is also the first part of dotted ones (`batch` and `batch.execute`) keeps its own text under `<word>.self`
+    const own = t(`${key}.self`);
+    if (own !== `${key}.self`) return own;
     const match = /^(.+)\.(add|set|del)$/.exec(value);
     if (match) {
       const kindKey = `network.kinds.${match[1]}`;
@@ -22,7 +32,7 @@ export function auditLabel(t: Translate, ns: "kind" | "action" | "status", value
       if (kind !== kindKey) return t(`audit.networkAction.${match[2]}`, { kind });
     }
   }
-  return value;
+  return humanizeId(value);
 }
 
 /** The status of an entry of the activity list (dashboard, wallboard). A CARP handover that OPNexus confirmed itself by observing the roles is "acknowledged" like one a person
@@ -71,6 +81,8 @@ export function auditTone(status: string): BadgeTone {
     case "apply_uncertain":
     case "partial":
       return "warning";
+    case "refused":                // turned away by a rule (a permission is missing, an HA receiver): nobody rejected it, so amber, not red
+    case "awaiting_approval":      // a push that waits for a second person: amber, not the red of a refusal
     case "pending":
     case "starting":
     case "submitted":
@@ -93,7 +105,7 @@ export function sinceFor(range: string, now: Date = new Date()): string {
 }
 
 /** Kinds the audit list and the change report can be filtered by (the middleware's `kind` values). */
-export const AUDIT_KINDS = ["rule","rule_cleanup","alias","port_forward","one_to_one","outbound_nat","host","user","role","auth","backup","network","network_batch","dns","dhcp","ipsec_tunnel","openvpn_instance","wireguard_tunnel","certificate","acme","notification","gui_access","system"];
+export const AUDIT_KINDS = ["rule","rule_cleanup","alias","category","port_forward","one_to_one","npt","outbound_nat","host","user","role","auth","backup","fleet_settings","network","network_batch","dns","dhcp","ipsec_tunnel","openvpn_instance","wireguard_tunnel","certificate","acme","notification","gui_access","system","plugin_job","report_schedule","setting_rollout","ids_profile","ids_rollout"];
 
 /** `YYYY-MM-DD` of a date in the browser's time zone (what a date input holds). */
 export function dateInputValue(date: Date): string {

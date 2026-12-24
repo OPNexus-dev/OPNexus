@@ -97,7 +97,7 @@ def preview(tunnel):
     if any(r["action"] == "disabled" for r in rows):
         warnings.append("Deaktivierte Hosts werden übersprungen.")
     if any(d.status == "error" for d in tunnel.deployments):
-        warnings.append("Vorheriger Push fehlgeschlagen. Vor erneutem Push den Firewall-Stand prüfen.")
+        warnings.append("Vorheriges Ausrollen fehlgeschlagen. Vor erneutem Ausrollen den Firewall-Stand prüfen.")
     if not tunnel.server_private_key_set:
         warnings.append("Für diesen Tunnel ist noch kein Server-Privatschlüssel hinterlegt.")
     if tunnel.peer_psk_enabled and not tunnel.peer_psk_set:
@@ -118,8 +118,35 @@ def preview(tunnel):
     return {
         "token": token, "hosts": rows, "warnings": warnings,
         "can_deploy": not blocked and any(r["action"] in ("create", "update") for r in rows),
-        "basis": "Zuletzt von OPNexus gespeicherter Deploy-Stand; kein Live-Abgleich.",
+        "basis": "Zuletzt von OPNexus gespeicherter Rollout-Stand; kein Live-Abgleich.",
     }
+
+
+async def duplicate_peers(db, tunnel) -> list[tuple[str, str]]:
+    """``(host name, other tunnel name)`` for every enabled target of ``tunnel`` that another tunnel already holds (as a target or as a rolled-out deployment) with the SAME
+    peer public key and the same peer endpoint (address and port). The firewall keeps a peer key once per firewall and refuses the second peer after the server instance
+    was written (RV30, audit 7), so the deploy is refused here, before anything is written."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+    from app.models.policy import DeviceGroup
+    from app.models.wireguard_tunnel import WireguardTunnel
+    from app.models.wireguard_tunnel_deployment import WireguardTunnelDeployment
+    mine = {h.id: h.name for h in effective_hosts(tunnel) if h.enabled}
+    if not mine or not tunnel.peer_public_key:
+        return []
+    others = (await db.scalars(select(WireguardTunnel).where(WireguardTunnel.id != tunnel.id, WireguardTunnel.peer_public_key == tunnel.peer_public_key).options(
+        selectinload(WireguardTunnel.targets), selectinload(WireguardTunnel.groups).selectinload(DeviceGroup.hosts), selectinload(WireguardTunnel.deployments)))).unique().all()
+    found: list[tuple[str, str]] = []
+    for other in others:
+        if (other.peer_endpoint_address or "").strip().lower() != (tunnel.peer_endpoint_address or "").strip().lower() or other.peer_endpoint_port != tunnel.peer_endpoint_port:
+            continue
+        held = {h.id for h in effective_hosts(other) if h.enabled} | {d.host_id for d in other.deployments if d.opnsense_peer_uuid}
+        found.extend((name, other.server_name or other.peer_name) for host_id, name in mine.items() if host_id in held)
+    return sorted(set(found))
+
+
+def duplicate_warning(host: str, other: str) -> str:
+    return f"Auf {host} gibt es schon den Tunnel „{other}“ mit demselben Peer-Schlüssel und Endpunkt. Die Firewall lehnt einen zweiten Peer mit diesem Schlüssel ab."
 
 
 def workflow(tunnel, deployments):

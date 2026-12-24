@@ -19,7 +19,8 @@ import { roleLabel } from "@/lib/roles";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useCan } from "@/lib/usePermissions";
 import { Pencil, Plus, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { FormError } from "@/components/ui/FormError";
 
 function RoleBadge({ role, roles }: { role: UserRole; roles: RoleInfo[] }) {
   const { t } = useLanguage();
@@ -120,7 +121,7 @@ export default function UsersPage() {
           columns={[
             {
               key: "username", header: t("users.colUsername"), priority: "primary", isTitle: true,
-              cell: (user) => (<>{user.username}{user.username === ownUsername && <span className="ml-2 text-xs font-normal text-slate-400">{t("users.you")}</span>}</>),
+              cell: (user) => (<span className="flex min-w-0 items-baseline"><span className="block max-w-[16rem] truncate" title={user.username}>{user.username}</span>{user.username === ownUsername && <span className="ml-2 shrink-0 text-xs font-normal text-slate-400">{t("users.you")}</span>}</span>),
             },
             {
               key: "role", header: t("users.colRole"), priority: "primary",
@@ -201,9 +202,10 @@ function CreateUserModal({ roles, onClose, onCreated }: { roles: RoleInfo[]; onC
 
   return (
     <Modal title={t("users.new")} onClose={onClose}>
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} onChange={() => setError(null)} className="space-y-4">
+        <FormError error={error} />
         <FieldGroup label={t("users.colUsername")}>
-          <Input required maxLength={150} value={username} onChange={(e) => setUsername(e.target.value)} />
+          <Input required maxLength={32} value={username} onChange={(e) => setUsername(e.target.value)} />
         </FieldGroup>
         <FieldGroup label={t("users.password")}>
           <Input required type="password" minLength={10} maxLength={1024} value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -213,7 +215,6 @@ function CreateUserModal({ roles, onClose, onCreated }: { roles: RoleInfo[]; onC
             <RoleOptions roles={roles} />
           </Select>
         </FieldGroup>
-        {error && <p className="text-sm text-red-600">{error}</p>}
         <div className="flex justify-end gap-2 pt-2">
           <Button type="button" variant="ghost" onClick={onClose}>
             {t("common.cancel")}
@@ -235,14 +236,18 @@ function EditUserModal({ user, roles, onClose, onSaved, onReload }: { user: User
   const [error, setError] = useState<string | null>(null);
   const { conflict, capture } = useEditConflict();
   const changed = useChanged({ role, newPassword });
+  // What the server holds after the role was saved: when the password reset fails afterwards, a second "Save" must not send the old version again (RV15a N13: it
+  // ended in "changed by someone else") nor the role again.
+  const saved = useRef({ role: user.role, version: user.version });
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     setError(null);
     try {
-      if (role !== user.role) {
-        await api.updateUserRole(user.id, role, user.version);
+      if (role !== saved.current.role) {
+        const updated = await api.updateUserRole(user.id, role, saved.current.version);
+        saved.current = { role, version: updated?.version ?? saved.current.version };
       }
       if (newPassword) {
         await api.resetUserPassword(user.id, newPassword);

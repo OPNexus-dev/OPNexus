@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { awaitingConfirmation, cannotDecideKey, changeSections, clock, deploymentsOf, isOwnRequest, objectPage, secondsUntil, showValue, summaryKey } from "@/lib/approvalView";
+import { awaitingConfirmation, windowRanOut, cannotDecideKey, changeSections, clock, deploymentsOf, isOwnRequest, objectPage, secondsUntil, showValue, summaryKey, tidyChanges } from "@/lib/approvalView";
 
 describe("changeSections: one picture for every kind of request", () => {
   it("a policy plan: the firewalls with field / before / after", () => {
@@ -64,7 +64,7 @@ describe("the small helpers", () => {
 
   it("deploymentsOf reads what the server kept; only 'pending' waits for a confirmation", () => {
     const d = deploymentsOf({ summary: { deployments: [{ host_id: "h1", host_name: "fw-a", status: "pending", revert_deadline: "2026-12-05T10:00:00Z" }, { host_id: "h2", status: "success" }] } });
-    expect(d.map((x) => [x.hostName, x.status, awaitingConfirmation(x)])).toEqual([["fw-a", "pending", true], ["h2", "success", false]]);
+    expect(d.map((x) => [x.hostName, x.status, awaitingConfirmation(x, Date.parse("2026-12-05T09:59:00Z"))])).toEqual([["fw-a", "pending", true], ["h2", "success", false]]);
     expect(deploymentsOf(undefined)).toEqual([]);
     expect(deploymentsOf({ summary: { deployments: "x" as never } })).toEqual([]);
   });
@@ -84,5 +84,49 @@ describe("the small helpers", () => {
     expect(objectPage("port_forward")).toBe("/nat");
     expect(objectPage("wireguard")).toBe("/wireguard");
     expect(objectPage("nothing")).toBeNull();
+  });
+});
+
+
+describe("tidyChanges: the field table of an approval is worth reading (RV3, R6)", () => {
+  const row = (field: string, before: unknown, after: unknown, extra: object = {}) => ({ field, before, after, ...extra });
+
+  it("leaves out a row that is empty before and after, but not one with a value on either side", () => {
+    const rows = tidyChanges([row("comment", "", ""), row("expires", null, ""), row("groups", undefined, undefined), row("shell", "", "/bin/sh"), row("descr", "A", "")]);
+    expect(rows.map((r) => r.field)).toEqual(["descr", "shell"]);
+  });
+
+  it("keeps a row whose values are hidden from the reader", () => {
+    expect(tidyChanges([row("email", "", "", { personal_hidden: true })]).map((r) => r.field)).toEqual(["email"]);
+  });
+
+  it("puts the identity of an account first, in a fixed order, and keeps the rest in the order sent", () => {
+    const rows = tidyChanges([row("shell", "a", "b"), row("priv", "a", "b"), row("descr", "a", "b"), row("name", "a", "b"), row("custom_b", "a", "b"), row("email", "a", "b"), row("custom_a", "a", "b")]);
+    expect(rows.map((r) => r.field)).toEqual(["name", "descr", "email", "shell", "priv", "custom_b", "custom_a"]);
+  });
+
+  it("does not reorder a table of another kind", () => {
+    const rows = tidyChanges([row("source_net", "a", "b"), row("action", "a", "b"), row("interface", "a", "b")]);
+    expect(rows.map((r) => r.field)).toEqual(["source_net", "action", "interface"]);
+  });
+
+  it("carries personal_hidden through changeSections", () => {
+    const [s] = changeSections({ hosts: [{ host_id: "h1", host_name: "fw-a", changes: [{ field: "email", before: "", after: "", personal_hidden: true }] }] });
+    expect(s.hosts[0].changes[0].personal_hidden).toBe(true);
+  });
+});
+
+describe("RV15a H1: the window that has run out", () => {
+  const dep = (deadline: string | null) => ({ hostId: "h1", hostName: "fw-a", status: "pending", revertDeadline: deadline, message: null });
+  const now = Date.parse("2026-12-22T10:00:00Z");
+  it("is not awaiting a confirmation any more at 0:00, but is 'ran out' until the server took it back", () => {
+    expect(awaitingConfirmation(dep("2026-12-22T10:00:30Z"), now)).toBe(true);
+    expect(awaitingConfirmation(dep("2026-12-22T09:59:59Z"), now)).toBe(false);
+    expect(windowRanOut(dep("2026-12-22T09:59:59Z"), now)).toBe(true);
+    expect(windowRanOut(dep("2026-12-22T10:00:30Z"), now)).toBe(false);
+  });
+  it("without a deadline a pending firewall still counts as waiting", () => {
+    expect(awaitingConfirmation(dep(null), now)).toBe(true);
+    expect(windowRanOut(dep(null), now)).toBe(false);
   });
 });

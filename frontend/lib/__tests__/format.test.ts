@@ -8,17 +8,17 @@ describe("shortenMiddle", () => {
   });
 
   it("keeps the start and the end of a long value and never exceeds the limit", () => {
-    const v = "fe80::9618:82ff:fe11:2233:4455";
+    const v = "fe80::1234:56ff:fe78:9abc:def0";
     const out = shortenMiddle(v, 22);
     expect(out.length).toBeLessThanOrEqual(22);
-    expect(out.startsWith("fe80::9618")).toBe(true);
-    expect(out.endsWith("2233:4455")).toBe(true);
+    expect(out.startsWith("fe80::1234")).toBe(true);
+    expect(out.endsWith("9abc:def0")).toBe(true);
     expect(out).toContain("…");
   });
 
   it("keeps two addresses that differ only at the end distinguishable", () => {
-    const a = shortenMiddle("fe80::be24:11ff:fe1a:aaaa:0001", 22);
-    const b = shortenMiddle("fe80::be24:11ff:fe1a:aaaa:0002", 22);
+    const a = shortenMiddle("fe80::1234:56ff:fe78:9abc:0001", 22);
+    const b = shortenMiddle("fe80::1234:56ff:fe78:9abc:0002", 22);
     expect(a).not.toBe(b);
   });
 });

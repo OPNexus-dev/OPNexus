@@ -58,6 +58,17 @@ class Entry:
 
 
 @dataclass
+class CatalogueEntry:
+    """A plugin of the package catalogue of one firewall (installed or only available): what a plugin job shows before it installs (B-4)."""
+    name: str
+    version: str = ""
+    comment: str = ""
+    flatsize: str = ""
+    tier: str = ""
+    repository: str = ""
+
+
+@dataclass
 class Read:
     host_id: str
     host_name: str
@@ -66,6 +77,8 @@ class Read:
     entries: dict[str, Entry] = field(default_factory=dict)
     fetched_at: datetime | None = None
     reason: ReadReason | None = None
+    catalogue: dict[str, CatalogueEntry] = field(default_factory=dict)     # every os-* package the firewall knows, from the SAME answer (1.47, B-4)
+    product_version: str = ""
 
 
 def _flag(value) -> bool:
@@ -105,9 +118,42 @@ def parse_plugins(info) -> dict[str, Entry] | None:
     return out
 
 
+def _plugin_rows(info) -> list | None:
+    if not isinstance(info, dict):
+        return None
+    rows = info.get("plugin")
+    if not isinstance(rows, list):
+        rows = [r for r in (info.get("package") or []) if isinstance(r, dict) and str(r.get("name", "")).startswith("os-")] if isinstance(info.get("package"), list) else None
+    return rows
+
+
+def parse_catalogue(info) -> dict[str, CatalogueEntry]:
+    """Every `os-*` plugin of a `core/firmware/info` answer, installed or only available (name, version, comment, size, tier, repository). The inventory keeps
+    only what is installed or configured; the plugin jobs (1.47, B-4) need the rest to say which version a firewall would get. Empty when there is no list."""
+    out: dict[str, CatalogueEntry] = {}
+    for row in _plugin_rows(info) or []:
+        if not isinstance(row, dict):
+            continue
+        name = text_clean(row.get("name"), 128)
+        if not name.startswith("os-") or len(out) >= MAX_PLUGINS:
+            continue
+        out[name] = CatalogueEntry(name=name, version=_text(row.get("version"), 64), comment=_text(row.get("comment"), 160), flatsize=_text(row.get("flatsize"), 32),
+                                   tier=_text(row.get("tier"), 8), repository=_text(row.get("repository"), 64))
+    return out
+
+
+def product_version_of(info) -> str:
+    return text_clean(info.get("product_version"), 64) if isinstance(info, dict) else ""
+
+
 # ── reading with a cache ─────────────────────────────────────────────────────────────────────────────────────────
 
 _cache: dict[str, tuple[float, Read]] = {}
+# The last answer that was READ (status ok) of each firewall, kept after the 300 s of the cache are over. A firewall that cannot reach the package mirror answers
+# `info` slowly or not at all, so the cache (and then the plugin job preview) would know nothing about it; lock, unlock and remove need no mirror and work from
+# this last-known state (1.47 B-4, live test D finding 9). Never used to decide an install, never used by the proof of a step.
+_last_ok: dict[str, tuple[float, Read]] = {}
+LAST_KNOWN_SECONDS = 24 * 3600
 _fresh_claims: dict[str, float] = {}
 
 
@@ -184,9 +230,12 @@ def read_reason(exc: OpnsenseAPIError) -> ReadReason:
 async def _read(host: OpnsenseHost) -> Read:
     result = Read(host_id=str(host.id), host_name=host.name, cluster_name=host.cluster_name, status="unavailable", reason="unusable")
     try:
-        entries = parse_plugins(await opnsense_client.get_firmware_info(host))
+        info = await opnsense_client.get_firmware_info(host)
+        entries = parse_plugins(info)
         if entries is not None:
             result.status, result.entries, result.fetched_at, result.reason = "ok", entries, datetime.now(timezone.utc), None
+            result.catalogue, result.product_version = parse_catalogue(info), product_version_of(info)
+            _last_ok[str(host.id)] = (_now(), result)
     except OpnsenseForbiddenError:
         result.status, result.reason = "forbidden", None
     except OpnsenseAPIError as exc:
@@ -194,8 +243,26 @@ async def _read(host: OpnsenseHost) -> Read:
     return result
 
 
+def cached_read(host: OpnsenseHost) -> Read | None:
+    """What this process read of the firewall's plugins last, if it is still current; never asks the firewall (the plugin jobs use it for the draft, so that making a
+    draft does not wait for a slow `info`)."""
+    hit = _cache.get(str(host.id))
+    if hit is None or hit[1].cluster_name != host.cluster_name or hit[1].host_name != host.name:
+        return None
+    return hit[1] if _now() - hit[0] < (CACHE_SECONDS if hit[1].status == "ok" else CACHE_SECONDS_FAILED) else None
+
+
+def last_known_read(host: OpnsenseHost) -> Read | None:
+    """The last READ plugin list of the firewall (at most a day old, same name and cluster), or None. For the plugin job preview only: see ``_last_ok``."""
+    hit = _last_ok.get(str(host.id))
+    if hit is None or hit[1].cluster_name != host.cluster_name or hit[1].host_name != host.name:
+        return None
+    return hit[1] if _now() - hit[0] < LAST_KNOWN_SECONDS else None
+
+
 def forget(host_id) -> None:
     _cache.pop(str(host_id), None)
+    _last_ok.pop(str(host_id), None)
     _locks.pop(f"plugins:{host_id}", None)
 
 

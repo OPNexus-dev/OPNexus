@@ -6,12 +6,14 @@ const held = vi.hoisted(() => ({ operate: true }));
 const server = vi.hoisted(() => ({ plan: {} as Record<string, unknown>, result: {} as Record<string, unknown>, fail: null as null | Error }));
 const previewHaSync = vi.hoisted(() => vi.fn());
 const executeHaSync = vi.hoisted(() => vi.fn());
+const role = vi.hoisted(() => ({ value: "source" as string, gate: null as Promise<void> | null }));
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   const api = {
     previewHaSync: (...a: unknown[]) => previewHaSync(...a),
     executeHaSync: (...a: unknown[]) => executeHaSync(...a),
+    haSyncRole: async () => { if (role.gate) await role.gate; return { role: role.value, source_host: null }; },
     approvalSummary: () => Promise.resolve({ enabled: false, mode: "off", applies_to: "everyone", exempt: false, host_ids: [], open: 0, waiting_for_me: 0, mine_open: 0 }),
     listApprovals: () => Promise.resolve([]),
     me: () => Promise.resolve({ authenticated: true, permissions: [] }),
@@ -19,7 +21,8 @@ vi.mock("@/lib/api", async () => {
   return { ...actual, api };
 });
 vi.mock("@/lib/usePermissions", () => ({ useHolds: () => held.operate }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }));
+const toasts = vi.hoisted(() => [] as unknown[][]);
+vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: (...a: unknown[]) => { toasts.push(a); } }) }));
 
 import { HaSyncNow } from "@/components/network/HaSyncNow";
 
@@ -32,6 +35,9 @@ const plan = (over: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   document.body.replaceChildren();
   held.operate = true;
+  role.value = "source";
+  role.gate = null;
+  toasts.length = 0;
   previewHaSync.mockReset();
   executeHaSync.mockReset();
   previewHaSync.mockImplementation(() => Promise.resolve(server.plan));
@@ -42,7 +48,7 @@ beforeEach(() => {
 
 const open = async () => {
   render(<HaSyncNow hostId="h1" hostName="fw-a" />);
-  fireEvent.click(screen.getByRole("button", { name: "hasync.button" }));
+  fireEvent.click(await screen.findByRole("button", { name: "hasync.button" }));
   await screen.findByTestId("hasync-dialog");
 };
 
@@ -60,7 +66,7 @@ describe("HaSyncNow", () => {
   it("reads the preview only when the dialog opens and says what is copied and restarted", async () => {
     render(<HaSyncNow hostId="h1" hostName="fw-a" />);
     expect(previewHaSync).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "hasync.button" }));
+    fireEvent.click(await screen.findByRole("button", { name: "hasync.button" }));
     const dialog = await screen.findByTestId("hasync-dialog");
     await waitFor(() => expect(dialog).toHaveTextContent("network.risks.hasync_partner_restarts"));
     expect(previewHaSync).toHaveBeenCalledWith("h1", "kea");
@@ -81,6 +87,25 @@ describe("HaSyncNow", () => {
     expect(executeHaSync).toHaveBeenCalledWith("h1", "kea", "t".repeat(64), true, ["hasync_partner_restarts"]);
     expect(screen.getByTestId("hasync-result")).toHaveTextContent("hasync.partnerState");
     expect(screen.getByTestId("hasync-result")).toHaveTextContent("hasync.verified");
+  });
+
+  it("the toast says 'copied' (success) only for a confirmed sync; an unconfirmed one gets the neutral 'not confirmed' text (RV15b M2)", async () => {
+    await open();
+    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "fw-a" } });
+    fireEvent.click(screen.getByRole("button", { name: "hasync.apply" }));
+    await screen.findByTestId("hasync-result");
+    expect(toasts).toEqual([["hasync.done", "success"]]);
+  });
+
+  it("an unconfirmed sync does not show the green toast", async () => {
+    server.result = { ...server.result, status: "unverified", verified: false, partner_state: { "fw-b": "stopped" }, mismatches: ["still_different"] };
+    await open();
+    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "fw-a" } });
+    fireEvent.click(screen.getByRole("button", { name: "hasync.apply" }));
+    await screen.findByTestId("hasync-result");
+    expect(toasts).toEqual([["hasync.notVerified", "info"]]);
   });
 
   it("a blocked preview shows the reason, no half sentence and no way to confirm (not the source: no partner, nobody receives)", async () => {
@@ -122,10 +147,31 @@ describe("HaSyncNow", () => {
     expect(screen.getByTestId("hasync-result")).toHaveTextContent("hasync.mismatch");
   });
 
+  it("does not say 'Kea runs on the partner' when the partner's Kea is switched off (RV18b F-4)", async () => {
+    server.result = { ...(server.result as object), partner_state: { "fw-b": "disabled" } };      // verified: true, but the service is off by its own configuration
+    await open();
+    await screen.findByRole("button", { name: "hasync.apply" });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "fw-a" } });
+    fireEvent.click(screen.getByRole("button", { name: "hasync.apply" }));
+    expect(await screen.findByText("hasync.verifiedOff")).toBeInTheDocument();
+    expect(screen.queryByText("hasync.verified")).toBeNull();
+  });
+
+  it("still says 'Kea runs on the partner' when it runs (RV18b F-4)", async () => {
+    await open();
+    await screen.findByRole("button", { name: "hasync.apply" });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "fw-a" } });
+    fireEvent.click(screen.getByRole("button", { name: "hasync.apply" }));
+    expect(await screen.findByText("hasync.verified")).toBeInTheDocument();
+    expect(screen.queryByText("hasync.verifiedOff")).toBeNull();
+  });
+
   it("a failed preview shows the error and offers no apply button", async () => {
     previewHaSync.mockImplementation(() => Promise.reject(new Error("boom")));
     render(<HaSyncNow hostId="h1" hostName="fw-a" />);
-    fireEvent.click(screen.getByRole("button", { name: "hasync.button" }));
+    fireEvent.click(await screen.findByRole("button", { name: "hasync.button" }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "hasync.apply" })).toBeNull();
   });
@@ -136,17 +182,21 @@ describe("HaSyncNow for the DHCP relay", () => {
   const relayPlan = (over: Record<string, unknown> = {}) => plan({ item: "dhcrelay", service: "dhcrelay", ticked: ["dhcrelay"], warnings: [], risks: [{ code: "hasync_partner_restarts", params: { service: "dhcrelay", receivers: "fw-b" } }], ...over });
   const openRelay = async () => {
     render(<HaSyncNow hostId="h1" hostName="fw-a" item="dhcrelay" />);
-    fireEvent.click(screen.getByRole("button", { name: "hasync.relay.button" }));
+    fireEvent.click(await screen.findByRole("button", { name: "hasync.relay.button" }));
     await screen.findByTestId("hasync-dialog");
   };
 
   it("uses its own texts, its own test id, and asks the server for the relay item", async () => {
     server.plan = relayPlan();
     render(<HaSyncNow hostId="h1" hostName="fw-a" item="dhcrelay" />);
-    expect(screen.getByTestId("hasync-now-dhcrelay")).toBeInTheDocument();
+    expect(await screen.findByTestId("hasync-now-dhcrelay")).toBeInTheDocument();
     expect(screen.queryByTestId("hasync-now")).toBeNull();
-    expect(screen.getByText("hasync.relay.buttonHint")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "hasync.relay.button" }));
+    // the explanation is a tooltip of the button now (1.47): it opens on keyboard focus and is the description of the button
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.focus(await screen.findByRole("button", { name: "hasync.relay.button" }));
+    expect(screen.getByRole("tooltip")).toHaveTextContent("hasync.relay.buttonHint");
+    expect(await screen.findByRole("button", { name: "hasync.relay.button" })).toHaveAccessibleDescription("hasync.relay.buttonHint");
+    fireEvent.click(await screen.findByRole("button", { name: "hasync.relay.button" }));
     const dialog = await screen.findByTestId("hasync-dialog");
     await waitFor(() => expect(dialog).toHaveTextContent("hasync.relay.intro"));
     expect(previewHaSync).toHaveBeenCalledWith("h1", "dhcrelay");
@@ -216,7 +266,7 @@ describe("HaSyncNow for the DHCP relay", () => {
     server.result = { ...(server.result as object), item: "dnsmasq", status: "applied", verified: true, partner_state: { "fw-b": "running" }, mismatches: [],
       effect: { arrived: true, remaining: [], remaining_count: 0, left_on_partner: 0, answers: [], reasons: [], not_asked: [{ host: "fw-b", reason: "port" }] } };
     render(<HaSyncNow hostId="h1" hostName="fw-a" item="dnsmasq" />);
-    fireEvent.click(screen.getByRole("button", { name: "hasync.dnsmasq.button" }));
+    fireEvent.click(await screen.findByRole("button", { name: "hasync.dnsmasq.button" }));
     await screen.findByRole("button", { name: "hasync.apply" });
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "fw-a" } });
@@ -229,7 +279,7 @@ describe("HaSyncNow for the DHCP relay", () => {
   it("tells in the preview of the dnsmasq sync that the IDs of the DHCP ranges change on the partner and the content does not (edge points F-J6)", async () => {
     server.plan = relayPlan({ item: "dnsmasq", service: "dnsmasq" });
     render(<HaSyncNow hostId="h1" hostName="fw-a" item="dnsmasq" />);
-    fireEvent.click(screen.getByRole("button", { name: "hasync.dnsmasq.button" }));
+    fireEvent.click(await screen.findByRole("button", { name: "hasync.dnsmasq.button" }));
     expect(await screen.findByTestId("hasync-range-ids")).toHaveTextContent("hasync.dnsmasq.rangeIds");
   });
 
@@ -245,7 +295,7 @@ describe("HaSyncNow for the DHCP relay", () => {
     server.result = { ...(server.result as object), item: "dnsmasq", status: "unverified", verified: false, partner_state: { "fw-b": "running" }, mismatches: ["sync_not_arrived", "last_entries_on_partner"],
       effect: { arrived: false, remaining: [], remaining_count: 1, left_on_partner: 1, answers: [], reasons: ["still_different"] } };
     render(<HaSyncNow hostId="h1" hostName="fw-a" item="dnsmasq" />);
-    fireEvent.click(screen.getByRole("button", { name: "hasync.dnsmasq.button" }));
+    fireEvent.click(await screen.findByRole("button", { name: "hasync.dnsmasq.button" }));
     await screen.findByRole("button", { name: "hasync.apply" });
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "fw-a" } });
@@ -280,5 +330,51 @@ describe("HaSyncNow for the DHCP relay", () => {
     expect(screen.getByTestId("hasync-now")).toBeInTheDocument();
     expect(previewHaSync).toHaveBeenCalledWith("h1", "kea");
     expect(screen.getByTestId("hasync-dialog")).not.toHaveTextContent("hasync.relay");
+  });
+});
+
+
+describe("RV30: what the dialog leads with, and where the button is", () => {
+  it("RV33: no button while the role is still being read (it flashed on the receiver), then the button on the source", async () => {
+    let release = () => {};
+    role.gate = new Promise<void>((resolve) => { release = resolve; });
+    render(<HaSyncNow hostId="h1" hostName="fw-a" />);
+    expect(screen.queryByTestId("hasync-now")).toBeNull();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId("hasync-now")).toBeNull();            // still no answer: still no button
+    release();
+    expect(await screen.findByTestId("hasync-now")).toBeInTheDocument();
+  });
+
+  it("the button is gone on the receiver and on a firewall without that sync (it could only say cannot)", async () => {
+    role.value = "receiver";
+    render(<HaSyncNow hostId="h1" hostName="fw-a" />);
+    await waitFor(() => expect(screen.queryByTestId("hasync-now")).toBeNull());
+  });
+
+  it("with nothing waiting the dialog says so first and the copy is a secondary 'copy anyway'", async () => {
+    server.plan = plan({ pending: { readable: true, unlisted: [], areas: [] } });
+    render(<HaSyncNow hostId="h1" hostName="fw-a" />);
+    fireEvent.click(await screen.findByRole("button", { name: "hasync.button" }));
+    expect(await screen.findByTestId("hasync-matches")).toHaveTextContent("hasync.matches");
+    expect(screen.getByRole("button", { name: "hasync.applyAnyway" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "hasync.apply" })).toBeNull();
+  });
+
+  it("with something waiting there is no 'nothing waiting' headline and the copy is the main action", async () => {
+    server.plan = plan({ pending: { readable: true, unlisted: [], areas: [{ item: "kea", pending: 1, overdue: 0, other: 0, more: 0, rows: [{ category: "kea_subnets", key: "192.0.2.0/24", status: "sync_pending" }] }] } });
+    render(<HaSyncNow hostId="h1" hostName="fw-a" />);
+    fireEvent.click(await screen.findByRole("button", { name: "hasync.button" }));
+    expect(await screen.findByRole("button", { name: "hasync.apply" })).toBeInTheDocument();
+    expect(screen.queryByTestId("hasync-matches")).toBeNull();
+  });
+
+  it("the relays are not compared: the dialog says that instead of 'nothing waiting'", async () => {
+    server.plan = plan({ item: "dhcrelay", service: "dhcrelay", pending: { readable: true, unlisted: [], areas: [] } });
+    render(<HaSyncNow hostId="h1" hostName="fw-a" item="dhcrelay" />);
+    fireEvent.click(await screen.findByRole("button", { name: "hasync.relay.button" }));
+    expect(await screen.findByTestId("hasync-relay-not-compared")).toHaveTextContent("hasync.pending.relayNotCompared");
+    expect(screen.queryByTestId("hasync-matches")).toBeNull();
+    expect(screen.queryByText("hasync.pending.none")).toBeNull();
   });
 });

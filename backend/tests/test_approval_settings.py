@@ -100,6 +100,7 @@ async def test_cluster_partners_are_shown_as_included(client, respx_mock):
 @pytest.mark.parametrize("payload,field", [
     ({"mode": "sometimes"}, "mode"), ({"applies_to": "nobody"}, "applies_to"), ({"expiry_hours": 0}, "expiry_hours"),
     ({"expiry_hours": 721}, "expiry_hours"), ({"host_ids": ["not-an-id"]}, "host_ids"), ({"host_ids": [str(uuid.uuid4())]}, "host_ids"),
+    ({"areas": ["policy", "nonsense"]}, "areas"), ({"areas": []}, "areas"),
 ])
 @pytest.mark.asyncio
 async def test_invalid_settings_are_refused_and_nothing_changes(client, payload, field):
@@ -108,7 +109,8 @@ async def test_invalid_settings_are_refused_and_nothing_changes(client, payload,
     assert (await client.get("/api/settings/approvals")).json()["mode"] == "off"
 
 
-@pytest.mark.parametrize("payload", [{"mode": "all"}, {"applies_to": "non_approvers"}, {"allow_self_approval": True}, {"expiry_hours": 10}, "hosts"])
+@pytest.mark.parametrize("payload", [{"mode": "all"}, {"applies_to": "non_approvers"}, {"allow_self_approval": True}, {"expiry_hours": 10}, "hosts",
+                                     {"areas": ["policy", "vpn"]}])
 @pytest.mark.asyncio
 async def test_each_value_the_page_edits_changes_the_version(client, respx_mock, payload):
     host = await _fw(client, respx_mock, "fw-v")
@@ -324,3 +326,110 @@ async def test_changing_the_mode_between_on_states_keeps_the_queue(client, respx
     assert (await _put(client, mode="selected", host_ids=[host["id"]])).status_code == 200
     async with SessionLocal() as db:
         assert (await db.get(ApprovalRequest, request_id)).status == "open"
+
+
+# ── Q-1: the areas (kinds of change) ────────────────────────────────────────────────────────────────────────────────
+
+ALL_AREAS = ["policy", "vpn", "certificates", "network", "accounts", "system", "plugins", "ids"]
+OFFERED = ["policy", "vpn", "certificates", "network", "accounts", "system", "plugins", "ids"]        # the areas that have a route in this release (every area, since B-2a)
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_installation_has_every_area_under_the_duty_and_offers_the_ones_with_routes(client):
+    await _only_admin(client)
+    body = (await client.get("/api/settings/approvals")).json()
+    assert body["areas"] == ALL_AREAS and body["available_areas"] == OFFERED
+    assert (await client.get("/api/approvals/summary")).json()["areas"] == []                    # the duty is off: nothing to show
+
+
+@pytest.mark.asyncio
+async def test_the_areas_round_trip_in_the_positive_view_and_the_audit_says_what_was_taken_out(client):
+    assert (await _put(client, mode="all")).status_code == 200
+    resp = await _put(client, areas=["policy", "vpn", "certificates", "network", "accounts", "plugins"])
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["areas"] == ["policy", "vpn", "certificates", "network", "accounts", "plugins"]      # "system" and "ids" are out; the areas without a route stay under the duty
+    assert (await client.get("/api/settings/approvals")).json()["areas"] == resp.json()["areas"]
+    async with SessionLocal() as db:
+        assert (await db.get(ApprovalSettings, 1)).exempt_areas == ["ids", "system"]               # stored sorted
+        entry = (await db.scalars(select(AuditEvent).where(AuditEvent.kind == "approval_settings", AuditEvent.details["weakened"].as_string().contains("areas_removed")))).one()
+    assert entry.details["weakened"] == ["areas_removed"] and entry.details["areas_removed"] == ["system", "ids"] and entry.details["switched_off"] is False
+    assert entry.details["changes"]["areas"] == {"old": ALL_AREAS, "new": [a for a in ALL_AREAS if a not in ("system", "ids")]}
+    assert entry.message == "Freigabepflicht abgeschwächt"
+    summary = (await client.get("/api/approvals/summary")).json()
+    assert summary["enabled"] is True and summary["areas"] == resp.json()["areas"]
+
+
+@pytest.mark.asyncio
+async def test_a_put_without_areas_keeps_them_and_one_with_the_same_areas_writes_nothing(client):
+    await _put(client, mode="all", areas=["policy", "vpn"])
+    assert (await _put(client, expiry_hours=5)).status_code == 200
+    assert (await client.get("/api/settings/approvals")).json()["areas"] == ["policy", "vpn"]
+    async with SessionLocal() as db:
+        before = len((await db.scalars(select(AuditEvent).where(AuditEvent.kind == "approval_settings"))).all())
+    assert (await _put(client, areas=["vpn", "policy"])).status_code == 200                       # the same set, another order
+    async with SessionLocal() as db:
+        assert len((await db.scalars(select(AuditEvent).where(AuditEvent.kind == "approval_settings"))).all()) == before
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_area_and_none_left_are_refused_and_nothing_changes(client):
+    await _put(client, mode="all", areas=["policy", "vpn"])
+    for payload, reason in (({"areas": ["policy", "nonsense"]}, "unknown_area"), ({"areas": []}, "none_left")):
+        resp = await _put(client, **payload)
+        assert resp.status_code == 422 and _code(resp) == "APPROVAL_SETTINGS_INVALID", payload
+        assert resp.json()["detail"]["params"] == {"field": "areas", "reason": reason}, resp.text
+    body = (await client.get("/api/settings/approvals")).json()
+    assert body["mode"] == "all" and body["areas"] == ["policy", "vpn"]
+
+
+@pytest.mark.asyncio
+async def test_an_area_without_a_route_cannot_be_taken_out_and_one_that_is_exempt_can_come_back(client):
+    await _put(client, mode="all")
+    await _put(client, areas=["policy"])
+    resp = await _put(client, areas=ALL_AREAS)       # the page sends the offered areas it shows ticked
+    assert resp.status_code == 200 and resp.json()["areas"] == ALL_AREAS
+    async with SessionLocal() as db:
+        assert (await db.get(ApprovalSettings, 1)).exempt_areas == []
+        entries = (await db.scalars(select(AuditEvent).where(AuditEvent.kind == "approval_settings").order_by(AuditEvent.created_at))).all()
+    assert [e.details["weakened"] for e in entries] == [[], ["areas_removed"], []]                # switching on is none, taking an area out is one, taking it back in is none
+
+
+@pytest.mark.asyncio
+async def test_switching_on_with_areas_taken_out_raises_no_weakening_and_switching_off_is_switched_off(client):
+    assert (await _put(client, mode="all", areas=["policy", "vpn"])).status_code == 200
+    assert (await _put(client, mode="off")).status_code == 200
+    async with SessionLocal() as db:
+        entries = (await db.scalars(select(AuditEvent).where(AuditEvent.kind == "approval_settings").order_by(AuditEvent.created_at))).all()
+    assert [e.details["weakened"] for e in entries] == [[], ["switched_off"]]
+
+
+@pytest.mark.asyncio
+async def test_taking_an_area_out_leaves_the_open_requests_standing(client):
+    await _put(client, mode="all")
+    open_id = await make_request(items=[_item()])
+    assert (await _put(client, areas=["vpn", "certificates", "network", "system"])).status_code == 200
+    async with SessionLocal() as db:
+        assert (await db.get(ApprovalRequest, open_id)).status == "open"
+
+
+@pytest.mark.asyncio
+async def test_a_stale_areas_value_in_the_database_counts_for_nothing_and_a_put_cleans_it(client):
+    await _put(client, mode="all")
+    async with SessionLocal() as db:
+        (await db.get(ApprovalSettings, 1)).exempt_areas = ["system", "renamed-later"]
+        await db.commit()
+    body = (await client.get("/api/settings/approvals")).json()
+    assert body["areas"] == [a for a in ALL_AREAS if a != "system"]
+    assert (await _put(client, areas=ALL_AREAS)).status_code == 200
+    async with SessionLocal() as db:
+        assert (await db.get(ApprovalSettings, 1)).exempt_areas == []
+
+
+@pytest.mark.asyncio
+async def test_a_token_cannot_change_the_areas(client):
+    from tests.test_api_tokens import PASSWORD
+    await _put(client, mode="all")
+    token = (await client.post("/api/tokens", json={"name": "t-areas", "scope": "admin", "current_password": PASSWORD})).json()
+    async with _bearer(token["token"]) as api:
+        assert (await api.put("/api/settings/approvals", json={"areas": ["policy"]})).status_code == 403
+    assert (await client.get("/api/settings/approvals")).json()["areas"] == ALL_AREAS

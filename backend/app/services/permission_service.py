@@ -8,17 +8,18 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import permissions
 from app.errors import ErrorCode, api_error
+from app.models.preferences import DashboardLayoutDefault
 from app.models.role import OidcRoleMapping, Role
 from app.models.user import AdminUser
 from app.schemas.role import role_version
 from app.services import edit_version
 
-KEY_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$")
+KEY_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]\Z")
 MAX_NAME = 80
 MAX_DESCRIPTION = 300
 
@@ -131,6 +132,7 @@ async def delete_role(db: AsyncSession, key: str, held: frozenset[str]) -> Role:
     if accounts or sso:
         raise api_error(409, ErrorCode.ROLE_IN_USE, accounts=accounts, sso_groups=sso)
     await db.delete(row)
+    await db.execute(delete(DashboardLayoutDefault).where(DashboardLayoutDefault.scope == f"role:{key}"))     # the dashboard default of the role goes with it (A-15)
     return row
 
 

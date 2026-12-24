@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useLanguage } from "@/components/LanguageProvider";
+import { InfoTip } from "@/components/ui/Tooltip";
 import { api, Host, HostCapacity as Capacity } from "@/lib/api";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -43,7 +44,10 @@ export function HostCapacity({ host }: { host: Host }) {
   return (
     <>
       <div className="mb-3 mt-8 flex items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold text-slate-900">{t("hostCapacity.title")}</h2>
+        <h2 className="text-lg font-semibold text-slate-900">
+          {t("hostCapacity.title")}
+          <InfoTip text={t("hostCapacity.note")} size={13} className="ml-1 align-middle" />
+        </h2>
         <Button type="button" variant="ghost" onClick={load} aria-label={t("common.refresh")}><RefreshCw size={14} />{t("common.refresh")}</Button>
       </div>
       <Card className="mb-8 space-y-4 p-5">
@@ -66,7 +70,6 @@ export function HostCapacity({ host }: { host: Host }) {
                 </ul>
               </div>
             )}
-            <p className="text-xs text-slate-500">{t("hostCapacity.note")}</p>
           </>
         )}
       </Card>

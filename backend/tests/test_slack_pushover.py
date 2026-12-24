@@ -93,12 +93,12 @@ async def test_an_untrusted_certificate_is_named_not_shown_as_connect_error(resp
 
 
 @pytest.mark.asyncio
-async def test_other_connection_errors_keep_their_name(respx_mock):
+async def test_other_connection_errors_are_named_by_their_cause(respx_mock):
     ch = _channel("slack", {}, SLACK_URL)
     respx_mock.post(SLACK_URL).mock(side_effect=httpx.ConnectError("refused"))
     with pytest.raises(NotificationDeliveryError) as err:
         await notification_channels.send(ch, PROBLEM, "opened")
-    assert "ConnectError" in str(err.value) and "Zertifikat" not in str(err.value)
+    assert "Verbindung fehlgeschlagen" in str(err.value) and "ConnectError" not in str(err.value) and "Zertifikat" not in str(err.value)   # U3b: the cause in words, no Python class
 
 
 def test_slack_secret_must_be_an_https_webhook_address_the_guard_accepts():

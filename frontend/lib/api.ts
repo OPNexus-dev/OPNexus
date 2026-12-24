@@ -9,6 +9,7 @@ import type { DhcpMore } from "@/lib/dhcpMore";
 import type { DhcpUsage, DnsUsage } from "@/lib/naming";
 import type { DnsLiveCheck, DnsLocalData, DnsUpstreams } from "@/lib/dnsDiag";
 import type { CoreProbe, DnsCoreUsage } from "@/lib/dnsCore";
+import type { FirmwareChecklist, FirmwareRunDetail, FirmwareRunSummary } from "@/lib/firmwareAudit";
 import type { AddressConflicts, AddressLeaseSearch, AddressSearch, FreeAddresses, KnownNetwork } from "@/lib/addresses";
 import type { MigrationAnswer, MigrationBatchAnswer, MigrationIscState, MigrationTargetService } from "@/lib/dhcpMigration";
 import type { HaSyncHint, HaSyncItem, HaSyncPreview, HaSyncResult } from "@/lib/haSync";
@@ -16,11 +17,20 @@ import type { KeaLeasePreview, KeaLeaseResult } from "@/lib/keaLease";
 import type { BatchApplied, BatchPreview, BatchRequest, BatchResult } from "@/lib/networkBatch";
 import type { CsvKind, CsvParse } from "@/lib/networkCsv";
 import type { NetworkUndoPlan } from "@/lib/networkUndo";
-import type { IdsFleet, PluginFleet } from "@/lib/plugins";
-import type { DnsBlocklistTest, DnsConsistency, DnsFleetRow, DnsRecordRow, DnsResolveResponse, DnsStats, HostDns } from "@/lib/dns";
+import type { Rollout, RolloutCell, RolloutPreview as SettingRolloutPreview, RolloutSpec, RolloutStartBody } from "@/lib/settingRollout";
+import type { IdsDownloadPlan, IdsHostProperties, IdsRolloutPreview, IdsRolloutStartBody, IdsRolloutView, IdsRulesUpdateResult } from "@/lib/idsRollout";
+import type { IdsFleet, PluginCatalogue, PluginFleet, PluginJob, PluginJobPreview, PluginJobSpec, PluginJobStartBody } from "@/lib/plugins";
+import type { DnsBlocklistCatalogEntry, DnsBlocklistTest, DnsConsistency, DnsFleetRow, DnsRecordRow, DnsResolveResponse, DnsStats, HostDns } from "@/lib/dns";
 import { detectLanguage, translate, translateReasonParams, translateServerParams, translateServerText, type Language } from "@/lib/i18n";
+import { validationText } from "@/lib/validationText";
 export type { Language } from "@/lib/i18n";
 import { forgetPresentationMap, isBlockedInPresentation, isPresentationActive, maskDisplayText, maskResponse, primeHostNames } from "@/lib/presentation";
+import type { BaselineDetail, BaselineDiff, BaselineHistoryItem, BaselineOverview, BaselineRecord, BaselineState, FixPlan, FixPreview, FixResult } from "@/lib/baselines";
+import type { FleetAccounts, FleetMatrix } from "@/lib/fleetSettings";
+import type { ReportSchedule, ReportSchedules, ReportScheduleWrite, ReportSummary } from "@/lib/reports";
+import type { FwAdoptAllResult, FwAccount, FwAccountInput, FwAccountSnapshot, FwApiKeys, FwDeployBody, FwFleet, FwGroup, FwGroupInput, FwGroupSnapshot, FwPreview, FwPrivilege, FwRemoveBody, FwRevision, FwTargetCheck, LiveFwAccounts, Unmanaged } from "@/lib/fwAccounts";
+import type { FwApiKeyResult, FwOtpResult, FwPasswordResult, FwSecretAction, FwSecretTicket } from "@/lib/fwSecrets";
+import type { FirewallTwin } from "@/lib/firewallTwins";
 import type { Blueprint, BlueprintPreview, BlueprintRun, BlueprintSchema, BlueprintWrite, StartRunBody } from "@/lib/blueprints";
 
 function resolveApiUrl(): string {
@@ -121,7 +131,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
         code = body.detail.code;
         params = body.detail.params && typeof body.detail.params === "object" ? body.detail.params : undefined;
       } else if (typeof body?.detail === "string") detail = body.detail;
-      else if (Array.isArray(body?.detail)) detail = body.detail.map((item: { msg?: string }) => translateServerText(currentLanguage(), item.msg ?? "Ungültige Eingabe")).join("; ");
+      else if (Array.isArray(body?.detail)) detail = validationText(currentLanguage(), body.detail);      // RV7 B1: the field is named, no raw pydantic text
     } catch {
       // response had no JSON body
     }
@@ -162,7 +172,8 @@ async function requestBlob(path: string): Promise<{ blob: Blob; filename: string
   return { blob: await res.blob(), filename: match?.[1] ?? "backup.xml", truncated: res.headers.get("X-OPNexus-Truncated") === "1" };
 }
 
-export type HostStatus = "online" | "offline" | "disabled";
+/** "unknown": only the list of firewalls says it, for one that had not answered after about a second and had no earlier answer (its read goes on in the background). */
+export type HostStatus = "online" | "offline" | "disabled" | "unknown";
 
 export interface Host {
   id: string;
@@ -178,6 +189,8 @@ export interface Host {
   status: HostStatus;
   carp_status: string | null;
   status_detail: string | null;
+  /** The firewall's CARP maintenance mode is on (a planned handover keeps it on). */
+  carp_maintenance_mode?: boolean;
   /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
   version?: string;
 }
@@ -382,6 +395,13 @@ export interface NetworkChangeRequest {
   fields: Record<string, string>;
 }
 
+/** RV29: does the object a dialog is about to create exist on a firewall already? same = same key and values; different = same key, `differs` names the fields. */
+export interface NetworkExists {
+  state: "same" | "different" | "absent" | "unknown";
+  uuid?: string | null;
+  differs: string[];
+}
+
 export interface NetworkRisk {
   code: string;
   params: Record<string, string>;
@@ -413,10 +433,16 @@ export interface NetworkChangeResult {
   verified: boolean;
   mismatches: string[];
   backup_id: string;
+  /** RV30: the history entry of this change; the result dialog passes it as `undo_of` when the person takes the change back, so the history marks it as taken back. */
+  event_id?: string | null;
   /** P2-12: only for a host override (A/AAAA); extra information, never part of `verified`. */
   live_check?: DnsLiveCheck | null;
   /** 1.46: the sync items whose partner does not have this change yet (this firewall is their source): the dialog says so and offers the sync. */
   ha_sync?: HaSyncHint[] | null;
+  /** 1.47 (B-5): "ok" when the API of the firewall was checked after a runtime tunable and answered normally. */
+  health?: string | null;
+  /** 1.47 (B-5): a boot tunable: acts after the next reboot, nothing was checked. */
+  reboot_needed?: boolean;
 }
 
 export type NetworkTemplate = Record<string, { value: string; options: { value: string; label: string; selected: boolean }[] | null }>;
@@ -634,6 +660,61 @@ export type BackupSettingsUpdate = Partial<Pick<BackupSettings, "scheduled_enabl
   expected_version?: string;
 };
 
+/** Git export of the backups (1.47, A-11). The token and the SSH key are write-only: the server only says whether one is set. */
+export type GitExportAuth = "none" | "token" | "ssh_key";
+export interface GitExportHost {
+  host_id: string;
+  host_name: string;
+  last_commit: string | null;
+  last_commit_at: string | null;
+  last_run_at: string | null;
+  last_error: string | null;
+  commits: number;
+}
+export interface GitExportSettings {
+  enabled: boolean;
+  remote_url: string | null;
+  remote_branch: string;
+  auth_kind: GitExportAuth;
+  auth_user: string | null;
+  token_set: boolean;
+  ssh_key_set: boolean;
+  last_run_at: string | null;
+  last_ok_at: string | null;
+  last_commits: number;
+  last_error: string | null;
+  push_pending: boolean;
+  last_push_at: string | null;
+  last_push_error: string | null;
+  git_available: boolean;
+  hosts: GitExportHost[];
+  /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
+  version: string;
+  /** Only in the answer of a save: it moved the export to another server, so the stored token / SSH key were removed (they belong to the old server). */
+  credentials_cleared?: boolean;
+}
+export type GitExportUpdate = Partial<Pick<GitExportSettings, "enabled" | "remote_branch" | "auth_kind">> & {
+  /** Empty = no remote. */
+  remote_url?: string;
+  auth_user?: string;
+  token?: string;
+  clear_token?: boolean;
+  ssh_key?: string;
+  clear_ssh_key?: boolean;
+  expected_version?: string;
+};
+export interface GitExportRun {
+  enabled: boolean;
+  hosts: number;
+  committed: number;
+  unchanged: number;
+  skipped: number;
+  failed: number;
+  pushed: boolean | null;
+  push_error: string | null;
+  error: string | null;
+}
+
 export interface HostBackup {
   id: string;
   created_at: string;
@@ -641,11 +722,12 @@ export interface HostBackup {
 }
 
 export interface RestoreManifest {
-  hostname: string;
-  domain: string;
-  webgui_protocol: string;
-  webgui_port: string;
-  interfaces: { name: string; if: string }[];
+  /** null for what the file does not hold (older stored previews say "unbekannt"). */
+  hostname: string | null;
+  domain: string | null;
+  webgui_protocol: string | null;
+  webgui_port: string | null;
+  interfaces: { name: string; if: string | null }[];
   hasync_enabled: boolean;
   synchronize_to_ip: string | null;
   secret_fields_redacted: number;
@@ -734,6 +816,9 @@ export interface Rule {
   deployments: DeploymentResult[];
   /** R22: owner, ticket, review date and expiry; null while the rule lifecycle is off (and for a rule without any data). */
   lifecycle?: RuleLifecycle | null;
+  /** B-1b: true when OPNexus manages the categories of this rule (then `category_ids` is exactly what the firewall gets). */
+  categories_managed?: boolean;
+  category_ids?: string[];
 }
 
 export interface RuleCreate {
@@ -752,6 +837,8 @@ export interface RuleCreate {
   placement?: "end" | "top";
   target_host_ids: string[];
   target_group_ids: string[];
+  /** B-1b: null/missing = OPNexus does not manage the categories (nothing is sent); a list, also an empty one, = exactly these. */
+  category_ids?: string[] | null;
 }
 
 export interface UnmanagedRule {
@@ -772,6 +859,9 @@ export interface UnmanagedRule {
   log: boolean;
   adoptable: boolean;
   reasons: string[];
+  /** B-1b: the names of the categories the live rule carries, and ["categories"] when they cannot be matched (they then stay as they are). */
+  categories?: string[];
+  kept?: string[];
   /** Existing central rules equal to this one (resolved for the host); first = preferred. */
   matches: LinkTarget[];
   /** Same description, different content: shown as a hint with the differing fields, never linked. */
@@ -794,7 +884,7 @@ export interface LinkTarget {
   diff: LinkDiff[];
 }
 
-export type AdoptKind = "aliases" | "port-forward" | "one-to-one" | "outbound-nat";
+export type AdoptKind = "aliases" | "port-forward" | "one-to-one" | "outbound-nat" | "npt" | "categories";
 
 /** An alias / NAT rule found live on a host that OPNexus does not manage yet. */
 export interface UnmanagedObject {
@@ -845,6 +935,8 @@ export interface PolicyAlias {
   workflow_counts: { targets: number; active_targets: number; changes: number; pending: number; errors: number; retained: number };
   effective_host_ids: string[];
   deployments: DeploymentResult[];
+  categories_managed?: boolean;
+  category_ids?: string[];
 }
 
 export interface PolicyAliasCreate {
@@ -856,6 +948,7 @@ export interface PolicyAliasCreate {
   target_host_ids: string[];
   target_group_ids: string[];
   policy_hierarchy_group_id: string | null;
+  category_ids?: string[] | null;
 }
 
 export interface PolicyAliasRevision {
@@ -930,10 +1023,18 @@ export interface LogFilterOptions {
 /** The key of a role: admin, operator, read_only or a custom role's key (R29). */
 export type UserRole = string;
 
+export interface NotificationTestDraft {
+  webhook_url?: string; webhook_signing_secret?: string;
+  smtp_host?: string; smtp_port?: number; smtp_security?: SmtpSecurity; smtp_username?: string; smtp_password?: string;
+  smtp_from_address?: string; smtp_to_addresses?: string[];
+}
+
 export interface AuthState {
   authenticated: boolean;
   username?: string;
   role?: UserRole;
+  /** The name of the role as a person gave it (a custom role), else the key. */
+  role_name?: string;
   /** What the account (narrowed by its token) may do; the server decides again on every request. */
   permissions?: string[];
   read_only?: boolean;
@@ -1209,7 +1310,7 @@ export interface IpsecPreview {
   warnings: string[];
   hosts: {
     host_id: string; host_name: string; action: string; status: string | null; message: string | null;
-    can_remove: boolean; changes: { field: string; before: unknown; after: unknown }[];
+    can_remove: boolean; blocked?: boolean; changes: { field: string; before: unknown; after: unknown }[];
   }[];
 }
 
@@ -1358,7 +1459,7 @@ export interface WireguardPreview {
   warnings: string[];
   hosts: {
     host_id: string; host_name: string; action: string; status: string | null; message: string | null;
-    can_remove: boolean; changes: { field: string; before: unknown; after: unknown }[];
+    can_remove: boolean; blocked?: boolean; changes: { field: string; before: unknown; after: unknown }[];
   }[];
 }
 
@@ -1416,6 +1517,9 @@ export interface ManagedCertificate extends ManagedCertificateBase {
   deployed_at: string | null;
   created_at: string;
   updated_at: string;
+  /** The firewall holds exactly this certificate (nothing to roll out); `nothing_to_change`: the roll-out just made found nothing to do. */
+  in_sync?: boolean;
+  nothing_to_change?: boolean;
 }
 
 // ca OptionValues verified against AcmeClient.xml.
@@ -1650,6 +1754,14 @@ function fleetQuery(cluster?: string, fresh = false): string {
   return text ? `?${text}` : "";
 }
 
+/** `?host_ids=a&host_ids=b` for a wave (a subset of the targets); nothing for all of them. */
+function hostQuery(hostIds?: string[]): string {
+  if (!hostIds || hostIds.length === 0) return "";
+  const q = new URLSearchParams();
+  hostIds.forEach((id) => q.append("host_ids", id));
+  return `?${q}`;
+}
+
 export const api = {
   standbyLogin: (body: { username: string; password: string; totp_code?: string }) =>
     request<{ username: string; expires_in: number }>("/ha/standby/login", { method: "POST", body: JSON.stringify(body) }),
@@ -1662,6 +1774,14 @@ export const api = {
   search: (q: string, options?: RequestInit) => request<SearchHit[]>(`/search?${new URLSearchParams({ q })}`, options),
   settings: () => request<AppSettings>("/settings"),
   saveSettings: (partial:{theme?:Theme;language?:Language;setup_done?:boolean}) => request<AppSettings>("/settings",{method:"PUT",body:JSON.stringify(partial)}),
+  /** The dashboard layout of this account (own > role > everyone > factory), A-15. */
+  dashboardLayout: () => request<DashboardLayoutState>("/settings/dashboard"),
+  /** `null` restores the default (the own layout is removed). */
+  saveDashboardLayout: (layout: DashboardLayoutBody | null) => request<DashboardLayoutState>("/settings/dashboard", { method: "PUT", body: JSON.stringify({ layout }) }),
+  dashboardDefaults: () => request<DashboardDefaults>("/settings/dashboard-defaults"),
+  saveDashboardDefault: (scope: string, layout: DashboardLayoutBody, expectedVersion?: string) =>
+    request<DashboardDefaults>(`/settings/dashboard-defaults/${encodeURIComponent(scope)}`, { method: "PUT", body: JSON.stringify({ layout, expected_version: expectedVersion }) }),
+  deleteDashboardDefault: (scope: string) => request<DashboardDefaults>(`/settings/dashboard-defaults/${encodeURIComponent(scope)}`, { method: "DELETE" }),
   notificationSettings: () => request<NotificationSettings>("/notifications/settings"),
   saveNotificationSettings: (data: NotificationSettingsUpdate) => request<NotificationSettings>("/notifications/settings", { method: "PUT", body: JSON.stringify(data) }),
   logSettings: () => request<LogSettings>("/logs/settings"),
@@ -1681,7 +1801,8 @@ export const api = {
   hostApiRights: (id: string) => request<ApiRightsState>(`/hosts/${id}/gateways/api-rights`),
   setGatewayAlert: (id: string, name: string, enabled: boolean) =>
     request<{ name: string; alert_enabled: boolean }>(`/hosts/${id}/gateways/${encodeURIComponent(name)}/alert`, { method: "PUT", body: JSON.stringify({ enabled }) }),
-  testNotification: (channel: "webhook" | "email") => request<{ success: boolean }>("/notifications/test", { method: "POST", body: JSON.stringify({ channel }) }),
+  /** Tests what is in the form (`draft`, unsaved) instead of the saved settings; the two secrets are only used for this call. */
+  testNotification: (channel: "webhook" | "email", draft: NotificationTestDraft = {}) => request<{ success: boolean }>("/notifications/test", { method: "POST", body: JSON.stringify({ channel, ...draft }) }),
   notificationProblems: (includeResolved = false, options?: RequestInit) => request<NotificationProblem[]>(`/notifications/problems?include_resolved=${includeResolved}`, options),
   acknowledgeNotificationProblem: (id: string, note?: string) => request<NotificationProblem>(`/notifications/problems/${id}/ack`, { method: "POST", body: JSON.stringify({ note: note || null }) }),
   withdrawNotificationAck: (id: string) => request<NotificationProblem>(`/notifications/problems/${id}/ack`, { method: "DELETE" }),
@@ -1689,13 +1810,19 @@ export const api = {
   createNotificationMute: (data: NotificationMuteCreate) => request<NotificationMute>("/notifications/mutes", { method: "POST", body: JSON.stringify(data) }),
   deleteNotificationMute: (id: string) => request<void>(`/notifications/mutes/${id}`, { method: "DELETE" }),
   carpEvents: (clusterName?: string) => request<CarpEvent[]>(`/cluster/carp-events${clusterName ? `?cluster_name=${encodeURIComponent(clusterName)}` : ""}`),
+  clusterHa: (clusterName: string) => request<ClusterHa>(`/cluster/ha?cluster_name=${encodeURIComponent(clusterName)}`),
   changePassword: (current_password:string,new_password:string) => request<{ok:boolean}>("/auth/change-password",{method:"POST",body:JSON.stringify({current_password,new_password})}),
   hostMaintenance: (id:string, options?: RequestInit) => request<MaintenanceRead>(`/hosts/${id}/maintenance`, options),
   previewMaintenance: (id:string, action:"reboot"|"update"|"major_update"|"firmware_rollback") => request<MaintenancePreview>(`/hosts/${id}/maintenance/preview`,{method:"POST",body:JSON.stringify({action})}),
   executeMaintenance: (id:string, preview_id:string, confirm_name:string, acknowledge_downtime:boolean) => request<HostOperation>(`/hosts/${id}/maintenance/execute`,{method:"POST",body:JSON.stringify({preview_id,confirm_name,acknowledge_downtime})}),
   acknowledgeMaintenance: (id:string, operationId:string, confirm_name:string) => request<HostOperation>(`/hosts/${id}/maintenance/${operationId}/acknowledge`,{method:"POST",body:JSON.stringify({confirm_name})}),
   cancelMaintenance: (id:string, operationId:string, confirm_name:string, reason:string) => request<HostOperation>(`/hosts/${id}/maintenance/${operationId}/cancel`,{method:"POST",body:JSON.stringify({confirm_name,reason})}),
-  checkHostUpdates: (id:string) => request<unknown>(`/hosts/${id}/maintenance/check-updates`,{method:"POST"}),
+  /** automatic: the check the Update Center starts by itself on page load; the server does not repeat a check it started within the last 30 minutes (answer status "recent"). */
+  checkHostUpdates: (id:string, automatic = false) => request<UpdateCheckAnswer>(`/hosts/${id}/maintenance/check-updates${automatic ? "?automatic=true" : ""}`,{method:"POST"}),
+  firmwareChecklist: (id:string) => request<FirmwareChecklist>(`/hosts/${id}/maintenance/checklist`),
+  firmwareRuns: (id:string) => request<FirmwareRunSummary[]>(`/hosts/${id}/maintenance/firmware-runs`),
+  firmwareRun: (id:string, runId:string) => request<FirmwareRunDetail>(`/hosts/${id}/maintenance/firmware-runs/${runId}`),
+  firmwareLatestRuns: () => request<FirmwareRunSummary[]>("/firmware-audit/latest"),
   hostUpdateProgress: (id:string) => request<{status:string;log?:string}>(`/hosts/${id}/maintenance/progress`),
   previewCarpSwitch: (id:string) => request<CarpSwitchPreview>(`/hosts/${id}/maintenance/carp-preview`,{method:"POST"}),
   executeCarpSwitch: (id:string, preview_id:string, confirm_name:string, acknowledge_downtime:boolean, auto_revert_minutes?: number | null) => request<HostOperation>(`/hosts/${id}/maintenance/carp-execute`,{method:"POST",body:JSON.stringify({preview_id,confirm_name,acknowledge_downtime,auto_revert_minutes})}),
@@ -1761,6 +1888,7 @@ export const api = {
   createPortForward: (data: PortForwardCreate) => request<PortForward>(`/port-forward`, { method: "POST", body: JSON.stringify(data) }),
   updatePortForward: (id: string, data: PortForwardCreate, expectedUpdatedAt: string) => request<PortForward>(`/port-forward/${id}`, { method: "PUT", body: JSON.stringify({...data, expected_updated_at: expectedUpdatedAt}) }),
   previewPortForward: (id: string) => request<NatPreview>(`/port-forward/${id}/preview`),
+  portForwardTwins: (id: string) => request<FirewallTwin[]>(`/port-forward/${id}/firewall-twins`),
   portForwardRevisions: (id: string) => request<PortForwardRevision[]>(`/port-forward/${id}/revisions`),
   deployPortForward: (id: string, previewToken: string, acknowledgeManagementRisk = false) => request<PortForward>(`/port-forward/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
   confirmPortForward: (id: string) => request<PortForward>(`/port-forward/${id}/confirm`, { method: "POST" }),
@@ -1772,6 +1900,7 @@ export const api = {
   createOutboundNat: (data: OutboundNatCreate) => request<OutboundNat>(`/outbound-nat`, { method: "POST", body: JSON.stringify(data) }),
   updateOutboundNat: (id: string, data: OutboundNatCreate, expectedUpdatedAt: string) => request<OutboundNat>(`/outbound-nat/${id}`, { method: "PUT", body: JSON.stringify({...data, expected_updated_at: expectedUpdatedAt}) }),
   previewOutboundNat: (id: string) => request<NatPreview>(`/outbound-nat/${id}/preview`),
+  outboundNatTwins: (id: string) => request<FirewallTwin[]>(`/outbound-nat/${id}/firewall-twins`),
   outboundNatRevisions: (id: string) => request<OutboundNatRevision[]>(`/outbound-nat/${id}/revisions`),
   deployOutboundNat: (id: string, previewToken: string) => request<OutboundNat>(`/outbound-nat/${id}/deploy`, { method: "POST", body: JSON.stringify({preview_token: previewToken}) }),
   confirmOutboundNat: (id: string) => request<OutboundNat>(`/outbound-nat/${id}/confirm`, { method: "POST" }),
@@ -1783,6 +1912,7 @@ export const api = {
   createOneToOne: (data: OneToOneCreate) => request<OneToOne>(`/one-to-one`, { method: "POST", body: JSON.stringify(data) }),
   updateOneToOne: (id: string, data: OneToOneCreate, expectedUpdatedAt: string) => request<OneToOne>(`/one-to-one/${id}`, { method: "PUT", body: JSON.stringify({...data, expected_updated_at: expectedUpdatedAt}) }),
   previewOneToOne: (id: string) => request<NatPreview>(`/one-to-one/${id}/preview`),
+  oneToOneTwins: (id: string) => request<FirewallTwin[]>(`/one-to-one/${id}/firewall-twins`),
   oneToOneRevisions: (id: string) => request<OneToOneRevision[]>(`/one-to-one/${id}/revisions`),
   deployOneToOne: (id: string, previewToken: string, acknowledgeManagementRisk = false) => request<OneToOne>(`/one-to-one/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
   confirmOneToOne: (id: string) => request<OneToOne>(`/one-to-one/${id}/confirm`, { method: "POST" }),
@@ -1790,6 +1920,115 @@ export const api = {
   removeOneToOnePreviousTarget: (id: string, hostId: string, token: string) => request<void>(`/one-to-one/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({preview_token: token}) }),
   retryOneToOneRollback: (id: string, hostId: string, token: string) => request<void>(`/one-to-one/${id}/deployments/${hostId}/retry-rollback`, { method: "POST", body: JSON.stringify({preview_token: token}) }),
   getLiveOneToOne: (id: string) => request<NatLive>(`/one-to-one/hosts/${id}/live`),
+  // NPTv6 (1.47, B-6)
+  listNpts: () => request<Npt[]>(`/npt`),
+  createNpt: (data: NptCreate) => request<Npt>(`/npt`, { method: "POST", body: JSON.stringify(data) }),
+  updateNpt: (id: string, data: NptCreate, expectedUpdatedAt: string) => request<Npt>(`/npt/${id}`, { method: "PUT", body: JSON.stringify({...data, expected_updated_at: expectedUpdatedAt}) }),
+  previewNpt: (id: string) => request<NptPreview>(`/npt/${id}/preview`),
+  nptRevisions: (id: string) => request<NptRevision[]>(`/npt/${id}/revisions`),
+  nptEvents: (id: string) => request<NptEvent[]>(`/npt/${id}/events`),
+  nptTargetCheck: (id: string) => request<NptTargetCheck>(`/npt/${id}/target-check`),
+  nptManagementCheck: (id: string) => request<RuleManagementCheck>(`/npt/${id}/management-check`),
+  deployNpt: (id: string, previewToken: string, acknowledgeManagementRisk = false) => request<Npt>(`/npt/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
+  confirmNpt: (id: string) => request<Npt>(`/npt/${id}/confirm`, { method: "POST" }),
+  deleteNpt: (id: string) => request<void>(`/npt/${id}`, { method: "DELETE" }),
+  // IDS/IPS profiles (1.47, B-3)
+  listIdsProfiles: () => request<IdsProfile[]>(`/ids/profiles`),
+  createIdsProfile: (data: IdsProfileCreate) => request<IdsProfile>(`/ids/profiles`, { method: "POST", body: JSON.stringify(data) }),
+  updateIdsProfile: (id: string, data: IdsProfileCreate, expectedUpdatedAt: string) => request<IdsProfile>(`/ids/profiles/${id}`, { method: "PUT", body: JSON.stringify({ ...data, expected_updated_at: expectedUpdatedAt }) }),
+  deleteIdsProfile: (id: string) => request<void>(`/ids/profiles/${id}`, { method: "DELETE" }),
+  previewIdsProfile: (id: string) => request<IdsPreview>(`/ids/profiles/${id}/preview`),
+  idsProfileRevisions: (id: string) => request<IdsRevision[]>(`/ids/profiles/${id}/revisions`),
+  idsTargetCheck: (id: string) => request<IdsTargetCheck>(`/ids/profiles/${id}/target-check`),
+  deployIdsProfile: (id: string, body: IdsDeployBody) => request<IdsProfile>(`/ids/profiles/${id}/deploy`, { method: "POST", body: JSON.stringify(body) }),
+  confirmIdsProfile: (id: string, hostId?: string) => request<IdsProfile>(`/ids/profiles/${id}/confirm`, { method: "POST", body: JSON.stringify(hostId ? { host_id: hostId } : {}) }),
+  revertIdsNow: (id: string, hostId: string) => request<IdsProfile>(`/ids/profiles/${id}/deployments/${hostId}/revert-now`, { method: "POST" }),
+  undoIdsDeployment: (id: string, hostId: string, token: string) => request<IdsProfile>(`/ids/profiles/${id}/deployments/${hostId}/undo`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
+  retryIdsRollback: (id: string, hostId: string, token: string) => request<IdsProfile>(`/ids/profiles/${id}/deployments/${hostId}/retry-rollback`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
+  removeIdsDeployment: (id: string, hostId: string, token: string, restore: "keep" | "original") => request<IdsProfile>(`/ids/profiles/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({ preview_token: token, restore }) }),
+  adoptIdsProfile: (hostId: string, name: string) => request<IdsProfile>(`/ids/profiles/adopt`, { method: "POST", body: JSON.stringify({ host_id: hostId, name }) }),
+  linkIdsProfile: (id: string, hostId: string) => request<IdsProfile>(`/ids/profiles/${id}/link`, { method: "POST", body: JSON.stringify({ host_id: hostId }) }),
+  getIdsLive: (hostId: string) => request<IdsLive>(`/ids/hosts/${hostId}/live`),
+  // B-3b: download plan, the write-only download token, the names of the rule set properties, "load the rules now"
+  idsDownloadPlan: (id: string) => request<IdsDownloadPlan>(`/ids/profiles/${id}/download-plan`),
+  setIdsToken: (id: string, token: string) => request<IdsProfile>(`/ids/profiles/${id}/token`, { method: "PUT", body: JSON.stringify({ token }) }),
+  forgetIdsToken: (id: string) => request<IdsProfile>(`/ids/profiles/${id}/token`, { method: "DELETE" }),
+  idsHostProperties: (hostId: string) => request<IdsHostProperties>(`/ids/hosts/${hostId}/properties`),
+  idsRulesUpdate: (hostId: string) => request<IdsRulesUpdateResult>(`/hosts/${hostId}/ids/rules-update`, { method: "POST" }),
+  // B-3b: roll a profile out over several firewalls in waves (canary first); the draft freezes the waves, nothing is written before `start`
+  listIdsRollouts: () => request<{ jobs: IdsRolloutView[] }>(`/ids/rollouts`),
+  getIdsRollout: (id: string) => request<IdsRolloutView>(`/ids/rollouts/${id}`),
+  idsRolloutPreview: (id: string) => request<IdsRolloutPreview>(`/ids/rollouts/${id}/preview`),
+  createIdsRollout: (profileId: string) => request<IdsRolloutView>(`/ids/rollouts`, { method: "POST", body: JSON.stringify({ profile_id: profileId }) }),
+  deleteIdsRollout: (id: string) => request<void>(`/ids/rollouts/${id}`, { method: "DELETE" }),
+  startIdsRollout: (id: string, body: IdsRolloutStartBody) => request<IdsRolloutView>(`/ids/rollouts/${id}/start`, { method: "POST", body: JSON.stringify(body) }),
+  confirmIdsRollout: (id: string) => request<IdsRolloutView>(`/ids/rollouts/${id}/confirm`, { method: "POST" }),
+  advanceIdsRollout: (id: string) => request<IdsRolloutView>(`/ids/rollouts/${id}/advance`, { method: "POST" }),
+  resumeIdsRollout: (id: string) => request<IdsRolloutView>(`/ids/rollouts/${id}/resume`, { method: "POST" }),
+  abortIdsRollout: (id: string) => request<IdsRolloutView>(`/ids/rollouts/${id}/abort`, { method: "POST" }),
+  removeNptPreviousTarget: (id: string, hostId: string, token: string) => request<void>(`/npt/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({preview_token: token}) }),
+  retryNptRollback: (id: string, hostId: string, token: string) => request<void>(`/npt/${id}/deployments/${hostId}/retry-rollback`, { method: "POST", body: JSON.stringify({preview_token: token}) }),
+  getLiveNpt: (id: string) => request<NatLive>(`/npt/hosts/${id}/live`),
+  listCategories: () => request<FirewallCategory[]>(`/categories`),
+  createCategory: (data: CategoryCreate) => request<FirewallCategory>(`/categories`, { method: "POST", body: JSON.stringify(data) }),
+  updateCategory: (id: string, data: CategoryCreate, expectedUpdatedAt: string) => request<FirewallCategory>(`/categories/${id}`, { method: "PUT", body: JSON.stringify({ ...data, expected_updated_at: expectedUpdatedAt }) }),
+  previewCategory: (id: string) => request<CategoryPreview>(`/categories/${id}/preview`),
+  categoryRevisions: (id: string) => request<CategoryRevision[]>(`/categories/${id}/revisions`),
+  categoryTargetCheck: (id: string) => request<CategoryTargetCheck>(`/categories/${id}/target-check`),
+  deployCategory: (id: string, previewToken: string) => request<FirewallCategory>(`/categories/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken }) }),
+  confirmCategory: (id: string) => request<FirewallCategory>(`/categories/${id}/confirm`, { method: "POST" }),
+  deleteCategory: (id: string) => request<void>(`/categories/${id}`, { method: "DELETE" }),
+  removeCategoryPreviousTarget: (id: string, hostId: string, token: string) => request<void>(`/categories/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
+  retryCategoryRollback: (id: string, hostId: string, token: string) => request<void>(`/categories/${id}/deployments/${hostId}/retry-rollback`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
+  getLiveCategories: (hostId: string) => request<{ categories: LiveCategory[] }>(`/categories/hosts/${hostId}/live`),
+  // ── Firewall accounts and groups (1.47, B-2a): the users and groups ON the firewalls. No call carries or returns a secret. ──
+  listFwAccounts: () => request<FwAccount[]>(`/fw-accounts`),
+  getFwAccount: (id: string) => request<FwAccount>(`/fw-accounts/${id}`),
+  createFwAccount: (data: FwAccountInput) => request<FwAccount>(`/fw-accounts`, { method: "POST", body: JSON.stringify(data) }),
+  updateFwAccount: (id: string, data: FwAccountInput, expectedUpdatedAt: string) => request<FwAccount>(`/fw-accounts/${id}`, { method: "PUT", body: JSON.stringify({ ...data, expected_updated_at: expectedUpdatedAt }) }),
+  deleteFwAccount: (id: string) => request<void>(`/fw-accounts/${id}`, { method: "DELETE" }),
+  previewFwAccount: (id: string, hostIds?: string[]) => request<FwPreview>(`/fw-accounts/${id}/preview${hostQuery(hostIds)}`),
+  fwAccountRevisions: (id: string) => request<FwRevision<FwAccountSnapshot>[]>(`/fw-accounts/${id}/revisions`),
+  fwAccountTargetCheck: (id: string, hostIds?: string[]) => request<FwTargetCheck>(`/fw-accounts/${id}/target-check${hostQuery(hostIds)}`),
+  deployFwAccount: (id: string, body: FwDeployBody) => request<FwAccount>(`/fw-accounts/${id}/deploy`, { method: "POST", body: JSON.stringify(body) }),
+  confirmFwAccount: (id: string) => request<FwAccount>(`/fw-accounts/${id}/confirm`, { method: "POST" }),
+  removeFwAccountFromHost: (id: string, hostId: string, body: FwRemoveBody) => request<void>(`/fw-accounts/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify(body) }),
+  retryFwAccountRollback: (id: string, hostId: string) => request<void>(`/fw-accounts/${id}/deployments/${hostId}/retry-rollback`, { method: "POST" }),
+  releaseFwAccountHost: (id: string, hostId: string) => request<void>(`/fw-accounts/${id}/deployments/${hostId}/release`, { method: "POST" }),
+  scrambleFwAccountPassword: (id: string, hostIds: string[], acknowledgedRisks?: string[]) => request<{ hosts: string[] }>(`/fw-accounts/${id}/scramble-password`, { method: "POST", body: JSON.stringify({ host_ids: hostIds, acknowledged_risks: acknowledgedRisks }) }),
+  removeFwAccountOtp: (id: string, hostIds: string[]) => request<{ hosts: string[] }>(`/fw-accounts/${id}/otp/remove`, { method: "POST", body: JSON.stringify({ host_ids: hostIds }) }),
+  fwAccountApiKeys: (id: string, hostId: string) => request<FwApiKeys>(`/fw-accounts/${id}/hosts/${hostId}/api-keys`),
+  revokeFwAccountApiKey: (id: string, hostId: string, keyRef: string) => request<{ key_hint: string }>(`/fw-accounts/${id}/hosts/${hostId}/api-keys/revoke`, { method: "POST", body: JSON.stringify({ key_ref: keyRef }) }),
+  // B-2b: the secret actions. A person at a browser only (never an API token); each asks for the person's own OPNexus password again. The answers are never cached.
+  setFwAccountPassword: (id: string, body: { password: string; hostIds: string[]; currentPassword: string; acknowledgedRisks?: string[] }) =>
+    request<FwPasswordResult>(`/fw-accounts/${id}/password`, { method: "POST", body: JSON.stringify({ password: body.password, host_ids: body.hostIds, current_password: body.currentPassword, acknowledged_risks: body.acknowledgedRisks ?? [] }) }),
+  newFwAccountOtp: (id: string, body: { hostIds: string[]; currentPassword: string; issuer?: string; acknowledgedRisks?: string[] }) =>
+    request<FwOtpResult>(`/fw-accounts/${id}/otp/new`, { method: "POST", body: JSON.stringify({ host_ids: body.hostIds, current_password: body.currentPassword, acknowledged_risks: body.acknowledgedRisks ?? [], ...(body.issuer ? { issuer: body.issuer } : {}) }) }),
+  createFwAccountApiKey: (id: string, hostId: string, currentPassword: string) =>
+    request<FwApiKeyResult>(`/fw-accounts/${id}/hosts/${hostId}/api-keys`, { method: "POST", body: JSON.stringify({ current_password: currentPassword }) }),
+  // B-2c: the permission of one person for one secret action (what an approver approves under the four-eyes duty); it holds no secret.
+  requestFwSecretTicket: (id: string, action: FwSecretAction, hostIds: string[]) =>
+    request<FwSecretTicket>(`/fw-accounts/${id}/secret-tickets`, { method: "POST", body: JSON.stringify({ action, host_ids: hostIds }) }),
+  fwSecretTickets: (id: string) => request<FwSecretTicket[]>(`/fw-accounts/${id}/secret-tickets`),
+  fwAccountsFleet: () => request<FwFleet>(`/fw-accounts/fleet`),
+  fwAccountsUnmanaged: (hostId: string) => request<Unmanaged>(`/fw-accounts/unmanaged?${new URLSearchParams({ host_id: hostId })}`),
+  adoptFwObject: (hostId: string, kind: "user" | "group", name: string) => request<{ id: string; kind: string; linked: boolean }>(`/fw-accounts/adopt`, { method: "POST", body: JSON.stringify({ host_id: hostId, kind, name }) }),
+  adoptAllFwObjects: (hostId: string) => request<FwAdoptAllResult>(`/fw-accounts/adopt-all`, { method: "POST", body: JSON.stringify({ host_id: hostId }) }),
+  listFwGroups: () => request<FwGroup[]>(`/fw-groups`),
+  createFwGroup: (data: FwGroupInput) => request<FwGroup>(`/fw-groups`, { method: "POST", body: JSON.stringify(data) }),
+  updateFwGroup: (id: string, data: FwGroupInput, expectedUpdatedAt: string) => request<FwGroup>(`/fw-groups/${id}`, { method: "PUT", body: JSON.stringify({ ...data, expected_updated_at: expectedUpdatedAt }) }),
+  deleteFwGroup: (id: string) => request<void>(`/fw-groups/${id}`, { method: "DELETE" }),
+  ensureFwGroup: (id: string, wanted: "present" | "absent") => request<FwGroup>(`/fw-groups/${id}/ensure`, { method: "POST", body: JSON.stringify({ wanted }) }),
+  previewFwGroup: (id: string, hostIds?: string[]) => request<FwPreview>(`/fw-groups/${id}/preview${hostQuery(hostIds)}`),
+  fwGroupRevisions: (id: string) => request<FwRevision<FwGroupSnapshot>[]>(`/fw-groups/${id}/revisions`),
+  fwGroupTargetCheck: (id: string, hostIds?: string[]) => request<FwTargetCheck>(`/fw-groups/${id}/target-check${hostQuery(hostIds)}`),
+  deployFwGroup: (id: string, body: FwDeployBody) => request<FwGroup>(`/fw-groups/${id}/deploy`, { method: "POST", body: JSON.stringify(body) }),
+  confirmFwGroup: (id: string) => request<FwGroup>(`/fw-groups/${id}/confirm`, { method: "POST" }),
+  removeFwGroupFromHost: (id: string, hostId: string, body: FwRemoveBody) => request<void>(`/fw-groups/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify(body) }),
+  retryFwGroupRollback: (id: string, hostId: string) => request<void>(`/fw-groups/${id}/deployments/${hostId}/retry-rollback`, { method: "POST" }),
+  releaseFwGroupHost: (id: string, hostId: string) => request<void>(`/fw-groups/${id}/deployments/${hostId}/release`, { method: "POST" }),
+  liveFwAccounts: (hostId: string) => request<LiveFwAccounts>(`/hosts/${hostId}/accounts/live`),
+  fwPrivileges: (hostId: string) => request<{ privileges: FwPrivilege[] }>(`/hosts/${hostId}/accounts/privileges`),
 
   listHosts: () => request<Host[]>("/hosts"),
   getHost: (id: string) => request<Host>(`/hosts/${id}`),
@@ -1825,6 +2064,32 @@ export const api = {
   // 1.46 P2: plugin inventory and IDS status of all firewalls (or one cluster), read only; `fresh` reads the firewalls again (at most every 30 s, else the cache answers)
   getPluginFleet: (cluster?: string, fresh = false) => request<PluginFleet>(`/plugins/fleet${fleetQuery(cluster, fresh)}`),
   getIdsFleet: (cluster?: string, fresh = false) => request<IdsFleet>(`/ids/fleet${fleetQuery(cluster, fresh)}`),
+  // 1.47 B-4 / A-14: plugin jobs. A draft writes nothing to a firewall; `startPluginJob` is the one call that does (approval duty by area "plugins").
+  previewPluginJob: (spec: PluginJobSpec) => request<PluginJobPreview>("/plugin-jobs/preview", { method: "POST", body: JSON.stringify(spec) }),
+  createPluginJob: (spec: PluginJobSpec) => request<PluginJob>("/plugin-jobs", { method: "POST", body: JSON.stringify(spec) }),
+  listPluginJobs: () => request<{ jobs: PluginJob[] }>("/plugin-jobs"),
+  getPluginJob: (id: string) => request<PluginJob>(`/plugin-jobs/${id}`),
+  getPluginJobPreview: (id: string) => request<PluginJobPreview>(`/plugin-jobs/${id}/preview`),
+  deletePluginJob: (id: string) => request<void>(`/plugin-jobs/${id}`, { method: "DELETE" }),
+  startPluginJob: (id: string, body: PluginJobStartBody) => request<PluginJob>(`/plugin-jobs/${id}/start`, { method: "POST", body: JSON.stringify(body) }),
+  resumePluginJob: (id: string) => request<PluginJob>(`/plugin-jobs/${id}/resume`, { method: "POST" }),
+  cancelPluginJob: (id: string) => request<PluginJob>(`/plugin-jobs/${id}/cancel`, { method: "POST" }),
+  undoPluginJob: (id: string) => request<PluginJob>(`/plugin-jobs/${id}/undo`, { method: "POST" }),
+  // 1.47 A-13: settings roll-out from the fleet matrix (a tunable or a log target on many firewalls, in waves)
+  rolloutRows: (kind: string, key: string, hostIds: string[]) => request<{ kind: string; key: string; rows: RolloutCell[] }>(`/setting-rollouts/rows?kind=${encodeURIComponent(kind)}&key=${encodeURIComponent(key)}&host_ids=${hostIds.join(",")}`),
+  previewRollout: (spec: RolloutSpec) => request<SettingRolloutPreview>("/setting-rollouts/preview", { method: "POST", body: JSON.stringify(spec) }),
+  createRollout: (spec: RolloutSpec) => request<Rollout>("/setting-rollouts", { method: "POST", body: JSON.stringify(spec) }),
+  listRollouts: () => request<{ jobs: Rollout[] }>("/setting-rollouts"),
+  getRollout: (id: string) => request<Rollout>(`/setting-rollouts/${id}`),
+  getRolloutPreview: (id: string) => request<SettingRolloutPreview>(`/setting-rollouts/${id}/preview`),
+  deleteRollout: (id: string) => request<void>(`/setting-rollouts/${id}`, { method: "DELETE" }),
+  startRollout: (id: string, body: RolloutStartBody) => request<Rollout>(`/setting-rollouts/${id}/start`, { method: "POST", body: JSON.stringify(body) }),
+  resumeRollout: (id: string) => request<Rollout>(`/setting-rollouts/${id}/resume`, { method: "POST" }),
+  confirmRollout: (id: string) => request<Rollout>(`/setting-rollouts/${id}/confirm`, { method: "POST" }),
+  revertRollout: (id: string) => request<Rollout>(`/setting-rollouts/${id}/revert`, { method: "POST" }),
+  cancelRollout: (id: string) => request<Rollout>(`/setting-rollouts/${id}/cancel`, { method: "POST" }),
+  undoRollout: (id: string) => request<Rollout>(`/setting-rollouts/${id}/undo`, { method: "POST" }),
+  getPluginCatalogue: (hostIds: string[]) => request<PluginCatalogue>(`/plugins/catalogue?host_ids=${hostIds.join(",")}`),
   getDnsRecords: (q = "") => request<DnsRecordRow[]>(`/dns/records${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   // WP-17: diagnostics. Nothing is stored or changed on a firewall: a name test (the firewalls look it up themselves, at most 20 per call, `server` only
   // an upstream of their forwards), the Unbound sums, and "would the blocklist block this name".
@@ -1837,6 +2102,8 @@ export const api = {
   testDnsBlocklist: (id: string, domain: string) =>
     request<DnsBlocklistTest>(`/hosts/${id}/dns/blocklist-test`, { method: "POST", body: JSON.stringify({ domain }) }),
   // WP-19: hints over the cached inventories of all firewalls (reads the database, asks no firewall, changes nothing).
+  // 1.47 B-7: the fixed catalog of well-known blocklist addresses (from the code; no firewall is asked, no list content)
+  getDnsBlocklistCatalog: () => request<DnsBlocklistCatalogEntry[]>("/dns/blocklist-catalog"),
   getDnsConsistency: () => request<DnsConsistency>("/dns/consistency"),
   // 1.46 S3-1 / S3-2: who uses this firewall as DNS (by its configuration) and the test that it answers; both read only (the test makes the firewall look up one of its own names).
   getDnsCoreUsage: (id: string, fresh = false) => request<DnsCoreUsage>(`/hosts/${id}/dns/core-usage${fresh ? "?fresh=true" : ""}`),
@@ -1849,6 +2116,8 @@ export const api = {
   deleteSnapshot: (id: string, uuid: string) => request<void>(`/hosts/${id}/snapshots/${uuid}`, { method: "DELETE" }),
   getNetworkItem: (id: string, kind: NetworkKind, uuid: string) => request<Record<string, string>>(`/hosts/${id}/network/item/${kind}/${uuid}`),
   getNetworkTemplate: (id: string, kind: NetworkKind) => request<NetworkTemplate>(`/hosts/${id}/network/template/${kind}`),
+  checkNetworkExists: (id: string, data: { kind: NetworkKind; fields: Record<string, string> }) =>
+    request<NetworkExists>(`/hosts/${id}/network/exists`, { method: "POST", body: JSON.stringify(data) }),
   previewNetworkChange: (id: string, data: NetworkChangeRequest) =>
     request<NetworkChangePreview>(`/hosts/${id}/network/changes/preview`, { method: "POST", body: JSON.stringify(data) }),
   // `acknowledgedRisks`: the codes of the risks the person was shown (Q7-03); the server refuses (409 NETWORK_ACK_STALE) when the change shows others now.
@@ -1860,6 +2129,8 @@ export const api = {
     }),
   // 1.45 K3: trigger OPNsense's own config sync now (copies every ticked sync item to the partner and restarts its Kea). Preview first; the execute needs the token
   // and the codes of the risks that were shown (the server refuses it when the pair changed or other risks are found).
+  /** RV30: is this firewall the sync source of the item? The "copy now" button is offered there only. */
+  haSyncRole: (id: string, item: HaSyncItem) => request<{ role: "source" | "receiver" | "none" | "unknown"; source_host: string | null }>(`/hosts/${id}/ha-sync/role?item=${item}`),
   previewHaSync: (id: string, item: HaSyncItem) =>
     request<HaSyncPreview>(`/hosts/${id}/ha-sync/restart/preview`, { method: "POST", body: JSON.stringify({ item }) }),
   executeHaSync: (id: string, item: HaSyncItem, previewToken: string, acknowledge: boolean, acknowledgedRisks?: string[]) =>
@@ -1878,6 +2149,7 @@ export const api = {
     }),
   getHostPortForwards: (id: string) => request<NatLiveSplit>(`/port-forward/hosts/${id}/live`),
   getHostOneToOne: (id: string) => request<NatLiveSplit>(`/one-to-one/hosts/${id}/live`),
+  getHostNpt: (id: string) => request<NatLiveSplit>(`/npt/hosts/${id}/live`),
   getHostOutboundNat: (id: string) => request<NatLiveSplit>(`/outbound-nat/hosts/${id}/live`),
   getHostCertificates: (id: string) => request<HostCertificate[]>(`/hosts/${id}/certificates`),
   getHostCas: (id: string) => request<HostCa[]>(`/hosts/${id}/cas`),
@@ -1892,6 +2164,9 @@ export const api = {
   getBackupSettings: () => request<BackupSettings>("/settings/backups"),
   updateBackupSettings: (data: BackupSettingsUpdate) => request<BackupSettings>("/settings/backups", { method: "PUT", body: JSON.stringify(data) }),
   testBackupOffsite: () => request<{ success: boolean }>("/settings/backups/test-offsite", { method: "POST" }),
+  getGitExport: () => request<GitExportSettings>("/settings/git-export"),
+  updateGitExport: (data: GitExportUpdate) => request<GitExportSettings>("/settings/git-export", { method: "PUT", body: JSON.stringify(data) }),
+  runGitExport: () => request<GitExportRun>("/settings/git-export/run", { method: "POST" }),
   runBackupsNow: () => request<{ hosts: number; taken: number; failed: number; pruned: number; uploaded: number }>("/backups/run", { method: "POST" }),
   downloadHostBackup: (id: string, backupId: string) => requestBlob(`/hosts/${id}/backups/${backupId}`),
   // Configuration as code (1.32)
@@ -1919,9 +2194,9 @@ export const api = {
   createRule: (data: RuleCreate) => request<Rule>("/rules", { method: "POST", body: JSON.stringify(data) }),
   listUnmanagedRules: (hostId: string) => request<UnmanagedRule[]>(`/rules/unmanaged?host_id=${hostId}`),
   listUnmanagedObjects: (kind: AdoptKind, hostId: string) => request<UnmanagedObject[]>(`/${kind}/unmanaged?host_id=${hostId}`),
-  adoptObject: (kind: AdoptKind, hostId: string, uuid: string, linkTo?: string, interfaceRole?: string) => request<{ id: string }>(`/${kind}/adopt`, { method: "POST", body: JSON.stringify({ host_id: hostId, uuid, link_to: linkTo ?? null, interface_role: interfaceRole ?? null }) }),
+  adoptObject: (kind: AdoptKind, hostId: string, uuid: string, linkTo?: string, interfaceRole?: string) => request<{ id: string; kept?: string[] }>(`/${kind}/adopt`, { method: "POST", body: JSON.stringify({ host_id: hostId, uuid, link_to: linkTo ?? null, interface_role: interfaceRole ?? null }) }),
   adoptAllObjects: (kind: AdoptKind, hostId: string, linkExisting = true) => request<AdoptAllResult>(`/${kind}/adopt-all`, { method: "POST", body: JSON.stringify({ host_id: hostId, link_existing: linkExisting }) }),
-  adoptRule: (hostId: string, ruleUuid: string, linkTo?: string, interfaceRole?: string) => request<Rule>("/rules/adopt", { method: "POST", body: JSON.stringify({ host_id: hostId, rule_uuid: ruleUuid, link_to: linkTo ?? null, interface_role: interfaceRole ?? null }) }),
+  adoptRule: (hostId: string, ruleUuid: string, linkTo?: string, interfaceRole?: string) => request<Rule & { kept?: string[] }>("/rules/adopt", { method: "POST", body: JSON.stringify({ host_id: hostId, rule_uuid: ruleUuid, link_to: linkTo ?? null, interface_role: interfaceRole ?? null }) }),
   updateRule: (id: string, data: RuleCreate, expectedUpdatedAt: string) => request<Rule>(`/rules/${id}`, { method: "PUT", body: JSON.stringify({ ...data, expected_updated_at: expectedUpdatedAt }) }),
   previewRule: (id: string) => request<RulePreview>(`/rules/${id}/preview`),
   ruleRevisions: (id: string) => request<RuleRevision[]>(`/rules/${id}/revisions`),
@@ -1961,6 +2236,7 @@ export const api = {
   createAlias: (data: PolicyAliasCreate) => request<PolicyAlias>("/aliases", { method: "POST", body: JSON.stringify(data) }),
   updateAlias: (id: string, data: PolicyAliasCreate, expectedUpdatedAt: string) => request<PolicyAlias>(`/aliases/${id}`, { method: "PUT", body: JSON.stringify({ ...data, expected_updated_at: expectedUpdatedAt }) }),
   previewAlias: (id: string) => request<RulePreview>(`/aliases/${id}/preview`),
+  aliasTwins: (id: string) => request<FirewallTwin[]>(`/aliases/${id}/firewall-twins`),
   aliasRevisions: (id: string) => request<PolicyAliasRevision[]>(`/aliases/${id}/revisions`),
   deployAlias: (id: string, previewToken?: string, acknowledgeManagementRisk = false) => request<PolicyAlias>(`/aliases/${id}/deploy`, { method: "POST", body: previewToken || acknowledgeManagementRisk ? JSON.stringify({ ...(previewToken ? { preview_token: previewToken } : {}), ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) : undefined }),
   confirmAlias: (id: string) => request<PolicyAlias>(`/aliases/${id}/confirm`, { method: "POST" }),
@@ -1981,7 +2257,11 @@ export const api = {
     request<BulkDeployResult>("/rules/bulk/deploy", { method: "POST", body: JSON.stringify({ items, ...(comment.trim() ? { comment: comment.trim() } : {}) }) }),
   bulkConfirmRules: (ruleIds: string[]) =>
     request<BulkConfirmResult>("/rules/bulk/confirm", { method: "POST", body: JSON.stringify({ rule_ids: ruleIds }) }),
-  deleteRule: (id: string, acknowledgeManagementRisk = false) => request<void>(`/rules/${id}${acknowledgeManagementRisk ? "?acknowledge_management_risk=true" : ""}`, { method: "DELETE" }),
+  /** `keepOnFirewalls`: let go of the rule - the central rule goes, the rule stays on every firewall as it is (nothing is sent to them). */
+  deleteRule: (id: string, acknowledgeManagementRisk = false, keepOnFirewalls = false) => {
+    const query = [acknowledgeManagementRisk ? "acknowledge_management_risk=true" : "", keepOnFirewalls ? "keep_on_firewalls=true" : ""].filter(Boolean).join("&");
+    return request<void>(`/rules/${id}${query ? `?${query}` : ""}`, { method: "DELETE" });
+  },
 
   searchLogs: (params: LogSearchParams = {}) =>
     request<LogSearchResult>(
@@ -2117,6 +2397,7 @@ export const api = {
       body: JSON.stringify({ items: rules.map((rule) => ({ id: rule.id, expected_updated_at: rule.updated_at })) }),
     }),
   previewPolicyHierarchyRule: (id: string) => request<RulePreview>(`/policy-hierarchy/rules/${id}/preview`),
+  policyHierarchyRuleTwins: (id: string) => request<FirewallTwin[]>(`/policy-hierarchy/rules/${id}/firewall-twins`),
   policyHierarchyRuleRevisions: (id: string) => request<PolicyHierarchyRuleRevision[]>(`/policy-hierarchy/rules/${id}/revisions`),
   deployPolicyHierarchyRule: (id: string, previewToken: string, acknowledgeManagementRisk = false) => request<PolicyHierarchyRule>(`/policy-hierarchy/rules/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
   confirmPolicyHierarchyRule: (id: string) => request<PolicyHierarchyRule>(`/policy-hierarchy/rules/${id}/confirm`, { method: "POST" }),
@@ -2251,6 +2532,39 @@ export const api = {
   // LIVE leases of at most 10 firewalls (hosts.leases, audited, throttled): personal data, the answer is never stored by the server and must not be kept here either.
   searchAddressLeases: (q: string, hostIds: string[] = []) => request<AddressLeaseSearch>(`/addresses/leases?q=${encodeURIComponent(q)}${hostIds.length ? `&host_ids=${hostIds.join(",")}` : ""}`),
   getKnownNetworks: () => request<{ networks: KnownNetwork[] }>("/addresses/networks"),
+  // The fleet settings matrix (1.47, A-7): read from the newest stored configuration of every firewall (nothing is asked of a firewall). The user and group rows
+  // are personal data and come from their own route (hosts.accounts, audited, the server never puts them in the first answer).
+  getFleetSettings: (referenceHostId?: string) => request<FleetMatrix>(`/fleet-settings${referenceHostId ? `?reference_host_id=${referenceHostId}` : ""}`),
+  getFleetAccounts: (referenceHostId?: string) => request<FleetAccounts>(`/fleet-settings/accounts${referenceHostId ? `?reference_host_id=${referenceHostId}` : ""}`),
+  // Configuration baselines (1.47, A-5). Reading is `backups.read`; setting, ending and comparing now are `backups.baseline`. Nothing here asks or writes a firewall.
+  getBaselines: () => request<BaselineOverview>("/baselines"),
+  getBaselineHistory: (limit = 100) => request<{ items: BaselineHistoryItem[] }>(`/baselines/history?limit=${limit}`),
+  getHostBaseline: (hostId: string) => request<BaselineDetail>(`/hosts/${hostId}/baseline`),
+  getHostBaselineDiff: (hostId: string, snapshotId?: string) => request<BaselineDiff>(`/hosts/${hostId}/baseline/diff${snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : ""}`),
+  setHostBaseline: (hostId: string, data: { snapshot_id?: string; note?: string }) =>
+    request<{ baseline: BaselineRecord; state: BaselineState }>(`/hosts/${hostId}/baseline`, { method: "POST", body: JSON.stringify(data) }),
+  endHostBaseline: (hostId: string) => request<{ baseline: BaselineRecord; state: BaselineState }>(`/hosts/${hostId}/baseline`, { method: "DELETE" }),
+  compareHostBaseline: (hostId: string) => request<{ state: BaselineState }>(`/hosts/${hostId}/baseline/compare`, { method: "POST" }),
+  // Scheduled reports by e-mail (1.47, A-8). Reading is `reports.read` (recipient addresses), planning `reports.plan`; the rights of the planning account are checked again at every send.
+  listReportSchedules: () => request<ReportSchedules>("/report-schedules"),
+  getReportSummary: () => request<ReportSummary>("/report-schedules/summary"),
+  createReportSchedule: (data: ReportScheduleWrite) => request<ReportSchedule>("/report-schedules", { method: "POST", body: JSON.stringify(data) }),
+  updateReportSchedule: (id: string, data: ReportScheduleWrite) => request<ReportSchedule>(`/report-schedules/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteReportSchedule: (id: string) => request<void>(`/report-schedules/${id}`, { method: "DELETE" }),
+  sendReportNow: (id: string) => request<ReportSchedule & { outcome: "sent" | "skipped" | "failed" }>(`/report-schedules/${id}/send`, { method: "POST" }),
+  // Fix a deviation (1.47, A-12): the plan reads no firewall; the preview reads it once per object; the fix is the register entry baseline.fix (needs backups.baseline
+  // and policy.deploy, approval duty); the DNS rows come back as the body of the batch change (nothing is written by that call).
+  getBaselineFixPlan: (hostId: string) => request<FixPlan>(`/hosts/${hostId}/baseline/fix-plan`),
+  previewBaselineFix: (hostId: string, actionIds: string[]) =>
+    request<FixPreview>(`/hosts/${hostId}/baseline/fix/preview`, { method: "POST", body: JSON.stringify({ action_ids: actionIds }) }),
+  runBaselineFix: (hostId: string, actionIds: string[], previewToken: string, acknowledgeManagementRisk: boolean) =>
+    request<FixResult>(`/hosts/${hostId}/baseline/fix`, {
+      method: "POST",
+      body: JSON.stringify({ action_ids: actionIds, preview_token: previewToken, acknowledge_management_risk: acknowledgeManagementRisk }),
+    }),
+  confirmBaselineFix: (hostId: string, fixId: string) => request<{ fix_id: string; confirmed: number }>(`/hosts/${hostId}/baseline/fix/${fixId}/confirm`, { method: "POST" }),
+  baselineFixNetworkBatch: (hostId: string, actionIds: string[]) =>
+    request<BatchRequest>(`/hosts/${hostId}/baseline/fix/network-batch`, { method: "POST", body: JSON.stringify({ action_ids: actionIds }) }),
   getFreeAddressesInNetwork: (network: string, count = 10) => request<FreeAddresses>(`/addresses/free?network=${encodeURIComponent(network)}&count=${count}`),
   getFreeAddresses: (hostId: string, subnet: string, count = 5) => request<FreeAddresses>(`/hosts/${hostId}/dhcp/free?subnet=${encodeURIComponent(subnet)}&count=${count}`),
 };
@@ -2266,6 +2580,8 @@ export interface ApprovalSummary {
   exempt: boolean;
   /** The firewalls the duty applies to with mode "selected" (cluster partners included). */
   host_ids: string[];
+  /** Q-1: the kinds of change that are under the duty (the rest is taken out in the settings). Missing on an older server: every kind counts. */
+  areas?: string[];
   open: number; waiting_for_me: number; mine_open: number;
 }
 export type ApprovalStatus = "open" | "approved" | "executed" | "failed" | "rejected" | "withdrawn" | "expired" | "stale";
@@ -2306,6 +2622,8 @@ export interface ApprovalDetail extends ApprovalRequest {
   stale: boolean;
   can_decide: boolean; cannot_decide?: ApprovalCannotDecide | null; missing_permission?: string | null;
   can_withdraw: boolean;
+  /** RV27: the object of the request no longer exists (deleted since); the page then offers no link to it. */
+  object_gone?: boolean;
   /** Desired order of the hierarchy rules per affected firewall (the server's hint, L2). */
   hierarchy_order?: Record<string, unknown>;
 }
@@ -2315,6 +2633,8 @@ export interface ApprovalSettings {
   mode: ApprovalMode; applies_to: "everyone" | "non_approvers"; allow_self_approval: boolean; expiry_hours: number;
   /** The firewalls that were picked, and those plus their cluster partners (what really applies). */
   host_ids: string[]; effective_host_ids: string[];
+  /** Q-1: the kinds of change under the duty (all kinds of the catalogue that are not exempt), and the ones this release has a route for (what the page offers). */
+  areas?: string[]; available_areas?: string[];
   /** Accounts that may decide: self-approval only works while this is 1. */
   approver_accounts: number;
   /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
@@ -2322,7 +2642,7 @@ export interface ApprovalSettings {
   updated_at?: string | null; updated_by?: string;
 }
 export interface ApprovalSettingsUpdate {
-  mode?: ApprovalMode; applies_to?: "everyone" | "non_approvers"; allow_self_approval?: boolean; expiry_hours?: number; host_ids?: string[]; expected_version?: string;
+  mode?: ApprovalMode; applies_to?: "everyone" | "non_approvers"; allow_self_approval?: boolean; expiry_hours?: number; host_ids?: string[]; areas?: string[]; expected_version?: string;
 }
 
 
@@ -2416,6 +2736,8 @@ export interface BulkConfirmResult { confirmed: number; results: BulkRuleResult[
 export interface RuleRevision { id: string; created_at: string; note: string; snapshot: RuleCreate; }
 export interface RulePreview {
   token: string; can_deploy: boolean; basis: string; warnings: string[];
+  /** B-1b: categories that are not on a target firewall yet (only for an object that manages its categories). */
+  category_blocks?: { code: string; params?: Record<string, string | number> }[];
   hosts: { host_id: string; host_name: string; action: string; status: string | null; message: string | null; can_remove: boolean; can_retry_rollback: boolean;
     changes: { field: string; before: string | null; after: string }[] }[];
 }
@@ -2427,6 +2749,7 @@ export interface GroupImpact {
   removed_members: { id: string; name: string }[];
   rules: { rule_id: string; description: string; added_host_ids: string[]; removed_host_ids: string[]; retained_host_ids: string[] }[];
   aliases: { alias_id: string; description: string; added_host_ids: string[]; removed_host_ids: string[]; retained_host_ids: string[] }[];
+  categories?: { category_id: string; description: string; added_host_ids: string[]; removed_host_ids: string[]; retained_host_ids: string[] }[];
 }
 
 export interface PortForwardCreate {
@@ -2480,6 +2803,107 @@ export interface OneToOne extends OneToOneCreate {
 }
 export interface OneToOneRevision { id: string; created_at: string; note: string; snapshot: OneToOneCreate; }
 
+// NPTv6 (1.47): internal prefix (source_net) and external prefix (destination_net) of the same length, or a track interface instead of the external prefix.
+export interface NptCreate {
+  description: string;
+  interface: string;
+  source_net: string;
+  destination_net: string;
+  trackif: string;
+  enabled: boolean;
+  log: boolean;
+  target_host_ids: string[];
+  target_group_ids: string[];
+  policy_hierarchy_group_id: string | null;
+}
+export interface Npt extends NptCreate {
+  id: string; config_key: string; created_at: string; updated_at: string;
+  workflow_state: Rule["workflow_state"]; workflow_counts: Rule["workflow_counts"];
+  effective_host_ids: string[]; deployments: DeploymentResult[];
+  /** The last roll-out was taken back and nothing was rolled out since (the deployment row is gone after a first roll-out, so this is the only trace). */
+  rolled_back_at?: string | null;
+}
+/** One entry of what happened to a rule on its firewalls (GET /api/npt/{id}/events): no details, only what a person reads. */
+export interface NptEvent { id: string; created_at: string; actor: string; action: string; status: string; host_name: string | null; message: string | null }
+export interface NptRevision { id: string; created_at: string; note: string; snapshot: NptCreate; }
+/** A finding as the server sends it: a code with parameters, the text is `nat.npt.preview.<code>` (preview) or `network.blocks|warnings.<code>` (target check). */
+export interface NptFinding { code: string; params?: Record<string, string | number> }
+export interface NptPreview {
+  token: string; can_deploy: boolean; warnings: NptFinding[];
+  hosts: { host_id: string; host_name: string; action: string; status: string | null; message: string | null; invalid_field?: string | null; can_remove: boolean; can_retry_rollback: boolean;
+    changes: { field: string; before: unknown; after: unknown }[] }[];
+}
+export interface NptTargetCheck { hosts: { host_id: string; host_name: string; status: "ok" | "unavailable"; blocks: NptFinding[]; warnings: NptFinding[] }[] }
+
+// IDS/IPS profiles (1.47, B-3): a central object like NPTv6, rolled out to ONE firewall at a time. The texts of the findings are network.blocks|risks|warnings.<code>.
+export interface IdsPolicyItem { key: string; description: string; enabled: boolean; prio: number; action: string[]; rulesets: string[]; content: string[]; new_action: string }
+export interface IdsUserRuleItem { key: string; description: string; enabled: boolean; source: string; destination: string; fingerprint: string; action: string; bypass: boolean }
+export interface IdsOverrideItem { sid: number; action: string }
+export interface IdsProbe { type: "ping" | "tcp"; target: string; port?: number | null }
+export interface IdsLogging { syslog?: boolean; syslog_eve?: boolean; alert_logrotate?: string; alert_save_logs?: number; log_payload?: boolean }
+export interface IdsProfileCreate {
+  name: string; description: string; enabled: boolean; mode: "ids" | "ips"; ips_engine: "netmap" | "divert"; interfaces: string[]; promisc: boolean; homenet: string[];
+  mpm_algo: string; detect_profile: string; logging: IdsLogging; rulesets: string[]; policies: IdsPolicyItem[]; user_rules: IdsUserRuleItem[]; overrides: IdsOverrideItem[];
+  probes: IdsProbe[]; observe_seconds: number; target_host_ids: string[]; target_group_ids: string[];
+  /** B-3b: the update time of the rule sets; an empty object = the profile does not manage the update job. */
+  schedule: IdsSchedule;
+  /** B-3b: the waves of a roll-out over several firewalls; an empty list = OPNexus plans them (a canary first, then the rest). */
+  waves: IdsWave[];
+}
+export interface IdsSchedule { enabled?: boolean; hour?: number; minute?: number; stagger_minutes?: number; canary_earlier_hours?: number; token_property?: string }
+export interface IdsWave { label: string; host_ids: string[]; group_ids: string[]; soak_minutes: number }
+export type IdsRolledBackReason = "expired" | "manual" | "observation_failed" | "write_failed";
+export interface IdsDeployment extends DeploymentResult {
+  /** The state of this row is the result of a confirmed undo: a second undo is refused (the way back goes one step). */
+  undone?: boolean;
+  confirmed_at: string | null; observe_state: "writing" | "running" | "passed" | "failed" | null; observe_reason: string | null; observe_elapsed: number | null; observe_seconds: number | null;
+  /** B-3b: why and when the change was taken back (the `message` is an English sentence: the page builds its own from these). */
+  rolled_back_reason?: IdsRolledBackReason | null; rolled_back_at?: string | null; rolled_back_detail?: string | null;
+  /** B-3b: the roll-out in waves this deployment belongs to, and its wave (0 = the first). */
+  job_id?: string | null; wave?: number | null;
+}
+export interface IdsProfile extends IdsProfileCreate {
+  id: string; config_key: string; created_at: string; updated_at: string; token_set: boolean;
+  workflow_state: Rule["workflow_state"]; workflow_counts: Rule["workflow_counts"]; effective_host_ids: string[]; deployments: IdsDeployment[];
+}
+export interface IdsRevision { id: string; created_at: string; note: string; snapshot: Partial<IdsProfileCreate> }
+export interface IdsFinding2 { code: string; params?: Record<string, string | number> }
+export interface IdsPreview {
+  token: string; can_deploy: boolean; warnings: IdsFinding2[];
+  hosts: { host_id: string; host_name: string; action: string; status: string | null; message: string | null; observe_state: string | null; can_remove: boolean; can_retry_rollback: boolean;
+    changes: { field: string; before: unknown; after: unknown }[] }[];
+}
+export interface IdsTargetCheck { hosts: { host_id: string; host_name: string; status: "ok" | "unavailable"; blocks: IdsFinding2[]; risks: IdsFinding2[]; warnings: IdsFinding2[] }[] }
+export interface IdsLive {
+  host_id: string; host_name: string; shape: string | null; general: Record<string, unknown> | null; profile: { id: string; name: string } | null; status: string | null;
+  rulesets: { file: string; enabled: boolean; downloaded: boolean }[];
+  policies: (IdsPolicyItem & { uuid: string; owned: boolean })[]; user_rules: (IdsUserRuleItem & { uuid: string; owned: boolean })[]; overrides: (IdsOverrideItem & { uuid: string; owned: boolean })[];
+  drift: { in_sync: boolean; general: string[]; rulesets_on: string[]; rulesets_off: string[]; ops: { group: string; kind: string; key: string }[] } | null;
+}
+export interface IdsDeployBody { host_id: string; preview_token: string; acknowledged_risks: string[]; confirm_name?: string; comment?: string }
+
+// Categories (1.47): the label of firewall rules, identified by its name. The colour is six hex digits without "#" or empty.
+export interface CategoryCreate {
+  name: string;
+  color: string;
+  target_host_ids: string[];
+  target_group_ids: string[];
+}
+export interface FirewallCategory extends CategoryCreate {
+  id: string; created_at: string; updated_at: string;
+  workflow_state: Rule["workflow_state"]; workflow_counts: Rule["workflow_counts"];
+  effective_host_ids: string[]; deployments: DeploymentResult[];
+}
+export interface CategoryRevision { id: string; created_at: string; note: string; snapshot: CategoryCreate; }
+export interface CategoryFinding { code: string; params?: Record<string, string | number> }
+export interface CategoryPreview {
+  token: string; can_deploy: boolean; warnings: CategoryFinding[];
+  hosts: { host_id: string; host_name: string; action: string; status: string | null; message: string | null; can_remove: boolean; can_retry_rollback: boolean;
+    changes: { field: string; before: unknown; after: unknown }[] }[];
+}
+export interface CategoryTargetCheck { hosts: { host_id: string; host_name: string; status: "ok" | "unavailable"; blocks: CategoryFinding[]; warnings: CategoryFinding[] }[] }
+export interface LiveCategory { uuid: string; name: string; color: string; auto: boolean }
+
 export interface OutboundNatCreate {
   description: string;
   interface: string;
@@ -2507,10 +2931,10 @@ export interface OutboundNatRevision { id: string; created_at: string; note: str
 
 export interface OutboundMode { host_id: string; host_name: string; mode: string; can_deploy: boolean; }
 
-export interface AuditEvent { id: string; created_at: string; correlation_id: string; actor: string; kind: string; action: string; status: string; entity_id: string | null; entity_name: string | null; host_id: string | null; host_name: string | null; message: string | null; details: Record<string,unknown>; }
+export interface AuditEvent { id: string; created_at: string; correlation_id: string; actor: string; kind: string; action: string; status: string; entity_id: string | null; entity_name: string | null; host_id: string | null; host_name: string | null; message: string | null; details: Record<string,unknown>; /** RV33: when a later entry took this change back (DNS/DHCP changes only; absent = not taken back) */ undone_at?: string; }
 export interface AuditPage { total: number; offset: number; limit: number; items: AuditEvent[]; }
 /** One operation = all audit steps with the same correlation id (GET /api/audit?group=operation). */
-export interface AuditOperation { correlation_id: string; started_at: string; ended_at: string; actor: string; kind: string; action: string; entity_id: string | null; entity_name: string | null; entities: number; batch_rows?: number | null; hosts: { id: string | null; name: string | null }[]; result: string; message: string | null; steps: number; comment: string | null; }
+export interface AuditOperation { correlation_id: string; started_at: string; ended_at: string; actor: string; kind: string; action: string; entity_id: string | null; entity_name: string | null; entities: number; batch_rows?: number | null; hosts: { id: string | null; name: string | null }[]; result: string; message: string | null; steps: number; comment: string | null; /** RV35: when a later entry took back a DNS/DHCP change of this operation (absent = not taken back) */ undone_at?: string; }
 /** GET /api/audit/changes: operations since a date; `skipped` counts what was left out on purpose, `truncated` says the list was cut. */
 export interface AuditChangeReport { since: string; until: string | null; total: number; truncated: boolean; max_operations: number; skipped: { not_a_change: number; refused: number }; items: AuditOperation[]; }
 function changeQuery(filters: Record<string, string | number | boolean>): string {
@@ -2525,6 +2949,11 @@ export interface ApiRightsState { missing: string[] | null; }
 export interface DashboardHost { id: string; name: string; status: HostStatus; carp_status: string | null; cluster_name: string | null; gateways: GatewayHealth[] | null; api_rights_missing: string[] | null; }
 export interface PendingAction { kind: string; status: string; entity_name: string; host_name: string; message: string | null; created_at: string; link: string; }
 export interface ActivityItem { id: string; created_at: string; actor: string; kind: string; action: string; status: string; entity_name: string | null; host_name: string | null; message: string | null; /** a step OPNexus completed itself (a CARP handover it confirmed by observing the roles) */ automatic?: boolean; }
+export interface DashboardLayoutBody { v: 1; tiles: string[]; cards: string[]; }
+/** The layout that applies to the account and where it comes from (`user`: set by the account itself). */
+export interface DashboardLayoutState { layout: DashboardLayoutBody; source: "user" | "role" | "global" | "factory"; role: string; }
+export interface DashboardDefault { scope: string; layout: DashboardLayoutBody; updated_by: string; updated_at: string; }
+export interface DashboardDefaults { defaults: DashboardDefault[]; factory: DashboardLayoutBody; version: string; }
 export interface DashboardSummary { hosts: DashboardHost[]; pending_actions: PendingAction[]; recent_activity: ActivityItem[]; }
 
 export interface FirmwarePackageChange {
@@ -2537,10 +2966,13 @@ export interface FirmwarePackageChange {
 /** Advice from the maintenance state (1.45): never blocks, not part of what a preview binds. Text: `maint.notice.<code>`. */
 export interface MaintenanceNotice { code: string; params: Record<string, string>; }
 export interface MaintenanceState {
+  /** Set (time of the read) when the version, the last check and the package list are the last known ones: the firewall answered slowly or not at all (RV21a). */
+  firmware_read_at?: string | null;
   host_name: string;
   base_url: string;
   cluster_name?: string | null;
-  version: string;
+  /** null when the installed version could not be read: the page writes the word in its own language. */
+  version: string | null;
   product_latest?: string | null;
   carp_status?: string | null;
   carp_maintenance_mode?: boolean;
@@ -2564,7 +2996,7 @@ export interface MaintenanceState {
     changes_since: {kind:string;status:string;deployed_at:string}[];
   };
 }
-export interface HostOperation { id:string; host_id:string; action:"reboot"|"update"|"major_update"|"firmware_rollback"|"carp_enter"|"carp_leave"; status:string; created_at:string; expires_at:string; actor:string; message:string|null; }
+export interface HostOperation { id:string; host_id:string; action:"reboot"|"update"|"major_update"|"firmware_rollback"|"carp_enter"|"carp_leave"; status:string; created_at:string; expires_at:string; actor:string; message:string|null; /** "carp_handover_not_effective": the flag is set but the demotion counter is 0, so the partner does not take over (the message says what to do). */ diagnosis?:"carp_handover_not_effective"|null; }
 export interface OpnsenseService { id:string; name:string; description:string; locked:boolean|number; running:boolean|number; }
 export interface HostResourceSample { id:string; sampled_at:string; mem_used_pct:number|null; load_avg_1m:number|null; disk_used_pct:number|null; raw:Record<string,unknown>; }
 export interface ScheduledMaintenanceItem { id:string; host_id:string; action:"reboot"|"update"|"major_update"; run_at:string; status:"pending"|"running"|"succeeded"|"failed"|"cancelled"; actor:string; created_at:string; result:{error?:string;response?:unknown;handover?:boolean;auto_verified?:boolean;version_before?:string|null;version_after?:string|null;reboot_required?:boolean}; host_operation_id:string|null; carp_handover:boolean; phase:"handover_wait"|"job_wait"|"verify"|"leave"|"leave_wait"|null; auto_verify?:boolean; origin?:"manual"|"rollout"; rollout_run_id?:string|null; }
@@ -2629,7 +3061,11 @@ export interface RolloutRunDetail extends RolloutRunSummary {
            schedule: { id: string; status: string; phase: string | null; carp_handover: boolean; host_operation_id: string | null } | null }[];
 }
 export interface RolloutStatus { active: RolloutRunSummary | null; host_ids: string[]; current_host_ids: string[]; }
-export interface MaintenanceRead {state:MaintenanceState|null;error:string|null;operations:HostOperation[];}
+/** The check route: the answer of the firewall, or "running" (a check OPNexus started is under way, nothing new was started) / "recent" (the automatic check was skipped). */
+export interface UpdateCheckAnswer { status?: string; already_running?: boolean; started_at?: string | null; }
+/** When OPNexus last asked this firewall for an update check, and what the firewall is busy with: check (OPNexus' own check), stale_check (hung for more than 10 minutes), job (anything else). */
+export interface MaintenanceCheckInfo { requested_at: string | null; busy: "check" | "stale_check" | "job" | null; }
+export interface MaintenanceRead {state:MaintenanceState|null;error:string|null;operations:HostOperation[];check?:MaintenanceCheckInfo;}
 export interface MaintenancePreview {preview_id:string;expires_at:string;action:"reboot"|"update"|"major_update"|"firmware_rollback";state:MaintenanceState;}
 export interface CarpSwitchState {
   host_id:string;
@@ -2688,6 +3124,9 @@ export interface NotificationSettings {
   /** R22: review due / expiry alerts; only acts while the rule lifecycle itself is on. */
   rule_lifecycle_enabled?: boolean;
   server_disk_enabled: boolean;
+  baseline_drift_enabled?: boolean;
+  /** 1.47 A-8: a scheduled report was not sent. */
+  report_problems_enabled?: boolean;
   server_disk_threshold_pct: number;
   gateway_loss_threshold_pct: number;
   gateway_delay_threshold_ms: number;
@@ -2759,6 +3198,9 @@ export interface NotificationSettingsUpdate {
   approval_requests_enabled?: boolean;
   rule_lifecycle_enabled?: boolean;
   server_disk_enabled?: boolean;
+  baseline_drift_enabled?: boolean;
+  /** 1.47 A-8: a scheduled report was not sent. */
+  report_problems_enabled?: boolean;
   server_disk_threshold_pct?: number;
   gateway_loss_threshold_pct?: number;
   gateway_delay_threshold_ms?: number;
@@ -2794,11 +3236,12 @@ export interface LogSettingsUpdate {
 }
 
 export type ProblemType =
-  | "host_offline" | "cert_expiry" | "rule_drift" | "revert_failed" | "maintenance_unknown"
+  | "host_offline" | "cert_expiry" | "rule_drift" | "revert_failed" | "maintenance_unknown" | "fleet_job_attention"
   | "carp_split_brain" | "nat_drift" | "carp_auto_revert_failed" | "network_drift"
   | "scheduled_maintenance_failed"
   | "backup_stale"
   | "backup_offsite_failed"
+  | "git_export_failed"
   | "compliance_finding"
   | "gateway_down" | "resource_threshold" | "service_down" | "api_rights_missing"
   | "rollout_paused" | "rollout_start_failed" | "server_disk"
@@ -2807,7 +3250,42 @@ export type ProblemType =
   | "rule_review_due" | "rule_expiring" | "rule_expiry_problem"
   | "network_batch_partial"
   | "dhcp_pool_exhausted"
-  | "kea_ha_partner";
+  | "kea_ha_partner"
+  | "setting_api_damaged"
+  | "baseline_drift"
+  | "report_not_sent";
+
+export interface HaNode {
+  host_id: string;
+  host_name: string;
+  reachable: boolean;
+  role: string | null;
+  firmware: string | null;
+  pfsync_interface: string | null;
+  pfsync_peer_ip: string | null;
+  pfsync_version: string | null;
+  config_sync_target: string | null;
+  config_sync_user: string | null;
+  config_sync_password_set: boolean;
+  sync_items: string[];
+  interfaces: Record<string, string[]>;
+  carp_vips: { interface: string; address: string; vhid: string; advskew: string }[];
+  unavailable: string[];
+}
+
+export interface HaCheck {
+  code: string;
+  level: "ok" | "info" | "warn" | "block";
+  params: Record<string, string>;
+}
+
+export interface ClusterHa {
+  cluster_name: string;
+  nodes: HaNode[];
+  state: "not_configured" | "partial" | "configured" | "unknown";
+  ready_for_setup: boolean;
+  checks: HaCheck[];
+}
 
 export interface CarpEvent {
   id: string;

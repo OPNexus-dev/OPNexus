@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApprovalCall, ApprovalRequest, ApprovalSummary } from "@/lib/api";
+import type { ApprovalArea } from "@/lib/approvalAreas";
 import { forgetMayRead, mayRead } from "@/lib/mayRead";
 
 export const APPROVAL_REQUIRED = "APPROVAL_REQUIRED";
@@ -77,6 +78,10 @@ interface Store {
 const initial = (): Store => ({ summary: null, raw: null, loaded: false, open: [], denied: false, at: 0 });
 let store: Store = initial();
 let inflight: Promise<void> | null = null;
+/** A refresh was asked for while one was running: that one may have read the server before the change the caller just made, so one more follows it. */
+let rerun = false;
+/** Counts the sign-ins and sign-outs: an answer that was asked for under an earlier count is dropped (it may belong to the previous account). */
+let generation = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 const subscribers = new Set<() => void>();
 
@@ -85,13 +90,13 @@ function publish(next: Store) {
   for (const notify of subscribers) notify();
 }
 
-async function fetchState(): Promise<void> {
+async function fetchState(gen: number): Promise<void> {
   if (store.denied) return;
   let summary: ApprovalSummary | null = null;
   let denied = false;
   if (!(await mayRead("approvals.read"))) {
     // No right to read approvals: ask nothing (the server would only answer 403, which shows as an error in the console) until the next sign-in.
-    publish({ summary: null, raw: null, loaded: true, open: [], denied: true, at: Date.now() });
+    if (gen === generation) publish({ summary: null, raw: null, loaded: true, open: [], denied: true, at: Date.now() });
     return;
   }
   try {
@@ -109,20 +114,35 @@ async function fetchState(): Promise<void> {
       open = [];
     }
   }
-  publish({ summary: summary?.enabled ? summary : null, raw: summary, loaded: true, open, denied, at: Date.now() });
+  if (gen === generation) publish({ summary: summary?.enabled ? summary : null, raw: summary, loaded: true, open, denied, at: Date.now() });
 }
 
-/** Asks the server now (once at a time) and tells everyone who shows something about it. */
+/**
+ * Asks the server now (one request at a time) and tells everyone who shows something about it. A call that comes while a request is running is not answered with
+ * that request (its data may be from before the change the caller just made, e.g. a decision): it makes exactly one more request after it, and all such calls share it.
+ */
 export function refreshApprovals(): Promise<void> {
-  if (!inflight) inflight = fetchState().finally(() => { inflight = null; });
+  if (inflight) {
+    rerun = true;
+    return inflight;
+  }
+  const gen = generation;
+  inflight = (async () => {
+    do {
+      rerun = false;
+      await fetchState(gen);
+    } while (rerun && gen === generation);
+  })().finally(() => { if (gen === generation) inflight = null; });
   return inflight;
 }
 
 /** Forget everything: after signing in or out the next account may see something else. */
 export function forgetApprovalSummary(): void {
   forgetMayRead();
+  generation += 1;
   store = initial();
   inflight = null;
+  rerun = false;
   for (const notify of subscribers) notify();
   if (subscribers.size > 0) void refreshApprovals();
 }
@@ -154,9 +174,20 @@ function useStore(): Store {
   return store;
 }
 
-/** Does the duty apply to a rollout to these firewalls, for this account? Only a hint for labels: the 409 stays the net. */
-export function approvalRequiredFor(summary: ApprovalSummary | null, hostIds: readonly string[] | undefined): boolean {
+/** One kind of change, several (a batch of rows), or none named. undefined inside means "unknown kind": the strict case. */
+export type AreaArg = ApprovalArea | undefined | readonly (ApprovalArea | undefined)[];
+
+/** Is a change of this area under the duty (Q-1)? No area named, an unknown one, or a server that does not send the areas: yes (strict, as before). Several: any. */
+function areaCovered(summary: ApprovalSummary, area: AreaArg): boolean {
+  const named = Array.isArray(area) ? (area as readonly (ApprovalArea | undefined)[]) : [area as ApprovalArea | undefined];
+  if (!summary.areas || named.length === 0) return true;
+  return named.some((a) => a === undefined || summary.areas!.includes(a));
+}
+
+/** Does the duty apply to a rollout to these firewalls (of this kind of change), for this account? Only a hint for labels: the 409 stays the net. */
+export function approvalRequiredFor(summary: ApprovalSummary | null, hostIds: readonly string[] | undefined, area?: AreaArg): boolean {
   if (!summary || !summary.enabled || summary.exempt) return false;
+  if (!areaCovered(summary, area)) return false;
   if (summary.mode === "all") return true;
   if (summary.mode !== "selected" || !hostIds || hostIds.length === 0) return false;
   return hostIds.some((id) => summary.host_ids.includes(id));
@@ -169,13 +200,13 @@ export interface ApprovalState {
   /** The duty is on at all (for this account's eyes). */
   enabled: boolean;
   /** Would a rollout to these firewalls need an approval? false while unknown or when the duty is off. */
-  requires: (hostIds?: readonly string[]) => boolean;
+  requires: (hostIds?: readonly string[], area?: AreaArg) => boolean;
   refresh: () => Promise<void>;
 }
 
 export function useApprovalSummary(): ApprovalState {
   const { summary, loaded } = useStore();
-  const requires = useCallback((hostIds?: readonly string[]) => approvalRequiredFor(summary, hostIds), [summary]);
+  const requires = useCallback((hostIds?: readonly string[], area?: AreaArg) => approvalRequiredFor(summary, hostIds, area), [summary]);
   return useMemo(() => ({ loaded, summary, enabled: !!summary?.enabled, requires, refresh: refreshApprovals }), [loaded, summary, requires]);
 }
 
@@ -194,8 +225,10 @@ export function useOpenApproval(kind: string, id: string | null | undefined): Ap
 
 /** For tests: start from nothing, stop all asking. */
 export function resetApprovalStore(): void {
+  generation += 1;
   store = initial();
   inflight = null;
+  rerun = false;
   subscribers.clear();
   if (timer) clearInterval(timer);
   timer = null;

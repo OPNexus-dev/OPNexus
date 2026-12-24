@@ -18,6 +18,8 @@ from app.models.alias import FirewallAlias
 from app.models.audit import AuditEvent
 from app.models.host import OpnsenseHost
 from app.models.host_variable import HostVariable
+from app.models.category import FirewallCategory
+from app.models.npt import NptRule
 from app.models.one_to_one import OneToOneRule
 from app.models.outbound_nat import OutboundNatRule
 from app.models.policy import DeviceGroup, RuleRevision
@@ -29,7 +31,7 @@ from app.models.rule import FirewallRule
 from app.models.rule_deployment import RuleDeployment
 from tests.config_code_seed import seed_everything
 
-CENTRAL = (PolicyHierarchyRule, OutboundNatRule, OneToOneRule, PortForwardRule, FirewallRule, FirewallAlias, DeviceGroup)
+CENTRAL = (PolicyHierarchyRule, OutboundNatRule, NptRule, OneToOneRule, PortForwardRule, FirewallRule, FirewallAlias, FirewallCategory, DeviceGroup)
 
 
 async def export() -> str:
@@ -78,6 +80,8 @@ async def wipe_central_objects() -> None:
 async def payloads() -> dict:
     """What every object would push to every host: the ROADMAP criterion "identical preview" after a round trip."""
     from app.services.alias_deploy_service import _build_payload as alias_payload
+    from app.services.category_deploy_service import _build_payload as category_payload
+    from app.services.npt_deploy_service import _build_payload as npt_payload
     from app.services.one_to_one_deploy_service import _build_payload as one_payload
     from app.services.outbound_nat_deploy_service import _build_payload as out_payload
     from app.services.port_forward_deploy_service import _build_payload as pf_payload
@@ -87,8 +91,8 @@ async def payloads() -> dict:
     async with SessionLocal() as db:
         hosts = (await db.execute(select(OpnsenseHost))).scalars().all()
         for model, builder, ident in ((FirewallRule, rule_payload, "config_key"), (PortForwardRule, pf_payload, "config_key"),
-                                      (OneToOneRule, one_payload, "config_key"), (OutboundNatRule, out_payload, "config_key"),
-                                      (FirewallAlias, alias_payload, "name")):
+                                      (OneToOneRule, one_payload, "config_key"), (NptRule, npt_payload, "config_key"), (OutboundNatRule, out_payload, "config_key"),
+                                      (FirewallAlias, alias_payload, "name"), (FirewallCategory, category_payload, "name")):
             for row in (await db.execute(select(model))).scalars().all():
                 for host in hosts:
                     try:
@@ -197,7 +201,7 @@ async def test_pruning_a_group_still_used_by_a_rollout_wave_is_blocked():
         db.add(wave)
         await db.commit()
     data = yaml.safe_load(await export())
-    for section in ("aliases", "rules", "one_to_one", "outbound_nat"):
+    for section in ("categories", "aliases", "rules", "one_to_one", "npt", "outbound_nat"):
         for obj in data[section]:
             obj["targets"]["groups"] = []
     data["device_groups"] = []
@@ -397,11 +401,12 @@ async def test_the_self_check_catches_a_writer_that_drops_a_field(monkeypatch):
 async def test_the_writer_covers_every_field_of_the_schema():
     from app.config_code import schema
 
-    docs = {"aliases": schema.AliasDoc, "rules": schema.RuleDoc, "port_forwards": schema.PortForwardDoc,
-            "one_to_one": schema.OneToOneDoc, "outbound_nat": schema.OutboundNatDoc, "policy_hierarchy_rules": schema.HierarchyRuleDoc}
+    docs = {"categories": schema.CategoryDoc, "aliases": schema.AliasDoc, "rules": schema.RuleDoc, "port_forwards": schema.PortForwardDoc,
+            "one_to_one": schema.OneToOneDoc, "npt": schema.NptDoc, "outbound_nat": schema.OutboundNatDoc, "policy_hierarchy_rules": schema.HierarchyRuleDoc}
     computed = {"key", "targets", "entries", "group"}
     for kind, doc in docs.items():
-        assert set(applier.SCALARS[kind]) == set(doc.model_fields) - computed, kind
+        extra = {"categories"} if kind in ("aliases", "rules") else set()      # the names are resolved to rows, not copied (B-1b)
+        assert set(applier.SCALARS[kind]) == set(doc.model_fields) - computed - extra, kind
 
 
 # -- never a firewall ----------------------------------------------------------------------------------------------------

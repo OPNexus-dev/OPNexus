@@ -270,6 +270,40 @@ async def test_rows_that_hit_each_other_are_blocked_on_the_row(client, respx_moc
     assert _codes(plan["blocks"]) == ["batch_duplicate_subnet"] and plan["blocks"][0]["rows"] == [0, 1]
 
 
+@pytest.mark.asyncio
+async def test_a_host_override_that_is_there_already_is_blocked_on_the_row_so_a_second_click_adds_no_second_one(client, respx_mock):
+    """RV30 (audit 3): the baseline fix offered the same DNS row again after it had been applied, and a second batch wrote a second identical override."""
+    host_id, fw = await _env(client, respx_mock, "fw-b30")
+    items = [dns(1)]
+    done = await _run(client, host_id, items, (await _plan(client, host_id, items))["token"])
+    assert done.status_code == 200, done.text
+    assert len(fw.state["dns_host"]) == 1
+    again = await _plan(client, host_id, items)
+    assert _codes(again["blocks"]) == ["batch_entry_exists"] and again["blocks"][0]["rows"] == [0] and again["can_execute"] is False
+    assert [w["code"] for w in again["rows"][0]["warnings"]].count("entry_exists_same") == 0, "the block says it; the dialog's tick does not exist in a batch"
+    # other values under the same name are a record of their own (several A records for one name are legitimate)
+    other = await _plan(client, host_id, [dns(1, server="192.0.2.99")])
+    assert other["blocks"] == [] and other["can_execute"] is True
+
+
+@pytest.mark.asyncio
+async def test_an_add_that_takes_the_place_of_a_row_the_batch_deletes_is_no_duplicate(client, respx_mock):
+    host_id, fw = await _env(client, respx_mock, "fw-b31")
+    uuid = "aaaaaaaa-0000-4000-8000-0000000000b1"
+    fw.seed("dns_host", uuid, hostname="host-1", domain="example.test", rr="A", server="192.0.2.1", enabled="1")
+    plan = await _plan(client, host_id, [change("dns_host", "del", uuid), dns(1)])
+    assert plan["blocks"] == [] and plan["can_execute"] is True
+    assert (await _plan(client, host_id, [dns(1)]))["blocks"][0]["code"] == "batch_entry_exists"      # without the delete in front it is the duplicate it looks like
+
+
+@pytest.mark.asyncio
+async def test_the_key_of_a_dnsmasq_host_the_batch_does_not_judge_itself_is_blocked_by_the_row(client, respx_mock):
+    host_id, fw = await _env(client, respx_mock, "fw-b32")
+    fw.seed("dhcp_host", "dddddddd-0000-4000-8000-0000000000b2", host="seed", domain="example.test", ip="192.0.2.77", hwaddr="00:00:5e:00:53:77")
+    plan = await _plan(client, host_id, [dhcp_host(78, hwaddr="00:00:5e:00:53:77")])
+    assert _codes(plan["rows"][0]["blocks"]) == ["entry_key_taken"] and plan["rows"][0]["blocks"][0]["params"]["key"] == "hwaddr"
+
+
 DH_LIVE = "dddddddd-0000-4000-8000-000000000001"
 DH_LIVE2 = "dddddddd-0000-4000-8000-000000000002"
 
@@ -292,7 +326,7 @@ async def test_dnsmasq_hosts_with_the_same_name_or_address_are_blocked_on_the_ro
     assert plan["blocks"] == [] and plan["can_execute"] is True, "two different hosts"
     plan = await _plan(client, host_id, [dhcp_host(57, host="", domain="")])
     assert plan["blocks"] == [], "an entry without a name has no name to clash"
-    assert _plan_codes_for(await _plan(client, host_id, [dhcp_host(77, ip="2001:db8::7")])) == [], "another address of the same family is no clash"
+    assert _plan_codes_for(await _plan(client, host_id, [dhcp_host(77, ip="2001:db8::7", hwaddr="00:00:5e:00:53:99")])) == [], "another address of the same family is no clash"
     resp = await _run(client, host_id, [dhcp_host(77)], (await _plan(client, host_id, [dhcp_host(77)]))["token"], ack=True)
     assert resp.status_code == 409 and "batch_duplicate_dhcp_host" in resp.json()["detail"]["params"]["reasons"] and fw.writes == [], "execute judges it again"
 

@@ -8,7 +8,8 @@ from sqlalchemy.orm import selectinload
 
 from app.errors import ErrorCode, api_error
 from app.database import get_db
-from app.services import approval_gate, checked_deploy
+from app.services import approval_gate, checked_deploy, firewall_twin_service, variables_service
+from app.services.outbound_nat_deploy_service import _build_payload as _payload_for
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, OutboundNatRevision
 from app.services.policy_service import effective_hosts, policy_lock, ensure_editable
@@ -120,6 +121,14 @@ async def deploy(rule_id: uuid.UUID, approval: DeployApproval | None = Body(defa
     done = await checked_deploy.deploy_checked(db, checked_deploy.OUTBOUND_NAT, rule_id, preview_token=approval.preview_token if approval else None,
                                                acknowledge=bool(approval and approval.acknowledge_management_risk), gate=gate)
     return _to_read(done.entity, done.hosts, done.entity.deployments)
+
+
+@router.get("/{rule_id}/firewall-twins")
+async def outbound_nat_firewall_twins(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Read-only hint next to the preview (RV30): the targets that hold the same outbound NAT rule already (it will be linked, not written a second time). Reads the firewalls, writes nothing."""
+    rule = await _load_rule(db, rule_id)
+    hosts = variables_service.applicable_hosts(_payload_for, rule, [h for h in effective_hosts(rule) if h.enabled])
+    return await firewall_twin_service.twins("outbound_nat", rule, hosts)
 
 
 @router.post("/{rule_id}/confirm", response_model=OutboundNatRead)

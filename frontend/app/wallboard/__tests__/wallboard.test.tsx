@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let held: string[] | null;
@@ -68,6 +68,9 @@ describe("wallboard page", () => {
     const pair = screen.getByRole("region", { name: "wallboard.ha.title" });
     expect(pair).toHaveTextContent("wallboard.ha.health.ok");
     expect(pair).toHaveTextContent("MASTER");
+    // both firewalls of the pair are rows of their own, each with its role (not one run-on line under the cluster name)
+    const rows = within(pair).getAllByRole("listitem").filter((li) => /^fw-[ab]/.test(li.textContent ?? ""));
+    expect(rows.map((li) => li.textContent)).toEqual(["fw-aMASTER", "fw-bBACKUP"]);
     expect(screen.getByRole("region", { name: "wallboard.updates.title" })).toHaveTextContent("fw-a");
     expect(calls.hostMaintenance).toHaveBeenCalledTimes(2);   // the two reachable firewalls, not the offline one
     expect(screen.queryByRole("button", { name: /save|delete|apply/i })).toBeNull();   // nothing here changes anything

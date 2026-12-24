@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ClipboardCheck, Eye, Keyboard, Undo2, XCircle } from "lucide-react";
 import { useLanguage } from "@/components/LanguageProvider";
 import { ApprovalExpiry, ApprovalStatusBadge, useSummaryText } from "@/components/ApprovalBits";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/Confirm";
@@ -25,6 +26,7 @@ import { ApprovalView, isOwnRequest, objectPage } from "@/lib/approvalView";
 import { CURSOR_CLASS, moveCursor } from "@/lib/ruleShortcuts";
 import { useBreakpoint } from "@/lib/useBreakpoint";
 import { usePermissions } from "@/lib/usePermissions";
+import { useRequestSeq } from "@/lib/useRequestSeq";
 
 const STATUSES = ["open", "approved", "executed", "failed", "rejected", "withdrawn", "expired", "stale"] as const;
 const WEEK_MS = 7 * 24 * 3600 * 1000;
@@ -48,6 +50,7 @@ export default function ApprovalsPage() {
   const [view, setView] = useState<ApprovalView | null>(null);
   const [rows, setRows] = useState<ApprovalRequest[] | null>(null);
   const [hosts, setHosts] = useState<Host[]>([]);
+  const [hostsLoaded, setHostsLoaded] = useState(false);       // until the firewall names are here the column shows a placeholder, not the start of an id (RV19 F-A4)
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
@@ -59,19 +62,23 @@ export default function ApprovalsPage() {
   const active: ApprovalView = view ?? (canDecide ? "waiting" : "mine");
 
   useEffect(() => { api.me().then((s) => setUsername(s.username)).catch(() => {}); }, []);
-  useEffect(() => { if (allowed) api.listHosts().then(setHosts).catch(() => {}); }, [allowed]);
+  useEffect(() => { if (allowed) api.listHosts().then(setHosts).catch(() => {}).finally(() => setHostsLoaded(true)); }, [allowed]);
 
+  const begin = useRequestSeq();      // the answer for "All" must not land after a switch to "Mine" (RV15a M12)
   const load = useCallback(async () => {
     if (!allowed) return;
+    const current = begin();
     try {
       const list = await api.listApprovals(active === "mine" ? { mine: true, limit: 200 } : { limit: 200 });
+      if (!current()) return;
       setRows(list);
       setError("");
     } catch (e) {
+      if (!current()) return;
       setError(errorMessage(e, "approvals.list.loadFailed"));
       setRows((prev) => prev ?? []);
     }
-  }, [active, allowed, errorMessage]);
+  }, [active, allowed, errorMessage, begin]);
 
   useEffect(() => { setRows(null); void load(); }, [load]);
   // The list follows the summary: asked again every minute and when the window gets the focus again (as the number in the menu).
@@ -100,7 +107,8 @@ export default function ApprovalsPage() {
     const now = Date.now();
     return {
       open: all.filter((r) => r.status === "open").length,
-      stale: all.filter((r) => r.status === "stale").length,
+      // RV21a: like "expired", only what is recent: an outdated request of two weeks ago is history, not a current problem (the filter still lists it)
+      stale: all.filter((r) => r.status === "stale" && now - new Date(r.decided_at ?? r.requested_at).getTime() < WEEK_MS).length,
       expired: all.filter((r) => r.status === "expired" && now - new Date(r.expires_at).getTime() < WEEK_MS).length,
     };
   }, [rows]);
@@ -150,12 +158,12 @@ export default function ApprovalsPage() {
       key: "status", header: t("approvals.list.col.status"), priority: "primary", sortable: true, sortValue: (r) => r.status,
       cell: (r) => (
         <span className="flex flex-wrap items-center gap-1">
-          <ApprovalStatusBadge status={r.status} />
+          <ApprovalStatusBadge status={r.status} routeKey={r.route_key} result={r.result} />
           {r.self_approved && <Badge tone="warning">{t("approvals.list.selfApproved")}</Badge>}
         </span>
       ),
     },
-    { key: "hosts", header: t("approvals.list.col.hosts"), priority: "high", cell: (r) => <span className="break-words">{hostLabel(r) || "—"}</span> },
+    { key: "hosts", header: t("approvals.list.col.hosts"), priority: "high", cell: (r) => (hostsLoaded || r.host_ids.length === 0 ? <span className="break-words">{hostLabel(r) || "—"}</span> : <span role="status" aria-label={t("common.loading")}><Skeleton className="h-4 w-20" aria-hidden="true" /></span>) },
     {
       key: "by", header: t("approvals.list.col.requester"), priority: "high", sortable: true, sortValue: (r) => r.requested_by_name,
       cell: (r) => <span className="break-words">{r.requested_by_name}</span>,

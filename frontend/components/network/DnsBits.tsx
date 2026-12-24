@@ -1,8 +1,8 @@
 "use client";
 
-// Small parts shared by the DNS view (DnsPanel: one firewall, DnsFleet: all firewalls), 1.44 (WP-12b).
+// Small parts shared by the DNS view (DnsPanel/DnsFrame: one firewall, DnsFleet: all firewalls), 1.44 (WP-12b).
 import { useLanguage } from "@/components/LanguageProvider";
-import { Badge, badgeToneClasses } from "@/components/ui/Badge";
+import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { ageParts, ageSeconds, readErrorKey } from "@/lib/dns";
@@ -67,24 +67,6 @@ export function Note({ children, tone = "neutral", testId }: { children: ReactNo
     <p className={clsx("px-5 py-4 text-sm", tone === "warning" ? "text-[rgb(var(--tone-warning-text))]" : "text-slate-500")} data-testid={testId}>
       {children}
     </p>
-  );
-}
-
-/** Chip that scrolls to a section of the page; the count is optional. */
-export function JumpChip({ target, label, count }: { target: string; label: string; count?: number }) {
-  return (
-    <button
-      type="button"
-      onClick={() => document.getElementById(target)?.scrollIntoView?.({ behavior: "smooth", block: "start" })}
-      className={clsx(
-        "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-sm hover:brightness-95",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 [@media(pointer:coarse)]:min-h-11",
-        badgeToneClasses.neutral
-      )}
-    >
-      {count !== undefined && <strong className="font-semibold tabular-nums">{count}</strong>}
-      <span>{label}</span>
-    </button>
   );
 }
 

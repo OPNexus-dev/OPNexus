@@ -83,6 +83,37 @@ def test_a_bulk_operation_counts_its_objects():
     assert summarize("c", [_step("requested"), _step("accepted", 1)])["entities"] == 1   # both steps name e1
 
 
+def test_rv6_a_baseline_set_for_one_firewall_is_not_and_one_more():
+    """RV6 (V1 U4): the request step names the firewall by the id in the path, the service step names the baseline: that is one object, not two."""
+    out = summarize("c", [
+        _step("requested", 0, kind="backup", action="baseline", entity_id="h1", entity_name=None, host_id="h1"),
+        _step("accepted", 1, kind="backup", action="baseline_set", entity_id="b1", entity_name="fw-4", host_id="h1", host_name="fw-4"),
+        _step("accepted", 2, kind="backup", action="baseline", entity_id="h1", entity_name=None, host_id="h1"),
+    ])
+    assert out["entities"] == 1 and out["entity_name"] == "fw-4"
+    # an operation that is about the firewall itself keeps its one object
+    assert summarize("c", [_step("requested", 0, kind="host", action="edit", entity_id="h1", entity_name=None, host_id="h1")])["entities"] == 1
+
+
+def test_rv7_b2_a_baseline_fix_of_one_object_is_not_and_one_more():
+    """RV6 B2: the fix writes one entry with the id of the fix as entity; that id is no second object next to the object that was fixed."""
+    out = summarize("c", [
+        _step("requested", 0, kind="backup", action="fix", entity_id="h1", entity_name=None, host_id="h1"),
+        _step("pending", 1, kind="port_forward", action="deploy", entity_id="pf1", entity_name="RV6 pf test", host_id="h1", host_name="fw-4"),
+        _step("partial", 2, kind="backup", action="baseline.fix", entity_id="fix-1", entity_name=None, host_id="h1", host_name="fw-4"),
+        _step("accepted", 3, kind="backup", action="fix", entity_id="h1", entity_name=None, host_id="h1"),
+    ])
+    assert out["entities"] == 1 and out["entity_name"] == "RV6 pf test"
+    # two fixed objects are still two
+    two = summarize("c", [
+        _step("requested", 0, kind="backup", action="fix", entity_id="h1", entity_name=None, host_id="h1"),
+        _step("pending", 1, kind="port_forward", action="deploy", entity_id="pf1", entity_name="A", host_id="h1", host_name="fw-4"),
+        _step("pending", 2, kind="one_to_one", action="deploy", entity_id="o1", entity_name="B", host_id="h1", host_name="fw-4"),
+        _step("ok", 3, kind="backup", action="baseline.fix", entity_id="fix-1", entity_name=None, host_id="h1", host_name="fw-4"),
+    ])
+    assert two["entities"] == 2
+
+
 def test_a_batch_of_network_changes_counts_its_written_rows_and_not_the_firewall_and_the_batch_itself():
     """1.46: "and 4 more" for a batch of 3 rows: the request step names the firewall (host id from the path) and the batch event names the batch."""
     steps = [
@@ -210,3 +241,44 @@ def test_the_sync_of_the_kea_configuration_is_named_by_its_own_step_not_by_the_l
     # any other restart keeps the word of the request
     plain = summarize("c", [_step("requested", 0, kind="host", action="restart", entity_id="h", entity_name=None), _step("success", 1, kind="host", action="restart", entity_name="unbound")])
     assert plain["action"] == "restart"
+
+
+# --- RV21a F-13: the roll-out row follows the later confirmation / take-back -------------------------------------------------
+def test_settled_result_reads_the_later_entry_of_the_same_object_and_firewall():
+    from app.services.audit_group_service import settled_result
+    own = [_step("requested", 0), _step("pending", 1, host_id="h1")]
+    assert settled_result(own, [_step("success", 5, host_id="h1", action="confirm")]) == "success"
+    assert settled_result(own, [_step("removed", 5, host_id="h1", action="rollback")]) == "removed"
+    assert settled_result(own, [_step("reverted", 5, host_id="h1", action="rollback")]) == "reverted"
+    assert settled_result(own, []) is None                                                       # still waiting
+    assert settled_result(own, [_step("success", 5, host_id="h2")]) is None                       # another firewall
+    assert settled_result(own, [_step("success", 5, host_id="h1", entity_id="other")]) is None   # another object
+    assert settled_result(own, [_step("success", 0, host_id="h1")]) is None                       # not later
+    assert settled_result(own, [_step("pending", 5, host_id="h1"), _step("success", 9, host_id="h1")]) is None   # rolled out anew: the next one waits
+    two = [_step("pending", 1, host_id="h1"), _step("pending", 1, host_id="h2")]
+    assert settled_result(two, [_step("success", 5, host_id="h1")]) is None                       # one of two firewalls is still waiting
+    assert settled_result(two, [_step("success", 5, host_id="h1"), _step("reverted", 6, host_id="h2")]) == "reverted"
+
+
+@pytest.mark.asyncio
+async def test_a_confirmed_roll_out_is_not_shown_as_waiting_and_not_found_by_the_pending_filter(client):
+    base = datetime.now(timezone.utc) - timedelta(minutes=30)
+    host = {"host_id": "h1", "host_name": "fw1"}
+    rolled = await _operation([("requested", {}), ("pending", host), ("accepted", {})], base=base, entity_id="obj-1")
+    waiting = await _operation([("requested", {}), ("pending", host), ("accepted", {})], base=base + timedelta(minutes=1), entity_id="obj-2")
+    confirm = await _operation([("requested", {}), ("success", host), ("accepted", {})], base=base + timedelta(minutes=10), entity_id="obj-1", action="confirm")
+    page = (await client.get("/api/audit", params={"group": "operation"})).json()
+    items = {i["correlation_id"]: i for i in page["items"]}
+    assert items[rolled]["result"] == "success" and items[confirm]["result"] == "success" and items[waiting]["result"] == "pending"
+    pending = (await client.get("/api/audit", params={"group": "operation", "status": "pending"})).json()
+    assert [i["correlation_id"] for i in pending["items"]] == [waiting] and pending["total"] == 1
+
+
+@pytest.mark.asyncio
+async def test_an_automatically_taken_back_roll_out_reads_as_taken_back(client):
+    base = datetime.now(timezone.utc) - timedelta(minutes=30)
+    host = {"host_id": "h1", "host_name": "fw1"}
+    rolled = await _operation([("requested", {}), ("pending", host), ("accepted", {})], base=base, entity_id="obj-3")
+    await _operation([("requested", host), ("removed", host)], base=base + timedelta(minutes=12), actor="system:rollback", entity_id="obj-3", action="rollback")
+    items = {i["correlation_id"]: i for i in (await client.get("/api/audit", params={"group": "operation"})).json()["items"]}
+    assert items[rolled]["result"] == "removed"

@@ -37,18 +37,31 @@ def _hidden_by_place(el: Element, parents: dict) -> bool:
     return False
 
 
+def _mark(salt: bytes, text: str) -> str:
+    # Salted per diff: both sides of one diff share the salt (so a change shows), but the value cannot be
+    # looked up in a dictionary or compared across hosts/requests.
+    return "‹" + hmac.new(salt, text.encode(), hashlib.sha256).hexdigest()[:12] + "›"
+
+
+def _secret_name(name: str) -> bool:
+    return bool(_SECRET.search(name)) and not _HARMLESS_SUFFIX.search(name)
+
+
 def _redact(root: Element, salt: bytes) -> None:
     parents = {child: parent for parent in root.iter() for child in parent}
     for el in root.iter():
         if len(el) == 0 and el.text and el.text.strip():
             text = el.text.strip()
-            if (_SECRET.search(el.tag) and not _HARMLESS_SUFFIX.search(el.tag)) or len(text) > _BLOB or _hidden_by_place(el, parents):
-                # Salted per diff: both sides of one diff share the salt (so a change shows), but the value cannot be
-                # looked up in a dictionary or compared across hosts/requests.
-                el.text = "‹" + hmac.new(salt, text.encode(), hashlib.sha256).hexdigest()[:12] + "›"
+            if _secret_name(el.tag) or len(text) > _BLOB or _hidden_by_place(el, parents):
+                el.text = _mark(salt, text)
+        for name, value in list(el.attrib.items()):  # attributes are hidden by the same rules as leaves (A-1)
+            if value and (_secret_name(name) or len(value) > _BLOB):
+                el.set(name, _mark(salt, value))
 
 
-def normalise(xml_bytes: bytes, salt: bytes) -> list[str]:
+def parse_redacted(xml_bytes: bytes, salt: bytes) -> Element:
+    """The parsed configuration (defusedxml) without the volatile ``revision`` block and with every secret/blob leaf replaced by its mark.
+    Shared with ``config_sections`` so that there is one place that decides what is secret."""
     if not xml_bytes.strip() or len(xml_bytes) > MAX_BYTES:
         raise InvalidConfig("leer oder zu groß")
     try:
@@ -60,14 +73,23 @@ def normalise(xml_bytes: bytes, salt: bytes) -> list[str]:
     for volatile in root.findall("revision"):
         root.remove(volatile)
     _redact(root, salt)
+    return root
+
+
+def normalise(xml_bytes: bytes, salt: bytes) -> list[str]:
+    root = parse_redacted(xml_bytes, salt)
     indent(root, space="  ")
     return tostring(root, encoding="unicode").splitlines()
+
+
+# The two header lines of the text diff carry fixed ASCII labels, not a word of one language: the web interface writes them in the language of the page.
+OLD_LABEL, NEW_LABEL = "old", "new"
 
 
 def diff(old: bytes, new: bytes) -> dict:
     salt = os.urandom(16)
     a, b = normalise(old, salt), normalise(new, salt)
-    lines = list(difflib.unified_diff(a, b, "älter", "neuer", lineterm="", n=2))
+    lines = list(difflib.unified_diff(a, b, OLD_LABEL, NEW_LABEL, lineterm="", n=2))
     added = sum(1 for l in lines if l.startswith("+") and not l.startswith("+++"))
     removed = sum(1 for l in lines if l.startswith("-") and not l.startswith("---"))
     return {"identical": not lines, "added": added, "removed": removed, "truncated": len(lines) > MAX_LINES, "lines": lines[:MAX_LINES]}

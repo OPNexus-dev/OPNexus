@@ -15,6 +15,9 @@ Field names verified against OPNsense core source before use, not guessed:
   own _build_payload (search response and write payload agree here since
   neither model nests source/destination).
 
+- NPTv6 (1.47): flat "description"/"interface"/"source_net"/"destination_net"/"trackif" (NptController, S0 result in
+  docs/PLAN-1.47-DESIGN-B6.md; up to 25.7 the search lacks "interface", npt_service.list_rules completes it).
+
 Only the "rules" key (user-managed) is compared — "automatic_rules" are
 OPNsense-internal, host/interface-specific, and would produce false-positive
 drift if compared across hosts (see nat_live_service.py's own docstring).
@@ -38,6 +41,16 @@ def one_to_one_fingerprint(row: dict) -> str:
     ))
 
 
+def npt_fingerprint(row: dict) -> str:
+    """NPTv6 (1.47, B-6): the fields of the central rule that make a rule the same rule; the copy of LiveNatDrift.tsx must say the same."""
+    return "|".join(str(row.get(key, "")) for key in ("description", "interface", "source_net", "destination_net", "trackif"))
+
+
+async def _search_npt(host: OpnsenseHost) -> dict:
+    from app.services import npt_service     # rows of every version completed with interface and log (npt_service.list_rules)
+    return {"rows": await npt_service.list_rules(host)}
+
+
 def outbound_nat_fingerprint(row: dict) -> str:
     return "|".join(str(row.get(key, "")) for key in (
         "description", "interface", "protocol", "source_net", "source_port",
@@ -48,6 +61,7 @@ def outbound_nat_fingerprint(row: dict) -> str:
 _SPECS = {
     "port_forward": (opnsense_client.search_port_forward_rules, port_forward_fingerprint),
     "one_to_one": (opnsense_client.search_one_to_one_rules, one_to_one_fingerprint),
+    "npt": (_search_npt, npt_fingerprint),
     "outbound_nat": (opnsense_client.search_outbound_nat_rules, outbound_nat_fingerprint),
 }
 

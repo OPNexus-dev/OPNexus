@@ -59,6 +59,8 @@ def _security_event(parts: list[str], method: str) -> dict:
     tail = parts[-1]
     if parts[1] == "auth":
         action = "/".join(parts[2:])
+    elif method == "POST" and parts[1] == "approvals" and len(parts) == 2:
+        action = "approval_requested"          # filing a request for an approval (R1-5): not a "create" of anything
     elif method == "DELETE":
         action = "delete"
     elif ids and not _is_uuid(tail):
@@ -96,6 +98,18 @@ def _role_denial(role: str, method: str, entry, role_perms: frozenset[str], verd
         if perm.tier == "deploy":
             return ErrorCode.DEPLOY_NEEDS_ADMIN, "Ausrollen nur durch Administratoren (Aufgabentrennung)", 403
     return ErrorCode.PERMISSION_MISSING, f"Recht fehlt: {entry.permission}", 403
+
+
+def _denial_params(code: ErrorCode, entry) -> dict:
+    """The words a refusal needs: the missing permission (PERMISSION_MISSING), and for a read-only account whether only the Admin role helps (an admin-only function, the raw
+    backup download) or the account just lacks the right this call needs (RV6: the text names that right, not a role that is higher than necessary)."""
+    if code is ErrorCode.PERMISSION_MISSING:
+        return {"permission": entry.permission}
+    if code is ErrorCode.READ_ONLY_ACCESS:
+        perm = permissions.BY_NAME.get(entry.permission or "")
+        only_admin = perm is None or perm.admin_only or entry.permission == "backups.download"
+        return {"admin_only": "true" if only_admin else "false", "permission": entry.permission or ""}
+    return {}
 
 
 async def _operation_id(parts: list[str]) -> str:
@@ -159,13 +173,17 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         )
             if user is not None:
                 parts = request.url.path.strip("/").split("/")
-                kinds = {"rules": "rule", "aliases": "alias", "port-forward": "port_forward", "one-to-one": "one_to_one", "outbound-nat": "outbound_nat", "hosts": "host", "users": "user", "system": "system", "backups": "backup", "maintenance-windows": "maintenance_window", "groups": "group", "config": "config", "roles": "role", "blueprints": "blueprint", "blueprint-runs": "blueprint_run"}
+                kinds = {"rules": "rule", "aliases": "alias", "port-forward": "port_forward", "one-to-one": "one_to_one", "npt": "npt", "ids": "ids_profile", "categories": "category", "fw-accounts": "fw_account", "fw-groups": "fw_group", "outbound-nat": "outbound_nat", "hosts": "host", "users": "user", "system": "system", "backups": "backup", "maintenance-windows": "maintenance_window", "groups": "group", "config": "config", "roles": "role", "blueprints": "blueprint", "blueprint-runs": "blueprint_run", "plugin-jobs": "plugin_job", "report-schedules": "report_schedule", "setting-rollouts": "setting_rollout"}
                 writing = request.method in ("POST", "PUT", "PATCH", "DELETE")
                 if len(parts) > 1 and parts[1] in _SECURITY_KINDS:
                     event = {**_security_event(parts, request.method), "details": {"method": request.method, "path": request.url.path}}
                     kind = event["kind"]
                 else:
                     kind = kinds.get(parts[1]) if len(parts) > 1 else None
+                    if kind == "ids_profile" and len(parts) > 2 and parts[2] == "profiles":
+                        parts = parts[:2] + parts[3:]          # /api/ids/profiles/{id}/deploy reads like /api/npt/{id}/deploy
+                    elif kind == "ids_profile" and len(parts) > 2 and parts[2] == "rollouts":
+                        kind, parts = "ids_rollout", parts[:2] + parts[3:]       # /api/ids/rollouts/{id}/start reads like /api/setting-rollouts/{id}/start
                     if len(parts) > 2 and parts[1] == "settings":
                         kind = "settings"  # where OPNexus stores/sends things (own prefs at /api/settings stay unaudited)
                     action = ("delete" if request.method == "DELETE" else parts[-1] if len(parts) > 3 else "edit" if request.method in ("PUT", "PATCH") else "create")
@@ -173,7 +191,22 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     event = {"kind": kind, "action": action, "entity_id": entity,
                              "host_id": parts[2] if kind == "host" and len(parts) > 2 else None,
                              "details": {"method": request.method, "path": request.url.path}}
-                tracked = kind and writing and not request.url.path.endswith(("/preview", "/carp-preview", "/revisions", "/import/plan"))
+                    if kind == "host" and len(parts) > 3 and parts[3] == "baseline":
+                        if request.method == "DELETE":
+                            event["action"] = "baseline_off"   # RV7 B3: ending a baseline reads "Baseline ended", not "Delete" (which sounds like deleting the firewall)
+                        kind = event["kind"] = "backup"        # RV6 (V1 U4): "Compare now" / set / end of a baseline is filed with the backups and baselines, not under host maintenance
+                    elif kind == "host" and request.method == "POST" and len(parts) == 4 and parts[3] == "backups":
+                        kind = event["kind"] = "backup"        # RV7 A1: "Back up now" is filed with the backups and baselines like "Compare now" and "Download"
+                # A path that matches no route (a typo, a probe) is answered 404 and is not an entry: otherwise anybody signed in could fill the audit trail with
+                # rows of a kind the pages read (late review L4). Refused calls to real routes (entry is not None) are written below as before.
+                tracked = kind and writing and entry is not None and not request.url.path.endswith(("/preview", "/carp-preview", "/revisions", "/import/plan", "/network/exists"))
+                # Asking for the permission of a secret action (POST .../secret-tickets) WITHOUT an approval claim is only the check "does this need a permission?": the interface
+                # makes it each time it opens the request dialog, and nothing is granted or changed. Only the call the executor makes for an approved request (it carries the
+                # claim) is an entry ("permission granted"). A refused attempt (no right) is still written below.
+                quiet_check = bool(tracked) and request.method == "POST" and request.url.path.startswith("/api/fw-accounts/") \
+                    and request.url.path.endswith("/secret-tickets") and not request.headers.get("x-opnexus-approval")
+                if request.url.path == "/api/settings/dashboard":
+                    tracked = False  # the own dashboard layout is a display setting like the theme (A-15): no audit entry; a default for others is audited by its route
 
                 if entry is not None and not verdict.allowed:
                     code, message, status_code = _role_denial(user.role, request.method, entry, role_perms, verdict)
@@ -186,7 +219,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                             await audit_service.persist(**denied, status="denied", message=message)
                         finally:
                             audit_service.context.reset(ctx)
-                    return JSONResponse(status_code=status_code, content={"detail": {"code": code.value, "params": ({"permission": entry.permission} if code is ErrorCode.PERMISSION_MISSING else {})}})
+                    return JSONResponse(status_code=status_code, content={"detail": {"code": code.value, "params": _denial_params(code, entry)}})
                 request.state.user = user
                 request.state.permissions = held
                 request.state.role_permissions = role_perms
@@ -196,23 +229,28 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 token = audit_service.context.set({"actor": actor, "id": await _operation_id(parts), "action": event["action"], "user_id": str(user.id),
                                                    "permissions": held, "approval_claim": request.headers.get("x-opnexus-approval")})
                 try:
-                    if tracked:
+                    if tracked and not quiet_check:
                         await audit_service.persist(**event, status="requested")
                     response = await call_next(request)
-                    if tracked:
+                    if tracked and not quiet_check:
                         # A VPN change has no deployment row of its own: the request entry carries what was acknowledged (R12b-2).
                         done = audit_service.context.get() or {}
                         acknowledged, approval = done.get("management_ack"), done.get("approval")
                         capacity = done.get("capacity")      # the numbers of an alias rollout near or over the table limit (R19)
                         exempt = done.get("approval_exempt")   # the rule cleanup ran although the approval duty applies to the firewall (R18)
                         extra = {**({"management_ack": acknowledged} if acknowledged else {}), **({"capacity": capacity} if capacity else {}),
-                                 **({"approval": approval} if approval else {}), **({"approval_exempt": exempt} if exempt else {})}
+                                 **({"approval": approval} if approval else {}), **({"approval_exempt": exempt} if exempt else {}),
+                                 **({"test_target": done["test_target"]} if done.get("test_target") else {})}     # RV2-1: where a notification test went (host:port only)
+                        # A call that waits for the approval of a second person (APPROVAL_REQUIRED) is not a rejection: its own word, a neutral badge in the audit list.
+                        held = response.status_code == 409 and bool(done.get("approval_required"))
+                        # A secret action turned away by a rule (no permission yet, an HA receiver) was not "rejected" by anybody: "refused".
+                        refused = response.status_code == 409 and bool(done.get("refused_by_rule"))
                         await audit_service.persist(**{**event, "details": {**event["details"], **extra}},
-                                                    status="accepted" if response.status_code < 400 else "rejected",
+                                                    status="accepted" if response.status_code < 400 else "awaiting_approval" if held else "refused" if refused else "rejected",
                                                     message=f"HTTP {response.status_code}")
                     return response
                 except Exception:
-                    if tracked:
+                    if tracked and not quiet_check:
                         await audit_service.persist(**event, status="interrupted", message="Anfrage nicht abgeschlossen; Zustand vor Wiederholung prüfen.")
                     raise
                 finally:

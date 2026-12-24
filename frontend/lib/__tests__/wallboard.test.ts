@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { DashboardHost, NotificationProblem } from "@/lib/api";
 import de from "@/lib/i18n/de.json";
 import en from "@/lib/i18n/en.json";
+import { translate, type Language } from "@/lib/i18n";
 import {
-  afterLoginTarget, fitCount, freshness, isSessionEnd, knownProblemTypes, nextDelay, problemSeverity, summarizeClusters, summarizeFleet, summarizeProblems,
+  afterLoginTarget, alarmRows, problemText, fitCount, freshness, isSessionEnd, knownProblemTypes, nextDelay, problemSeverity, summarizeClusters, summarizeFleet, summarizeProblems,
   WALLBOARD_FAST_MS, WALLBOARD_MAX_BACKOFF_MS, WALLBOARD_STALE_AFTER_MISSES,
 } from "@/lib/wallboard";
 
@@ -120,5 +121,39 @@ describe("how many rows fit", () => {
   it("never goes below zero and never above the number of rows", () => {
     expect(fitCount(20, [100, 200], 32)).toBe(0);
     expect(fitCount(10_000, [100, 200], 32)).toBe(2);
+  });
+});
+
+describe.each<Language>(["en", "de"])("the alarm rows of the wallboard (%s)", (language) => {
+  const t = (key: string, params?: Record<string, string | number>) => translate(language, key, params);
+  const off = (id: string) => problem({ id, problem_type: "approvals_disabled", context: { switched_off: true, weakened: ["switched_off"], changed_by: "a" } });
+  const weaker = (id: string, areas: string[]) => problem({ id, problem_type: "approvals_disabled", context: { switched_off: false, weakened: ["areas_removed"], areas_removed: areas } });
+
+  it("names what was taken out of the approval duty instead of calling it switched off (U4 U4)", () => {
+    const one = problemText(t, weaker("a", ["policy"]));
+    expect(one).toContain(t("approvals.settings.area.policy"));
+    expect(one).not.toBe(problemText(t, off("b")));
+    expect(problemText(t, weaker("a", ["policy", "vpn"]))).toContain(t("approvals.settings.area.vpn"));
+    // many kinds are counted, not listed
+    expect(problemText(t, weaker("a", ["policy", "vpn", "network", "ids"]))).toContain("4");
+    expect(problemText(t, weaker("a", ["policy", "vpn", "network", "ids"]))).not.toContain(t("approvals.settings.area.vpn"));
+    expect(problemText(t, off("b"))).toBe(t("wallboard.problem.approvals_disabled"));
+    expect(problemText(t, problem({ problem_type: "host_offline" }))).toBe(t("wallboard.problem.host_offline"));
+  });
+
+  it("never shows a raw code: an unknown weakening code is left out", () => {
+    const text = problemText(t, problem({ problem_type: "approvals_disabled", context: { switched_off: false, weakened: ["something_new", "self_approval"] } }));
+    expect(text).not.toContain("something_new");
+    expect(text).not.toContain("wallboard.weakened");
+    expect(text).toContain(t("wallboard.weakened.self_approval"));
+  });
+
+  it("collapses alarms that read the same into one row with a count and keeps different ones apart", () => {
+    const ordered = summarizeProblems([off("1"), off("2"), off("3"), weaker("4", ["policy"]), weaker("5", ["policy"]), problem({ id: "6", problem_type: "host_offline", context: { host_name: "fw-a" } }), problem({ id: "7", problem_type: "host_offline", context: { host_name: "fw-b" } })]).ordered;
+    const rows = alarmRows(t, ordered);
+    expect(rows).toHaveLength(4);
+    expect(rows.find((r) => r.text === t("wallboard.problem.approvals_disabled"))?.count).toBe(3);
+    expect(rows.filter((r) => r.problem.problem_type === "host_offline").map((r) => r.count)).toEqual([1, 1]);
+    expect(new Set(rows.map((r) => r.key)).size).toBe(rows.length);
   });
 });

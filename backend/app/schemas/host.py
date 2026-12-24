@@ -81,9 +81,11 @@ class HostRead(BaseModel):
     cluster_name: str | None
     policy_hierarchy_group_id: uuid.UUID | None = None
     created_at: datetime
-    status: Literal["online", "offline", "disabled"]
+    status: Literal["online", "offline", "disabled", "unknown"]    # "unknown": the list did not wait for this firewall (no answer yet, no earlier one)
     carp_status: str | None = None
     status_detail: str | None = None
+    # CARP maintenance mode of the firewall (the planned handover keeps it on); the host list says "handed over on purpose" with it. From the status snapshot, no extra call.
+    carp_maintenance_mode: bool = False
     # Fingerprint of what can be edited (R23): send it back as ``expected_version`` so a save over someone else's change is refused.
     version: str = ""
 

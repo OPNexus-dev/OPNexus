@@ -19,11 +19,12 @@ export interface UndoChange {
   fields: Record<string, string>;
 }
 
-/** The kinds of the DNS and DHCP strand: only these can be undone here (B9). Other kinds wire the network and have their own care. */
+/** The kinds of the DNS and DHCP strand and the system rows (tunables, log targets): only these can be undone here (B9). Other kinds wire the network and have their own care. */
 export const UNDO_KINDS: ReadonlySet<NetworkKind> = new Set<NetworkKind>([
   "dns_host", "dns_forward", "dns_dot", "dhcp_host", "dhcp_range", "kea_subnet", "kea_reservation", "kea_option", "dnsmasq_option", "dnsmasq_boot", "dnsmasq_tag",
   "dns_host_alias", "dns_acl", "dnsmasq_domain", "unbound_settings", "dnsmasq_settings", "kea_settings", "kea_peer", "kea_ctrl_agent", "kea_ddns",
   "dhcrelay_relay", "dhcrelay_dest",      // 1.46 V3a: not part of a batch (D6), but taken back one change at a time
+  "tunable", "syslog_destination",        // 1.47 B-5: the system rows (own tunables, log targets) are plain objects; the counter-change goes through the same protection rules
 ]);
 
 /**
@@ -121,4 +122,18 @@ export function undoRefusalText(t: (key: string, params?: Record<string, string>
   const row = e.params?.row;
   const text = t(`network.undo.refused.${reason}`, { fields: String(e.params?.fields ?? "") });
   return typeof row === "number" ? `${t("network.undo.refusedRow", { row: String(row + 1) })} ${text}` : text;
+}
+
+/** Runs a change with the history entry it takes back (`undoOf`). The marker is an extra (it keeps "Undo" from being offered twice); a change that is the right counter-change
+ *  in substance but not byte for byte what the server worked out (`marker_mismatch`, `bad_marker`) is still written, without the marker: the person asked for the undo and
+ *  must not be left with an error for the sake of a mark in the history (RV30). Any other refusal (`already_undone`, ...) is passed on. */
+export async function runMarked<T>(run: (undoOf?: string) => Promise<T>, undoOf?: string): Promise<T> {
+  if (!undoOf) return run();
+  try {
+    return await run(undoOf);
+  } catch (error) {
+    const e = error as { code?: string; params?: Record<string, unknown> } | null;
+    if (e?.code === "NETWORK_UNDO_REFUSED" && (e.params?.reason === "marker_mismatch" || e.params?.reason === "bad_marker")) return run();
+    throw error;
+  }
 }

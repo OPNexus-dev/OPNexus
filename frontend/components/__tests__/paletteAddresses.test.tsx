@@ -37,3 +37,24 @@ describe("the command palette: address hits", () => {
     expect(within(dialog).getAllByRole("button").some((b) => b.textContent?.includes("192.0.2.120 rule") && b.textContent?.includes("pass") && !b.textContent?.includes("addresses.source"))).toBe(true);
   });
 });
+
+// A-16: the sub-pages of DNS and DHCP are not in the menus, but the search finds them (by their name and by what is on them).
+describe("the command palette: sub-pages of DNS and DHCP", () => {
+  it.each([
+    ["Relay", "network-dhcp-service"],
+    ["Reservierung", "network-dhcp-assignments"],
+    ["Split-Brain", "network-dhcp-ha"],
+    ["Diagnose", "network-dns-diagnostics"],
+    ["Blocklist", "network-dns-access"],
+    ["DNSSEC", "network-dns-settings"],
+    ["Alle Firewalls", "network-dns-fleet"],
+  ])("finds the page for %s", async (query, key) => {
+    s.hits = [];
+    setViewport(1440);
+    render(<CommandPalette />);
+    act(() => { window.dispatchEvent(new Event(OPEN_COMMAND_PALETTE_EVENT)); });
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: query } });
+    await waitFor(() => expect(within(dialog).getAllByRole("button").some((b) => b.textContent?.includes(`nav.items.${key}`))).toBe(true));
+  });
+});

@@ -1,4 +1,5 @@
 import type { Rule, RuleCreate } from "@/lib/api";
+import { categoryIdsOf } from "@/lib/categoryAssign";
 
 /** A rule with a change waiting for confirmation (or a failed rollback) cannot be edited: the server refuses it. */
 export function isRuleLocked(rule: Rule): boolean {
@@ -11,7 +12,8 @@ export function ruleToCreate(rule: Rule, over: Partial<RuleCreate> = {}): RuleCr
     description: rule.description, interface: rule.interface, direction: rule.direction, ipprotocol: rule.ipprotocol, protocol: rule.protocol,
     action: rule.action, source_net: rule.source_net, source_port: rule.source_port, destination_net: rule.destination_net,
     destination_port: rule.destination_port, enabled: rule.enabled, log: rule.log, placement: rule.placement,
-    target_host_ids: [...rule.target_host_ids], target_group_ids: [...rule.target_group_ids], ...over,
+    target_host_ids: [...rule.target_host_ids], target_group_ids: [...rule.target_group_ids],
+    category_ids: categoryIdsOf(rule), ...over,   // null stays null: a rule that does not manage its categories must not start to ("enable" in bulk changes nothing else)
   };
 }
 

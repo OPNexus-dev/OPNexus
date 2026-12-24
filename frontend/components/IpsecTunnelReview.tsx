@@ -7,13 +7,20 @@ import { ManagementGuardHint, ManagementGuardState, NO_GUARD, guardAcknowledged,
 import { api, IpsecPreview, IpsecTunnel, IpsecTunnelBase, IpsecTunnelRevision } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { Button } from "@/components/ui/Button";
+import { useCan } from "@/lib/usePermissions";
+import { WriteLock } from "@/components/ui/WriteLock";
 import { Modal } from "@/components/ui/Modal";
+import { deployToast } from "@/lib/deployOutcome";
 import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/components/LanguageProvider";
+import { KeyBlockedNotice } from "@/components/vpn/KeyBlockedNotice";
+import { missingKeysIpsec } from "@/lib/vpnForm";
 import { AlertTriangle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { Loading } from "@/components/ui/Loading";
+import { vpnFieldLabel, vpnValue } from "@/lib/vpnReviewLabels";
+import { reviewActionClass } from "@/lib/firewallTwins";
 // Hard-to-miss, non-breezy warning shown before every apply action — exact
 // wording from the feature plan. This is deliberately NOT a toast: the
 // user must actively arm the push (see `armed` below) before the API call
@@ -43,8 +50,9 @@ export function IpsecTunnelReview({ tunnel, mode, onClose, onDeployed, onRestore
   const toast = useToast();
   const { t, ts, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
-  const approval = useApproval();
-  const needsApproval = approval.requires(plan?.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id));
+  const approval = useApproval({ onAsk: () => setBusy(false) });
+  const canDeploy = useCan("vpn.deploy");
+  const needsApproval = approval.requires(plan?.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id), "vpn");
 
   useEffect(() => {
     let active = true;
@@ -69,9 +77,9 @@ export function IpsecTunnelReview({ tunnel, mode, onClose, onDeployed, onRestore
       if (out.pending) { setArmed(false); return; }
       const done = out.value;
       if (done.declined) return;
-      toast.show(t("review.tunnel.deployed", { name: tunnel.description }), "success"); onDeployed();
+      deployToast(toast, t, t("review.tunnel.deployed", { name: tunnel.description }), done.value); onDeployed();
     }
-    catch (e) { setError(errorMessage(e, "review.pushFailed")); setPlan(null); setArmed(false); }
+    catch (e) { setError(errorMessage(e, "review.pushFailed")); setPlan(null); setArmed(false); onChanged(); }
     finally { setBusy(false); }
   }
 
@@ -107,22 +115,23 @@ export function IpsecTunnelReview({ tunnel, mode, onClose, onDeployed, onRestore
       {plan.warnings.filter(w => w !== NO_ROLLBACK_WARNING).map(w => <p key={w} className="rounded-lg bg-flame-50 p-3 text-sm text-flame-800">{ts(w)}</p>)}
       {plan.hosts.length === 0 && <div className="space-y-2"><p className="text-sm text-slate-500">{t("review.tunnel.noTargets")}</p><Button onClick={() => onRestore(tunnel)}>{t("review.assignTargets")}</Button></div>}
       {plan.hosts.map(h => <div key={h.host_id} className="rounded-xl border border-slate-200 p-3">
-        <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{h.host_name}</strong><span className="text-sky-700">{t(`review.actions.${h.action}`)}</span></div>
+        <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{h.host_name}</strong><span className={reviewActionClass(h.action)}>{t(`review.actions.${h.action}`)}</span></div>
         {h.message && <p className="mt-2 break-words text-sm text-red-700">{ts(h.message)}</p>}
-        {h.can_remove && <Button className="mt-3" variant="danger" disabled={busy || loading} onClick={() => removeTarget(h)}>{t("review.removeFromHost")}</Button>}
+        {h.can_remove && <WriteLock permission="vpn.deploy"><Button className="mt-3" variant="danger" disabled={busy || loading || !canDeploy} onClick={() => removeTarget(h)}>{t("review.removeFromHost")}</Button></WriteLock>}
         {h.action === "disabled" && <p className="mt-2 text-sm text-slate-500">Host ist deaktiviert.</p>}
         {h.changes.length > 0 && h.action !== "disabled" && <table className="mt-3 w-full table-fixed text-left text-xs"><thead><tr className="text-slate-400"><th className="w-1/3">{t("review.colField")}</th><th>{t("review.colBefore")}</th><th>{t("review.colDraft")}</th></tr></thead><tbody>
-          {h.changes.map(c => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-2 pr-2">{ts(c.field)}</td><td className="break-words pr-2 text-slate-500">{String(c.before ?? "—")}</td><td className="break-words text-blue-800">{String(c.after ?? "—")}</td></tr>)}
+          {h.changes.map(c => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-2 pr-2">{vpnFieldLabel(t, "ipsec", c.field, ts)}</td><td className="break-words pr-2 text-slate-500">{vpnValue(t, c.field, c.before)}</td><td className="break-words text-blue-800">{vpnValue(t, c.field, c.after)}</td></tr>)}
         </tbody></table>}
       </div>)}
+      <KeyBlockedNotice missing={missingKeysIpsec(tunnel)} />
       {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
       {plan.can_deploy && <ManagementGuardHint kind="vpn" strict check={() => api.ipsecManagementCheck(tunnel.id)} checkKey={`${tunnel.id}:${plan.token}`} onChange={onGuard} />}
-      {plan.can_deploy && !armed && <Button variant="danger" disabled={busy || loading || guardPending(guard)} onClick={() => setArmed(true)}>{t("review.armWarning")}</Button>}
+      {plan.can_deploy && !armed && <WriteLock permission="vpn.deploy"><Button variant="danger" disabled={busy || loading || guardPending(guard) || !canDeploy} onClick={() => setArmed(true)}>{t("review.armWarning")}</Button></WriteLock>}
       {plan.can_deploy && armed && <div className="space-y-2 rounded-xl border-2 border-red-300 bg-red-50 p-4">
         <p className="text-sm font-medium text-red-800">{t("review.armSure")}</p>
         <div className="flex gap-2">
           <Button variant="ghost" disabled={busy} onClick={() => setArmed(false)}>{t("common.cancel")}</Button>
-          <Button variant="danger" disabled={busy || guardPending(guard)} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : "review.yesDeploy")}</Button>
+          <WriteLock permission="vpn.deploy"><Button variant="danger" disabled={busy || guardPending(guard) || !canDeploy} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : "review.yesDeploy")}</Button></WriteLock>
         </div>
       </div>}
     </div>}

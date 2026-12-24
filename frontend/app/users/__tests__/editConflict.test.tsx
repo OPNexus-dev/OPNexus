@@ -102,3 +102,34 @@ describe("Account role change (R23)", () => {
     expect(role.value).toBe("admin");
   });
 });
+
+describe("RV15a N13: the role is saved, the password reset fails", () => {
+  it("the second 'Save' neither sends the role again nor the old version: only the password is retried", async () => {
+    m.updateUserRole.mockResolvedValue(user("v2", "operator"));
+    m.resetUserPassword.mockRejectedValueOnce(new ApiError(400, "weak", "PASSWORD_TOO_WEAK")).mockResolvedValue(user("v2", "operator"));
+    const role = await openEdit();
+    fireEvent.change(role, { target: { value: "operator" } });
+    fireEvent.change(screen.getByPlaceholderText("users.keepPassword"), { target: { value: "correct horse battery" } });
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(m.resetUserPassword).toHaveBeenCalledTimes(1));
+    await screen.findByText(/err:PASSWORD_TOO_WEAK/);
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(m.resetUserPassword).toHaveBeenCalledTimes(2));
+    expect(m.updateUserRole).toHaveBeenCalledTimes(1);
+  });
+
+  it("a role changed again after the failed reset is sent with the version the first save returned", async () => {
+    m.updateUserRole.mockResolvedValueOnce(user("v2", "operator")).mockResolvedValue(user("v3", "admin"));
+    m.resetUserPassword.mockRejectedValueOnce(new ApiError(400, "weak", "PASSWORD_TOO_WEAK"));
+    const role = await openEdit();
+    fireEvent.change(role, { target: { value: "operator" } });
+    fireEvent.change(screen.getByPlaceholderText("users.keepPassword"), { target: { value: "correct horse battery" } });
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await screen.findByText(/err:PASSWORD_TOO_WEAK/);
+    fireEvent.change(role, { target: { value: "admin" } });
+    fireEvent.change(screen.getByPlaceholderText("users.keepPassword"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(m.updateUserRole).toHaveBeenCalledTimes(2));
+    expect(m.updateUserRole).toHaveBeenLastCalledWith("u1", "admin", "v2");
+  });
+});

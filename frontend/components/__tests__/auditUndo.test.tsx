@@ -56,6 +56,15 @@ beforeEach(() => {
 });
 
 describe("Undo in the history of an operation", () => {
+  it("RV33: a change a later entry took back shows a badge with the time and no Undo button", async () => {
+    mock.steps = [step("s-back", { undone_at: "2026-12-01T11:00:00Z" }), step("s-open")];
+    render(<AuditOperationDetail operation={OPERATION} />);
+    await screen.findByTestId("audit-undo-s-open");
+    expect(screen.getByTestId("audit-undone-s-back")).toHaveTextContent("network.undo.undoneOn");
+    expect(screen.queryByTestId("audit-undo-s-back")).toBeNull();
+    expect(screen.queryByTestId("audit-undone-s-open")).toBeNull();
+  });
+
   it("shows the button only on a finished change, and only to an account that may prepare changes", async () => {
     mock.steps = [step("s-start", { status: "started" }), step("s-done"), step("s-vlan", { action: "vlan.set" }), step("s-row", { details: { batch_id: "b", index: 0 } })];
     const { unmount } = render(<AuditOperationDetail operation={OPERATION} />);

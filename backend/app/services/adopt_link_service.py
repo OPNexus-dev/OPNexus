@@ -115,7 +115,7 @@ def describe(spec: LinkSpec, match: Match) -> dict:
     }
 
 
-async def link(db: AsyncSession, spec: LinkSpec, host: OpnsenseHost, object_id, remote_uuid: str, values: dict):
+async def link(db: AsyncSession, spec: LinkSpec, host: OpnsenseHost, object_id, remote_uuid: str, values: dict, extra_diff: list[dict] | None = None):
     """Links the live object `remote_uuid` (whose normalised fields are `values`, read fresh by the caller)
     to the central object `object_id`. Returns it; a repeated call for the same pair changes nothing."""
     obj = (await db.execute(
@@ -133,7 +133,7 @@ async def link(db: AsyncSession, spec: LinkSpec, host: OpnsenseHost, object_id, 
         raise HostAlreadyHasObject(str(object_id))
     if any(d.status in BUSY_STATUSES for d in obj.deployments):
         raise LinkTargetBusy(str(object_id))
-    changed = diff_fields(obj, values, host)
+    changed = diff_fields(obj, values, host) + list(extra_diff or [])     # extra_diff: what a plain field comparison cannot see (the categories, B-1b)
     if changed:
         raise LinkTargetChanged(changed)
 

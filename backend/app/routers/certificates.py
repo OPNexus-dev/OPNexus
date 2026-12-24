@@ -63,7 +63,7 @@ async def _get_enabled_host(db: AsyncSession, host_id: uuid.UUID) -> OpnsenseHos
 @managed_router.get("", response_model=list[ManagedCertificateRead])
 async def list_managed_certificates(db: AsyncSession = Depends(get_db)):
     rows = (await db.scalars(select(ManagedCertificate).order_by(ManagedCertificate.created_at.desc()))).all()
-    return rows
+    return [managed_certificate_service.mark_in_sync(row) for row in rows]
 
 
 @managed_router.post("", response_model=ManagedCertificateRead, status_code=201)
@@ -96,8 +96,9 @@ async def edit_managed_certificate(cert_id: uuid.UUID, payload: ManagedCertifica
     if payload.private_key:
         cert_key_store.save_secret(cert.id, payload.private_key)
         cert.private_key_set = True
+    managed_certificate_service.reset_status_after_edit(cert)      # the green "rolled out" / red error of the old content must not stay on an edited draft
     await db.commit()
-    return cert
+    return managed_certificate_service.mark_in_sync(cert)
 
 
 @managed_router.post("/{cert_id}/push", response_model=ManagedCertificateRead)

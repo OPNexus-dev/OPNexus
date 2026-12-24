@@ -39,7 +39,7 @@ class WaveIn(BaseModel):
 class ProbeIn(BaseModel):
     """A reachability probe run FROM the firewall in the health gate (same target rules as the host diagnostics)."""
     type: Literal["ping", "tcp"]
-    target: str = Field(min_length=1, max_length=253, pattern=diagnostics_service.TARGET.pattern)
+    target: str = Field(min_length=1, max_length=253, pattern=diagnostics_service.TARGET.pattern.replace("\\Z", "$"))   # pydantic's own regex engine has no \Z; its "$" is the very end
     port: int | None = Field(default=None, ge=1, le=65535)
 
     @model_validator(mode="after")

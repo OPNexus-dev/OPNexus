@@ -66,6 +66,21 @@ async def test_create_tunnel_requires_pre_shared_key(client):
 
 
 @pytest.mark.asyncio
+async def test_empty_pre_shared_key_names_the_field_on_create_and_means_unchanged_on_edit(client, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    resp = await client.post("/api/ipsec/tunnels", json=_tunnel_payload([], pre_shared_key=""))
+    assert resp.status_code == 422
+    assert resp.json() == {"detail": {"code": "SECRET_FIELD_REQUIRED", "params": {"field": "pre_shared_key"}}}
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    tunnel = (await client.post("/api/ipsec/tunnels", json=_tunnel_payload([host["id"]]))).json()
+    edit = _tunnel_payload([host["id"]], description="renamed", pre_shared_key="")
+    edit["expected_updated_at"] = tunnel["updated_at"]
+    resp = await client.put(f"/api/ipsec/tunnels/{tunnel['id']}", json=edit)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["pre_shared_key_set"] is True
+
+
+@pytest.mark.asyncio
 async def test_preview_shows_rollback_warning_and_create_action(client, respx_mock):
     respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
     host = await _create_host(client, "fw1", "https://fw1.test")
@@ -119,3 +134,28 @@ async def test_edit_can_leave_pre_shared_key_unchanged(client, respx_mock):
     body = resp.json()
     assert body["description"] == "Renamed tunnel"
     assert body["pre_shared_key_set"] is True
+
+
+@pytest.mark.asyncio
+async def test_missing_or_blank_pre_shared_key_names_the_field(client):
+    # RV7 B1/B2: a missing key (the page leaves an empty box out) and a key of only spaces both name the field.
+    payload = _tunnel_payload([])
+    del payload["pre_shared_key"]
+    resp = await client.post("/api/ipsec/tunnels", json=payload)
+    assert resp.status_code == 422
+    assert resp.json() == {"detail": {"code": "SECRET_FIELD_REQUIRED", "params": {"field": "pre_shared_key"}}}
+    resp = await client.post("/api/ipsec/tunnels", json=_tunnel_payload([], pre_shared_key="   "))
+    assert resp.status_code == 422
+    assert resp.json() == {"detail": {"code": "SECRET_FIELD_REQUIRED", "params": {"field": "pre_shared_key"}}}
+
+
+@pytest.mark.asyncio
+async def test_blank_pre_shared_key_on_edit_keeps_the_stored_one(client, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    tunnel = (await client.post("/api/ipsec/tunnels", json=_tunnel_payload([host["id"]]))).json()
+    edit = _tunnel_payload([host["id"]], description="renamed", pre_shared_key="   ")
+    edit["expected_updated_at"] = tunnel["updated_at"]
+    resp = await client.put(f"/api/ipsec/tunnels/{tunnel['id']}", json=edit)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["pre_shared_key_set"] is True

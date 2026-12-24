@@ -3,6 +3,7 @@
 import { Button } from "@/components/ui/Button";
 import { api, ComplianceFinding, ComplianceHost, Severity } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
+import { PrintLogo, usePrintLight } from "@/components/PrintSheet";
 import { APP_VERSION } from "@/lib/version";
 import { Printer } from "lucide-react";
 import Link from "next/link";
@@ -16,16 +17,7 @@ export default function SecurityReportPage() {
   const [hosts, setHosts] = useState<ComplianceHost[] | null>(null);
   const [error, setError] = useState(false);
 
-  // A report is printed on white paper whatever theme the screen uses.
-  useEffect(() => {
-    const root = document.documentElement;
-    let previous = root.dataset.theme;
-    const before = () => { previous = root.dataset.theme; root.dataset.theme = "light"; };
-    const after = () => { if (previous === undefined) delete root.dataset.theme; else root.dataset.theme = previous; };
-    window.addEventListener("beforeprint", before);
-    window.addEventListener("afterprint", after);
-    return () => { window.removeEventListener("beforeprint", before); window.removeEventListener("afterprint", after); after(); };
-  }, []);
+  usePrintLight();   // a report is printed on white paper whatever theme the screen uses
 
   useEffect(() => {
     api.listCompliance()
@@ -38,9 +30,10 @@ export default function SecurityReportPage() {
     (h.findings ?? []).filter((f) => f.passed === false).sort((a, b) => RANK[a.severity] - RANK[b.severity]);
 
   return (
-    <div className="mx-auto max-w-3xl bg-white p-6 text-slate-900 print:max-w-none print:p-0">
+    <div className="print-sheet mx-auto max-w-3xl bg-white p-6 text-slate-900 print:max-w-none print:p-0">
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3 print:mb-4">
         <div>
+          <PrintLogo />
           <h1 className="text-2xl font-semibold">{t("report.title")}</h1>
           <p className="text-sm text-slate-500">
             {t("report.generated", { when: new Date().toLocaleString(locale), version: APP_VERSION })}

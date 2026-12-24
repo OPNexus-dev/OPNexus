@@ -22,13 +22,96 @@ LISTS = {"way_back": registry.WAY_BACK, "operational": registry.OPERATIONAL, "ce
 NETWORK = ("POST", "/api/hosts/{host_id}/network/changes")
 
 
-def test_there_are_42_gated_routes_with_unique_keys():
-    assert len(registry.ROUTES) == 42 == len(registry.BY_KEY) == len(registry.BY_ROUTE)
+def test_there_are_63_gated_routes_with_unique_keys():
+    assert len(registry.ROUTES) == 63 == len(registry.BY_KEY) == len(registry.BY_ROUTE)
     per_area = {}
     for route in registry.ROUTES:
         per_area[route.key.split(".")[0]] = per_area.get(route.key.split(".")[0], 0) + 1
-    assert per_area == {"rules": 4, "aliases": 3, "port_forward": 3, "one_to_one": 3, "outbound_nat": 3, "hierarchy": 4, "order": 1, "ipsec": 3,
-                        "openvpn": 3, "wireguard": 3, "certificates": 2, "acme_accounts": 3, "acme_requests": 3, "network": 2, "ha_sync": 1, "dhcp_lease": 1}
+    assert per_area == {"rules": 4, "aliases": 3, "port_forward": 3, "one_to_one": 3, "npt": 3, "categories": 3, "outbound_nat": 3, "hierarchy": 4, "order": 1, "ipsec": 3,
+                        "openvpn": 3, "wireguard": 3, "certificates": 2, "acme_accounts": 3, "acme_requests": 3, "network": 2, "ha_sync": 1, "dhcp_lease": 1, "plugin_jobs": 1, "ids_profile": 3, "ids_rollouts": 1, "setting_rollouts": 1, "baseline": 1, "fw_groups": 2, "fw_accounts": 6}
+
+
+def test_every_kind_of_the_register_has_exactly_one_area():
+    """Q-1: the table kind -> area is EQUAL to the kinds of the register (a stale entry shows up too), the two network kinds take the area of the body."""
+    kinds = {route.kind for route in registry.ROUTES} - {"network", "network_batch"}
+    assert kinds == set(registry.AREA_OF_KIND), sorted(kinds ^ set(registry.AREA_OF_KIND))
+    assert set(registry.AREA_OF_KIND.values()) <= set(registry.APPROVAL_AREAS)
+    assert registry.AREA_OF_KIND["npt"] == registry.AREA_OF_KIND["one_to_one"] == registry.AREA_OF_KIND["category"] == "policy"
+    assert registry.AREA_OF_KIND["ids_profile"] == "ids"
+    assert len(registry.APPROVAL_AREAS) == len(set(registry.APPROVAL_AREAS)) == 8
+    assert registry.APPROVAL_AREAS == ("policy", "vpn", "certificates", "network", "accounts", "system", "plugins", "ids")
+
+
+def test_every_network_kind_has_exactly_one_area():
+    from app.services import network_batch_service, network_change_service
+    assert set(network_change_service.FIELDS) == set(registry.NETWORK_KIND_AREA), sorted(set(network_change_service.FIELDS) ^ set(registry.NETWORK_KIND_AREA))
+    assert network_batch_service.BATCH_KINDS <= set(registry.NETWORK_KIND_AREA)
+    assert set(registry.NETWORK_KIND_AREA.values()) <= {"network", "system"}
+    # cron jobs run as root on the firewall, tunables and syslog targets are system settings: never "network" (DESIGN-Q1 3.1)
+    assert {k for k, a in registry.NETWORK_KIND_AREA.items() if a == "system"} == {"tunable", "cron_job", "syslog_destination"}
+
+
+BODIES = {"network": {"kind": "vlan", "action": "add", "fields": {}}, "network_batch": {"items": [{"kind": "dns_host", "action": "add", "fields": {}}]}}
+
+
+def test_area_of_every_route_is_known():
+    assert set(registry.BY_KEY) == {r.key for r in registry.ROUTES}
+    for key, route in registry.BY_KEY.items():
+        area = registry.area_of(route, BODIES.get(route.kind))
+        assert area in registry.APPROVAL_AREAS, (key, area)
+        assert registry.areas_of(route, BODIES.get(route.kind)) == frozenset({area})
+
+
+def test_the_area_of_each_register_route_is_the_documented_one():
+    """The table of docs/PLAN-1.47-DESIGN-Q1.md 3.3, written out: a change of an entry is a decision, not a side effect."""
+    expected = {}
+    for key, route in registry.BY_KEY.items():
+        prefix = key.split(".")[0]
+        expected[key] = ("policy" if prefix in ("rules", "aliases", "port_forward", "one_to_one", "npt", "categories", "outbound_nat", "hierarchy", "order", "baseline")
+                         else "vpn" if prefix in ("ipsec", "openvpn", "wireguard")
+                         else "certificates" if prefix in ("certificates", "acme_accounts", "acme_requests")
+                         else "plugins" if prefix == "plugin_jobs"
+                         else "ids" if prefix in ("ids_profile", "ids_rollouts")
+                         else "system" if prefix == "setting_rollouts"
+                         else "accounts" if prefix in ("fw_groups", "fw_accounts")
+                         else "network")
+    assert {k: registry.area_of(r, BODIES.get(r.kind)) for k, r in registry.BY_KEY.items()} == expected
+
+
+def test_an_unknown_kind_is_the_strictest_case():
+    network = registry.BY_KEY["network.execute"]
+    for body in ({"kind": "neu", "action": "add"}, {"action": "add"}, {}, None, {"kind": ["vlan"]}, {"kind": 5}):
+        assert registry.area_of(network, body) is None, body
+        assert registry.areas_of(network, body) == frozenset({None}), body
+    batch = registry.BY_KEY["network.batch_execute"]
+    assert registry.areas_of(batch, {"items": []}) == frozenset({None})
+    assert registry.areas_of(batch, {"items": [{"kind": "dns_host"}, {"kind": "neu"}]}) == frozenset({"network", None})
+    assert registry.areas_of(batch, {"items": "dns_host"}) == frozenset({None})
+    assert registry.areas_of(batch, None) == frozenset({None})
+
+
+def test_the_network_route_follows_the_kind_in_the_body_and_a_batch_the_kinds_of_its_rows():
+    network, batch = registry.BY_KEY["network.execute"], registry.BY_KEY["network.batch_execute"]
+    assert registry.area_of(network, {"kind": "vlan"}) == "network"
+    for kind in ("tunable", "cron_job", "syslog_destination"):
+        assert registry.area_of(network, {"kind": kind}) == "system"
+    assert registry.areas_of(batch, {"items": [{"kind": "dns_host"}, {"kind": "kea_subnet"}]}) == frozenset({"network"})
+    assert registry.areas_of(batch, {"items": [{"kind": "dns_host"}, {"kind": "cron_job"}]}) == frozenset({"network", "system"})
+    assert registry.area_of(batch, {"items": [{"kind": "dns_host"}, {"kind": "cron_job"}]}) is None     # two areas have no single one
+
+
+def test_area_of_reads_a_request_model_like_a_dict():
+    from app.schemas.network import NetworkChangeRequest
+    from app.schemas.network_batch import NetworkBatchItem, NetworkBatchRequest
+    network, batch = registry.BY_KEY["network.execute"], registry.BY_KEY["network.batch_execute"]
+    assert registry.area_of(network, NetworkChangeRequest(kind="vlan", action="add", fields={})) == "network"
+    assert registry.areas_of(batch, NetworkBatchRequest(items=[NetworkBatchItem(kind="dns_host", action="add")])) == frozenset({"network"})
+
+
+def test_available_areas_are_the_ones_with_routes():
+    available = registry.available_areas()
+    assert available == ("policy", "vpn", "certificates", "network", "accounts", "system", "plugins", "ids")        # every area has a route in this release
+    assert list(available) == [a for a in registry.APPROVAL_AREAS if a in available]    # in catalogue order
 
 
 def test_every_firewall_writing_route_is_classified_exactly_once():
@@ -53,6 +136,9 @@ def test_every_gated_route_is_a_deploy_tier_route_asked_for_with_the_write_right
         needed = PERMISSION_OF[(route.method, route.path)]
         assert permissions.BY_NAME[needed].tier == "deploy", route.key
         asking = permissions.BY_NAME[route.request_permission]
+        if route.key == "fw_accounts.secret_ticket":
+            assert asking.name == needed == "accounts.deploy"      # a ticket is of use only to a person who may run the secret action: asking needs the right to run it
+            continue
         assert asking.tier == "prepare", route.key                                    # someone who may only prepare can ask
         assert asking.area == needed.split(".")[0] or (route.kind in ("network", "network_batch") and asking.name == "hosts.prepare"), route.key
         assert registry.route_permission(route) == needed
@@ -61,7 +147,16 @@ def test_every_gated_route_is_a_deploy_tier_route_asked_for_with_the_write_right
 def test_the_ways_back_are_never_in_the_register():
     for method, path in registry.WAY_BACK:
         assert (method, path) not in G
-        assert path.rsplit("/", 1)[-1] in ("confirm", "revert", "retry-rollback", "retry", "restore", "cancel", "acknowledge"), path
+        assert path.rsplit("/", 1)[-1] in ("confirm", "revert", "retry-rollback", "retry", "restore", "cancel", "acknowledge", "revert-now", "undo", "abort"), path
+
+
+def test_the_undo_of_an_ids_rollout_is_gated_and_no_way_back():
+    """1.47 review H1: it writes an OLD state forward (maybe IPS on), so it is a register route, bound to the firewall in its path; revert-now and retry-rollback stay ways back."""
+    undo = "/api/ids/profiles/{profile_id}/deployments/{host_id}/undo"
+    assert ("POST", undo) in G and ("POST", undo) not in registry.WAY_BACK
+    route = registry.BY_KEY["ids_profile.undo"]
+    assert route.host_param == "host_id" and route.action in registry.HOST_ACTIONS and registry.area_of(route) == "ids"
+    assert {("POST", f"/api/ids/profiles/{{profile_id}}/deployments/{{host_id}}/{what}") for what in ("revert-now", "retry-rollback")} <= registry.WAY_BACK
 
 
 def test_the_network_route_takes_the_risk_list_as_an_acknowledgement_the_requester_cannot_give():
@@ -97,7 +192,7 @@ def test_a_route_that_asks_for_a_body_or_query_field_names_only_fields_the_endpo
 # ── The static check: a handler that reaches a write function is in the register or a list ─────────────────────────────────────────────
 
 _WRITES = re.compile(
-    r"^(deploy_\w+|undeploy_\w+|push_\w+|revert_\w+|reassert_\w+|move_rule\w*|register_account|sign_certificate_request|delete_certificate\w*|delete_account"
+    r"^(deploy_\w+|undeploy_\w+|push_\w+|revert_\w+|reassert_\w+|move_rule\w*|register_account|sign_certificate_request|delete_certificate\w*|delete_account|scramble_password|remove_otp|revoke_api_key|remove_from_host"
     r"|network_change_service\.execute|network_batch_service\.execute(_leased)?|ha_sync_restart_service\.execute|kea_lease_delete_service\.execute|opnsense_client\.(add|set|del|apply|reconfigure|move|toggle|reboot|upgrade|install|flush|restart|start|stop|import|restore|create|delete)\w*)$")
 _CLIENT_NAMES = ("client", "opnsense_client", "c")
 
@@ -139,8 +234,13 @@ def test_registry_static_write_calls():
 def test_the_static_scan_knows_the_gated_routes_themselves():
     found = _write_handlers()
     # the single and the bulk deploy of rules reach the write only through the shared _deploy_checked
-    assert {k for k in G if k not in found} <= {("POST", "/api/rules/bulk/deploy"), ("POST", "/api/rules/{rule_id}/deploy")}
-
+    assert {k for k in G if k not in found} <= {("POST", "/api/rules/bulk/deploy"), ("POST", "/api/rules/{rule_id}/deploy"),
+                                                 ("POST", "/api/plugin-jobs/{job_id}/start"),
+                                                 ("POST", "/api/setting-rollouts/{job_id}/start"),
+                                                 ("POST", "/api/ids/rollouts/{job_id}/start"),
+                                                 ("POST", "/api/ids/profiles/{profile_id}/deployments/{host_id}/undo"),      # the undo writes through deploy.undo_deployment (a pending deployment)
+                                                 ("POST", "/api/fw-accounts/{account_id}/secret-tickets"),      # a ticket writes nothing to a firewall: it is the permission to run a secret action (B-2c)
+                                                 ("POST", "/api/hosts/{host_id}/baseline/fix")}      # the start only enforces; the write is the job runner's (baseline.fix reaches it through baseline_fix_service.execute)
 
 # ── Reading a stored call against the register ──────────────────────────────────────────────────────────────────────────────────────────
 
@@ -189,3 +289,13 @@ def test_the_marker_of_an_undo_survives_the_approval_path():
     lose the marker that makes a second undo of the same entry impossible."""
     assert "undo_of" in registry.BY_KEY["network.execute"].body
     assert "undo_of" in registry.BY_KEY["network.batch_execute"].body
+
+
+def test_a_wireguard_tunnel_is_named_by_server_and_peer_not_by_its_uuid():
+    # RV21b A1: the title of the request read 'Roll out WireGuard tunnel "6cc0d11f-..."'.
+    from types import SimpleNamespace
+    tunnel = SimpleNamespace(id=uuid.uuid4(), server_name="rv20a-wg0", peer_name="laptop")
+    assert registry.object_name(tunnel) == "rv20a-wg0 → laptop"
+    # an object with a name of its own keeps it; one with nothing at all still falls back to its id
+    assert registry.object_name(SimpleNamespace(id="x1", name="web1")) == "web1"
+    assert registry.object_name(SimpleNamespace(id="x2")) == "x2"

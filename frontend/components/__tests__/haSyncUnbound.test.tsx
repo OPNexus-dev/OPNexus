@@ -88,7 +88,10 @@ describe("the Unbound sync dialog", () => {
     first.unmount();
     server.plan = plan({ pending: { readable: true, areas: [], unlisted: [] } });
     render(<SyncDialog hostId="h1" hostName="fw-a" item="unbound" onClose={() => {}} />);
-    await waitFor(() => expect(screen.getByTestId("hasync-pending")).toHaveTextContent("hasync.pending.none"));
+    // RV33: the green box says it once; the list line "nothing waiting" (and the box around it) is gone
+    expect(await screen.findByTestId("hasync-matches")).toHaveTextContent("hasync.matches");
+    expect(screen.queryByTestId("hasync-pending")).toBeNull();
+    expect(screen.queryByText("hasync.pending.none")).toBeNull();
   });
 
   it("shows no pending box when the server sent none (Kea and the relay before this version)", async () => {
@@ -174,6 +177,37 @@ describe("the note after a change", () => {
   it.each([[null], [undefined], [[]]])("shows nothing for %j", (hints) => {
     render(<HaSyncNotice hostId="h1" hostName="fw-a" hints={hints as never} />);
     expect(screen.queryByTestId("hasync-notice")).toBeNull();
+  });
+});
+
+describe("RV18a: the note and the dialogs around the sync", () => {
+  it("F-8: an entry the sync will REMOVE from the partner says so instead of 'waiting'", async () => {
+    server.plan = plan({ pending: { readable: true, unlisted: [], areas: [{ item: "dnsresolver", pending: 2, overdue: 0, other: 0, more: 0, rows: [
+      { category: "dns_hosts", key: "gone.example.com|A", status: "sync_pending", removed: true }, { category: "dns_hosts", key: "new.example.com|A", status: "sync_pending", removed: false }] }] } });
+    render(<SyncDialog hostId="h1" hostName="fw-a" item="unbound" onClose={() => {}} />);
+    const area = await screen.findByTestId("hasync-area-dnsresolver");
+    expect(area).toHaveTextContent("gone.example.com (network.compare.fmt.typeOf, hasync.pending.toRemove)");
+    expect(area).toHaveTextContent("new.example.com (network.compare.fmt.typeOf, hasync.pending.status.sync_pending)");
+    expect(area).not.toHaveTextContent("gone.example.com (network.compare.fmt.typeOf, hasync.pending.status");
+  });
+
+  it("F-7: the note tells the dialog around it whether a sync is still waiting, so the line 'use the button in the note above' can go after the sync", async () => {
+    const onWaiting = vi.fn();
+    render(<HaSyncNotice hostId="h1" hostName="fw-a" hints={[{ item: "unbound", receivers: ["fw-b"] }]} onWaiting={onWaiting} />);
+    expect(onWaiting).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "hasync.syncNow" }));
+    await screen.findByRole("button", { name: "hasync.apply" });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "fw-a" } });
+    fireEvent.click(screen.getByRole("button", { name: "hasync.apply" }));
+    await screen.findByTestId("hasync-result");
+    await waitFor(() => expect(onWaiting).toHaveBeenLastCalledWith(false));
+  });
+
+  it("F-7: a change the automatic sync already carried over is not 'waiting' either", () => {
+    const onWaiting = vi.fn();
+    render(<HaSyncNotice hostId="h1" hostName="fw-a" hints={[{ item: "unbound", receivers: ["fw-b"], auto: { status: "applied", reason: null } } as never]} onWaiting={onWaiting} />);
+    expect(onWaiting).toHaveBeenLastCalledWith(false);
   });
 });
 

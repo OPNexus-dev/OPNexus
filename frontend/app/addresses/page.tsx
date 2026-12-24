@@ -20,6 +20,7 @@ import { useHolds } from "@/lib/usePermissions";
 import { ExternalLink, Search as SearchIcon, Wifi } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
+import { useRequestSeq } from "@/lib/useRequestSeq";
 
 const SOURCE_TONE: Record<string, BadgeTone> = { firewall: "info", interface: "neutral", vip: "neutral", nat_target: "neutral", isc_staticmap: "warning" };
 const dash = "–";
@@ -83,12 +84,14 @@ function FreeAddressesCard() {
   const [result, setResult] = useState<FreeAddresses | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const begin = useRequestSeq();      // the free addresses of another network must never appear under the one that is chosen now (RV15a M12)
   const find = (net: string) => {
     if (!net) return;
+    const current = begin();
     setBusy(true);
     setError(null);
     setResult(null);
-    api.getFreeAddressesInNetwork(net, 10).then(setResult).catch((err) => setError(errorMessage(err, "addresses.free.failed"))).finally(() => setBusy(false));
+    api.getFreeAddressesInNetwork(net, 10).then((r) => { if (current()) setResult(r); }).catch((err) => { if (current()) setError(errorMessage(err, "addresses.free.failed")); }).finally(() => { if (current()) setBusy(false); });
   };
   useEffect(() => {
     let cancelled = false;

@@ -89,7 +89,7 @@ def _parse(tag: str) -> tuple[int, int, int] | None:
 
 def _safe_url(value: object) -> str | None:
     """Nur http(s)-Links weitergeben — der Wert landet als href im Browser."""
-    if isinstance(value, str) and re.match(r"^https?://[^\s<>\"']+$", value) and len(value) <= 500:
+    if isinstance(value, str) and re.match(r"^https?://[^\s<>\"']+\Z", value) and len(value) <= 500:
         return value
     return None
 

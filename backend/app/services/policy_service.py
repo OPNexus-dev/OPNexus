@@ -5,6 +5,7 @@ from app.errors import ErrorCode, api_error
 from sqlalchemy import text
 
 from app.models.policy import RuleRevision
+from app.services import category_wire
 from app.services.rule_deploy_service import _build_payload
 from app.services import variables_service
 
@@ -33,6 +34,7 @@ def snapshot(rule):
         **{key: getattr(rule, key) for key in RULE_FIELDS},
         "target_host_ids": sorted(str(h.id) for h in rule.targets),
         "target_group_ids": sorted(str(g.id) for g in rule.groups),
+        **category_wire.snapshot_part(rule),
     }
 
 
@@ -80,7 +82,7 @@ def preview(rule):
                          "changes": []})
     warnings = []
     if blocked:
-        warnings.append("Offene Bestätigung oder fehlgeschlagener Rollback: Push gesperrt.")
+        warnings.append("Offene Bestätigung oder fehlgeschlagener Rollback: Ausrollen gesperrt.")
     if any(r["action"] == "retained" for r in rows):
         warnings.append("Frühere Ziele behalten ihre Regel, bis du sie hier gezielt entfernst. Diese Löschung hat keinen automatischen Rollback.")
     if any(r["action"] == "missing_variable" for r in rows):
@@ -90,7 +92,7 @@ def preview(rule):
     if any(r["action"] == "disabled" for r in rows):
         warnings.append("Deaktivierte Hosts werden übersprungen.")
     if any(d.status == "error" for d in rule.deployments):
-        warnings.append("Vorheriger Push fehlgeschlagen. Vor erneutem Push den Firewall-Stand prüfen.")
+        warnings.append("Vorheriges Ausrollen fehlgeschlagen. Vor erneutem Ausrollen den Firewall-Stand prüfen.")
     # Include addresses and deployment states so a changed target invalidates approval.
     state = {"snapshot": snapshot(rule), "rows": rows,
              "hosts": [(str(h.id), h.base_url, h.enabled, h.verify_tls) for h in hosts],
@@ -99,7 +101,7 @@ def preview(rule):
     token = hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
     return {"token": token, "hosts": rows, "warnings": warnings,
             "can_deploy": not blocked and not any(r["action"] == "missing_variable" for r in rows) and any(r["action"] in ("create", "update") for r in rows),
-            "basis": "Zuletzt von OPNexus gespeicherter Deploy-Stand; kein Live-Abgleich."}
+            "basis": "Zuletzt von OPNexus gespeicherter Rollout-Stand; kein Live-Abgleich."}
 
 
 def workflow(rule, deployments):

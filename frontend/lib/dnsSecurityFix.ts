@@ -24,7 +24,7 @@ export function securityFix(findingId: string): SecurityFix | null {
   return Object.prototype.hasOwnProperty.call(SECURITY_FIXES, findingId) ? SECURITY_FIXES[findingId] : null;
 }
 
-/** The link of the security view for a finding, or null when there is no fix for it. */
+/** The link of the security view for a finding, or null when there is no fix for it. It points at Netzwerk › DNS › Settings (1.47); an old link to /network/dns?fix=... is sent there by the layout. */
 export function securityFixHref(findingId: string, hostId: string): string | null {
-  return securityFix(findingId) ? `/network/dns?host=${encodeURIComponent(hostId)}&fix=${encodeURIComponent(findingId)}` : null;
+  return securityFix(findingId) ? `/network/dns/settings?host=${encodeURIComponent(hostId)}&fix=${encodeURIComponent(findingId)}` : null;
 }

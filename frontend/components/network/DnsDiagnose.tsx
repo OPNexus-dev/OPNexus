@@ -275,7 +275,7 @@ function ForwardTest({ hostId, forwards, name, cannotProbe, onResult }: {
 
   const columns: Column<DnsForward>[] = [
     { key: "server", header: t("network.field.server"), priority: "primary", isTitle: true, mono: true, cell: (f) => `${f.server}${f.port ? `:${f.port}` : ""}` },
-    { key: "kind", header: t("network.dns.chips.forwards"), priority: "medium", cell: (f) => (f.kind === "dot" ? t("network.dns.chips.dot") : t("network.dns.chips.forwards")) },
+    { key: "kind", header: t("network.col.type"), priority: "medium", cell: (f) => (f.kind === "dot" ? t("network.kinds.dns_dot") : t("network.kinds.dns_forward")) },
     { key: "domain", header: t("network.field.domain"), priority: "high", cell: (f) => f.domain || dash },
   ];
   return (

@@ -1,12 +1,13 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, false
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
 from app.models.alias_target import alias_targets
+from app.models.category import alias_categories
 from app.models.policy import alias_groups
 
 
@@ -32,6 +33,8 @@ class FirewallAlias(Base):
     content: Mapped[str] = mapped_column(Text, default="")
     description: Mapped[str] = mapped_column(String(255), default="")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Categories (1.47, B-1b): see FirewallRule.categories_managed.
+    categories_managed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
@@ -46,6 +49,7 @@ class FirewallAlias(Base):
 
     targets: Mapped[list["OpnsenseHost"]] = relationship("OpnsenseHost", secondary=alias_targets)
     groups: Mapped[list["DeviceGroup"]] = relationship("DeviceGroup", secondary=alias_groups)
+    categories: Mapped[list["FirewallCategory"]] = relationship("FirewallCategory", secondary=alias_categories, lazy="selectin", order_by="FirewallCategory.name")
     deployments: Mapped[list["AliasDeployment"]] = relationship(
         "AliasDeployment", back_populates="alias", cascade="all, delete-orphan"
     )

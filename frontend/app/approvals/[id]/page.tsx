@@ -14,14 +14,16 @@ import { Card } from "@/components/ui/Card";
 import { useConfirm } from "@/components/ui/Confirm";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Loading } from "@/components/ui/Loading";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useToast } from "@/components/ui/Toast";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { api, ApprovalDetail, Host } from "@/lib/api";
 import { refreshApprovals } from "@/lib/approval";
-import { cannotDecideKey, objectPage } from "@/lib/approvalView";
+import { cannotDecideKey, isSecretTicket, objectPage } from "@/lib/approvalView";
 import { useBreakpoint } from "@/lib/useBreakpoint";
 import { usePermissions } from "@/lib/usePermissions";
+import { permissionLabel } from "@/lib/permissionLabel";
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -45,6 +47,7 @@ function ApprovalDetailContent() {
 
   const [detail, setDetail] = useState<ApprovalDetail | null>(null);
   const [hosts, setHosts] = useState<Host[]>([]);
+  const [hostsLoaded, setHostsLoaded] = useState(false);
   const [error, setError] = useState<{ status?: number; text: string } | null>(null);
   const [dialog, setDialog] = useState<"approve" | "reject" | null>(null);
   const [opened, setOpened] = useState(false);
@@ -62,7 +65,7 @@ function ApprovalDetailContent() {
   }, [id, errorMessage]);
 
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { api.listHosts().then(setHosts).catch(() => {}); }, []);
+  useEffect(() => { api.listHosts().then(setHosts).catch(() => {}).finally(() => setHostsLoaded(true)); }, []);
 
   // "Reject" in the list opens this page with ?reject=1: the dialog (a comment is required) opens once the request is here.
   useEffect(() => {
@@ -103,11 +106,13 @@ function ApprovalDetailContent() {
   const open = detail.status === "open";
   const showDecision = open && holdsDecide;
   const reasonKey = cannotDecideKey(detail.cannot_decide);
-  const permission = detail.missing_permission ? (t(`accessRoles.perm.${detail.missing_permission}`) === `accessRoles.perm.${detail.missing_permission}` ? detail.missing_permission : t(`accessRoles.perm.${detail.missing_permission}`)) : "";
+  const permission = detail.missing_permission ? permissionLabel(t, detail.missing_permission) : "";
   const reason = !detail.can_decide ? t(reasonKey, { permission }) : "";
+  const rejectLocked = !detail.can_decide && detail.cannot_decide === "permission";
   const stale = detail.stale || detail.status === "stale";
   const picture = stale || !detail.live_preview ? detail.preview : detail.live_preview;
   const finished = detail.status === "executed" || detail.status === "failed";
+  const isTicket = isSecretTicket(detail.route_key);
   const date = (value: string) => new Date(value).toLocaleString(locale);
   const firstItem = detail.items?.[0];
   const page = firstItem ? objectPage(firstItem.object_kind) : null;
@@ -119,9 +124,12 @@ function ApprovalDetailContent() {
         {showDecision && (
           <>
             <Tooltip content={reason} disabled={detail.can_decide} focusable={!detail.can_decide}>
-              <Button disabled={!detail.can_decide} aria-describedby={detail.can_decide ? undefined : "approve-reason"} onClick={() => setDialog("approve")}>{t("approvals.decide.button")}</Button>
+              <Button disabled={!detail.can_decide} aria-describedby={detail.can_decide ? undefined : "approve-reason"} onClick={() => setDialog("approve")}>{t(isTicket ? "approvals.decide.ticketButton" : "approvals.decide.button")}</Button>
             </Tooltip>
-            <Button variant="danger" onClick={() => setDialog("reject")}>{t("approvals.reject.button")}</Button>
+            {/* RV21a A3: turning a request down needs the right of the stored call as well (the server refuses it otherwise): the button says so, with the same words as "Approve". */}
+            <Tooltip content={reason} disabled={!rejectLocked} focusable={rejectLocked}>
+              <Button variant="danger" disabled={rejectLocked} aria-describedby={rejectLocked ? "approve-reason" : undefined} onClick={() => setDialog("reject")}>{t("approvals.reject.button")}</Button>
+            </Tooltip>
           </>
         )}
         {detail.can_withdraw && <Button variant="outline" disabled={busy} onClick={() => void withdraw()}>{t("approvals.list.withdraw")}</Button>}
@@ -137,7 +145,7 @@ function ApprovalDetailContent() {
     const verb = detail.status === "rejected" ? "approvals.history.rejected" : "approvals.history.approved";
     history.push({ key: "decided", text: t(verb, { name: detail.decided_by_name }) + (detail.self_approved ? ` ${t("approvals.history.self")}` : ""), at: detail.decided_at, note: detail.decision_comment });
   }
-  if (["executed", "failed"].includes(detail.status)) history.push({ key: "outcome", text: t(`approvals.history.${detail.status}`), at: detail.decided_at });
+  if (["executed", "failed"].includes(detail.status)) history.push({ key: "outcome", text: t(isTicket && detail.status === "executed" ? "approvals.history.ticketGranted" : `approvals.history.${detail.status}`), at: detail.decided_at });
   if (["withdrawn", "expired", "stale"].includes(detail.status)) {
     history.push({ key: "closed", text: t(`approvals.history.${detail.status}`) + (detail.close_reason ? ` (${t(`approvals.closeReason.${detail.close_reason}`) === `approvals.closeReason.${detail.close_reason}` ? detail.close_reason : t(`approvals.closeReason.${detail.close_reason}`)})` : "") });
   }
@@ -147,7 +155,7 @@ function ApprovalDetailContent() {
       <PageHeader
         title={summaryText(detail)}
         back={{ href: "/approvals", label: t("approvals.detail.back") }}
-        meta={<span className="flex flex-wrap items-center gap-2"><ApprovalStatusBadge status={detail.status} />{detail.self_approved && <Badge tone="warning">{t("approvals.list.selfApproved")}</Badge>}</span>}
+        meta={<span className="flex flex-wrap items-center gap-2"><ApprovalStatusBadge status={detail.status} routeKey={detail.route_key} result={detail.result} />{detail.self_approved && <Badge tone="warning">{t("approvals.list.selfApproved")}</Badge>}</span>}
         actions={!phone && hasButtons ? decisionBar : undefined}
       />
 
@@ -171,7 +179,7 @@ function ApprovalDetailContent() {
           <Fact label={t("approvals.detail.requestedAt")}>{date(detail.requested_at)}</Fact>
           <Fact label={t("approvals.detail.expires")}><ApprovalExpiry request={detail} />{open && <span className="block text-xs text-slate-500">{date(detail.expires_at)}</span>}</Fact>
           <Fact label={t("approvals.detail.hosts")}>
-            {hostList.length === 0 ? "—" : hostList.map((h, i) => <span key={h.id}>{i > 0 && ", "}<Link href={`/hosts/${h.id}`} className="text-brand-700 hover:underline">{h.name}</Link></span>)}
+            {hostList.length === 0 ? "—" : !hostsLoaded ? <span role="status" aria-label={t("common.loading")}><Skeleton className="h-4 w-20" aria-hidden="true" /></span> : hostList.map((h, i) => <span key={h.id}>{i > 0 && ", "}<Link href={`/hosts/${h.id}`} className="text-brand-700 hover:underline">{h.name}</Link></span>)}
           </Fact>
         </dl>
         <div className="mt-4">
@@ -179,19 +187,25 @@ function ApprovalDetailContent() {
           {/* Plain text: no links, no markdown (the comment comes from another person). */}
           <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-slate-900" data-testid="request-comment">{detail.comment || t("approvals.detail.noComment")}</p>
         </div>
-        {page && <p className="mt-3 text-sm"><Link href={page} className="text-brand-700 underline">{t("approvals.detail.openObject")}</Link></p>}
+        {page && (detail.object_gone
+          ? <p className="mt-3 text-sm text-slate-500" data-testid="object-gone">{t("approvals.detail.objectGone")}</p>
+          : <p className="mt-3 text-sm"><Link href={page} className="text-brand-700 underline">{t("approvals.detail.openObject")}</Link></p>)}
       </Card>
 
       <section className="mb-6" aria-labelledby="approval-changes">
-        <h2 id="approval-changes" className="mb-2 text-lg font-semibold text-slate-900">{t("approvals.detail.changes")}</h2>
-        <p className="mb-3 text-sm text-slate-500">{t(stale ? "approvals.detail.changesStale" : open && detail.live_preview ? "approvals.detail.changesLive" : "approvals.detail.changesFiled")}</p>
-        <ApprovalChangeTable preview={picture} />
+        <h2 id="approval-changes" className="mb-2 text-lg font-semibold text-slate-900">{t(isTicket ? "approvals.detail.ticketChanges" : "approvals.detail.changes")}</h2>
+        {isTicket
+          ? <p className="mb-3 text-sm text-slate-600" data-testid="ticket-note">{t("approvals.detail.ticketNote")}</p>
+          : <>
+              <p className="mb-3 text-sm text-slate-500">{t(stale ? "approvals.detail.changesStale" : open && detail.live_preview ? "approvals.detail.changesLive" : "approvals.detail.changesFiled")}</p>
+              <ApprovalChangeTable preview={picture} routeKey={detail.route_key} />
+            </>}
       </section>
 
       {finished && detail.result && (
         <section className="mb-6" aria-labelledby="approval-result">
-          <h2 id="approval-result" className="mb-2 text-lg font-semibold text-slate-900">{t("approvals.result.title")}</h2>
-          <ApprovalResultView request={detail} result={detail.result} />
+          <h2 id="approval-result" className="mb-2 text-lg font-semibold text-slate-900">{t(isTicket ? "approvals.result.ticketTitle" : "approvals.result.title")}</h2>
+          <ApprovalResultView request={detail} result={detail.result} onRefresh={load} />
         </section>
       )}
 

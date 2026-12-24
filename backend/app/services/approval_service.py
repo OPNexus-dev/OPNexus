@@ -37,6 +37,7 @@ from app.database import SessionLocal
 from app.errors import ErrorCode, api_error
 from app.models.api_token import ApiToken
 from app.models.approval import ApprovalItem, ApprovalRequest
+from app.models.audit import AuditEvent
 from app.models.host import OpnsenseHost
 from app.models.user import AdminUser
 from app.services import approval_executor as executor
@@ -162,11 +163,11 @@ async def _targets(db: AsyncSession, route: registry.Route, params: dict[str, uu
     if obj is None:
         raise _bad("path")
     host = None
-    if route.action == "remove":
+    if route.action in registry.HOST_ACTIONS:
         host = await db.get(OpnsenseHost, params[route.host_param])
         if host is None:
             raise api_error(404, ErrorCode.HOST_NICHT_GEFUNDEN)
-    return [Target(route, obj, host, body if route.kind in registry.HOST_KINDS else None)]
+    return [Target(route, obj, host, body if route.kind in registry.HOST_KINDS or route.kind in registry.ACCOUNT_KINDS else None)]
 
 
 def _row_params(row: ApprovalRequest) -> tuple[registry.Route, dict[str, uuid.UUID]]:
@@ -210,9 +211,10 @@ def _preview_error(exc: Exception) -> dict:
     raise exc
 
 
-async def _must_ask(db: AsyncSession, hosts, settings, held) -> list[OpnsenseHost]:
-    """The affected firewalls that need an approval of THIS caller (the same rule as the gate: ``non approvers`` who may decide are free)."""
-    required = await approval_policy.required_hosts(db, hosts, settings)
+async def _must_ask(db: AsyncSession, hosts, settings, held, areas=None) -> list[OpnsenseHost]:
+    """The affected firewalls that need an approval of THIS caller (the same rule as the gate: ``non approvers`` who may decide are free, and so
+    is a call whose area (Q-1) is not under the duty: ``areas`` None is unknown = strict)."""
+    required = await approval_policy.required_hosts(db, hosts, settings, approval_area=areas)
     if required and settings.applies_to == "non_approvers" and approval_policy.holds_decide(held):
         return []
     return required
@@ -220,7 +222,7 @@ async def _must_ask(db: AsyncSession, hosts, settings, held) -> list[OpnsenseHos
 
 # ── Asking ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-_UNDO_OF = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")       # as `undo_of` of the execute schemas
+_UNDO_OF = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z")       # as `undo_of` of the execute schemas
 
 
 def _clean_call(route: registry.Route, query: dict | None, body: dict | None, comment: str) -> tuple[dict, dict | None]:
@@ -289,15 +291,38 @@ def _clean_call(route: registry.Route, query: dict | None, body: dict | None, co
             KeaLeaseDeleteRequest(**{k: clean[k] for k in ("address",) if k in clean})
         except (ValidationError, TypeError):
             raise _bad("body") from None
+    elif route.kind == "baseline_fix":
+        ids = clean.get("action_ids")
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 200 or not all(isinstance(i, str) and re.fullmatch(r"[0-9a-f]{16}", i) for i in ids):
+            raise _bad("body")
+        clean["action_ids"] = list(dict.fromkeys(ids))
     elif route.kind == "rule_order":
         from app.schemas.rule_order import MoveRequest
         try:
             MoveRequest(**{k: clean[k] for k in ("rule_uuid", "before_uuid") if k in clean})
         except (ValidationError, TypeError):
             raise _bad("body") from None
+    if route.kind in registry.ACCOUNT_KINDS:
+        _check_account_body(clean)
     if len(json.dumps(clean, default=str)) > BODY_LIMIT:
         raise _bad("body")
     return clean_query, (clean or None)
+
+
+def _check_account_body(clean: dict) -> None:
+    """1.47 B-2a: the firewalls of a wave or of a secret-free action are canonical ids (at most 500), a key id is a text of at most 1024 characters; nothing else is stored."""
+    if "host_ids" in clean:
+        ids = clean["host_ids"]
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 500:
+            raise _bad("body")
+        try:
+            clean["host_ids"] = sorted({str(uuid.UUID(str(i))) for i in ids})
+        except (ValueError, TypeError):
+            raise _bad("body") from None
+    if "key_ref" in clean and (not isinstance(clean["key_ref"], str) or not 1 <= len(clean["key_ref"]) <= 128):
+        raise _bad("body")
+    if "action" in clean and clean["action"] not in ("password", "otp", "api_key"):         # the ticket of a secret action (B-2c)
+        raise _bad("body")
 
 
 def _token(value: Any) -> str:
@@ -317,6 +342,9 @@ def _split_secrets(route: registry.Route, body: dict | None) -> tuple[dict | Non
     return {**body, "fields": kept}, {"fields": {k: v for k, v in fields.items() if k in names}}
 
 
+_RECEIVER_ACTION = {"fw_accounts.secret_ticket": "", "fw_accounts.scramble": "scramble", "fw_accounts.otp_remove": "otp_remove", "fw_accounts.key_revoke": "key_revoke"}
+
+
 async def _preflight(db: AsyncSession, t: Target, body: dict | None) -> dict:
     """What the preview would tell: the same refusals before somebody is asked to decide something that cannot go out. Returns the
     preview picture to store."""
@@ -324,6 +352,14 @@ async def _preflight(db: AsyncSession, t: Target, body: dict | None) -> dict:
     if kind is not None and kind.preview and route.action == "deploy":
         if any(d.status in ("pending", "revert_failed") for d in (getattr(t.obj, "deployments", None) or [])):
             raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN)
+    if route.key in _RECEIVER_ACTION:      # U1 / R1-2: no request for an action that is refused anyway (a firewall that only receives its accounts)
+        from app.services import fw_account_secret_service
+        asked = t.payload if isinstance(t.payload, dict) else t.payload.model_dump()
+        if route.key == "fw_accounts.secret_ticket":
+            wanted, action = asked.get("host_ids") or [], str(asked.get("action") or "")
+        else:
+            wanted, action = ([t.host.id] if t.host is not None else (asked.get("host_ids") or [])), _RECEIVER_ACTION[route.key]
+        await fw_account_secret_service.refuse_receivers(db, t.obj, wanted, action)
     try:
         plan = await registry.preview_of(route, db, t.obj, host=t.host, payload=t.payload)
     except OpnsenseAPIError as exc:
@@ -331,13 +367,17 @@ async def _preflight(db: AsyncSession, t: Target, body: dict | None) -> dict:
     given = (body or {}).get("preview_token") if not route.bulk else None
     if given is not None and plan.get("token") not in (None, given):
         raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
-    if route.kind in ("network", "network_batch", "ha_sync", "dhcp_lease"):
+    if route.kind in ("network", "network_batch", "ha_sync", "dhcp_lease", "plugin_job", "setting_rollout", "ids_rollout"):
+        blocked = ErrorCode.PLUGIN_JOB_BLOCKED if route.kind == "plugin_job" else ErrorCode.NETWORK_CHANGE_BLOCKED       # a plugin job is no network change
         if plan.get("blocks"):
-            raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons=", ".join(sorted({b["code"] for b in plan["blocks"]})))
+            raise api_error(409, blocked, reasons=", ".join(sorted({b["code"] for b in plan["blocks"]})))
         if route.kind == "network_batch" and plan.get("token") is None:
             raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons="row_error")      # a row that cannot be planned: the preview shows which
         if not plan.get("can_execute", True):
-            raise api_error(409, ErrorCode.NETWORK_CHANGE_BLOCKED, reasons="nothing_to_change")
+            raise api_error(409, blocked, reasons="nothing_to_change")
+    elif route.kind == "baseline_fix":
+        if plan.get("can_execute") is False:
+            raise api_error(409, ErrorCode.BASELINE_FIX_BLOCKED, reasons=", ".join(sorted({b["code"] for item in plan.get("actions") or [] for b in item.get("blocks") or []})))
     elif plan.get("can_deploy") is False and route.action == "deploy":
         raise api_error(409, ErrorCode.APPROVAL_NOT_APPLICABLE)
     return plan
@@ -349,11 +389,14 @@ def _picture(plans: list[dict], route: registry.Route, targets: list[Target]) ->
     return redaction.scrub(json.loads(json.dumps(data, default=str)))
 
 
-def _summary(route: registry.Route, targets: list[Target], plans: list[dict] | None = None) -> dict:
+def _summary(route: registry.Route, targets: list[Target], plans: list[dict] | None = None, query: dict | None = None) -> dict:
     if route.bulk:
         return {"code": f"approvals.summary.{route.key}", "params": {"count": len(targets), "name": registry.object_name(targets[0].obj)}}
     t = targets[0]
     summary = registry.summary_of(route, t.obj, t.host, t.payload)
+    if route.key == "rules.delete":
+        # let go of the rule: it stays on the firewalls (the sentence says so; an approver must not read "delete")
+        summary["params"]["keep"] = "true" if (query or {}).get("keep_on_firewalls") == "true" else "false"
     if route.kind == "network_batch" and plans:
         summary["params"]["risks"] = len(plans[0].get("risks") or [])      # the approver sees at once whether there is something to confirm
     return summary
@@ -406,7 +449,7 @@ async def create(db: AsyncSession, *, user: AdminUser, held, token_id: uuid.UUID
         await network_undo_service.check_marker(db, targets[0].obj, body["undo_of"], change=body if route.kind == "network" else None,
                                                 items=body.get("items") if route.kind == "network_batch" else None)
     hosts = await _affected(db, targets)
-    if not await _must_ask(db, hosts, settings, held):
+    if not await _must_ask(db, hosts, settings, held, registry.areas_of(route, body)):
         raise api_error(409, ErrorCode.APPROVAL_NOT_APPLICABLE)
     if route.kind == "network_batch":
         # A request for the same firewall that is open already is found before the batch is read from the firewall (the read is the expensive part).
@@ -433,12 +476,13 @@ async def create(db: AsyncSession, *, user: AdminUser, held, token_id: uuid.UUID
     already = await _find_open(db, items)
     if already is not None:
         raise api_error(409, ErrorCode.APPROVAL_ALREADY_OPEN, id=str(already))
+    plans = [await registry.with_field_changes(t.route, db, t.obj, p) for t, p in zip(targets, plans)]      # the field table of an account roll-out (R1-5): the picture, not the fingerprint
 
     actor = _ctx().get("actor") or _like_actor(user, token_name)
     now = _now()
     row = ApprovalRequest(
         status="open", route_key=route.key, call_method=route.method, call_path=path, call_query=query, call_body=stored_body,
-        host_ids=sorted(str(h.id) for h in hosts), summary=_summary(route, targets, plans), preview=_picture(plans, route, targets), comment=comment,
+        host_ids=sorted(str(h.id) for h in hosts), summary=_summary(route, targets, plans, query), preview=_picture(plans, route, targets), comment=comment,
         requested_by_id=user.id, requested_by_name=actor[:150], requested_via_token_id=token_id, requested_at=now,
         expires_at=now + timedelta(hours=settings.expiry_hours), result={}, correlation_id=str(_ctx().get("id") or uuid.uuid4())[:36])
     db.add(row)
@@ -757,6 +801,7 @@ async def sweep(db: AsyncSession, *, force: bool = False) -> dict:
         await db.commit()
         live = (await db.scalars(select(ApprovalRequest.id).where(ApprovalRequest.status.in_(("open", "approved"))))).all()
         counts["secrets"] = approval_secret_store.purge_except(live)
+        await settle_executed(db)
     return counts
 
 
@@ -790,6 +835,52 @@ async def decide_problem(db: AsyncSession, row: ApprovalRequest, user: AdminUser
     return None
 
 
+# approval object kind -> kind of the audit entries of its deployment rows (only the one that differs)
+_AUDIT_KIND = {"hierarchy_rule": "policy_hierarchy"}
+_DEPLOYED_AUDIT_KINDS = frozenset({"rule", "alias", "port_forward", "one_to_one", "npt", "outbound_nat", "category", "policy_hierarchy"})
+
+
+async def _taken_back_hosts(db: AsyncSession, row: ApprovalRequest, host_ids: set[str]) -> set[str]:
+    """RV25: of these firewalls, those where the audit log records a take-back (``rollback``: the deployment was removed again or reverted) of EVERY object of
+    the request after it was rolled out. Used when the object itself is gone and cannot be asked any more. Empty when unsure (no database, no objects with deployment
+    rows, no entry): then nothing is guessed."""
+    if db is None or not host_ids or row.decided_at is None:
+        return set()
+    try:
+        items = await items_of(db, row)
+        wanted = [(_AUDIT_KIND.get(i.object_kind, i.object_kind), i.object_id) for i in items]
+        if not wanted or any(not oid or kind not in _DEPLOYED_AUDIT_KINDS for kind, oid in wanted):
+            return set()
+        events = (await db.execute(select(AuditEvent.kind, AuditEvent.entity_id, AuditEvent.host_id)
+                                   .where(AuditEvent.action == "rollback", AuditEvent.status.in_(("removed", "reverted")), AuditEvent.created_at >= row.decided_at,
+                                          AuditEvent.host_id.in_(host_ids), AuditEvent.entity_id.in_({str(oid) for _k, oid in wanted})))).all()
+    except Exception:  # noqa: BLE001 - the audit lookup is a help; a failure leaves the stored result as it is
+        logger.exception("Approval %s: the audit log could not be asked about the take-back", row.id)
+        return set()
+    seen = {(e.kind, e.entity_id, e.host_id) for e in events}
+    return {h for h in host_ids if all((kind, str(oid), h) in seen for kind, oid in wanted)}
+
+
+async def object_gone(db: AsyncSession, row: ApprovalRequest) -> bool:
+    """RV27 F-1: the object the request is about no longer exists (deleted after the roll-out, or the removal itself was rolled out), so the page must
+    not offer to open it. True only when the stored call is understood and the lookup answers "not found"; anything unclear (unknown route, database
+    problem) counts as "still there" because a hidden link would then be a wrong answer."""
+    if db is None:
+        return False
+    try:
+        route, params = _row_params(row)
+    except HTTPException:
+        return False
+    body = copy.deepcopy(row.call_body) if row.call_body is not None else None
+    try:
+        await _targets(db, route, params, body)
+    except HTTPException as exc:
+        return exc.status_code in (404, 422)
+    except Exception:  # noqa: BLE001 - the link is a convenience; a failed look-up leaves it where it was
+        logger.exception("Approval %s: the object could not be looked up", row.id)
+    return False
+
+
 async def current_result(db: AsyncSession, row: ApprovalRequest) -> dict:
     """The stored result of an executed request, with the firewalls that were still "pending" at the time (the confirmation window was
     running) brought up to date: the person confirmed in between, or the window ran out and the change was taken back. The stored row
@@ -801,14 +892,28 @@ async def current_result(db: AsyncSession, row: ApprovalRequest) -> dict:
     try:
         _route, targets = await _row_targets(db, row, None)
     except HTTPException:
-        return result
+        # RV25: the object is gone (deleted after the roll-out). Its deployment rows went with it, but the audit log (append-only, no foreign keys) still
+        # knows whether the automatic revert took the change back: only that evidence settles a firewall; without it the stored entry stays (it may have been confirmed).
+        taken_back = await _taken_back_hosts(db, row, {str(d.get("host_id")) for d in deployments if isinstance(d, dict) and d.get("status") == "pending"})
+        if not taken_back:
+            return result
+        fresh = [{**d, "status": "reverted", "revert_deadline": None} if isinstance(d, dict) and d.get("status") == "pending" and str(d.get("host_id")) in taken_back else d
+                 for d in deployments]
+        return {**result, "summary": {**result["summary"], "deployments": fresh}}
     live: dict[str, Any] = {}
     for target in targets:
         for dep in getattr(target.obj, "deployments", None) or []:
             live[str(dep.host_id)] = dep
+    # RV21a C1: an object that was CREATED by the roll-out has no deployment row after the automatic revert (the rollback deletes it with the object on the firewall).
+    # Where every object of the request keeps deployment rows (rules, aliases, NAT, categories, ...) a "pending" firewall without a row is a taken-back one.
+    rows_kept = bool(targets) and all(getattr(t.obj, "deployments", None) is not None for t in targets)
     fresh = []
     for entry in deployments:
-        dep = live.get(str(entry.get("host_id"))) if isinstance(entry, dict) and entry.get("status") == "pending" else None
+        pending = isinstance(entry, dict) and entry.get("status") == "pending"
+        dep = live.get(str(entry.get("host_id"))) if pending else None
+        if dep is None and pending and rows_kept:
+            fresh.append({**entry, "status": "reverted", "revert_deadline": None})
+            continue
         if dep is None:
             fresh.append(entry)
             continue
@@ -819,8 +924,57 @@ async def current_result(db: AsyncSession, row: ApprovalRequest) -> dict:
     return {**result, "summary": {**result["summary"], "deployments": fresh}}
 
 
-async def live_view(db: AsyncSession, row: ApprovalRequest) -> dict:
-    """For an open request: what a roll-out would be NOW (the preview of each object), whether the fingerprints still hold, and the
+def _has_pending(result: dict) -> bool:
+    deployments = ((result or {}).get("summary") or {}).get("deployments")
+    return isinstance(deployments, list) and any(isinstance(d, dict) and d.get("status") == "pending" for d in deployments)
+
+
+async def settled_result(db: AsyncSession, row: ApprovalRequest) -> dict:
+    """``current_result``, and what it found out is KEPT (RV23): a firewall that was "pending" when the request ran and is now confirmed or taken
+    back is written into the stored result, so the answer stays when the object (and with it its deployment rows) is deleted later. Only a
+    settled firewall is written (never "still pending"); an object that cannot be looked up leaves the stored result as it is."""
+    fresh = await current_result(db, row)
+    if db is None or fresh is (row.result or {}):
+        return fresh
+    before = ((row.result or {}).get("summary") or {}).get("deployments") or []
+    after = ((fresh or {}).get("summary") or {}).get("deployments") or []
+    if len(before) != len(after):
+        return fresh
+    # keep only the entries that left "pending" (a changed deadline or message of a still pending one is not worth a write)
+    kept = [new if isinstance(old, dict) and old.get("status") == "pending" and isinstance(new, dict) and new.get("status") != "pending" else old
+            for old, new in zip(before, after)]
+    if kept == before:
+        return fresh
+    stored = {**row.result, "summary": {**row.result["summary"], "deployments": kept}}
+    try:
+        row.result = stored
+        await db.commit()
+    except Exception:  # noqa: BLE001 - a read must not fail because the result could not be kept; the next read tries again
+        logger.exception("Approval %s: the settled result could not be stored", row.id)
+        await db.rollback()
+    return fresh
+
+
+async def settle_executed(db: AsyncSession, limit: int = 200) -> int:
+    """Sweep helper: the executed requests of the last days that still hold a "pending" firewall are settled while their objects still exist."""
+    since = _now() - timedelta(days=3)
+    done = 0
+    for row in (await db.scalars(select(ApprovalRequest).where(ApprovalRequest.status == "executed", ApprovalRequest.decided_at >= since)
+                                 .order_by(ApprovalRequest.decided_at.desc()).limit(limit))).all():
+        if not _has_pending(row.result):
+            continue
+        try:
+            await settled_result(db, row)
+            done += 1
+        except Exception:  # noqa: BLE001 - one unreadable request must not stop the others
+            logger.exception("Approval sweep: request %s could not be settled", row.id)
+    return done
+
+
+async def live_view(db: AsyncSession, row: ApprovalRequest, *, account_changes: bool = False) -> dict:
+    """``account_changes``: the reader may see the field tables of firewall accounts (``hosts.accounts``); only then are the firewalls read for them (RV2-3).
+
+    For an open request: what a roll-out would be NOW (the preview of each object), whether the fingerprints still hold, and the
     desired order of the hierarchy rules on the affected firewalls (what an alias, NAT or hierarchy deploy re-establishes besides, L2)."""
     out: dict = {"live_preview": None, "live_error": None, "stale": False, "hierarchy_order": {}}
     try:
@@ -834,7 +988,8 @@ async def live_view(db: AsyncSession, row: ApprovalRequest) -> dict:
         plans, stale = [], len(stored) != len(targets)
         for item, t in zip(stored, targets):
             with registry.batch_preview_memo(display=True):
-                plans.append(await registry.preview_of(t.route, db, t.obj, host=t.host, payload=t.payload))
+                plan = await registry.preview_of(t.route, db, t.obj, host=t.host, payload=t.payload)
+                plans.append(await registry.with_field_changes(t.route, db, t.obj, plan) if account_changes else plan)
                 stale = stale or item.fingerprint != await _fingerprint(db, t)
         data = {"items": [{"object": registry.object_name(t.obj) if t.route.kind not in registry.HOST_KINDS else t.obj.name, "preview": p}
                           for t, p in zip(targets, plans)]} if route.bulk else (plans[0] if plans else None)

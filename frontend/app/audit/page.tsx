@@ -3,9 +3,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { FileText, ScrollText } from "lucide-react";
 import { api, AuditEvent, AuditOperation, AuditOperationPage } from "@/lib/api";
-import { AUDIT_KINDS, auditEntityLabel, auditLabel, auditTone, sinceFor } from "@/lib/audit";
+import { AUDIT_KINDS, auditEntityLabel, auditLabel, sinceFor } from "@/lib/audit";
 import { AuditOperationDetail } from "@/components/AuditOperationDetail";
-import { Badge } from "@/components/ui/Badge";
+import { AuditResultCell } from "@/components/AuditResultCell";
 import { Button } from "@/components/ui/Button";
 import { Column, DataTable } from "@/components/ui/DataTable";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -15,7 +15,7 @@ import { useLanguage } from "@/components/LanguageProvider";
 
 const kindKeys = AUDIT_KINDS;
 // "requested" and "accepted" are the HTTP steps every operation has; as a filter they would match everything.
-const statusKeys = ["success","pending","error","reverted","revert_failed","removed","rejected","denied","interrupted","submitted","acknowledged","starting","unknown"];
+const statusKeys = ["success","pending","error","reverted","revert_failed","removed","awaiting_approval","rejected","denied","interrupted","submitted","acknowledged","starting","unknown"];
 const PAGE = 50;
 
 export default function AuditHistory() {
@@ -63,12 +63,12 @@ export default function AuditHistory() {
       key: "operation", header: t("audit.col.operation"), priority: "primary",
       cell: (op) => (
         <div className="min-w-0">
-          <span className="font-medium text-slate-900">{lbl("action", op.action)} · {auditEntityLabel(t, op.entity_name) || lbl("kind", op.kind)}{op.batch_rows != null ? <span className="font-normal text-slate-500"> ({tn("audit.batchRows", op.batch_rows)})</span> : op.entities > 1 && <span className="font-normal text-slate-500"> {t("audit.moreEntities", { count: op.entities - 1 })}</span>}</span>
-          {(op.comment || op.message) && <span className="block break-words text-xs font-normal text-slate-500">{op.comment ? `“${op.comment}”` : ts(op.message!)}</span>}
+          <span className="font-medium text-slate-900 [overflow-wrap:anywhere]">{lbl("action", op.action)} · {auditEntityLabel(t, op.entity_name) || lbl("kind", op.kind)}{op.batch_rows != null ? <span className="font-normal text-slate-500"> ({tn("audit.batchRows", op.batch_rows)})</span> : op.entities > 1 && <span className="font-normal text-slate-500"> {t("audit.moreEntities", { count: op.entities - 1 })}</span>}</span>
+          {(op.comment || op.message) && <span className="block min-w-0 [overflow-wrap:anywhere] text-xs font-normal text-slate-500">{op.comment ? `“${op.comment}”` : ts(op.message!)}</span>}
         </div>
       ),
     },
-    { key: "result", header: t("audit.col.result"), priority: "primary", cell: (op) => <Badge tone={auditTone(op.result)}>{lbl("status", op.result, op.kind)}</Badge> },
+    { key: "result", header: t("audit.col.result"), priority: "primary", cell: (op) => <AuditResultCell op={op} /> },
     { key: "time", header: t("audit.col.time"), priority: "high", tabular: true, className: "whitespace-nowrap", cell: (op) => new Date(op.started_at).toLocaleString(locale) },
     { key: "host", header: t("audit.col.host"), priority: "high", cell: (op) => hostsText(op) },
     { key: "actor", header: t("audit.col.user"), priority: "medium", cell: (op) => op.actor },

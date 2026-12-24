@@ -12,8 +12,9 @@ import { FieldGroup, Input } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { api, ApprovalDecision, ApprovalDetail, ApprovalRequest, ManagementAction } from "@/lib/api";
 import { refreshApprovals } from "@/lib/approval";
-import { awaitingConfirmation, changeSections, clock, deploymentsOf, isNetwork, isVpn, routeGroup, secondsUntil } from "@/lib/approvalView";
+import { awaitingConfirmation, refusedByFirewall, takenBackAutomatically, changeSections, clock, deploymentsOf, isNetwork, isSecretTicket, isVpn, routeGroup, secondsUntil, windowRanOut } from "@/lib/approvalView";
 import { withManagementAck } from "@/lib/managementAck";
+import { usePollWhile } from "@/lib/usePollWhile";
 
 type Guard = {
   kind: "rule" | "alias" | "nat" | "vpn" | "removal" | "move";
@@ -44,6 +45,7 @@ export function guardFor(request: ApprovalDetail): Guard | null {
     case "aliases": return id ? { kind: kindOf("alias"), strict: removal, check: () => api.aliasManagementCheck(id), checkKey: key } : null;
     case "port_forward": return id ? { kind: kindOf("nat"), strict: removal, check: () => api.portForwardManagementCheck(id), checkKey: key } : null;
     case "one_to_one": return id ? { kind: kindOf("nat"), strict: removal, check: () => api.oneToOneManagementCheck(id), checkKey: key } : null;
+    case "npt": return id ? { kind: kindOf("nat"), strict: removal, check: () => api.nptManagementCheck(id), checkKey: key } : null;
     case "hierarchy":
       return id && request.route_key !== "hierarchy.reassert" ? { kind: kindOf("rule"), strict: removal, check: () => api.hierarchyRuleManagementCheck(id, action, hostId), checkKey: key } : null;
     case "ipsec": return id ? { kind: removal ? "removal" : "vpn", strict: true, check: () => api.ipsecManagementCheck(id, action, hostId), checkKey: key } : null;
@@ -73,6 +75,8 @@ export function confirmCall(request: ApprovalRequest): (() => Promise<unknown>) 
     case "aliases": return id ? () => api.confirmAlias(id) : null;
     case "port_forward": return id ? () => api.confirmPortForward(id) : null;
     case "one_to_one": return id ? () => api.confirmOneToOne(id) : null;
+    case "npt": return id ? () => api.confirmNpt(id) : null;
+    case "categories": return id ? () => api.confirmCategory(id) : null;
     case "outbound_nat": return id ? () => api.confirmOutboundNat(id) : null;
     case "hierarchy": return id && key !== "hierarchy.reassert" ? () => api.confirmPolicyHierarchyRule(id) : null;
     case "order": { const host = items[0]?.host_id; return host ? () => api.confirmOrder(host) : null; }
@@ -80,21 +84,31 @@ export function confirmCall(request: ApprovalRequest): (() => Promise<unknown>) 
   }
 }
 
-const RESULT_TONE: Record<string, "success" | "warning" | "danger" | "neutral"> = { success: "success", pending: "warning", error: "danger", failed: "danger", skipped: "neutral" };
+const RESULT_TONE: Record<string, "success" | "warning" | "danger" | "neutral"> = { success: "success", pending: "warning", error: "danger", failed: "danger", skipped: "neutral", reverted: "warning", revert_failed: "danger" };
 
-/** What came of the roll-out: the answer, the firewalls, and for a running window the countdown and "Confirm now". */
-export function ApprovalResultView({ request, result }: { request: ApprovalRequest; result: ApprovalDecision["result"] }) {
+/**
+ * What came of the roll-out: the answer, the firewalls, and for a running window the countdown and "Confirm now".
+ *
+ * Nothing here is remembered from a click (RV15a H1): "confirmed" is never a local flag. `onRefresh` reads the request again (the server's
+ * `current_result` brings a pending firewall up to date: confirmed, taken back, still waiting); it is called after "Confirm now" and every 5 s
+ * while a firewall is still pending, so a window that ran out shows "taken back", not a green "Confirmed". Once the countdown is at 0:00 the
+ * button is gone: the confirm call answers 200 for a window that has run out and the change is reverted anyway.
+ */
+export function ApprovalResultView({ request, result, onRefresh }: { request: ApprovalRequest; result: ApprovalDecision["result"]; onRefresh?: () => unknown }) {
   const { t, ts, errorMessage } = useLanguage();
   const now = useNow(1000);
   const [confirming, setConfirming] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState("");
   const deployments = deploymentsOf(result);
   const confirm = confirmCall(request);
-  const waiting = deployments.filter(awaitingConfirmation);
+  const waiting = deployments.filter((d) => awaitingConfirmation(d, now));
+  const ranOut = deployments.some((d) => windowRanOut(d, now));
+  const takenBack = takenBackAutomatically(deployments);      // the window ran out and the firewall took the change back: not "rolled out" any more
+  usePollWhile(!!onRefresh && deployments.some((d) => d.status === "pending"), () => onRefresh?.(), 5000);
   const failed = request.status === "failed";
-  const refused = deployments.some((d) => d.status === "error" || d.status === "failed");   // rolled out, but a firewall did not take the change
+  const refused = refusedByFirewall(deployments);   // rolled out, but a firewall did not take the change
   const code = result.error?.code;
+  const ticket = isSecretTicket(request.route_key);   // a permission to run one action: nothing is rolled out by the approval, so the result is "Permission granted"
 
   async function confirmNow() {
     if (!confirm || confirming) return;
@@ -102,8 +116,8 @@ export function ApprovalResultView({ request, result }: { request: ApprovalReque
     setError("");
     try {
       await confirm();
-      setConfirmed(true);
       void refreshApprovals();
+      try { await onRefresh?.(); } catch { /* the poll tries again */ }
     } catch (e) {
       setError(errorMessage(e, "approvals.result.confirmFailed"));
     } finally {
@@ -122,23 +136,29 @@ export function ApprovalResultView({ request, result }: { request: ApprovalReque
         <p role="alert" className="flex items-start gap-2 rounded-lg bg-flame-50 p-3 text-sm font-medium text-flame-800">
           <XCircle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />{t("approvals.result.executedWithError")}
         </p>
+      ) : takenBack && !ticket ? (
+        <p role="status" className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-900">
+          <AlertTriangle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />{t("approvals.result.takenBack")}
+        </p>
       ) : (
         <p role="status" className="flex items-center gap-2 rounded-lg bg-emerald-50 p-3 text-sm font-medium text-emerald-800">
-          <CheckCircle2 size={18} aria-hidden="true" />{t("approvals.result.executed")}
+          <CheckCircle2 size={18} aria-hidden="true" />{t(ticket ? "approvals.result.ticketGranted" : "approvals.result.executed")}
         </p>
       )}
       {deployments.length > 0 && (
         <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-sm">
           {deployments.map((d, i) => {
-            const left = awaitingConfirmation(d) && !confirmed ? secondsUntil(d.revertDeadline, now) : null;
+            const left = awaitingConfirmation(d, now) ? secondsUntil(d.revertDeadline, now) : null;
+            const label = `approvals.result.status.${d.status}`;
+            const statusText = windowRanOut(d, now) ? t("approvals.result.status.ranOut") : (t(label) === label ? d.status : t(label));
             return (
               <li key={`${d.hostId ?? d.hostName}:${i}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                 <span className="break-words font-medium">{d.hostName}</span>
                 {d.message && (d.status === "error" || d.status === "failed") && <span className="w-full break-words text-xs text-red-700">{ts(d.message)}</span>}
                 <span className="flex items-center gap-2">
                   {left !== null && <span className="tabular-nums text-xs text-slate-600">{t("approvals.result.revertIn", { time: clock(left) })}</span>}
-                  <Badge tone={RESULT_TONE[confirmed && d.status === "pending" ? "success" : d.status] ?? "neutral"}>
-                    {confirmed && d.status === "pending" ? t("approvals.result.confirmed") : (t(`approvals.result.status.${d.status}`) === `approvals.result.status.${d.status}` ? d.status : t(`approvals.result.status.${d.status}`))}
+                  <Badge tone={RESULT_TONE[d.status] ?? "neutral"}>
+                    {statusText}
                   </Badge>
                 </span>
               </li>
@@ -146,7 +166,8 @@ export function ApprovalResultView({ request, result }: { request: ApprovalReque
           })}
         </ul>
       )}
-      {waiting.length > 0 && !confirmed && (
+      {ranOut && waiting.length === 0 && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{t("approvals.result.windowRanOut")}</p>}
+      {waiting.length > 0 && (
         <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           <p>{t("approvals.result.windowOpen")}</p>
           {confirm
@@ -175,6 +196,8 @@ export function ApprovalDecisionDialog({ request, mode, hostNames, onClose, onDe
   const confirmAction = useConfirm();
   const summaryText = useSummaryText();
   const [comment, setComment] = useState("");
+  // "A reason is required" only after the field was touched (left, typed in and emptied) or a decision was tried without it, not before anything was typed.
+  const [commentTouched, setCommentTouched] = useState(false);
   const [guard, setGuard] = useState<ManagementGuardState>(NO_GUARD);
   const onGuard = useCallback((state: ManagementGuardState) => setGuard(state), []);
   const [armed, setArmed] = useState(false);
@@ -201,6 +224,7 @@ export function ApprovalDecisionDialog({ request, mode, hostNames, onClose, onDe
     : !busy && comment.trim().length > 0;
 
   async function submit() {
+    if (!approve && !comment.trim()) setCommentTouched(true);
     if (sending.current || !canSubmit || done) return;
     sending.current = true;
     setBusy(true);
@@ -236,14 +260,21 @@ export function ApprovalDecisionDialog({ request, mode, hostNames, onClose, onDe
     }
   }
 
-  const title = done ? t("approvals.result.title") : t(approve ? "approvals.decide.title" : "approvals.reject.title");
+  const ticket = isSecretTicket(request.route_key);
+  const title = done ? t(ticket ? "approvals.result.ticketTitle" : "approvals.result.title") : t(approve ? (ticket ? "approvals.decide.ticketTitle" : "approvals.decide.title") : "approvals.reject.title");
   const close = () => { if (!busy) onClose(); };
+  // The result is read again from the server (its `current_result` brings a pending firewall up to date), never kept from the click.
+  const reloadResult = async () => {
+    if (!done) return;
+    const fresh = await api.getApproval(done.request.id);
+    setDone({ request: fresh, result: fresh.result ?? done.result });
+  };
 
   return (
     <Modal sheet wide title={title} onClose={close}>
       {done ? (
         <div className="space-y-4">
-          <ApprovalResultView request={done.request} result={done.result} />
+          <ApprovalResultView request={done.request} result={done.result} onRefresh={reloadResult} />
           <div className="flex justify-end"><Button onClick={onClose}>{t("common.close")}</Button></div>
         </div>
       ) : (
@@ -252,7 +283,7 @@ export function ApprovalDecisionDialog({ request, mode, hostNames, onClose, onDe
             <p className="break-words font-medium text-slate-900">{summaryText(request)}</p>
             <p className="break-words text-slate-600">{t("approvals.decide.hosts", { hosts: hostLabel(request, hostNames) || "—" })} · {t("approvals.decide.by", { name: request.requested_by_name })}</p>
           </div>
-          {approve && <p className="text-sm text-slate-600">{t("approvals.decide.intro")}</p>}
+          {approve && <p className="text-sm text-slate-600">{t(ticket ? "approvals.decide.ticketIntro" : "approvals.decide.intro")}</p>}
           {approve && request.stale && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{t("approvals.decide.staleNote")}</p>}
           {!approve && <p className="text-sm text-slate-600">{t("approvals.reject.intro")}</p>}
 
@@ -299,20 +330,22 @@ export function ApprovalDecisionDialog({ request, mode, hostNames, onClose, onDe
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               rows={3} maxLength={2000} value={comment} disabled={busy} required={!approve}
               placeholder={t(approve ? "approvals.decide.commentPlaceholder" : "approvals.reject.commentPlaceholder")}
-              onChange={(e) => setComment(e.target.value)}
+              onChange={(e) => { setComment(e.target.value); setCommentTouched(true); }}
+              onBlur={() => setCommentTouched(true)}
+              aria-invalid={(!approve && commentTouched && !comment.trim()) || undefined}
               onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void submit(); } }}
             />
-            {!approve && !comment.trim() && <span className="text-xs text-slate-500">{t("approvals.reject.commentNeeded")}</span>}
+            {!approve && commentTouched && !comment.trim() && <span role="alert" className="mt-1 block text-xs text-red-700">{t("approvals.reject.commentNeeded")}</span>}
           </label>
 
           {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
 
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <span className="mr-auto text-xs text-slate-500">{t("approvals.decide.shortcut")}</span>
+            <span className="mr-auto hidden text-xs text-slate-500 md:inline [@media(pointer:coarse)]:hidden">{t("approvals.decide.shortcut")}</span>
             <Button variant="ghost" disabled={busy} onClick={close}>{t("common.cancel")}</Button>
             {!approve && <Button variant="danger" disabled={!canSubmit} loading={busy} onClick={() => void submit()}>{t("approvals.reject.submit")}</Button>}
             {approve && vpn && !armed && <Button variant="danger" disabled={busy || guardPending(guard)} onClick={() => setArmed(true)}>{t("review.armWarning")}</Button>}
-            {approve && (!vpn || armed) && <Button disabled={!canSubmit} loading={busy} onClick={() => void submit()}>{t("approvals.decide.submit")}</Button>}
+            {approve && (!vpn || armed) && <Button disabled={!canSubmit} loading={busy} onClick={() => void submit()}>{t(ticket ? "approvals.decide.ticketSubmit" : "approvals.decide.submit")}</Button>}
           </div>
         </div>
       )}

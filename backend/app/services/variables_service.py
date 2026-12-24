@@ -13,16 +13,16 @@ from typing import Callable
 
 from app.models.host import OpnsenseHost
 
-NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,39}$")
-VALUE_RE = re.compile(r"^[\w .:/,@+\-]{1,255}$")  # networks, addresses, hostnames, names, lists: no braces, quotes or newlines
+NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,39}\Z")
+VALUE_RE = re.compile(r"^[\w .:/,@+\-]{1,255}\Z")  # networks, addresses, hostnames, names, lists: no braces, quotes or newlines
 PLACEHOLDER = re.compile(r"\{\{\s*([A-Z][A-Z0-9_]{0,39})\s*\}\}")
 
 # Interface roles: a variable named IF_<NAME> whose value is this host's OPNsense interface identifier. Used as the whole
 # interface field of a central object ({{IF_GUEST}}). Unlike other variables a missing role is not an error: the host simply
 # does not take part (it has no such interface), see applicable_hosts().
 ROLE_PREFIX = "IF_"
-ROLE_NAME_RE = re.compile(r"^IF_[A-Z0-9][A-Z0-9_]{0,36}$")
-INTERFACE_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")  # an OPNsense interface identifier (lan, opt3, vlan0.20, ...)
+ROLE_NAME_RE = re.compile(r"^IF_[A-Z0-9][A-Z0-9_]{0,36}\Z")
+INTERFACE_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}\Z")  # an OPNsense interface identifier (lan, opt3, vlan0.20, ...)
 
 
 class MissingVariables(Exception):

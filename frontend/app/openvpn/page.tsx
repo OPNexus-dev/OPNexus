@@ -10,6 +10,8 @@ import { WorkflowBadge } from "@/components/WorkflowBadge";
 import { Badge } from "@/components/ui/Badge";
 import { OpenVpnInstanceReview } from "@/components/OpenVpnInstanceReview";
 import { Button } from "@/components/ui/Button";
+import { useCan } from "@/lib/usePermissions";
+import { WriteLock } from "@/components/ui/WriteLock";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FieldGroup, Input, Select } from "@/components/ui/Field";
@@ -34,8 +36,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { useLanguage } from "@/components/LanguageProvider";
+import { isBlankSecret } from "@/lib/vpnForm";
 
 import { Loading } from "@/components/ui/Loading";
+import { FormError } from "@/components/ui/FormError";
 const emptyForm: OpenVpnInstanceCreate = {
   description: "",
   role: "server",
@@ -75,6 +79,7 @@ function OpenVpnContent() {
   const confirmAction = useConfirm();
   const approval = useApproval();
   const readOnly = useReadOnlyFor("vpn.write");
+  const canDeploy = useCan("vpn.deploy");
   const router = useRouter();
   const params = useSearchParams();
   const instanceFilter = params.get("instance") ?? "";
@@ -104,8 +109,9 @@ function OpenVpnContent() {
   ]));
 
   useEffect(() => {
+    if (!showModal) return;
     for (const hostId of resolvedHostIds) {
-      if (trustStores[hostId]) continue;
+      if (trustStores[hostId] && !trustStores[hostId].error) continue;   // a failed read is tried again when the editor is opened again
       setTrustStores((prev) => ({ ...prev, [hostId]: { certs: [], cas: [], loading: true, error: null } }));
       Promise.all([api.getHostCertificates(hostId), api.getHostCas(hostId)])
         .then(([certs, cas]) => setTrustStores((prev) => ({ ...prev, [hostId]: { certs, cas, loading: false, error: null } })))
@@ -114,7 +120,7 @@ function OpenVpnContent() {
         })));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resolvedHostIds.join(",")]);
+  }, [resolvedHostIds.join(","), showModal]);
 
   function setCertRef(hostId: string, uuid: string) {
     setForm((f) => ({ ...f, cert_refs: { ...f.cert_refs, [hostId]: uuid } }));
@@ -154,10 +160,10 @@ function OpenVpnContent() {
     try {
       const { tls_key_material, ...rest } = form;
       if (editing) {
-        await api.updateOpenVpnInstance(editing.id, tls_key_material ? form : rest, editing.updated_at);
+        await api.updateOpenVpnInstance(editing.id, isBlankSecret(tls_key_material) ? rest : form, editing.updated_at);
         toast.show(t("ovpn.saved", { name: form.description }), "success");
       } else {
-        await api.createOpenVpnInstance(tls_key_material ? form : rest);
+        await api.createOpenVpnInstance(isBlankSecret(tls_key_material) ? rest : form);
         toast.show(t("ovpn.created", { name: form.description }), "success");
       }
       setShowModal(false);
@@ -172,7 +178,7 @@ function OpenVpnContent() {
 
   async function handleDelete(id: string) {
     // Without a way back a doubtful answer counts too (R12b-1); the server's 409 stays the safety net.
-    const ask = await confirmWithFinding({ check: () => api.openVpnManagementCheck(id, "delete"), plain: t("ovpn.deleteConfirm"), risky: (hosts) => t("rules.management.askAnywayVpn", { hosts }), confirm: confirmAction, strict: true, danger: true });
+    const ask = await confirmWithFinding({ check: () => api.openVpnManagementCheck(id, "delete"), plain: t(instances?.find((x) => x.id === id)?.deployments.length === 0 ? "ovpn.deleteConfirmDraft" : "ovpn.deleteConfirm"), risky: (hosts) => t("rules.management.askAnywayVpn", { hosts }), confirm: confirmAction, strict: true, danger: true });
     if (!ask.proceed) return;
     const name = instances?.find((i) => i.id === id)?.description ?? t("ovpn.instanceFallback");
     try {
@@ -246,7 +252,7 @@ function OpenVpnContent() {
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" onClick={() => openEditor(instance)}><Pencil size={14} />{t("rules.edit")}</Button>
-                <Button onClick={() => setReview({ instance, mode: "preview" })}><Rocket size={14} />{t("rules.reviewPush")}</Button>
+                <WriteLock permission="vpn.deploy"><Button onClick={() => setReview({ instance, mode: "preview" })} disabled={!canDeploy}><Rocket size={14} />{t("rules.reviewPush")}</Button></WriteLock>
                 <Tooltip content={t("ovpn.historyTitle")}><Button variant="ghost" onClick={() => setReview({ instance, mode: "history" })} aria-label={t("ovpn.historyTitle")}><History size={14} /></Button></Tooltip>
                 <Button variant="dangerSubtle" onClick={() => handleDelete(instance.id)}><Trash2 size={14} />{t("rules.delete")}</Button>
               </div>
@@ -276,7 +282,8 @@ function OpenVpnContent() {
 
       {showModal && (
         <Modal title={editing ? t("ovpn.editTitle") : t("ovpn.newTitle")} onClose={() => setShowModal(false)}>
-          <form onSubmit={handleSubmit} className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+          <form onSubmit={handleSubmit} onChange={() => setFormError(null)} className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+            <FormError error={formError} />
             <FieldGroup label={t("common.description")}>
               <Input required value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder={t("ovpn.descPlaceholder")} />
             </FieldGroup>
@@ -413,7 +420,6 @@ function OpenVpnContent() {
               </div>
             </FieldGroup>
 
-            {formError && <p className="text-sm text-red-600">{formError}</p>}
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="ghost" onClick={() => setShowModal(false)}>{t("common.cancel")}</Button>
               <Button type="submit" disabled={saving || (!!editing && !session?.restored && !dirty)} loading={saving}>{saving ? t("common.saving") : t("rules.saveDraft")}</Button>

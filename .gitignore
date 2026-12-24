@@ -12,3 +12,6 @@ dist/
 .public-repo/
 updater/docker-compose.release.yml
 tools/docs/node_modules/
+
+# Interne Baupläne (nennen Wettbewerber): nie ins Repo. Schon verfolgte Dateien (PLAN-1.44*) bleiben davon unberührt.
+docs/PLAN-*.md

@@ -153,7 +153,7 @@ describe("where it sits", () => {
     render(<KeaHaClusterRow cluster="ha" />);
     expect(await screen.findByText("dhcp.kea.state.title: fw-a")).toBeInTheDocument();
     expect(screen.queryByText("dhcp.kea.state.title: fw-b")).toBeNull();
-    expect(getKeaHaState).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(getKeaHaState).toHaveBeenCalledTimes(1));      // the card is there before its request is out (busy machine)
     expect(getKeaHaState).toHaveBeenCalledWith("a");
     expect(screen.queryByTestId("kea-ha-state-partner-live")).toBeNull();      // the other node has no HA here: nothing to show as its state
   });

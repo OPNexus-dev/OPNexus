@@ -30,6 +30,13 @@ policy_hierarchy_groups:
   description: Region Nord
   hosts:
   - fw-filiale-1
+categories:
+- name: Office
+  color: 3366ff
+  targets:
+    hosts: []
+    groups:
+    - Filialen
 aliases:
 - name: WEB_SERVERS
   type: host
@@ -38,6 +45,7 @@ aliases:
   entries:
   - 10.20.30.10
   - 203.0.113.20
+  categories: null
   targets:
     hosts: []
     groups:
@@ -113,9 +121,9 @@ async def test_exporter_field_lists_match_the_schema():
     await seed_everything()
     async with SessionLocal() as db:
         content = await canonical(db)
-    for kind, doc in (("rules", schema.RuleDoc), ("port_forwards", schema.PortForwardDoc), ("one_to_one", schema.OneToOneDoc),
+    for kind, doc in (("rules", schema.RuleDoc), ("port_forwards", schema.PortForwardDoc), ("one_to_one", schema.OneToOneDoc), ("npt", schema.NptDoc),
                       ("outbound_nat", schema.OutboundNatDoc), ("policy_hierarchy_rules", schema.HierarchyRuleDoc),
-                      ("aliases", schema.AliasDoc), ("device_groups", schema.DeviceGroupDoc),
+                      ("aliases", schema.AliasDoc), ("categories", schema.CategoryDoc), ("device_groups", schema.DeviceGroupDoc),
                       ("policy_hierarchy_groups", schema.HierarchyGroupDoc)):
         assert all(list(item) == list(doc.model_fields) for item in content[kind]), kind
     assert dump_yaml(content) == await _export()

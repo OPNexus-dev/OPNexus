@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload
 
 from app.errors import ErrorCode, api_error
 from app.models.governance import GovernanceSettings
+from app.models.policy import DeviceGroup
 from app.models.rule import FirewallRule
 from app.models.rule_lifecycle import PROBLEM_STATES, RuleLifecycle
 from app.schemas.rule_lifecycle import LifecycleReport, LifecycleReportItem, RuleLifecycleRead
@@ -116,11 +117,16 @@ _MATCH = {
 }
 
 
-async def report(db: AsyncSession, filter_: str = "all") -> LifecycleReport:
-    """Every central rule with its lifecycle data, narrowed by ``filter_``, soonest review date first (read only)."""
+async def report(db: AsyncSession, filter_: str = "all", group_id: uuid.UUID | None = None) -> LifecycleReport:
+    """Every central rule with its lifecycle data, narrowed by ``filter_``, soonest review date first (read only). ``group_id`` (a scheduled report, 1.47 A-8):
+    only the rules that reach at least one firewall of that device group (as a target or through a group)."""
     gov = await ensure_enabled(db)
     rules = (await db.scalars(select(FirewallRule).options(
-        selectinload(FirewallRule.targets), selectinload(FirewallRule.groups), selectinload(FirewallRule.lifecycle)))).unique().all()
+        selectinload(FirewallRule.targets), selectinload(FirewallRule.groups).selectinload(DeviceGroup.hosts), selectinload(FirewallRule.lifecycle)))).unique().all()
+    if group_id is not None:
+        group = await db.get(DeviceGroup, group_id, options=[selectinload(DeviceGroup.hosts)])
+        members = {h.id for h in group.hosts} if group is not None else set()
+        rules = [r for r in rules if any(h.id in members for h in r.targets) or any(h.id in members for g in r.groups for h in g.hosts)]
     on, now = today(), datetime.now(timezone.utc)
     everything = [_item(rule, rule.lifecycle, gov, on, now) for rule in rules]
     everything.sort(key=lambda i: (i.review_on is None, i.review_on or date.max, i.description.lower(), str(i.rule_id)))

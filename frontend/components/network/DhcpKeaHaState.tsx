@@ -21,9 +21,11 @@ export type DhcpKeaHaStateProps = {
   partnerLive?: { name: string; state: KeaHaState | null };
   /** A setup is saved on this firewall and not applied (1.46): the log describes the running Kea, not the saved setup, so the state is marked "not current". */
   stale?: boolean;
+  /** Read again when this changes (the card above has read the firewall again after a sync or an apply; the log read before would be the old state). */
+  reloadKey?: unknown;
 };
 
-export function DhcpKeaHaState({ hostId, nodeName, onState, partnerLive, stale }: DhcpKeaHaStateProps) {
+export function DhcpKeaHaState({ hostId, nodeName, onState, partnerLive, stale, reloadKey }: DhcpKeaHaStateProps) {
   const { t, errorMessage } = useLanguage();
   const [data, setData] = useState<KeaHaState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -44,7 +46,7 @@ export function DhcpKeaHaState({ hostId, nodeName, onState, partnerLive, stale }
     };
     // errorMessage changes with the language only; a language switch must not read the firewall again
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hostId]);
+  }, [hostId, reloadKey]);
   const word = (w: string | null | undefined) => t(`dhcp.kea.state.word.${keaStateWord(w)}`);
   // Nothing to show for a firewall without Kea or with HA off (the card and the cluster row say that elsewhere).
   if (data && (data.status === "none" || data.ha_enabled === false)) return null;

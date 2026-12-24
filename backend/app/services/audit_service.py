@@ -18,6 +18,18 @@ context = ContextVar("audit_context", default=None)
 ADMIN_ONLY_DETAILS = "admin_only"
 
 
+# 1.47 B-2a: the firewall accounts and groups. Their payloads hold names, e-mail addresses and public SSH keys (personal data, E5): every payload of an entry of these
+# kinds goes under ``admin_only`` (only an admin sees it, see routers/audit.py). The entry itself keeps the account name, the firewall, the status. NEVER a secret
+# (there is none in a payload, ``fw_account_wire.only_sent``).
+PERSONAL_KINDS = frozenset({"fw_account", "fw_group"})
+_PERSONAL_KEYS = ("before_payload", "after_payload", "rollback_payload", "requested_payload", "comment")
+
+
+def personal_details(details: dict) -> dict:
+    inner = {k: details[k] for k in _PERSONAL_KEYS if k in details}
+    return {**{k: v for k, v in details.items() if k not in _PERSONAL_KEYS}, ADMIN_ONLY_DETAILS: inner}
+
+
 # Column widths of audit_events. entity_id/host_id/action are taken from the
 # request path BEFORE the router validated it, so a junk segment (300 chars,
 # or a NUL byte which Postgres text cannot store) used to turn into a 500 or a
@@ -46,28 +58,38 @@ def make_event(**values):
 _NETWORK_KINDS = frozenset({"network", "dhcp"})
 
 
-async def persist(**values):
+async def persist(**values) -> str:
+    """Writes one audit entry in a session of its own and returns its id (RV30: the result of a network change names the entry, so an undo from the result dialog can mark it)."""
     async with SessionLocal() as db:
-        db.add(make_event(**values))
+        event = make_event(**values)
+        db.add(event)
+        await db.flush()      # the id is set on the flush; after the commit the attribute is expired
+        event_id = str(event.id)
         await db.commit()
     if values.get("kind") in _NETWORK_KINDS:
         from app.services import network_drift_cache      # here, not on top: nothing else of that module is needed to write an audit entry
         network_drift_cache.bump()
+    return event_id
 
 
 @event.listens_for(Session, "before_flush")
 def deployment_history(session, flush_context, instances):
     from app.models import (FirewallRule, FirewallAlias, RuleDeployment, AliasDeployment,
-                            PortForwardRule, PortForwardDeployment, OneToOneRule, OneToOneDeployment,
-                            OutboundNatRule, OutboundNatDeployment, OpnsenseHost,
-                            PolicyHierarchyRule, PolicyHierarchyRuleDeployment)
+                            PortForwardRule, PortForwardDeployment, OneToOneRule, OneToOneDeployment, NptRule, NptDeployment, FirewallCategory, CategoryDeployment,
+                            IdsProfile, IdsProfileDeployment, OutboundNatRule, OutboundNatDeployment, OpnsenseHost,
+                            PolicyHierarchyRule, PolicyHierarchyRuleDeployment, FwAccount, FwAccountDeployment, FwGroup, FwGroupDeployment)
     mapping = {
         RuleDeployment: ("rule", FirewallRule, "rule_id", "opnsense_rule_uuid"),
         AliasDeployment: ("alias", FirewallAlias, "alias_id", "opnsense_alias_uuid"),
         PortForwardDeployment: ("port_forward", PortForwardRule, "port_forward_id", "opnsense_port_forward_uuid"),
         OneToOneDeployment: ("one_to_one", OneToOneRule, "one_to_one_id", "opnsense_one_to_one_uuid"),
+        NptDeployment: ("npt", NptRule, "npt_id", "opnsense_npt_uuid"),
+        CategoryDeployment: ("category", FirewallCategory, "category_id", "opnsense_category_uuid"),
+        IdsProfileDeployment: ("ids_profile", IdsProfile, "profile_id", "opnsense_ids_profile_uuid"),
         OutboundNatDeployment: ("outbound_nat", OutboundNatRule, "outbound_nat_id", "opnsense_outbound_nat_uuid"),
         PolicyHierarchyRuleDeployment: ("policy_hierarchy", PolicyHierarchyRule, "policy_hierarchy_id", "opnsense_policy_hierarchy_uuid"),
+        FwAccountDeployment: ("fw_account", FwAccount, "fw_account_id", "opnsense_fw_account_uuid"),
+        FwGroupDeployment: ("fw_group", FwGroup, "fw_group_id", "opnsense_fw_group_uuid"),
     }
     for dep in list(session.new) + list(session.dirty) + list(session.deleted):
         if type(dep) not in mapping or getattr(dep, "_skip_audit", False):
@@ -94,6 +116,12 @@ def deployment_history(session, flush_context, instances):
             "rollback_payload": copy.deepcopy(dep.previous_payload),
             "revert_deadline": dep.revert_deadline.isoformat() if dep.revert_deadline else None,
         }
+        # RV18b O1: the deploy that CREATED the object on the firewall (its uuid came from nothing). Its payload before is the intent row written a moment earlier, so
+        # before and after look the same and the entry showed "no field change": the flag lets the view show what was created.
+        # (the IDS deployment has no column of this name: its uuid is a property, so there only a new row counts)
+        uuid_history = state.attrs[uuid_attr].history if uuid_attr in state.attrs else None
+        if not deleted and getattr(dep, uuid_attr) and (is_new or (uuid_history is not None and uuid_history.has_changes() and not any(uuid_history.deleted))):
+            details["created"] = True
         if ctx.get("comment"):
             details["comment"] = ctx["comment"]
         if ctx.get("approval"):   # the change was approved by a second person (R18): who asked, who decided
@@ -112,8 +140,10 @@ def deployment_history(session, flush_context, instances):
                 details["requested_payload"] = builder(entity, host) if host is not None else builder(entity)
             except Exception:  # a missing variable must not break the audit write; record the unresolved intent instead
                 details["requested_payload"] = builder(entity)
+        if kind in PERSONAL_KINDS:
+            details = personal_details(details)
         session.add(make_event(kind=kind, action=action, status="removed" if deleted else dep.status,
-            entity_id=str(entity_id), entity_name=(getattr(entity, "name", None) or getattr(entity, "description", None)),
+            entity_id=str(entity_id), entity_name=(getattr(entity, "name", None) or getattr(entity, "username", None) or getattr(entity, "description", None)),
             host_id=str(dep.host_id), host_name=host.name if host else None,
             message=dep.message, details=details))
 
@@ -125,7 +155,7 @@ def tracked_rollback(kind):
     from functools import wraps
     def decorate(function):
         @wraps(function)
-        async def wrapped(db, deployment):
+        async def wrapped(db, deployment, **kwargs):
             from app.models import OpnsenseHost
             token = None
             if context.get() is None:
@@ -135,11 +165,12 @@ def tracked_rollback(kind):
                       "entity_id": str(getattr(deployment, f"{kind}_id")),
                       "host_id": str(deployment.host_id), "host_name": host.name if host else None}
             try:
-                await persist(**values, status="requested", details={
+                requested = {
                     "remote_uuid": getattr(deployment, f"opnsense_{kind}_uuid"),
                     "rollback_payload": copy.deepcopy(deployment.previous_payload),
-                    "before_payload": copy.deepcopy(deployment.last_payload)})
-                result = await function(db, deployment)
+                    "before_payload": copy.deepcopy(deployment.last_payload)}
+                await persist(**values, status="requested", details=personal_details(requested) if kind in PERSONAL_KINDS else requested)
+                result = await function(db, deployment, **kwargs)
                 await db.flush()
                 return result
             except Exception:

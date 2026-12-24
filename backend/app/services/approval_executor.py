@@ -60,7 +60,8 @@ MIDDLEWARE_DENIALS: frozenset[str] = frozenset({
     ErrorCode.CROSS_SITE_REQUEST_BLOCKED.value,
 })
 STALE = ErrorCode.APPROVAL_STALE.value
-RESULT_KEYS = ("status", "uuid", "verified", "mismatches", "backup_id", "batch_id", "deployed", "attention", "failed", "skipped", "confirmed")
+RESULT_KEYS = ("status", "uuid", "verified", "mismatches", "backup_id", "batch_id", "deployed", "attention", "failed", "skipped", "confirmed",
+               "fix_id", "needs_confirmation", "revert_deadline")      # the last three: a baseline fix (A-12), so that whoever asked can confirm it
 
 
 @dataclass(frozen=True)

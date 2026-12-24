@@ -24,7 +24,7 @@ describe("security fixes of the DNS findings", () => {
   });
 
   it("links to the DNS page of the firewall with the finding named, and to nothing for other findings", () => {
-    expect(securityFixHref("dns_dnssec", "h 1")).toBe("/network/dns?host=h%201&fix=dns_dnssec");
+    expect(securityFixHref("dns_dnssec", "h 1")).toBe("/network/dns/settings?host=h%201&fix=dns_dnssec");
     expect(securityFixHref("rules_unused", "h1")).toBeNull();
     expect(securityFixHref("constructor", "h1")).toBeNull();
     expect(securityFix("__proto__")).toBeNull();

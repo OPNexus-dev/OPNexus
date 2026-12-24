@@ -50,9 +50,9 @@ MAX_PLAN_STATICMAPS = 2000
 MAX_TODO = 500                  # the most entries of the "to do by hand" list; `todo_total` counts all
 RANK = {"not_needed": 0, "direct": 1, "adapted": 2, "manual": 3, "conflict": 4}
 
-_MAC = re.compile(r"^[0-9a-f]{2}([:-][0-9a-f]{2}){5}$")
-_HEX_COLON = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2})*$")
-_DOMAIN = re.compile(r"^[A-Za-z0-9_]([A-Za-z0-9_.-]{0,251}[A-Za-z0-9_])?\.?$")
+_MAC = re.compile(r"^[0-9a-f]{2}([:-][0-9a-f]{2}){5}\Z")
+_HEX_COLON = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2})*\Z")
+_DOMAIN = re.compile(r"^[A-Za-z0-9_]([A-Za-z0-9_.-]{0,251}[A-Za-z0-9_])?\.?\Z")
 _BOOL_ON, _BOOL_OFF = ("true", "on", "yes", "1"), ("false", "off", "no", "0")
 
 # What the Kea option_data fields of a subnet and a reservation are called (the names of the network change flow).
@@ -1009,7 +1009,7 @@ def strip_values(report: MigrationReport) -> MigrationReport:
 BATCH_ROWS = 100                 # the most rows of one batch change (P2-06); more objects are planned by the next call
 ISC_MAX_AGE_S = 300              # the plan is made from the ISC configuration as read at that moment: after this long it is read again
 SKIPPED_SHOWN = 300              # the answer lists at most this many elements that are not in the batch (the rest is counted)
-_UUID = re.compile(r"^[0-9a-fA-F-]{36}$")
+_UUID = re.compile(r"^[0-9a-fA-F-]{36}\Z")
 _REQUIRED = {"kea_subnet": ("subnet",), "kea_option": ("code", "encoding", "data", "description")}
 
 

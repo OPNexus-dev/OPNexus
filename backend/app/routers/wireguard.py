@@ -18,7 +18,7 @@ from app.schemas.wireguard import (
     WireguardDeployApproval, WireguardDeploymentResult, WireguardTunnelCreate, WireguardTunnelEdit, WireguardTunnelRead,
 )
 from app.services import wireguard_key_store
-from app.services.wireguard_service import effective_hosts, preview, revision, snapshot, workflow, WIREGUARD_FIELDS
+from app.services.wireguard_service import duplicate_peers, duplicate_warning, effective_hosts, preview, revision, snapshot, workflow, WIREGUARD_FIELDS
 from app.services.wireguard_deploy_service import deploy_tunnel, undeploy_tunnel
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services.deploy_lease import resource_lease
@@ -165,7 +165,17 @@ async def management_check(tunnel_id: uuid.UUID, action: Literal["deploy", "remo
 
 @router.get("/{tunnel_id}/preview")
 async def preview_tunnel(tunnel_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
-    return preview(await _load_tunnel(db, tunnel_id))
+    tunnel = await _load_tunnel(db, tunnel_id)
+    plan = preview(tunnel)
+    duplicates = await duplicate_peers(db, tunnel)
+    if duplicates:      # the token stays what it was: only what can be deployed changes
+        plan["can_deploy"] = False
+        blocked_hosts = {host for host, _other in duplicates}
+        for row in plan["hosts"]:                       # RV33: the firewall that would refuse is marked, the review shows "Blocked" instead of "Create new"
+            if row["host_name"] in blocked_hosts:
+                row["blocked"] = True
+        plan["warnings"] = [*plan["warnings"], *[duplicate_warning(host, other) for host, other in duplicates]]
+    return plan
 
 
 @router.get("/{tunnel_id}/revisions")
@@ -189,6 +199,9 @@ async def deploy(tunnel_id: uuid.UUID, approval: WireguardDeployApproval, db: As
         raise api_error(400, ErrorCode.FUER_DIESEN_TUNNEL_IST_NOCH_KEIN_SERVER_PRIVATSCHLUESSEL_D7527998)
     if tunnel.peer_psk_enabled and not tunnel.peer_psk_set:
         raise api_error(400, ErrorCode.PEER_PRE_SHARED_KEY_IST_AKTIVIERT_ABER_ES_FCFAC129)
+    duplicates = await duplicate_peers(db, tunnel)
+    if duplicates:
+        raise api_error(409, ErrorCode.WIREGUARD_PEER_DUPLICATE, host=duplicates[0][0], name=duplicates[0][1])
     hosts = [h for h in effective_hosts(tunnel) if h.enabled]
     if not hosts:
         raise api_error(400, ErrorCode.TUNNEL_HAT_KEINE_ZIEL_HOSTS)

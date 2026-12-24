@@ -185,6 +185,20 @@ async def test_log_stats_by_action_and_interface(client, respx_mock):
 
 
 @pytest.mark.asyncio
+async def test_log_stats_entries_without_action_or_interface_are_counted_under_the_neutral_word(client, respx_mock):
+    # 1.47.0: no German word in the keys; the page writes "unknown" in its own language.
+    host = await _create_host(client, respx_mock, "fw1", "https://fw1.test")
+    hid = uuid.UUID(host["id"])
+    await _add_entry(hid, timestamp=_now(), action=None, interface=None, digest="d1")
+    await _add_entry(hid, timestamp=_now(), action="pass", interface="wan", digest="d2")
+
+    data = (await client.get("/api/logs/stats", params={"host_id": host["id"]})).json()
+    assert data["by_action"] == {"unknown": 1, "pass": 1}
+    assert data["by_interface"] == {"unknown": 1, "wan": 1}
+    assert "unbekannt" not in str(data)
+
+
+@pytest.mark.asyncio
 async def test_log_stats_top_blocked_sources_excludes_passed_traffic(client, respx_mock):
     host = await _create_host(client, respx_mock, "fw1", "https://fw1.test")
     hid = uuid.UUID(host["id"])

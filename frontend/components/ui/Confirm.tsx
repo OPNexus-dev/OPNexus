@@ -5,8 +5,9 @@ import { Modal } from "@/components/ui/Modal";
 import { useLanguage } from "@/components/LanguageProvider";
 import { createContext, ReactNode, useCallback, useContext, useRef, useState } from "react";
 
-type ConfirmOptions = { danger?: boolean; confirmLabel?: string };
-type ConfirmFn = (message: string, options?: ConfirmOptions) => Promise<boolean>;
+/** `blocked`: the action cannot be done (the message says why): only "Cancel" works, the confirm button stays disabled. */
+type ConfirmOptions = { danger?: boolean; confirmLabel?: string; blocked?: boolean };
+export type ConfirmFn = (message: string, options?: ConfirmOptions) => Promise<boolean>;
 
 const ConfirmContext = createContext<ConfirmFn | null>(null);
 
@@ -40,7 +41,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
           <p className="mb-5 whitespace-pre-line break-words text-sm text-slate-700">{open.message}</p>
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" onClick={() => answer(false)}>{t("common.cancel")}</Button>
-            <Button variant={open.options.danger ? "danger" : "primary"} onClick={() => answer(true)}>{open.options.confirmLabel ?? t("common.confirm")}</Button>
+            <Button variant={open.options.danger ? "danger" : "primary"} disabled={open.options.blocked} onClick={() => answer(true)}>{open.options.confirmLabel ?? t("common.confirm")}</Button>
           </div>
         </Modal>
       )}
@@ -52,4 +53,9 @@ export function useConfirm(): ConfirmFn {
   const confirmAction = useContext(ConfirmContext);
   if (!confirmAction) throw new Error("useConfirm needs a ConfirmProvider");
   return confirmAction;
+}
+
+/** Like `useConfirm`, but null where no provider is mounted (a part of the frame that must not break a page rendered without one). */
+export function useOptionalConfirm(): ConfirmFn | null {
+  return useContext(ConfirmContext);
 }

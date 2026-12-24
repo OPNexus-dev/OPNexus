@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import de from "@/lib/i18n/de.json";
 import en from "@/lib/i18n/en.json";
-import { alarmMarks, canMute, DEFAULT_MUTE_HOURS, MUTE_HOURS, whenText } from "@/lib/alarms";
+import { alarmMarks, canMute, DEFAULT_MUTE_HOURS, MUTE_HOURS, localizeTimes, whenText } from "@/lib/alarms";
 import { HEALTH_PROBLEM_TYPES } from "@/lib/dashboardProblems";
 
 describe("what is marked on an alarm", () => {
@@ -41,5 +41,11 @@ describe("whenText", () => {
   it("writes a local date and time and leaves a broken value as it is", () => {
     expect(whenText("2026-12-16T10:30:00Z", "en-GB")).toMatch(/16\/12\/2026|16\/12\/26/);
     expect(whenText("not a date", "en-GB")).toBe("not a date");
+  });
+  it("writes the time values of a server sentence for the reader and leaves the rest alone (F-L1)", () => {
+    const iso = "2026-12-17T22:50:00+00:00";
+    expect(localizeTimes(`Automatic switch-back time: ${iso}`, "en-GB")).toBe(`Automatic switch-back time: ${whenText(iso, "en-GB")}`);
+    expect(localizeTimes(`from ${iso} to 2026-12-18T01:00:00Z`, "de-DE")).toBe(`from ${whenText(iso, "de-DE")} to ${whenText("2026-12-18T01:00:00Z", "de-DE")}`);
+    expect(localizeTimes("no time here, 17.12. 22:50", "en-GB")).toBe("no time here, 17.12. 22:50");
   });
 });

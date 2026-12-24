@@ -9,6 +9,7 @@ import { api, AuditExportSettings } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useEditConflict } from "@/lib/editConflict";
 import { useDirty } from "@/lib/useDirty";
+import { useUnsavedGuard } from "@/lib/unsavedGuard";
 import { useEffect, useState } from "react";
 
 /** Forwarding of the audit trail to syslog and/or a webhook. Admin only: renders nothing for other roles. */
@@ -30,6 +31,8 @@ export function AuditExportSection() {
   const [clearSecret, setClearSecret] = useState(false);
 
   const dirty = useDirty({ syslogEnabled, syslogHost, syslogPort, syslogProtocol, webhookEnabled, webhookUrl, secret, clearSecret }, cfg);
+
+  useUnsavedGuard(dirty);
 
   function apply(data: AuditExportSettings) {
     clear();
@@ -107,7 +110,7 @@ export function AuditExportSection() {
             </label>
             <label className="col-span-1 block text-sm">
               <span className="mb-1 block font-medium text-slate-700">{t("auditExport.port")}</span>
-              <Input type="number" min={1} max={65535} value={syslogPort} onChange={(e) => setSyslogPort(Number(e.target.value))} />
+              <Input type="number" aria-label={t("auditExport.port")} min={1} max={65535} value={syslogPort} onChange={(e) => setSyslogPort(Number(e.target.value))} />
             </label>
             <label className="col-span-2 block text-sm">
               <span className="mb-1 block font-medium text-slate-700">{t("auditExport.protocol")}</span>

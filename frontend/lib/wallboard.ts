@@ -21,9 +21,9 @@ export const SEVERITIES: readonly Severity[] = ["critical", "warning", "info"];
 const SEVERITY_BY_TYPE: Record<string, Severity> = {
   host_offline: "critical", revert_failed: "critical", carp_split_brain: "critical", ha_split_brain: "critical", carp_auto_revert_failed: "critical",
   gateway_down: "critical", ha_standby_down: "critical", ha_agent_down: "critical", server_disk: "critical", rollout_start_failed: "critical",
-  kea_ha_partner: "critical", dhcp_pool_exhausted: "critical",
-  cert_expiry: "warning", rule_drift: "warning", nat_drift: "warning", network_drift: "warning", maintenance_unknown: "warning",
-  scheduled_maintenance_failed: "warning", backup_stale: "warning", backup_offsite_failed: "warning", compliance_finding: "warning",
+  kea_ha_partner: "critical", dhcp_pool_exhausted: "critical", setting_api_damaged: "critical",
+  baseline_drift: "warning", report_not_sent: "warning", cert_expiry: "warning", rule_drift: "warning", nat_drift: "warning", network_drift: "warning", maintenance_unknown: "warning", fleet_job_attention: "warning",
+  scheduled_maintenance_failed: "warning", backup_stale: "warning", backup_offsite_failed: "warning", git_export_failed: "warning", compliance_finding: "warning",
   resource_threshold: "warning", service_down: "warning", api_rights_missing: "warning", rollout_paused: "warning",
   ha_replication_lag: "warning", ha_slot_retention: "warning", ha_sync_stale: "warning", network_batch_partial: "warning", approvals_disabled: "warning",
   approval_pending: "info", alarm_muted: "info", rule_review_due: "info", rule_expiring: "info", rule_expiry_problem: "info",
@@ -43,6 +43,46 @@ export function knownProblemTypes(): string[] {
 /** Text key of an alarm type; a type the wallboard does not know yet reads "Alarm" rather than a raw key. */
 export function problemLabelKey(type: string): string {
   return type in SEVERITY_BY_TYPE ? `wallboard.problem.${type}` : "wallboard.problem.other";
+}
+
+
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+/** The line of an open alarm on the wallboard: the label of its type, and for the approval duty WHAT was weakened (a duty that lost kinds of change is not "switched off",
+ *  and the kinds are named). */
+export function problemText(t: Translate, problem: Pick<NotificationProblem, "problem_type" | "context">): string {
+  const context = problem.context ?? {};
+  if (problem.problem_type === "approvals_disabled" && context.switched_off === false) {
+    const areas = Array.isArray(context.areas_removed) ? context.areas_removed.filter((a): a is string => typeof a === "string") : [];
+    const codes = Array.isArray(context.weakened) ? context.weakened.filter((c): c is string => typeof c === "string" && c !== "areas_removed") : [];
+    const parts = [
+      ...(areas.length === 0 ? [] : areas.length <= 2 ? areas.map((a) => t(`approvals.settings.area.${a}`)) : [t("wallboard.weakened.areasMany", { count: areas.length })]),
+      ...codes.map((c) => t(`wallboard.weakened.${c}`)).filter((text, i) => text !== `wallboard.weakened.${codes[i]}`),     // a code nobody wrote a text for is left out, never shown raw
+    ];
+    const label = t("wallboard.problem.approvals_weakened");
+    return parts.length === 0 ? label : `${label}: ${parts.join(", ")}`;
+  }
+  return t(problemLabelKey(problem.problem_type));
+}
+
+export interface AlarmRow { key: string; problem: NotificationProblem; severity: Severity; text: string; where: string; count: number }
+
+/** The open alarms as rows: alarms that read the same (same text, same firewall or cluster, same level) are ONE row with a count, the newest first
+ *  (eleven "Approval duty switched off" are one line, not six lines and "+ 5 more"). */
+export function alarmRows(t: Translate, ordered: ProblemSummary["ordered"]): AlarmRow[] {
+  const rows: AlarmRow[] = [];
+  const seen = new Map<string, AlarmRow>();
+  for (const { problem, severity } of ordered) {
+    const where = String(problem.context?.host_name ?? problem.context?.cluster_name ?? "");
+    const text = problemText(t, problem);
+    const key = `${severity}|${where}|${text}`;
+    const row = seen.get(key);
+    if (row) { row.count += 1; continue; }
+    const created = { key: `${key}|${problem.id}`, problem, severity, text, where, count: 1 };
+    seen.set(key, created);
+    rows.push(created);
+  }
+  return rows;
 }
 
 export interface ProblemSummary {
@@ -158,7 +198,6 @@ export function afterLoginTarget(stored: string | null | undefined): string {
   return stored && AFTER_LOGIN_ALLOWED.includes(stored) ? stored : "/dashboard";
 }
 
-type Translate = (key: string, params?: Record<string, string | number>) => string;
 /** "just now", "5 min ago", "3 hr ago", then the date. */
 export function formatAgo(iso: string, now: number, t: Translate, locale: string): string {
   const minutes = Math.round((now - Date.parse(iso)) / 60000);

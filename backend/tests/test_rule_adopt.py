@@ -118,3 +118,18 @@ async def test_edit_after_adopt_updates_same_remote_rule_and_keeps_log(client, r
     assert sent["description"] == "Manual SSH (edited)"
     assert sent["log"] == "1"  # not silently reset by the push
     assert "gateway" not in sent  # fields OPNexus does not model are never sent, so they stay as they are
+
+
+@pytest.mark.asyncio
+async def test_a_rule_with_categories_says_they_stay_as_they_are_in_the_list_and_in_the_answer(client, respx_mock):
+    """Live finding 10 (changed by B-1b): the categories of a hand-made rule that can be matched by name are taken over (central category, nothing is written to the firewall), so
+    nothing "stays"; only categories that cannot be matched stay as they are and are named as `kept` (test_category_assignment_adopt.py)."""
+    host_id = await _host(client, respx_mock)
+    _live(respx_mock, [_row("u-cat", description="Tagged", categories="cat-uuid-1", **{"%categories": "Office"}), _row("u-plain", description="Plain")])
+    listed = {r["uuid"]: r for r in (await client.get(f"/api/rules/unmanaged?host_id={host_id}")).json()}
+    assert listed["u-cat"]["kept"] == [] and listed["u-cat"]["categories"] == ["Office"] and listed["u-plain"]["kept"] == []
+    tagged = await client.post("/api/rules/adopt", json={"host_id": host_id, "rule_uuid": "u-cat"})
+    assert tagged.status_code == 201 and tagged.json()["kept"] == []
+    plain = await client.post("/api/rules/adopt", json={"host_id": host_id, "rule_uuid": "u-plain"})
+    assert plain.json()["kept"] == []
+    assert "kept" not in (await client.get("/api/rules")).json()[0]

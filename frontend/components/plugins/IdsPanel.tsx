@@ -1,6 +1,6 @@
 "use client";
 
-// "IDS / IPS" tab of Plugins and IDS (1.46, P2, A6b): one status card per firewall and the differences inside HA pairs. Read only. A part the API user
+// IDS/IPS overview (1.46, P2, A6b; the cards of Monitoring › IDS/IPS since 1.47): one status card per firewall and the differences inside HA pairs. Read only. A part the API user
 // may not read shows "Right missing" in place of its values; alert contents are never read.
 import { useLanguage } from "@/components/LanguageProvider";
 import { Badge } from "@/components/ui/Badge";

@@ -9,6 +9,8 @@ import { useLanguage } from "@/components/LanguageProvider";
 import { AdoptLinkChoice } from "@/components/AdoptLinkChoice";
 import { api, Host, UnmanagedRule } from "@/lib/api";
 import { useEffect, useState } from "react";
+import { Select } from "@/components/ui/Field";
+import { useRequestSeq } from "@/lib/useRequestSeq";
 
 interface Props {
   hosts: Host[];
@@ -39,13 +41,16 @@ export function AdoptRulesModal({ hosts, onClose, onAdopted, initialHostId }: Pr
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
+  const begin = useRequestSeq();      // the list of the firewall that was chosen before must not land under the one chosen now: "Adopt" would send its rule to the wrong firewall (RV15a M12)
   function load(id: string) {
+    const current = begin();
     setRules(null);
     setError(null);
     api
       .listUnmanagedRules(id)
-      .then(setRules)
+      .then((list) => { if (current()) setRules(list); })
       .catch((e) => {
+        if (!current()) return;
         setRules([]);
         setError(errorMessage(e, "rules.adopt.loadFailed"));
       });
@@ -59,8 +64,11 @@ export function AdoptRulesModal({ hosts, onClose, onAdopted, initialHostId }: Pr
   async function adopt(rule: UnmanagedRule, linkTo?: string, role?: string) {
     setBusy(rule.uuid);
     try {
-      await api.adoptRule(hostId, rule.uuid, linkTo, role);
-      toast.show(t(linkTo ? "adopt.linked" : "rules.adopt.adopted", { name: rule.description }), "success");
+      const done = await api.adoptRule(hostId, rule.uuid, linkTo, role);
+      // The answer says what stays as it is on the firewall (the categories); a link keeps the central object and says nothing of the kind.
+      const kept = linkTo ? [] : done.kept ?? [];
+      toast.show(kept.length ? t("adopt.adoptedKept", { name: rule.description, fields: kept.map((field) => t(`adopt.keptFields.${field}`)).join(", ") })
+        : t(linkTo ? "adopt.linked" : "rules.adopt.adopted", { name: rule.description }), "success");
       onAdopted();
       load(hostId);
     } catch (e) {
@@ -71,22 +79,22 @@ export function AdoptRulesModal({ hosts, onClose, onAdopted, initialHostId }: Pr
   }
 
   return (
-    <Modal title={t("rules.adopt.title")} onClose={onClose}>
+    <Modal title={t("rules.adopt.title")} onClose={onClose} confirmDiscard={false}>
       <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
         <p className="text-sm text-slate-600">{t("rules.adopt.intro")}</p>
         <label className="flex items-center gap-2 text-sm text-slate-600">
           {t("rules.adopt.host")}
-          <select
+          <Select
             value={hostId}
             onChange={(e) => setHostId(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+            className="!min-h-0 !w-auto !py-1.5"
           >
             {enabledHosts.map((h) => (
               <option key={h.id} value={h.id}>
                 {h.name}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         {enabledHosts.length === 0 && <EmptyState title={t("adopt.noHosts.title")} description={t("adopt.noHosts.description")} />}
@@ -105,6 +113,8 @@ export function AdoptRulesModal({ hosts, onClose, onAdopted, initialHostId }: Pr
                     {!rule.enabled ? ` · ${t("common.statusDisabled")}` : ""}
                     {rule.log ? ` · ${t("rules.logPackets")}` : ""}
                   </p>
+                  {(rule.categories ?? []).length > 0 && <p className="text-xs text-slate-500">{t("categoryAssign.adopted", { names: (rule.categories ?? []).join(", ") })}</p>}
+                  {(rule.kept ?? []).includes("categories") && <p className="text-xs text-slate-500">{t("categoryAssign.keptHint")}</p>}
                 </div>
                 {rule.linkable ? (
                   <Badge tone="info">{t("adopt.link.badge")}</Badge>
@@ -136,6 +146,11 @@ export function AdoptRulesModal({ hosts, onClose, onAdopted, initialHostId }: Pr
               {!rule.adoptable && !rule.linkable && (
                 <p className="mt-2 text-xs text-slate-500">
                   {rule.reasons.map((code) => t(`rules.adopt.reasons.${code}`)).join(" · ")}
+                </p>
+              )}
+              {(rule.kept ?? []).filter((field) => field !== "categories").length > 0 && (       // the categories have their own hint above (B-1b)
+                <p className="mt-2 text-xs text-slate-500">
+                  {t("adopt.kept", { fields: (rule.kept ?? []).filter((field) => field !== "categories").map((field) => t(`adopt.keptFields.${field}`)).join(", ") })}
                 </p>
               )}
             </li>

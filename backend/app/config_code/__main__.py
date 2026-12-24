@@ -63,12 +63,13 @@ ERRORS_DE = {
     "unknown_host": "Unbekannter Host",
     "unknown_group": "Unbekannte Gerätegruppe",
     "unknown_hierarchy_group": "Unbekannte Hierarchiegruppe",
+    "unknown_category": "Unbekannte Kategorie",
     "hierarchy_cycle": "Zyklus im Hierarchiebaum",
     "host_in_two_hierarchy_groups": "Host in zwei Hierarchiegruppen",
     "placeholder_not_supported": "Platzhalter {{…}} sind in Hierarchie-Regeln nicht möglich",
 }
 REASONS_DE = {
-    "busy_deployment": "offenes Deployment (erst bestätigen oder zurückrollen)",
+    "busy_deployment": "offener Rollout (erst bestätigen oder zurückrollen)",
     "prune_deployed": "war ausgerollt (zuerst in der Oberfläche entfernen)",
     "prune_referenced": "wird noch verwendet",
 }
@@ -117,6 +118,7 @@ ERRORS_EN = {
     "unknown_host": "Unknown host",
     "unknown_group": "Unknown device group",
     "unknown_hierarchy_group": "Unknown hierarchy group",
+    "unknown_category": "Unknown category",
     "hierarchy_cycle": "Cycle in the hierarchy tree",
     "host_in_two_hierarchy_groups": "Host in two hierarchy groups",
     "placeholder_not_supported": "Placeholders {{…}} are not possible in hierarchy rules",
@@ -268,7 +270,7 @@ async def run(argv: list[str], stdin: bytes | None = None) -> tuple[int, str, st
                 return 0, t(f"Übernommen: {s['create']} neu, {s['update']} geändert, {s['delete']} entfernt. "
                             "Es wurde nichts auf Firewalls geschrieben: die Entwürfe jetzt über Vorschau → Ausrollen → Bestätigen ausrollen.\n",
                             f"Applied: {s['create']} new, {s['update']} changed, {s['delete']} removed. "
-                            "Nothing was written to firewalls: now deploy the drafts via Preview → Deploy → Confirm.\n"), ""
+                            "Nothing was written to firewalls: now roll out the drafts via Preview → Roll out → Confirm.\n"), ""
             except ConfigError as exc:
                 if args.json:
                     return 3, json.dumps({"code": exc.code, "errors": exc.errors}, ensure_ascii=False, indent=2) + "\n", ""

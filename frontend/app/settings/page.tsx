@@ -1,5 +1,7 @@
 "use client";
 import { useDirty } from "@/lib/useDirty";
+import { discardUnsaved, hasUnsaved, useUnsavedGuard } from "@/lib/unsavedGuard";
+import { useDiscardConfirm } from "@/components/UnsavedGuard";
 import { useEditConflict } from "@/lib/editConflict";
 import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { ScrollRow } from "@/components/ui/ScrollRow";
@@ -10,7 +12,7 @@ import { OpnexusUpdateSection } from "@/components/OpnexusUpdateSection";
 import { HaSection } from "@/components/HaSection";
 import { InfoTip, Tooltip } from "@/components/ui/Tooltip";
 import { useEffect, useState } from "react";
-import { api, AppSettings, LogSettings, NotificationSettings, SmtpSecurity, Theme } from "@/lib/api";
+import { api, AppSettings, LogSettings, NotificationSettings, NotificationTestDraft, SmtpSecurity, Theme } from "@/lib/api";
 import { useTheme } from "@/components/ThemeProvider";
 import { useLanguage } from "@/components/LanguageProvider";
 import { Button } from "@/components/ui/Button";
@@ -25,13 +27,16 @@ import { useRuleLifecycle } from "@/lib/ruleLifecycle";
 import { useApprovalSummary } from "@/lib/approval";
 import { CleanupSettings } from "@/components/CleanupSettings";
 import { BackupSettingsSection } from "@/components/BackupSettingsSection";
+import { GitExportSection } from "@/components/GitExportSection";
 import { GuiAccessSection } from "@/components/GuiAccessSection";
 import { WebCertificateSection } from "@/components/WebCertificateSection";
 import { SystemSettingsSection } from "@/components/SystemSettingsSection";
+import { SettingsLocks, SettingsNeed } from "@/components/settings/SettingsLocks";
 import { AuditExportSection } from "@/components/AuditExportSection";
 import { APP_CODENAME, APP_MAINTAINER, APP_VERSION } from "@/lib/version";
 import { translate } from "@/lib/i18n";
-import { Bell, HardDrive, Info, KeyRound, SlidersHorizontal, User } from "lucide-react";
+import { Bell, BookOpen, HardDrive, Info, KeyRound, SlidersHorizontal, User, UserCheck } from "lucide-react";
+import { DOCS_PAGES, docsUrl } from "@/lib/docs";
 
 function SetupAssistantSection() {
   const { t } = useLanguage();
@@ -48,6 +53,10 @@ function SetupAssistantSection() {
   );
 }
 
+function TestResultLine({ result }: { result: { ok: boolean; text: string } }) {
+  return <p role={result.ok ? "status" : "alert"} className={`text-sm ${result.ok ? "text-emerald-700" : "text-red-700"}`}>{result.text}</p>;
+}
+
 function NotificationsSection() {
   const { t, errorMessage } = useLanguage();
   const readOnly = !useCan("settings.write");
@@ -56,6 +65,8 @@ function NotificationsSection() {
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<"webhook" | "email" | null>(null);
+  // The result of "Test ..." sits under the button that was pressed (RV3: it used to appear at the bottom of the card, far below the button).
+  const [testResult, setTestResult] = useState<{ channel: "webhook" | "email"; ok: boolean; text: string } | null>(null);
   const { conflict, capture, clear } = useEditConflict();   // R23: somebody saved these settings first
 
   const [webhookEnabled, setWebhookEnabled] = useState(false);
@@ -98,6 +109,8 @@ function NotificationsSection() {
   const [lifecycleAlerts, setLifecycleAlerts] = useState<boolean | null>(null);
   const lifecycleOn = useRuleLifecycle() !== null;
   const [serverDisk, setServerDisk] = useState(true);
+  const [baselineDrift, setBaselineDrift] = useState(true);
+  const [reportNotSent, setReportNotSent] = useState(true);
   const [serverDiskLimit, setServerDiskLimit] = useState(90);
   const [gatewayLoss, setGatewayLoss] = useState(20);
   const [gatewayDelay, setGatewayDelay] = useState(500);
@@ -144,6 +157,8 @@ function NotificationsSection() {
     setApprovalRequests(data.approval_requests_enabled ?? null);
     setLifecycleAlerts(data.rule_lifecycle_enabled ?? null);
     setServerDisk(data.server_disk_enabled ?? true);
+    setBaselineDrift(data.baseline_drift_enabled ?? true);
+    setReportNotSent(data.report_problems_enabled ?? true);
     setServerDiskLimit(data.server_disk_threshold_pct ?? 90);
     setGatewayLoss(data.gateway_loss_threshold_pct);
     setGatewayDelay(data.gateway_delay_threshold_ms);
@@ -202,6 +217,8 @@ function NotificationsSection() {
     ...(approvalRequests !== null ? { approval_requests_enabled: approvalRequests } : {}),
     ...(lifecycleAlerts !== null ? { rule_lifecycle_enabled: lifecycleAlerts } : {}),
     server_disk_enabled: serverDisk,
+    baseline_drift_enabled: baselineDrift,
+    report_problems_enabled: reportNotSent,
     server_disk_threshold_pct: serverDiskLimit,
     gateway_loss_threshold_pct: gatewayLoss,
     gateway_delay_threshold_ms: gatewayDelay,
@@ -216,6 +233,7 @@ function NotificationsSection() {
     language: textLanguage,
   };
   const dirty = useDirty(payload, ns);
+  useUnsavedGuard(dirty);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -236,15 +254,32 @@ function NotificationsSection() {
   async function test(channel: "webhook" | "email") {
     setError("");
     setNotice("");
+    setTestResult(null);
     setTesting(channel);
     try {
-      await api.testNotification(channel);
-      setNotice(t("settings.notify.testSent", { channel: channel === "webhook" ? t("settings.notify.channelWebhook") : t("settings.notify.channelEmail") }));
+      // The values in the form are tested, saved or not (a person who typed an address and presses "Test" means that address); secrets only when typed.
+      const draft: NotificationTestDraft = channel === "webhook"
+        ? { webhook_url: webhookUrl, ...(webhookSecret ? { webhook_signing_secret: webhookSecret } : {}) }
+        : { smtp_host: smtpHost, smtp_port: smtpPort, smtp_security: smtpSecurity, smtp_username: smtpUsername, ...(smtpPassword ? { smtp_password: smtpPassword } : {}),
+            smtp_from_address: smtpFrom, smtp_to_addresses: smtpTo.split(",").map((s) => s.trim()).filter(Boolean) };
+      await api.testNotification(channel, draft);
+      const name = channel === "webhook" ? t("settings.notify.channelWebhook") : t("settings.notify.channelEmail");
+      setTestResult({ channel, ok: true, text: dirty ? t("settings.notify.testSentDraft", { channel: name }) : t("settings.notify.testSent", { channel: name }) });
     } catch (e) {
-      setError(errorMessage(e, "settings.notify.testFailed"));
+      setTestResult({ channel, ok: false, text: errorMessage(e, "settings.notify.testFailed") });
     } finally {
       setTesting(null);
     }
+  }
+
+  // Nothing is shown that was not read: until the settings arrive (or when they cannot be read) there is no form whose fields would carry made-up defaults.
+  if (!ns) {
+    return (
+      <section id="notifications" className="scroll-mt-4 space-y-5 rounded-xl border border-slate-200 bg-white p-5">
+        <h2 className="text-lg font-medium">{t("settings.notify.title")}</h2>
+        {error ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p> : <p className="text-sm text-slate-500">{t("common.loading")}</p>}
+      </section>
+    );
   }
 
   return (
@@ -281,6 +316,7 @@ function NotificationsSection() {
             <Button type="button" variant="ghost" disabled={testing !== null || !ns} onClick={() => test("webhook")}>
               {testing === "webhook" ? t("settings.notify.sending") : t("settings.notify.testWebhook")}
             </Button>
+            {testResult?.channel === "webhook" && <TestResultLine result={testResult} />}
           </fieldset>
         </div>
 
@@ -297,7 +333,7 @@ function NotificationsSection() {
               </label>
               <label className="block text-sm">
                 <span className="mb-1 block font-medium text-slate-700">{t("settings.notify.port")}</span>
-                <Input type="number" value={smtpPort} onChange={(e) => setSmtpPort(Number(e.target.value))} />
+                <Input type="number" aria-label={t("settings.notify.port")} value={smtpPort} onChange={(e) => setSmtpPort(Number(e.target.value))} />
               </label>
             </div>
             <label className="block text-sm">
@@ -338,6 +374,7 @@ function NotificationsSection() {
             <Button type="button" variant="ghost" disabled={testing !== null || !ns} onClick={() => test("email")}>
               {testing === "email" ? t("settings.notify.sending") : t("settings.notify.testEmail")}
             </Button>
+            {testResult?.channel === "email" && <TestResultLine result={testResult} />}
           </fieldset>
         </div>
 
@@ -363,6 +400,8 @@ function NotificationsSection() {
             [t("settings.notify.event.apiRights"), apiRights, setApiRights],
             [t("settings.notify.event.serverDisk"), serverDisk, setServerDisk],
             [t("settings.notify.event.haAlerts"), haAlerts, setHaAlerts],
+            [t("settings.notify.event.baselineDrift"), baselineDrift, setBaselineDrift],
+            [t("settings.notify.event.reportNotSent"), reportNotSent, setReportNotSent],
             ...(approvals.enabled && approvalRequests !== null ? [[t("approvals.settings.notifyEvent"), approvalRequests, setApprovalRequests]] : []),
             ...(lifecycleOn && lifecycleAlerts !== null ? [[t("ruleLifecycle.settings.notifyEvent"), lifecycleAlerts, setLifecycleAlerts]] : []),
           ].map(([label, value, setter]) => (
@@ -373,7 +412,7 @@ function NotificationsSection() {
           ))}
           <label className="block text-sm">
             <span className="mb-1 block font-medium text-slate-700">{t("settings.notify.pollInterval")}</span>
-            <Input type="number" min={60} value={pollInterval} onChange={(e) => setPollInterval(Number(e.target.value))} />
+            <Input type="number" aria-label={t("settings.notify.pollInterval")} min={60} value={pollInterval} onChange={(e) => setPollInterval(Number(e.target.value))} />
             <span className="mt-1 block text-xs text-slate-500">{t("settings.notify.pollHint")}</span>
           </label>
           <label className="block text-sm">
@@ -403,7 +442,7 @@ function NotificationsSection() {
             ] as [string, number, (v: number) => void, number, number][]).map(([key, value, setter, min, max]) => (
               <label key={key} className="block text-sm">
                 <span className="mb-1 block font-medium text-slate-700">{t(`settings.notify.limit.${key}`)}</span>
-                <Input type="number" min={min} max={max} step={key === "loadLimit" ? 0.5 : 1} value={value} onChange={(e) => setter(Number(e.target.value))} />
+                <Input type="number" aria-label={t(`settings.notify.limit.${key}`)} min={min} max={max} step={key === "loadLimit" ? 0.5 : 1} value={value} onChange={(e) => setter(Number(e.target.value))} />
               </label>
             ))}
           </div>
@@ -481,6 +520,7 @@ function LogIngestSection() {
 
   const payload = { enabled, poll_interval_seconds: pollInterval, retention_days: retentionDays, max_size_gb: maxSizeGb };
   const dirty = useDirty(payload, ls);
+  useUnsavedGuard(dirty);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -510,15 +550,15 @@ function LogIngestSection() {
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="block text-sm">
               <span className="mb-1 block font-medium text-slate-700">{t("settings.logs.pollInterval")}</span>
-              <Input type="number" min={10} value={pollInterval} onChange={(e) => setPollInterval(Number(e.target.value))} />
+              <Input type="number" aria-label={t("settings.logs.pollInterval")} min={10} value={pollInterval} onChange={(e) => setPollInterval(Number(e.target.value))} />
             </label>
             <label className="block text-sm">
               <span className="mb-1 block font-medium text-slate-700">{t("settings.logs.retention")}</span>
-              <Input type="number" min={1} value={retentionDays} onChange={(e) => setRetentionDays(Number(e.target.value))} />
+              <Input type="number" aria-label={t("settings.logs.retention")} min={1} value={retentionDays} onChange={(e) => setRetentionDays(Number(e.target.value))} />
             </label>
             <label className="block text-sm">
               <span className="mb-1 flex items-center gap-1 font-medium text-slate-700">{t("settings.logs.maxSize")}<InfoTip text={t("settings.logs.maxSizeHint")} size={13} /></span>
-              <Input type="number" min={0} step={0.5} value={maxSizeGb} onChange={(e) => setMaxSizeGb(Number(e.target.value))} />
+              <Input type="number" aria-label={t("settings.logs.maxSize")} min={0} step={0.5} value={maxSizeGb} onChange={(e) => setMaxSizeGb(Number(e.target.value))} />
             </label>
           </div>
           {ls && <LogUsage used={ls.used_bytes} entries={ls.entries} limitGb={ls.max_size_gb} oldest={ls.oldest_at} />}
@@ -535,16 +575,17 @@ function LogIngestSection() {
 // The data area (backups, audit export) is shown to whoever holds one of these.
 const DATA_PERMISSIONS = ["settings.view", "backups.settings", "audit.export"];
 
-type CategoryKey = "account" | "notifications" | "access" | "operation" | "data" | "system";
+type CategoryKey = "account" | "notifications" | "access" | "approvals" | "operation" | "data" | "system";
 
 /** Areas of the settings page. `anchors`: section ids (and the area key itself) that open this area, so old deep links
  *  like /settings#opnexus-update or #cleanup keep working. */
-const CATEGORIES: { key: CategoryKey; icon: typeof User; anchors: string[]; adminOnly?: boolean }[] = [
+const CATEGORIES: { key: CategoryKey; icon: typeof User; anchors: string[]; adminOnly?: boolean; permission?: string }[] = [
   { key: "account", icon: User, anchors: ["account", "appearance", "language", "password", "two-factor"] },
   { key: "notifications", icon: Bell, anchors: ["notifications", "channels", "system-notifications", "system-integrations"] },
-  { key: "access", icon: KeyRound, anchors: ["access", "system-security", "sso", "duties", "roles", "approvals", "rule-lifecycle", "web-certificate", "gui-access"] },
+  { key: "access", icon: KeyRound, anchors: ["access", "system-security", "sso", "duties", "roles", "rule-lifecycle", "web-certificate", "gui-access"] },
+  { key: "approvals", icon: UserCheck, anchors: ["approvals", "approval-areas"], permission: "approvals.read" },
   { key: "operation", icon: SlidersHorizontal, anchors: ["operation", "system-operation", "system-monitoring", "logs", "cleanup"] },
-  { key: "data", icon: HardDrive, anchors: ["data", "backups", "audit-export"], adminOnly: true },
+  { key: "data", icon: HardDrive, anchors: ["data", "backups", "git-export", "audit-export"], adminOnly: true },
   { key: "system", icon: Info, anchors: ["system", "opnexus-update", "ha", "setup", "about"] },
 ];
 
@@ -559,10 +600,13 @@ export default function SettingsPage(){
   const {theme,setTheme}=useTheme();const [settings,setSettings]=useState<AppSettings|null>(null);
   const {language,setLanguage,t,errorMessage}=useLanguage();
   const held=usePermissions();
+  const askDiscard=useDiscardConfirm();
   const [error,setError]=useState('');const [notice,setNotice]=useState('');const [saving,setSaving]=useState(false);
   const [current,setCurrent]=useState('');const [password,setPassword]=useState('');const [repeat,setRepeat]=useState('');
   const [active,setActive]=useState<CategoryKey>("account");
-  const categories=CATEGORIES.filter((c)=>!(c.adminOnly && held.loaded && !DATA_PERMISSIONS.some((name)=>held.permissions.has(name))));
+  // A section whose data the account may not read is not mounted at all: it would only ask the server and get a 403 (live test E, finding 7). Not shown until the rights are known.
+  const may=(name:string)=>held.loaded && (!held.known || held.permissions.has(name));
+  const categories=CATEGORIES.filter((c)=>!(c.adminOnly && held.loaded && !DATA_PERMISSIONS.some((name)=>held.permissions.has(name))) && !(c.permission && held.loaded && held.known && !held.permissions.has(c.permission)));
   useEffect(()=>{api.settings().then(setSettings).catch(e=>setError(errorMessage(e)));},[errorMessage]);
 
   // Follow the URL hash: an area key or the id of a section inside one (deep links from banner, wizard, cleanup tab).
@@ -586,7 +630,9 @@ export default function SettingsPage(){
     return ()=>{window.removeEventListener("hashchange",apply); if(timer) clearTimeout(timer);};
   },[]);
 
-  function select(key: CategoryKey){
+  async function select(key: CategoryKey){
+    // Typed-in input of the area being left would be thrown away without a word (U3b B5): ask first.
+    if(key!==active && hasUnsaved()){ if(!(await askDiscard())) return; discardUnsaved(); }
     setActive(key); setError(''); setNotice('');
     window.history.replaceState(null,"",`#${key}`);
     window.scrollTo({top:0});
@@ -638,19 +684,30 @@ export default function SettingsPage(){
     </section>
   );
 
+  // A section whose data the account may not read is not mounted; ONE note per area says what is locked and which rights are missing
+  // (before: every section asked, got a 403 and answered with a red message or a toast, and showed a form of invented defaults).
+  const NOTIFY_NEEDS: SettingsNeed[] = [{ permission: "notifications.read", what: "settings.lock.notifications" }, { permission: "system_settings.read", what: "settings.lock.systemSettings" }];
+  const ACCESS_NEEDS: SettingsNeed[] = [{ permission: "system_settings.read", what: "settings.lock.systemSettings" }, { permission: "settings.view", what: "settings.lock.signIn" }, { permission: "system.status", what: "settings.lock.webCertificate" }];
+  const OPERATION_NEEDS: SettingsNeed[] = [{ permission: "system_settings.read", what: "settings.lock.systemSettings" }, { permission: "logs.read", what: "settings.lock.logs" }, { permission: "governance.read", what: "settings.lock.cleanup" }];
+  const DATA_NEEDS: SettingsNeed[] = [{ permission: "settings.view", what: "settings.lock.data" }];
+  const SYSTEM_NEEDS: SettingsNeed[] = [{ permission: "system.status", what: "settings.lock.update" }, { permission: "ha.status", what: "settings.lock.ha" }];
   const content: Record<CategoryKey, React.ReactNode> = {
     account,
-    notifications: <><NotificationsSection/><SystemSettingsSection groups={["notifications","integrations"]}/></>,
-    access: <><SystemSettingsSection groups={["security"]}/><OidcSection/><RolesSection/><ApprovalSettingsSection/><RuleLifecycleSettingsSection/><WebCertificateSection/><GuiAccessSection/></>,
-    operation: <><SystemSettingsSection groups={["operation","monitoring"]}/><div id="logs" className="scroll-mt-4"><LogIngestSection/></div><CleanupSettings/></>,
-    data: <><BackupSettingsSection/><AuditExportSection/></>,
-    system: <><OpnexusUpdateSection/><HaSection/><div id="setup" className="scroll-mt-4"><SetupAssistantSection/></div>{about}</>,
+    notifications: <><SettingsLocks needs={NOTIFY_NEEDS}/>{may("notifications.read") && <NotificationsSection/>}{may("system_settings.read") && <SystemSettingsSection groups={["notifications","integrations"]}/>}</>,
+    access: <><SettingsLocks needs={ACCESS_NEEDS}/>{may("system_settings.read") && <SystemSettingsSection groups={["security"]}/>}{may("settings.view") && <OidcSection/>}<RolesSection/><RuleLifecycleSettingsSection/>{may("system.status") && <WebCertificateSection/>}{may("settings.view") && <GuiAccessSection/>}</>,
+    approvals: <ApprovalSettingsSection/>,
+    operation: <><SettingsLocks needs={OPERATION_NEEDS}/>{may("system_settings.read") && <SystemSettingsSection groups={["operation","monitoring"]}/>}{may("logs.read") && <div id="logs" className="scroll-mt-4"><LogIngestSection/></div>}{may("governance.read") && <CleanupSettings/>}</>,
+    data: <><SettingsLocks needs={DATA_NEEDS}/>{may("settings.view") && <><BackupSettingsSection/><GitExportSection/><AuditExportSection/></>}</>,
+    system: <><SettingsLocks needs={SYSTEM_NEEDS}/>{may("system.status") && <OpnexusUpdateSection/>}{may("ha.status") && <HaSection/>}<div id="setup" className="scroll-mt-4"><SetupAssistantSection/></div>{about}</>,
   };
   const shown = categories.some((c)=>c.key===active) ? active : "account";
 
   return (
     <div className="max-w-5xl">
-      <PageHeader title={t("settings.title")} />
+      <PageHeader
+        title={t("settings.title")}
+        actions={<a href={docsUrl(language, DOCS_PAGES.settings)} target="_blank" rel="noopener noreferrer" className="touch-link inline-flex items-center gap-1.5 text-sm text-sky-700 hover:underline"><BookOpen size={14} aria-hidden="true" />{t("nav.docsSettings")}</a>}
+      />
       <div className="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-6">
         <nav aria-label={t("settings.nav.label")} className="mb-4 lg:mb-0">
           <ScrollRow activeKey={shown} className="lg:overflow-visible">

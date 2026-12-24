@@ -13,7 +13,7 @@ vi.mock("@/lib/api", async () => ({ ...(await vi.importActual<typeof import("@/l
 vi.mock("@/components/LanguageProvider", () => ({ useLanguage: () => lang }));
 vi.mock("@/components/ThemeProvider", () => ({ useTheme: () => ({ theme: "light", setTheme: () => {} }) }));
 vi.mock("@/lib/useReadOnly", () => ({ useReadOnly: () => false, useReadOnlyFor: () => false }));
-vi.mock("@/lib/usePermissions", () => ({ useCan: () => true, useHolds: () => true, usePermissions: () => ({ loaded: true, known: true, permissions: new Set<string>(["settings.view"]), readOnly: false }) }));
+vi.mock("@/lib/usePermissions", () => ({ useCan: () => true, useHolds: () => true, usePermissions: () => ({ loaded: true, known: true, permissions: new Set<string>(["settings.view", "notifications.read", "system_settings.read", "system.status", "logs.read", "governance.read", "ha.status"]), readOnly: false }) }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }));
 for (const name of [
   "TwoFactorSection", "NotificationChannelsSection", "OpnexusUpdateSection", "HaSection", "RolesSection", "OidcSection", "ApprovalSettingsSection", "RuleLifecycleSettingsSection", "CleanupSettings",

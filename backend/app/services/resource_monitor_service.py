@@ -11,6 +11,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.host import OpnsenseHost
@@ -159,9 +160,20 @@ async def poll_all_hosts(db: AsyncSession) -> dict:
     sampled = 0
     failed = 0
     for host in hosts:
+        host_id, host_name = host.id, host.name
         try:
-            await sample_host(db, host)
+            # One savepoint per host (RV27 F-4): a firewall deleted while the poll was reading it makes the insert violate the foreign key; that must cost
+            # neither the samples of the other firewalls nor an ERROR line in the log.
+            async with db.begin_nested():
+                await sample_host(db, host)
+                await db.flush()
             sampled += 1
+        except IntegrityError:
+            if await db.scalar(select(OpnsenseHost.id).where(OpnsenseHost.id == host_id)) is None:
+                logger.debug("Resource sampling: host %s was deleted while it was being read, no sample stored", host_name)
+            else:
+                failed += 1
+                logger.exception("Resource sampling for host %s failed", host_name)
         except OpnsenseAPIError:
             failed += 1
             logger.warning("Resource sampling for host %s failed (not reachable?)", host.name)

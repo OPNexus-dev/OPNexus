@@ -237,3 +237,25 @@ describe("the checklist and the notes of the move report", () => {
     expect(screen.queryByTestId("migration-values-hidden")).toBeNull();
   });
 });
+
+describe("RV38: the print of the move report", () => {
+  const printOnly = (el: Element | null) => el?.getAttribute("class")?.includes("print:block");
+  it("starts with the logo, before the title; back arrow and info icon stay off the paper", async () => {
+    render(<DhcpMigrationPage />);
+    await screen.findByTestId("migration-report");
+    const logo = document.querySelector("svg title")?.closest("svg") ?? null;
+    const title = screen.getByRole("heading", { level: 1 });
+    expect(printOnly(logo)).toBe(true);
+    expect(logo!.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(document.querySelectorAll("svg title")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "dhcp.migration.back" }).className).toContain("print:hidden");
+    expect(title.querySelector(".print\\:hidden")).not.toBeNull();
+  });
+
+  it("the page of a firewall without ISC has the logo too", async () => {
+    getDhcpMigration.mockResolvedValue(answer(null, "none"));
+    render(<DhcpMigrationPage />);
+    await screen.findByTestId("migration-status");
+    expect(printOnly(document.querySelector("svg title")?.closest("svg") ?? null)).toBe(true);
+  });
+});

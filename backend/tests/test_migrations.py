@@ -964,3 +964,751 @@ async def test_0047_adds_the_alarm_columns_and_the_mutes_table_and_is_idempotent
     await _alembic(scratch, "upgrade", "head")
     await _alembic(scratch, "upgrade", "head")
     assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+def test_the_migration_chain_has_a_single_head_after_0048():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0048").down_revision == "0047"
+
+
+async def test_0048_creates_the_baseline_table_with_one_active_row_per_firewall_and_is_idempotent(scratch):
+    """1.47 (A-3): the configuration baseline of a firewall. At most one ACTIVE baseline per firewall (partial unique index), any number of
+    ended ones as history; the rows go with their firewall; the downgrade removes the table and keeps the rest."""
+    await _alembic(scratch, "upgrade", "0047")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('config_baselines') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")                         # IF NOT EXISTS: repeatable
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.connect() as conn:
+        indexes = dict((await conn.execute(text("SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'config_baselines'"))).all())
+    assert "ix_config_baselines_host_id" in indexes
+    assert "UNIQUE" in indexes["uq_config_baselines_active"] and "WHERE active" in indexes["uq_config_baselines_active"]
+    host = str(uuid.uuid4())
+
+    def baseline(active, snapshot):
+        return ("INSERT INTO config_baselines (id, host_id, snapshot_id, sha256, approved_by, approved_at, active) "
+                f"VALUES (:i, :h, '{snapshot}', '{'0' * 64}', 'admin', now(), {active})")
+
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO opnsense_hosts (id, name, base_url, api_key, verify_tls, enabled, created_at) "
+            "VALUES (:h, 'fw', 'https://fw.test', 'k', false, true, now())"), {"h": host})
+        for active, snapshot in (("true", "1.xml"), ("false", "2.xml"), ("false", "3.xml")):
+            await conn.execute(text(baseline(active, snapshot)), {"i": str(uuid.uuid4()), "h": host})
+    with pytest.raises(DBAPIError):                                    # a second active one for the same firewall
+        async with scratch.begin() as conn:
+            await conn.execute(text(baseline("true", "4.xml")), {"i": str(uuid.uuid4()), "h": host})
+    with pytest.raises(DBAPIError):                                    # and it belongs to a firewall that exists
+        async with scratch.begin() as conn:
+            await conn.execute(text(baseline("true", "5.xml")), {"i": str(uuid.uuid4()), "h": str(uuid.uuid4())})
+    async with scratch.begin() as conn:
+        await conn.execute(text("DELETE FROM opnsense_hosts WHERE id = :h"), {"h": host})
+        assert (await conn.execute(text("SELECT count(*) FROM config_baselines"))).scalar() == 0     # the baselines go with the firewall
+
+    await _alembic(scratch, "downgrade", "0047")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('config_baselines') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT to_regclass('notification_mutes') IS NOT NULL"))).scalar() is True     # the step below it stays
+    assert await _version(scratch) == "0047"
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+def test_the_migration_chain_has_a_single_head_after_0049():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0049").down_revision == "0048"
+
+
+async def test_0049_creates_the_npt_tables_cascades_with_rule_and_firewall_and_is_idempotent(scratch):
+    """1.47 (B-6): NPTv6 as a central object. Five tables, one deployment row per rule and firewall, rows go with their rule or firewall;
+    the downgrade removes the tables and keeps the step below it."""
+    await _alembic(scratch, "upgrade", "0048")
+    tables = ("npt_rules", "npt_targets", "npt_groups", "npt_deployments", "npt_revisions")
+    async with scratch.connect() as conn:
+        for table in tables:
+            assert (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")                         # IF NOT EXISTS: repeatable
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    host, rule = str(uuid.uuid4()), str(uuid.uuid4())
+
+    def deployment(host_id):
+        return ("INSERT INTO npt_deployments (id, npt_id, host_id, status, deployed_at) "
+                f"VALUES (:i, '{rule}', '{host_id}', 'success', now())")
+
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO opnsense_hosts (id, name, base_url, api_key, verify_tls, enabled, created_at) "
+            "VALUES (:h, 'fw', 'https://fw.test', 'k', false, true, now())"), {"h": host})
+        await conn.execute(text(
+            "INSERT INTO npt_rules (id, config_key, description, interface, source_net, destination_net, trackif, enabled, log, created_at, updated_at) "
+            f"VALUES ('{rule}', 'npt-a', 'd', 'wan', '2001:db8:a::/48', '2001:db8:b::/48', '', true, false, now(), now())"))
+        await conn.execute(text(f"INSERT INTO npt_targets (npt_id, host_id) VALUES ('{rule}', :h)"), {"h": host})
+        await conn.execute(text(deployment(host)), {"i": str(uuid.uuid4())})
+        await conn.execute(text("INSERT INTO npt_revisions (id, npt_id, created_at, note, snapshot) "
+                                f"VALUES (:i, '{rule}', now(), 'n', '{{}}')"), {"i": str(uuid.uuid4())})
+    with pytest.raises(DBAPIError):                                    # one deployment per rule and firewall
+        async with scratch.begin() as conn:
+            await conn.execute(text(deployment(host)), {"i": str(uuid.uuid4())})
+    with pytest.raises(DBAPIError):                                    # the config key is unique
+        async with scratch.begin() as conn:
+            await conn.execute(text(
+                "INSERT INTO npt_rules (id, config_key, description, interface, source_net, destination_net, trackif, enabled, log, created_at, updated_at) "
+                f"VALUES (:i, 'npt-a', 'd', 'wan', '2001:db8:c::/48', '', '', true, false, now(), now())"), {"i": str(uuid.uuid4())})
+    async with scratch.begin() as conn:
+        await conn.execute(text("DELETE FROM opnsense_hosts WHERE id = :h"), {"h": host})
+        assert (await conn.execute(text("SELECT count(*) FROM npt_deployments"))).scalar() == 0     # the deployment goes with its firewall
+        assert (await conn.execute(text("SELECT count(*) FROM npt_targets"))).scalar() == 0
+        await conn.execute(text(f"DELETE FROM npt_rules WHERE id = '{rule}'"))
+        assert (await conn.execute(text("SELECT count(*) FROM npt_revisions"))).scalar() == 0       # the history goes with its rule
+
+    await _alembic(scratch, "downgrade", "0048")
+    async with scratch.connect() as conn:
+        for table in tables:
+            assert (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT to_regclass('config_baselines') IS NOT NULL"))).scalar() is True      # the step below it stays
+    assert await _version(scratch) == "0048"
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+def test_the_migration_chain_has_a_single_head_after_0054():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0054").down_revision == "0050"       # chained behind B-1a
+
+
+async def test_0054_adds_the_exempt_areas_keeps_the_duty_as_it_was_and_is_idempotent(scratch):
+    """1.47 (Q-1): an install that had "all" or "selected" before the update requires an approval for every area after it (the new column is the
+    EMPTY list of exempt areas); the downgrade drops the column and keeps the mode."""
+    from app.models.approval import ApprovalSettings
+    from app.services import approval_policy, approval_registry as registry
+    await _alembic(scratch, "upgrade", "0049")
+    async with scratch.connect() as conn:
+        columns = (await conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'approval_settings'"))).scalars().all()
+        assert "exempt_areas" not in columns
+    host = str(uuid.uuid4())
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO opnsense_hosts (id, name, base_url, api_key, verify_tls, enabled, created_at) "
+            "VALUES (:h, 'fw', 'https://fw.test', 'k', false, true, now())"), {"h": host})
+        await conn.execute(text("UPDATE approval_settings SET mode = 'selected', applies_to = 'non_approvers', allow_self_approval = true, expiry_hours = 5"))
+        await conn.execute(text("INSERT INTO approval_hosts (host_id, created_at, created_by) VALUES (:h, now(), 'x')"), {"h": host})
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.connect() as conn:
+        row = (await conn.execute(text("SELECT mode, applies_to, allow_self_approval, expiry_hours, exempt_areas FROM approval_settings"))).one()
+        assert tuple(row) == ("selected", "non_approvers", True, 5, [])                                  # nothing else moved, nothing is exempt
+        assert (await conn.execute(text("SELECT count(*) FROM approval_hosts"))).scalar() == 1
+    stored = ApprovalSettings(id=1, mode=row[0], exempt_areas=row[4])
+    for area in registry.APPROVAL_AREAS:                                                                  # the same duty as before, in every area
+        assert approval_policy.covers_area(stored, area) is True, area
+    assert approval_policy.areas_under_duty(stored) == list(registry.APPROVAL_AREAS)
+
+    async with scratch.begin() as conn:
+        await conn.execute(text("""UPDATE approval_settings SET exempt_areas = '["system"]'::json"""))
+    await _alembic(scratch, "stamp", "0049")                                                              # the statement runs again over what exists, without touching it
+    await _alembic(scratch, "upgrade", "head")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT exempt_areas::text FROM approval_settings"))).scalar() == '["system"]'
+
+    await _alembic(scratch, "downgrade", "0049")
+    async with scratch.connect() as conn:
+        columns = (await conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'approval_settings'"))).scalars().all()
+        assert "exempt_areas" not in columns and "mode" in columns
+        assert (await conn.execute(text("SELECT mode FROM approval_settings"))).scalar() == "selected"   # the duty stays, every area is under it again
+    assert await _version(scratch) == "0049"
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+def test_the_migration_chain_has_a_single_head_after_0055():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0055").down_revision == "0054"        # 1.47 B-8; chained behind Q-1 (0054)
+
+
+async def test_0055_creates_the_firmware_run_logs_table_and_is_idempotent(scratch):
+    """1.47 (B-8): the table of the firmware updates OPNexus started (redacted log copy); the rows go with their firewall; the downgrade drops it."""
+    await _alembic(scratch, "upgrade", "0054")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('firmware_run_logs') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    host = str(uuid.uuid4())
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO opnsense_hosts (id, name, base_url, api_key, verify_tls, enabled, created_at) "
+            "VALUES (:h, 'fw', 'https://fw.test', 'k', false, true, now())"), {"h": host})
+        await conn.execute(text(
+            "INSERT INTO firmware_run_logs (id, host_id, host_name, action, actor, started_at, updated_at, outcome, log_text, log_chars, truncated, redactions, seen_busy) "
+            "VALUES (:i, :h, 'fw', 'update', 'alice', now(), now(), 'running', '', 0, false, 0, false)"), {"i": str(uuid.uuid4()), "h": host})
+    with pytest.raises(DBAPIError):                                    # a run of a firewall that does not exist
+        async with scratch.begin() as conn:
+            await conn.execute(text(
+                "INSERT INTO firmware_run_logs (id, host_id, host_name, action, actor, started_at, updated_at, outcome, log_text, log_chars, truncated, redactions, seen_busy) "
+                "VALUES (:i, :h, 'x', 'update', 'a', now(), now(), 'running', '', 0, false, 0, false)"), {"i": str(uuid.uuid4()), "h": str(uuid.uuid4())})
+    async with scratch.begin() as conn:
+        await conn.execute(text("DELETE FROM opnsense_hosts WHERE id = :h"), {"h": host})
+        assert (await conn.execute(text("SELECT count(*) FROM firmware_run_logs"))).scalar() == 0     # the log copies go with the firewall
+
+    await _alembic(scratch, "downgrade", "0054")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('firmware_run_logs') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT count(*) FROM information_schema.columns WHERE table_name = 'approval_settings' AND column_name = 'exempt_areas'"))).scalar() == 1     # the step below it stays
+    assert await _version(scratch) == "0054"
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+def test_the_migration_chain_has_a_single_head_after_0057():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0057").down_revision == "0056"        # 1.47 A-15; chained behind A-4 (0056)
+
+
+async def test_0057_adds_the_dashboard_layout_column_and_defaults_table_keeps_the_rows_and_is_idempotent(scratch):
+    """1.47 (A-15): a nullable layout column on the preferences (nobody has a layout after the update) and one row per default scope; the downgrade removes both
+    and keeps the preferences themselves."""
+    await _alembic(scratch, "upgrade", "0055")
+    uid = str(uuid.uuid4())
+    async with scratch.begin() as conn:
+        await conn.execute(text("INSERT INTO admin_users (id, username, password_hash) VALUES (:id, 'dash', 'x')"), {"id": uid})
+        await conn.execute(text("INSERT INTO user_preferences (user_id, theme, setup_done) VALUES (:id, 'dark', true)"), {"id": uid})
+        assert (await conn.execute(text("SELECT to_regclass('dashboard_layout_defaults') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.begin() as conn:
+        row = (await conn.execute(text("SELECT theme, setup_done, dashboard_layout IS NULL FROM user_preferences"))).one()
+        assert tuple(row) == ("dark", True, True)                                          # nothing moved, nobody has a layout
+        await conn.execute(text("""UPDATE user_preferences SET dashboard_layout = '{"v": 1, "tiles": [], "cards": []}'::json"""))
+        await conn.execute(text("""INSERT INTO dashboard_layout_defaults (scope, layout, updated_at, updated_by) VALUES ('global', '{"v": 1, "tiles": [], "cards": []}'::json, now(), 'alice')"""))
+        with pytest.raises(DBAPIError):                                                    # one row per scope
+            async with conn.begin_nested():
+                await conn.execute(text("""INSERT INTO dashboard_layout_defaults (scope, layout, updated_at, updated_by) VALUES ('global', '{}'::json, now(), 'bob')"""))
+    await _alembic(scratch, "stamp", "0055")                                               # the statements run again over what exists, without touching it
+    await _alembic(scratch, "upgrade", "head")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT count(*) FROM dashboard_layout_defaults"))).scalar() == 1
+        assert (await conn.execute(text("SELECT dashboard_layout IS NOT NULL FROM user_preferences"))).scalar() is True
+
+    await _alembic(scratch, "downgrade", "0055")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('dashboard_layout_defaults') IS NOT NULL"))).scalar() is False
+        columns = (await conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'user_preferences'"))).scalars().all()
+        assert "dashboard_layout" not in columns and "theme" in columns
+        assert (await conn.execute(text("SELECT theme FROM user_preferences"))).scalar() == "dark"
+        assert (await conn.execute(text("SELECT count(*) FROM information_schema.tables WHERE table_name = 'firmware_run_logs'"))).scalar() == 1     # the step below it stays
+    assert await _version(scratch) == "0055"
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+def test_the_migration_chain_has_a_single_head_after_0063():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0063").down_revision == "0058"        # 1.47 A-11; the numbers in between belong to other packages and are put in order at the merge
+
+
+async def test_0063_creates_the_git_export_tables_with_the_export_off_cascades_and_is_idempotent(scratch):
+    """1.47 (A-11): one settings row that is OFF with no remote and no credential flag, and one state row per firewall that goes with its firewall; the
+    downgrade drops both tables and keeps the step below it."""
+    await _alembic(scratch, "upgrade", "0058")
+    async with scratch.connect() as conn:
+        for table in ("git_export_settings", "git_export_state"):
+            assert (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")                         # IF NOT EXISTS / ON CONFLICT: repeatable
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    host = str(uuid.uuid4())
+    async with scratch.begin() as conn:
+        row = (await conn.execute(text("SELECT id, enabled, remote_url, remote_branch, auth_kind, token_set, ssh_key_set, push_pending, last_error FROM git_export_settings"))).one()
+        assert tuple(row) == (1, False, None, "main", "none", False, False, False, None)            # off by default, nothing configured
+        await conn.execute(text(
+            "INSERT INTO opnsense_hosts (id, name, base_url, api_key, verify_tls, enabled, created_at) VALUES (:h, 'fw', 'https://fw.test', 'k', false, true, now())"), {"h": host})
+        await conn.execute(text("INSERT INTO git_export_state (host_id, last_snapshot_id, last_commit) VALUES (:h, 'x.xml', 'abc')"), {"h": host})
+        assert (await conn.execute(text("SELECT commits FROM git_export_state"))).scalar() == 0
+        with pytest.raises(DBAPIError):                                                            # one state row per firewall
+            async with conn.begin_nested():
+                await conn.execute(text("INSERT INTO git_export_state (host_id) VALUES (:h)"), {"h": host})
+        await conn.execute(text("UPDATE git_export_settings SET enabled = true"))
+    await _alembic(scratch, "stamp", "0058")                                                       # the statements run again over what exists, without touching it
+    await _alembic(scratch, "upgrade", "head")
+    async with scratch.begin() as conn:
+        assert (await conn.execute(text("SELECT enabled FROM git_export_settings"))).scalar() is True
+        assert (await conn.execute(text("SELECT count(*) FROM git_export_state"))).scalar() == 1
+        await conn.execute(text("DELETE FROM opnsense_hosts WHERE id = :h"), {"h": host})
+        assert (await conn.execute(text("SELECT count(*) FROM git_export_state"))).scalar() == 0   # goes with its firewall
+    await _alembic(scratch, "downgrade", "0058")
+    async with scratch.connect() as conn:
+        for table in ("git_export_settings", "git_export_state"):
+            assert (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT to_regclass('dashboard_layout_defaults') IS NOT NULL"))).scalar() is True     # the step below it stays
+    assert await _version(scratch) == "0058"
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+def test_the_migration_chain_has_a_single_head_after_0050():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0050").down_revision == "0049"
+
+
+async def test_0050_creates_the_category_tables_cascades_keeps_names_unique_without_case_and_is_idempotent(scratch):
+    """1.47 (B-1a): categories as a central object. Five tables, one deployment row per category and firewall, a name is unique also without regard
+    to case, rows go with their category or firewall; the downgrade removes the tables and keeps the step below it."""
+    await _alembic(scratch, "upgrade", "0049")
+    tables = ("firewall_categories", "category_targets", "category_groups", "category_deployments", "category_revisions")
+    async with scratch.connect() as conn:
+        for table in tables:
+            assert (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")                         # IF NOT EXISTS: repeatable
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    host, category = str(uuid.uuid4()), str(uuid.uuid4())
+
+    def deployment(host_id):
+        return ("INSERT INTO category_deployments (id, category_id, host_id, status, deployed_at) "
+                f"VALUES (:i, '{category}', '{host_id}', 'success', now())")
+
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO opnsense_hosts (id, name, base_url, api_key, verify_tls, enabled, created_at) "
+            "VALUES (:h, 'fw', 'https://fw.test', 'k', false, true, now())"), {"h": host})
+        await conn.execute(text("INSERT INTO firewall_categories (id, name, color, created_at, updated_at) "
+                                f"VALUES ('{category}', 'Office', '3366ff', now(), now())"))
+        await conn.execute(text(f"INSERT INTO category_targets (category_id, host_id) VALUES ('{category}', :h)"), {"h": host})
+        await conn.execute(text(deployment(host)), {"i": str(uuid.uuid4())})
+        assert (await conn.execute(text("SELECT created_by_opnexus FROM category_deployments"))).scalar() is False       # default: not created by OPNexus
+        await conn.execute(text("INSERT INTO category_revisions (id, category_id, created_at, note, snapshot) "
+                                f"VALUES (:i, '{category}', now(), 'n', '{{}}')"), {"i": str(uuid.uuid4())})
+    with pytest.raises(DBAPIError):                                    # one deployment per category and firewall
+        async with scratch.begin() as conn:
+            await conn.execute(text(deployment(host)), {"i": str(uuid.uuid4())})
+    with pytest.raises(DBAPIError):                                    # the name is unique, also in another case
+        async with scratch.begin() as conn:
+            await conn.execute(text("INSERT INTO firewall_categories (id, name, color, created_at, updated_at) "
+                                    "VALUES (:i, 'OFFICE', '', now(), now())"), {"i": str(uuid.uuid4())})
+    async with scratch.begin() as conn:
+        await conn.execute(text("DELETE FROM opnsense_hosts WHERE id = :h"), {"h": host})
+        assert (await conn.execute(text("SELECT count(*) FROM category_deployments"))).scalar() == 0     # the deployment goes with its firewall
+        assert (await conn.execute(text("SELECT count(*) FROM category_targets"))).scalar() == 0
+        await conn.execute(text(f"DELETE FROM firewall_categories WHERE id = '{category}'"))
+        assert (await conn.execute(text("SELECT count(*) FROM category_revisions"))).scalar() == 0       # the history goes with its category
+
+    await _alembic(scratch, "downgrade", "0049")
+    async with scratch.connect() as conn:
+        for table in tables:
+            assert (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT to_regclass('npt_rules') IS NOT NULL"))).scalar() is True      # the step below it stays
+    assert await _version(scratch) == "0049"
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+def test_the_migration_chain_has_a_single_head_after_0056():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0056").down_revision == "0055"        # 1.47 A-4; the merge to release-1.47 numbers it again behind the then current head
+
+
+async def test_0056_creates_the_baseline_state_table_and_the_alarm_switch_and_is_idempotent(scratch):
+    """1.47 (A-4): the result of the nightly baseline comparison per firewall (no values) and the alarm switch (default on, also for the existing row);
+    the rows go with their firewall; a vanished baseline row only loosens the link; the downgrade removes both and keeps the rest."""
+    await _alembic(scratch, "upgrade", "0055")
+    async with scratch.begin() as conn:
+        required = (await conn.execute(text(
+            "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'notification_settings' AND is_nullable = 'NO' AND column_default IS NULL"))).all()
+        by_type = {"boolean": "true", "integer": "300", "json": "'[]'", "timestamp with time zone": "now()"}
+        values = {name: by_type.get(kind, "'x'") for name, kind in required}
+        values["id"] = "1"
+        await conn.execute(text(f"INSERT INTO notification_settings ({', '.join(values)}) VALUES ({', '.join(values.values())}) ON CONFLICT (id) DO NOTHING"))      # a settings row as a 1.46 install has it
+        assert (await conn.execute(text("SELECT to_regclass('baseline_drift_state') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")                         # IF NOT EXISTS: repeatable
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT baseline_drift_enabled FROM notification_settings WHERE id = 1"))).scalar() is True
+    host, baseline = str(uuid.uuid4()), str(uuid.uuid4())
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO opnsense_hosts (id, name, base_url, api_key, verify_tls, enabled, created_at) "
+            "VALUES (:h, 'fw', 'https://fw.test', 'k', false, true, now())"), {"h": host})
+        await conn.execute(text(
+            "INSERT INTO config_baselines (id, host_id, snapshot_id, sha256, approved_by, approved_at, active) VALUES (:b, :h, '1.xml', :s, 'a', now(), true)"),
+            {"b": baseline, "h": host, "s": "0" * 64})
+        await conn.execute(text(
+            "INSERT INTO baseline_drift_state (host_id, baseline_id, state, generation, sections, unknown_count, ruleset_version, updated_at) "
+            "VALUES (:h, :b, 'drift', 1, '[]', 0, 1, now())"), {"h": host, "b": baseline})
+    with pytest.raises(DBAPIError):                                    # one row per firewall
+        async with scratch.begin() as conn:
+            await conn.execute(text(
+                "INSERT INTO baseline_drift_state (host_id, state, generation, sections, unknown_count, ruleset_version, updated_at) "
+                "VALUES (:h, 'clean', 0, '[]', 0, 1, now())"), {"h": host})
+    with pytest.raises(DBAPIError):                                    # a firewall that does not exist
+        async with scratch.begin() as conn:
+            await conn.execute(text(
+                "INSERT INTO baseline_drift_state (host_id, state, generation, sections, unknown_count, ruleset_version, updated_at) "
+                "VALUES (:h, 'clean', 0, '[]', 0, 1, now())"), {"h": str(uuid.uuid4())})
+    async with scratch.begin() as conn:
+        await conn.execute(text("DELETE FROM config_baselines WHERE id = :b"), {"b": baseline})
+        assert (await conn.execute(text("SELECT baseline_id FROM baseline_drift_state WHERE host_id = :h"), {"h": host})).scalar() is None
+        await conn.execute(text("DELETE FROM opnsense_hosts WHERE id = :h"), {"h": host})
+        assert (await conn.execute(text("SELECT count(*) FROM baseline_drift_state"))).scalar() == 0      # the state goes with the firewall
+
+    await _alembic(scratch, "downgrade", "0055")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('baseline_drift_state') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT count(*) FROM information_schema.columns WHERE table_name = 'notification_settings' AND column_name = 'baseline_drift_enabled'"))).scalar() == 0
+        assert (await conn.execute(text("SELECT to_regclass('firmware_run_logs') IS NOT NULL"))).scalar() is True        # the step below it stays
+    assert await _version(scratch) == "0055"
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+def test_the_migration_chain_has_a_single_head_after_0058():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0058").down_revision == "0057"        # 1.47 B-4 (fleet jobs); chained behind A-15 (0057), the number is put in order at the merge
+
+
+async def test_0058_creates_the_fleet_job_tables_and_is_idempotent(scratch):
+    """1.47 (B-4): the tables of the fleet jobs; the items go with their job, a deleted firewall leaves its items by name only; the downgrade drops both."""
+    await _alembic(scratch, "upgrade", "0057")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('fleet_jobs') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT to_regclass('fleet_job_items') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    host, job = str(uuid.uuid4()), str(uuid.uuid4())
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO opnsense_hosts (id, name, base_url, api_key, verify_tls, enabled, created_at) "
+            "VALUES (:h, 'fw', 'https://fw.test', 'k', false, true, now())"), {"h": host})
+        await conn.execute(text(
+            "INSERT INTO fleet_jobs (id, kind, subject, status, options, acknowledged_risks, fingerprint, current_wave, revision, created_by, created_at) "
+            "VALUES (:j, 'plugin_install', '{\"plugin\": \"os-x\"}', 'draft', '{}', '[]', '', 0, 0, 'alice', now())"), {"j": job})
+        item = (
+            "INSERT INTO fleet_job_items (id, job_id, host_id, host_name, wave, position, action, expected_before, status, result, before, after) "
+            "VALUES (:i, :j, :h, 'fw', 0, 0, 'install', '{}', 'queued', '{}', '{}', '{}')")
+        await conn.execute(text(item), {"i": str(uuid.uuid4()), "j": job, "h": host})
+    with pytest.raises(DBAPIError):                                    # one row per firewall and job
+        async with scratch.begin() as conn:
+            await conn.execute(text(item), {"i": str(uuid.uuid4()), "j": job, "h": host})
+    with pytest.raises(DBAPIError):                                    # a job that does not exist
+        async with scratch.begin() as conn:
+            await conn.execute(text(item), {"i": str(uuid.uuid4()), "j": str(uuid.uuid4()), "h": host})
+    async with scratch.begin() as conn:
+        await conn.execute(text("DELETE FROM opnsense_hosts WHERE id = :h"), {"h": host})
+        row = (await conn.execute(text("SELECT host_id, host_name FROM fleet_job_items"))).one()
+        assert row.host_id is None and row.host_name == "fw"           # the firewall is gone, the history keeps its name
+        await conn.execute(text("DELETE FROM fleet_jobs WHERE id = :j"), {"j": job})
+        assert (await conn.execute(text("SELECT count(*) FROM fleet_job_items"))).scalar() == 0     # the items go with their job
+
+    await _alembic(scratch, "downgrade", "0057")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('fleet_jobs') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT to_regclass('fleet_job_items') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT to_regclass('firmware_run_logs') IS NOT NULL"))).scalar() is True      # the step below it stays
+    assert await _version(scratch) == "0057"
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")
+def test_the_migration_chain_has_a_single_head_after_0062():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0062").down_revision == "0063"        # 1.47 A-8; the merge to release-1.47 numbers it again behind the then current head
+
+
+async def test_0062_creates_the_report_schedule_table_and_the_alarm_switch_and_is_idempotent(scratch):
+    """1.47 (A-8): scheduled reports by e-mail (no foreign key on the device group on purpose) and the alarm switch for a report that was not sent (default on, also for the
+    existing settings row); the downgrade removes both and keeps the step below it."""
+    await _alembic(scratch, "upgrade", "0063")
+    async with scratch.begin() as conn:
+        required = (await conn.execute(text(
+            "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'notification_settings' AND is_nullable = 'NO' AND column_default IS NULL"))).all()
+        by_type = {"boolean": "true", "integer": "300", "json": "'[]'", "timestamp with time zone": "now()"}
+        values = {name: by_type.get(kind, "'x'") for name, kind in required}
+        values["id"] = "1"
+        await conn.execute(text(f"INSERT INTO notification_settings ({', '.join(values)}) VALUES ({', '.join(values.values())}) ON CONFLICT (id) DO NOTHING"))
+        assert (await conn.execute(text("SELECT to_regclass('report_schedules') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")                         # IF NOT EXISTS: repeatable
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT report_problems_enabled FROM notification_settings WHERE id = 1"))).scalar() is True
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO report_schedules (id, name, kind, cadence, recipients, planned_by, created_at, updated_at, next_run_at) "
+            "VALUES (:i, 'weekly', 'changes', 'weekly', '[\"ops@example.com\"]', 'alice', now(), now(), now())"), {"i": str(uuid.uuid4())})
+        row = (await conn.execute(text("SELECT hour_utc, language, enabled, group_id, last_status FROM report_schedules"))).one()
+        assert tuple(row) == (6, "en", True, None, None)
+        await conn.execute(text("DELETE FROM report_schedules"))
+    with pytest.raises(DBAPIError):                                    # name, kind, cadence, recipients, planner and the slot are required
+        async with scratch.begin() as conn:
+            await conn.execute(text("INSERT INTO report_schedules (id, name) VALUES (:i, 'x')"), {"i": str(uuid.uuid4())})
+
+    await _alembic(scratch, "downgrade", "0063")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('report_schedules') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT count(*) FROM information_schema.columns WHERE table_name = 'notification_settings' AND column_name = 'report_problems_enabled'"))).scalar() == 0
+        assert (await conn.execute(text("SELECT to_regclass('dashboard_layout_defaults') IS NOT NULL"))).scalar() is True        # the step below it stays
+    assert await _version(scratch) == "0063"
+def test_the_migration_chain_has_a_single_head_after_0061():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0061").down_revision == "0062"        # 1.47 B-1b; the merge to release-1.47 numbers it again behind the then current head
+
+
+async def test_0061_adds_the_category_assignments_the_switch_and_keeps_a_used_category_and_is_idempotent(scratch):
+    """1.47 (B-1b): two association tables (rows go with the rule or alias, a category that is still assigned cannot be deleted) and the switch
+    ``categories_managed`` (default false, also for the rows that exist before); the downgrade removes both and keeps the step below it."""
+    await _alembic(scratch, "upgrade", "0062")
+    rule, alias, category = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    async with scratch.begin() as conn:
+        await conn.execute(text("INSERT INTO firewall_categories (id, name, color, created_at, updated_at) "
+                                f"VALUES ('{category}', 'Office', '3366ff', now(), now())"))
+        await conn.execute(text(
+            "INSERT INTO firewall_rules (id, config_key, description, interface, direction, ipprotocol, protocol, action, source_net, destination_net, enabled, log, placement, created_at, updated_at) "
+            f"VALUES ('{rule}', 'r-aaaaaaaaaaaa', 'old rule', 'lan', 'in', 'inet', 'any', 'pass', 'any', 'any', true, false, 'end', now(), now())"))
+        await conn.execute(text(
+            "INSERT INTO firewall_aliases (id, name, type, content, description, enabled, created_at, updated_at) "
+            f"VALUES ('{alias}', 'OLD', 'host', '', '', true, now(), now())"))
+        for table in ("rule_categories", "alias_categories"):
+            assert (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")                         # IF NOT EXISTS: repeatable
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.connect() as conn:                              # what existed before is not managed
+        assert (await conn.execute(text(f"SELECT categories_managed FROM firewall_rules WHERE id = '{rule}'"))).scalar() is False
+        assert (await conn.execute(text(f"SELECT categories_managed FROM firewall_aliases WHERE id = '{alias}'"))).scalar() is False
+    async with scratch.begin() as conn:
+        await conn.execute(text(f"INSERT INTO rule_categories (rule_id, category_id) VALUES ('{rule}', '{category}')"))
+        await conn.execute(text(f"INSERT INTO alias_categories (alias_id, category_id) VALUES ('{alias}', '{category}')"))
+    with pytest.raises(DBAPIError):                                    # one row per object and category
+        async with scratch.begin() as conn:
+            await conn.execute(text(f"INSERT INTO rule_categories (rule_id, category_id) VALUES ('{rule}', '{category}')"))
+    with pytest.raises(DBAPIError):                                    # a category that is still assigned cannot be deleted (RESTRICT)
+        async with scratch.begin() as conn:
+            await conn.execute(text(f"DELETE FROM firewall_categories WHERE id = '{category}'"))
+    async with scratch.begin() as conn:
+        await conn.execute(text(f"DELETE FROM firewall_rules WHERE id = '{rule}'"))
+        assert (await conn.execute(text("SELECT count(*) FROM rule_categories"))).scalar() == 0          # the rows go with the rule
+        await conn.execute(text(f"DELETE FROM firewall_aliases WHERE id = '{alias}'"))
+        assert (await conn.execute(text("SELECT count(*) FROM alias_categories"))).scalar() == 0
+        await conn.execute(text(f"DELETE FROM firewall_categories WHERE id = '{category}'"))             # now nothing uses it
+
+    await _alembic(scratch, "downgrade", "0062")
+    async with scratch.connect() as conn:
+        for table in ("rule_categories", "alias_categories"):
+            assert (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT count(*) FROM information_schema.columns WHERE column_name = 'categories_managed'"))).scalar() == 0
+        assert (await conn.execute(text("SELECT to_regclass('baseline_drift_state') IS NOT NULL"))).scalar() is True      # the step below it stays
+    assert await _version(scratch) == "0062"
+def test_the_migration_chain_has_a_single_head_after_0060():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0060").down_revision == "0061"        # 1.47 B-3 (IDS/IPS profiles); the merge to release-1.47 numbers it again behind the then current head
+
+
+async def test_0060_creates_the_ids_profile_tables_and_is_idempotent(scratch):
+    """1.47 (B-3): profiles, their targets and groups, ONE deployment per firewall (the unique host_id is over the whole table, not per profile) and the revisions;
+    a profile name is unique without regard to case; everything goes with its profile or firewall; the downgrade removes the five tables and keeps the rest."""
+    await _alembic(scratch, "upgrade", "0061")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('ids_profiles') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")                         # IF NOT EXISTS: repeatable
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    host, other, one, two = (str(uuid.uuid4()) for _ in range(4))
+    async with scratch.begin() as conn:
+        for h, name in ((host, "fw"), (other, "fw2")):
+            await conn.execute(text(
+                "INSERT INTO opnsense_hosts (id, name, base_url, api_key, verify_tls, enabled, created_at) "
+                "VALUES (:h, :n, 'https://fw.test', 'k', false, true, now())"), {"h": h, "n": name})
+        for pid, name in ((one, "Edge"), (two, "Core")):
+            await conn.execute(text("INSERT INTO ids_profiles (id, config_key, name, description, enabled, mode, ips_engine, interfaces, promisc, homenet, mpm_algo, detect_profile, logging, "
+                                    "rulesets, schedule, policies, user_rules, overrides, probes, observe_seconds, waves, token_set, created_at, updated_at) "
+                                    "VALUES (:p, :k, :n, '', true, 'ids', 'netmap', '[]', false, '[]', '', '', '{}', '[]', '{}', '[]', '[]', '[]', '[]', 180, '[]', false, now(), now())"),
+                               {"p": pid, "k": f"ids-{name}", "n": name})
+        await conn.execute(text("INSERT INTO ids_profile_deployments (id, profile_id, host_id, status, deployed_at) VALUES (:d, :p, :h, 'success', now())"),
+                           {"d": str(uuid.uuid4()), "p": one, "h": host})
+    with pytest.raises(DBAPIError):                                    # a firewall follows ONE profile, not one per profile
+        async with scratch.begin() as conn:
+            await conn.execute(text("INSERT INTO ids_profile_deployments (id, profile_id, host_id, status, deployed_at) VALUES (:d, :p, :h, 'success', now())"),
+                               {"d": str(uuid.uuid4()), "p": two, "h": host})
+    with pytest.raises(DBAPIError):                                    # names are unique without regard to case
+        async with scratch.begin() as conn:
+            await conn.execute(text("INSERT INTO ids_profiles (id, config_key, name, description, enabled, mode, ips_engine, interfaces, promisc, homenet, mpm_algo, detect_profile, logging, "
+                                    "rulesets, schedule, policies, user_rules, overrides, probes, observe_seconds, waves, token_set, created_at, updated_at) "
+                                    "VALUES (:p, :k, 'EDGE', '', true, 'ids', 'netmap', '[]', false, '[]', '', '', '{}', '[]', '{}', '[]', '[]', '[]', '[]', 180, '[]', false, now(), now())"),
+                               {"p": str(uuid.uuid4()), "k": "ids-x"})
+    async with scratch.begin() as conn:
+        await conn.execute(text("INSERT INTO ids_profile_revisions (id, profile_id, created_at, note, snapshot) VALUES (:r, :p, now(), 'n', '{}')"), {"r": str(uuid.uuid4()), "p": one})
+        await conn.execute(text("INSERT INTO ids_profile_targets (profile_id, host_id) VALUES (:p, :h)"), {"p": one, "h": other})
+        await conn.execute(text("DELETE FROM opnsense_hosts WHERE id = :h"), {"h": host})
+        assert (await conn.execute(text("SELECT count(*) FROM ids_profile_deployments"))).scalar() == 0      # the deployment goes with its firewall
+        await conn.execute(text("DELETE FROM ids_profiles WHERE id = :p"), {"p": one})
+        for table in ("ids_profile_revisions", "ids_profile_targets", "ids_profile_groups"):
+            assert (await conn.execute(text(f"SELECT count(*) FROM {table}"))).scalar() == 0                 # and the rest with its profile
+    await _alembic(scratch, "downgrade", "0061")
+    async with scratch.connect() as conn:
+        for table in ("ids_profiles", "ids_profile_targets", "ids_profile_groups", "ids_profile_deployments", "ids_profile_revisions"):
+            assert (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar() is False, table
+        assert (await conn.execute(text("SELECT to_regclass('baseline_drift_state') IS NOT NULL"))).scalar() is True       # the step below it stays
+    assert await _version(scratch) == "0061"
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+_FW_ACCOUNT_TABLES = ("fw_account_revisions", "fw_group_revisions", "fw_account_deployments", "fw_group_deployments", "fw_account_groups", "fw_account_device_groups",
+                      "fw_account_targets", "fw_group_device_groups", "fw_group_targets", "fw_accounts", "fw_groups")
+
+
+def test_the_migration_chain_has_a_single_head_after_0059():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0059").down_revision == "0060"        # 1.47 B-2a; the merge to release-1.47 numbers it again behind the then current head
+
+
+async def test_0059_creates_the_firewall_account_tables_without_any_secret_column_and_is_idempotent(scratch):
+    """1.47 (B-2a): firewall accounts and groups as central objects. No column holds a password, hash, key secret or one-time seed; a group in use cannot be
+    deleted; the deployments go with their firewall; the downgrade removes the new tables only."""
+    await _alembic(scratch, "upgrade", "0060")
+    async with scratch.connect() as conn:
+        for table in _FW_ACCOUNT_TABLES:
+            assert (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")                         # IF NOT EXISTS: repeatable
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.connect() as conn:
+        columns = {row[0] for row in (await conn.execute(text(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = ANY(:t)"), {"t": list(_FW_ACCOUNT_TABLES)})).all()}
+    assert columns
+    allowed = {"password_state", "password_set_at", "password_set_by"}                  # facts about the secret (who set it, when, in which state), never the secret
+    assert not [name for name in columns if name not in allowed and any(word in name for word in ("password", "secret", "hash", "seed", "otp_secret", "api_key", "token"))]
+    group, account, host = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO opnsense_hosts (id, name, base_url, api_key, verify_tls, enabled, created_at) "
+            "VALUES (:h, 'fw', 'https://fw.test', 'k', false, true, now())"), {"h": host})
+        await conn.execute(text(
+            "INSERT INTO fw_groups (id, name, description, privileges, source_networks, ensure, needs_review, created_at, updated_at) "
+            "VALUES (:g, 'ops', '', '[]', '', 'present', false, now(), now())"), {"g": group})
+        await conn.execute(text(
+            "INSERT INTO fw_accounts (id, username, full_name, email, comment, disabled, shell, privileges, admin_group, memberships_managed, ssh_keys_managed, ssh_keys, "
+            "ensure, needs_review, created_at, updated_at) VALUES (:a, 'kai', '', '', '', false, '', '[]', false, true, false, '[]', 'present', false, now(), now())"), {"a": account})
+        await conn.execute(text("INSERT INTO fw_account_groups (account_id, group_id) VALUES (:a, :g)"), {"a": account, "g": group})
+    with pytest.raises(DBAPIError):                                    # a group that accounts belong to is not deleted underneath them
+        async with scratch.begin() as conn:
+            await conn.execute(text("DELETE FROM fw_groups WHERE id = :g"), {"g": group})
+    with pytest.raises(DBAPIError):                                    # the name is unique, whatever the case
+        async with scratch.begin() as conn:
+            await conn.execute(text(
+                "INSERT INTO fw_groups (id, name, description, privileges, source_networks, ensure, needs_review, created_at, updated_at) "
+                "VALUES (:g, 'OPS', '', '[]', '', 'present', false, now(), now())"), {"g": str(uuid.uuid4())})
+    await _alembic(scratch, "downgrade", "0060")
+    async with scratch.connect() as conn:
+        for table in _FW_ACCOUNT_TABLES:
+            assert (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT to_regclass('baseline_drift_state') IS NOT NULL"))).scalar() is True        # the step below it stays
+    assert await _version(scratch) == "0060"
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+def test_the_migration_chain_has_a_single_head_after_0064():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0064").down_revision == "0059"        # 1.47 B-2c
+    assert script.get_revision("0065").down_revision == "0064"        # 1.47 B-3b
+    assert script.get_revision("0066").down_revision == "0065"        # 1.47 U1
+
+
+async def test_0064_creates_the_secret_ticket_table_without_any_secret_column_and_is_idempotent(scratch):
+    """1.47 (B-2c): the ticket of one secret action of one firewall account. It holds who, what, where and until when, never a password, seed or key; it goes with its
+    account and with its owner; the downgrade removes only that table."""
+    await _alembic(scratch, "upgrade", "0059")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('fw_secret_tickets') IS NOT NULL"))).scalar() is False
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")                         # IF NOT EXISTS: repeatable
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.connect() as conn:
+        columns = {row[0] for row in (await conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'fw_secret_tickets'"))).all()}
+    assert columns == {"id", "account_id", "action", "host_ids", "owner_id", "approval_id", "created_at", "expires_at", "used_at"}
+    account, owner, ticket = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    async with scratch.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO fw_accounts (id, username, full_name, email, comment, disabled, shell, privileges, admin_group, memberships_managed, ssh_keys_managed, ssh_keys, "
+            "ensure, needs_review, created_at, updated_at) VALUES (:a, 'kai', '', '', '', false, '', '[]', false, true, false, '[]', 'present', false, now(), now())"), {"a": account})
+        await conn.execute(text("INSERT INTO admin_users (id, username, password_hash) VALUES (:o, 'tester-b2c', 'x')"), {"o": owner})
+        await conn.execute(text("INSERT INTO fw_secret_tickets (id, account_id, action, host_ids, owner_id, created_at, expires_at) "
+                                "VALUES (:t, :a, 'password', '[]', :o, now(), now() + interval '1 hour')"), {"t": ticket, "a": account, "o": owner})
+    async with scratch.begin() as conn:
+        await conn.execute(text("DELETE FROM fw_accounts WHERE id = :a"), {"a": account})
+        assert (await conn.execute(text("SELECT count(*) FROM fw_secret_tickets"))).scalar() == 0        # the ticket goes with its account
+        await conn.execute(text("DELETE FROM admin_users WHERE id = :o"), {"o": owner})
+    await _alembic(scratch, "downgrade", "0059")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT to_regclass('fw_secret_tickets') IS NOT NULL"))).scalar() is False
+        assert (await conn.execute(text("SELECT to_regclass('fw_accounts') IS NOT NULL"))).scalar() is True       # the step below it stays
+    assert await _version(scratch) == "0059"
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+async def test_0065_adds_the_end_reason_of_a_fleet_job_and_is_idempotent(scratch):
+    """1.47 (B-3b): a job that is over says WHY (cancelled, reverted, expired); the column is nullable (every old job has none) and the downgrade keeps the jobs."""
+    await _alembic(scratch, "upgrade", "0064")
+    async with scratch.connect() as conn:
+        cols = set((await conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'fleet_jobs'"))).scalars())
+        assert "end_reason" not in cols
+    job = str(uuid.uuid4())
+    async with scratch.begin() as conn:
+        await conn.execute(text("INSERT INTO fleet_jobs (id, kind, subject, status, options, acknowledged_risks, fingerprint, current_wave, revision, created_by, created_at) "
+                                "VALUES (:j, 'setting_rollout', '{}', 'cancelled', '{}', '[]', '', 0, 0, 'x', now())"), {"j": job})
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")                         # IF NOT EXISTS: repeatable
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT end_reason FROM fleet_jobs WHERE id = :j"), {"j": job})).scalar() is None      # an old job has no reason
+    await _alembic(scratch, "downgrade", "0064")
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text("SELECT count(*) FROM fleet_jobs"))).scalar() == 1
+        cols = set((await conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'fleet_jobs'"))).scalars())
+        assert "end_reason" not in cols
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+async def test_0066_adds_the_drift_marker_to_both_deployment_tables_and_is_idempotent(scratch):
+    """1.47 (U1): the hand-made deviation seen at the last reading of a firewall; nullable (every old deployment has none), the downgrade keeps the rows."""
+    await _alembic(scratch, "upgrade", "0065")
+    async with scratch.connect() as conn:
+        for table in ("fw_account_deployments", "fw_group_deployments"):
+            cols = set((await conn.execute(text(f"SELECT column_name FROM information_schema.columns WHERE table_name = '{table}'"))).scalars())
+            assert "drift_fields" not in cols and "drift_checked_at" not in cols
+    await _alembic(scratch, "upgrade", "head")
+    await _alembic(scratch, "upgrade", "head")                         # IF NOT EXISTS: repeatable
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.connect() as conn:
+        for table in ("fw_account_deployments", "fw_group_deployments"):
+            cols = set((await conn.execute(text(f"SELECT column_name FROM information_schema.columns WHERE table_name = '{table}'"))).scalars())
+            assert {"drift_fields", "drift_checked_at"} <= cols
+    await _alembic(scratch, "downgrade", "0065")
+    async with scratch.connect() as conn:
+        for table in ("fw_account_deployments", "fw_group_deployments"):
+            cols = set((await conn.execute(text(f"SELECT column_name FROM information_schema.columns WHERE table_name = '{table}'"))).scalars())
+            assert "drift_fields" not in cols and "drift_checked_at" not in cols
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []

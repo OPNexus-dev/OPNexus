@@ -7,6 +7,8 @@ import { FieldGroup, Input, Select } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useApproval } from "@/components/ApprovalRequestDialog";
+import { areaOfNetworkKind } from "@/lib/approvalAreas";
+import { DnsBlocklistCatalog } from "@/components/network/DnsBlocklistCatalog";
 import { FieldSections } from "@/components/network/FieldSections";
 import { HaSyncNotice } from "@/components/network/HaSyncNow";
 import {
@@ -14,15 +16,17 @@ import {
   NetworkAction,
   NetworkChangePreview,
   NetworkChangeResult,
+  NetworkExists,
   NetworkKind,
   NetworkTemplate,
 } from "@/lib/api";
 import { liveCheckBase, liveCheckKey } from "@/lib/dnsDiag";
-import { DNS_KINDS, FieldDef, fieldLabelKey, KIND_FIELDS, SETTINGS_KINDS } from "@/lib/networkKinds";
-import { riskParams, valueLabel } from "@/lib/networkPreview";
-import { inverseChange, UndoChange } from "@/lib/networkUndo";
+import { FieldDef, fieldLabelKey, KIND_FIELDS, SETTINGS_KINDS } from "@/lib/networkKinds";
+import { choiceLabel, optionText, riskParams, syncItemOfKind, syncNowItem, valueLabel, withoutOrigin } from "@/lib/networkPreview";
+import { inverseChange, runMarked, UndoChange } from "@/lib/networkUndo";
 import { AlertTriangle } from "lucide-react";
 import { useEffect, useState } from "react";
+import { reviewValue, isCheckField } from "@/lib/reviewValue";
 
 interface Props {
   hostId: string;
@@ -32,9 +36,13 @@ interface Props {
   uuid?: string;
   /** Values to start a new object with (e.g. the device being assigned). */
   preset?: Record<string, string>;
+  /** The name of the object a delete dialog is about, shown at once while its preview loads (RV6). */
+  subject?: string;
   /** Other nodes of the same cluster; after an add the same object can be created there too. */
   peers?: { id: string; name: string }[];
   onTransfer?: (peer: { id: string; name: string }, fields: Record<string, string>) => void;
+  /** The firewalls this dialog was handed on from by "Transfer to ...": they are never offered as a target again, whatever the check of the partner says (RV29). */
+  cameFrom?: { id: string; name: string }[];
   /** Opens the dialog as the counter-change to a change of the history (P2-21): the change to start from and the line that says which change it takes back. */
   undoStart?: { change: UndoChange; banner: string; eventId?: string };
   onClose: () => void;
@@ -50,8 +58,8 @@ interface DialogProps extends Props {
   banner?: string;
   /** The history entry this dialog takes back (P2-21): sent with the execute, so the server refuses a second undo of it. */
   undoEventId?: string;
-  /** Offers "Undo" in the result; called with the counter-change, never writes anything itself. */
-  onUndo?: (change: UndoChange) => void;
+  /** Offers "Undo" in the result; called with the counter-change and the history entry of the change just made (RV30), never writes anything itself. */
+  onUndo?: (change: UndoChange, eventId?: string) => void;
 }
 
 type Step = "form" | "review" | "done";
@@ -82,7 +90,7 @@ function isVisible(f: FieldDef, values: Record<string, string>): boolean {
   return wanted.includes(values[f.when.field] ?? "");
 }
 
-function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, undoOf, banner, undoEventId, onUndo, peers, onTransfer, onClose, onDone }: DialogProps) {
+function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, subject, override, undoOf, banner, undoEventId, onUndo, peers: allPeers, onTransfer, cameFrom, onClose, onDone }: DialogProps) {
   const { t, errorMessage } = useLanguage();
   const toast = useToast();
   const approval = useApproval();
@@ -102,6 +110,12 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+  // The partners the result may offer the transfer to: not the firewall this dialog came from (RV29).
+  const peers = allPeers?.filter((p) => !(cameFrom ?? []).some((c) => c.id === p.id));
+  // Does the object exist on the partner already? (RV29) peer id -> verdict; a missing entry is "being checked".
+  const [existing, setExisting] = useState<Record<string, NetworkExists>>({});
+  const [duplicateAck, setDuplicateAck] = useState(false);
+  const [syncWaiting, setSyncWaiting] = useState(true);          // the box with the sync button above the result still waits for a sync (the line below points at it, RV18a, F-7)
 
   // The form starts from what the firewall itself offers for a new object (defaults + valid choices).
   useEffect(() => {
@@ -182,7 +196,7 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
       // The request keeps the call (a password, if the change has one, goes to the server's secret store, not into this dialog).
       // The codes of the risks that are on screen: the server refuses the change when it finds others when it runs (Q7-03, NETWORK_ACK_STALE).
       const shown = plan.risks.map((r) => r.code);
-      const out = await approval.guard(() => api.executeNetworkChange(hostId, { kind, action, uuid, fields }, plan.token, acknowledged, shown, markerStillValid() ? undoEventId : undefined));
+      const out = await approval.guard(() => runMarked((undoOf) => api.executeNetworkChange(hostId, { kind, action, uuid, fields }, plan.token, acknowledged, shown, undoOf), markerStillValid() ? undoEventId : undefined));
       if (out.pending) return;
       const res = out.value;
       setResult(res);
@@ -201,6 +215,10 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
   const invalidField = KIND_FIELDS[kind].find(
     (f) => (f.pattern || f.valid) && isVisible(f, values) && (values[f.name] ?? "") !== "" && !((f.pattern?.test(values[f.name]) ?? true) && (f.valid?.(values[f.name], values) ?? true)),
   );
+  // A field the firewall requires and that is still empty: the preview would only come back with a 422 "Invalid field" (RV33).
+  const missingRequired = !!template && KIND_FIELDS[kind].some((f) => f.required && isVisible(f, values) && template[f.name] !== undefined && (values[f.name] ?? "").trim() === "");
+  // A value in the preview in the words the form shows it in: the name the server sent for an id, else the label of the choice of a select ("WAN", "IP Alias"), else null.
+  const namedValue = (field: string, value: string | null) => (plan ? valueLabel(plan, field, value) : null) ?? choiceLabel(t, template, field, value);
   // A folded group of a settings form (Advanced) opens by itself when a preset, an undo or an edit lies inside it.
   const openGroups = new Set<string>(
     KIND_FIELDS[kind]
@@ -208,18 +226,73 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
       .map((f) => f.group as string),
   );
   const needsTypedHost = !!plan?.requires_acknowledgement;
-  const canApply = !!plan && plan.can_execute && !busy && (!needsTypedHost || (acknowledged && typedHost === hostName));
+  // The same entry is on this firewall already (RV29): creating it again needs a tick of its own.
+  const duplicate = plan?.warnings.find((w) => w.code === "entry_exists_same");
+  const systemSync = plan?.warnings.find((w) => w.code === "system_sync_copies_to_partner");
+  const routeExists = plan?.warnings.find((w) => w.code === "entry_route_network_exists");
+  // "The same change may be needed on X as well" is left out for the firewall this dialog came from: it has the entry already (RV33)
+  const otherWarnings = withoutOrigin((plan?.warnings ?? []).filter((w) => w.code !== "entry_exists_same" && w.code !== "entry_route_network_exists"), cameFrom);
+  // Next to "this entry exists already" the grey "the same change may be needed on the partner" is only true for a partner that does not hold the entry: the partners are read for it
+  // (RV39). Until the answer is there the hint waits; a check that fails says "unknown" and keeps it.
+  const clusterWarning = !!duplicate && action === "add" ? otherWarnings.find((w) => w.code === "cluster_peers" || w.code === "cluster_peers_setting") : undefined;
+  const clusterNames = String(clusterWarning?.params?.hosts ?? "").split(",").map((n) => n.trim()).filter(Boolean);
+  const [partnerRead, setPartnerRead] = useState<Record<string, NetworkExists>>({});
+  const clusterKey = clusterNames.join(",");
+  useEffect(() => {
+    if (!clusterWarning || step !== "review") return;
+    let cancelled = false;
+    for (const peer of (allPeers ?? []).filter((p) => clusterNames.includes(p.name))) {
+      Promise.resolve()
+        .then(() => api.checkNetworkExists(peer.id, { kind, fields: changedFields() }))
+        .catch(() => ({ state: "unknown", differs: [] }) as NetworkExists)
+        .then((verdict) => { if (!cancelled) setPartnerRead((cur) => ({ ...cur, [peer.name]: verdict ?? { state: "unknown", differs: [] } })); });
+    }
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clusterKey, step, !!clusterWarning]);
+  const shownWarnings = otherWarnings.flatMap((w) => {
+    if (w !== clusterWarning) return [w];
+    const known = (allPeers ?? []).filter((p) => clusterNames.includes(p.name));
+    if (known.some((p) => !partnerRead[p.name])) return [];            // still reading the partners
+    const left = clusterNames.filter((n) => partnerRead[n]?.state !== "same");
+    return left.length === 0 ? [] : [{ ...w, params: { ...w.params, hosts: left.join(", ") } }];
+  });
+  const canApply = !!plan && plan.can_execute && !busy && (!needsTypedHost || (acknowledged && typedHost === hostName)) && (!duplicate || duplicateAck);
   // The way back of a finished change: only for the DNS and DHCP kinds (inverseChange says null for the rest).
   const undo = onUndo && plan && result ? inverseChange(kind, action, uuid, result.uuid, plan.changes) : null;
-  // The sync of a pair copies Unbound (not dnsmasq) to the partner: only then is a manual transfer pointless (F-DNS-3).
-  const syncedUnbound = DNS_KINDS.has(kind) && !kind.startsWith("dnsmasq_") && plan?.ha_sync?.role === "source";
+  // The sync of a pair copies the item this kind travels with (Unbound, Kea, the relay, tunables, log targets; not dnsmasq) to the partner, which is its RECEIVER: a manual transfer
+  // there is blocked or overwritten, so the result says so instead of offering it (F-DNS-3, RV30).
+  const syncItem = syncItemOfKind(kind);
+  const syncedUnbound = !!syncItem && plan?.ha_sync?.role === "source";
   // The automatic sync is on for this pair (the server hints carry `auto` only then) and this firewall is the source of the item the change travels with.
   const autoCarried = (result?.ha_sync ?? []).some((h) => h.auto !== undefined);
+  const offersTransfer = step === "done" && action === "add" && !!peers && peers.length > 0 && !!onTransfer && !syncedUnbound && !autoCarried;
+  const peerKey = (peers ?? []).map((p) => p.id).join(",");
+  // Before the transfer button of a partner is shown, read the partner live: the entry may be there already (the transfer that came from there, a second click, an earlier copy).
+  // A check that fails or a kind without a key says "unknown": the button stays.
+  useEffect(() => {
+    if (!offersTransfer) return;
+    let cancelled = false;
+    for (const peer of peers ?? []) {
+      Promise.resolve()
+        .then(() => api.checkNetworkExists(peer.id, { kind, fields: sent }))
+        .catch(() => ({ state: "unknown", differs: [] }) as NetworkExists)
+        .then((verdict) => { if (!cancelled) setExisting((cur) => ({ ...cur, [peer.id]: verdict ?? { state: "unknown", differs: [] } })); });
+    }
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offersTransfer, peerKey]);
   // The table behind the dialog is read again when the dialog is closed (live test H, F-H8c: it showed the old description for a moment after a change that was applied).
   const finish = () => { if (result) onDone(); onClose(); };
 
+  // A dialog handed on by "Transfer to ..." writes to another firewall than the page behind it shows: the title and a line in the review and the result name it (RV39).
+  const handedOn = (cameFrom ?? []).length > 0;
+  const baseTitle = t(`network.change.title.${action === "add" && kind === "tunable" && preset?.tunable ? "override" : action}`, { kind: t(`network.kinds.${kind}`) });
+  const dialogTitle = handedOn ? t("network.change.titleOn", { title: baseTitle, host: hostName }) : baseTitle;
+  const writtenTo = handedOn ? <p className="text-sm font-medium text-slate-700" data-testid="network-written-to">{t("network.change.writtenTo", { host: hostName })}</p> : null;
+
   return (
-    <Modal title={t(`network.change.title.${action}`, { kind: t(`network.kinds.${kind}`) })} onClose={() => { if (!asking) finish(); }}>
+    <Modal title={dialogTitle} onClose={() => { if (!asking) finish(); }}>
       <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         {undoOf && step !== "done" && <p className="text-xs font-medium text-slate-600" data-testid="network-undo-banner">{banner ?? t("network.change.undoBanner")}</p>}
@@ -238,7 +311,7 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
                 fields={KIND_FIELDS[kind].filter((f) => (template[f.name] !== undefined || f.virtual) && isVisible(f, values))}
                 open={openGroups}
                 render={(f) => (
-                  <FieldGroup key={f.name} label={t(fieldLabelKey(kind, f.name))} hint={isLocked(f, values, kind) ? lockHint(f, kind, values, t) : f.hint ? t(f.hint) : undefined}>
+                  <FieldGroup key={f.name} label={`${t(fieldLabelKey(kind, f.name))}${f.required ? " *" : ""}`} hint={isLocked(f, values, kind) ? lockHint(f, kind, values, t) : f.hint ? t(f.hint) : undefined}>
                     {f.type === "select" ? (
                       <Select disabled={isLocked(f, values, kind)} value={values[f.name] ?? ""} onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}>
                         {/* A blank form holds "" for a choice the firewall offers without an empty entry (the host override of an alias): the browser would show the first entry
@@ -247,7 +320,7 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
                           <option value={values[f.name] ?? ""} disabled={(values[f.name] ?? "") === ""}>{(values[f.name] ?? "") === "" ? t("network.change.pleaseChoose") : values[f.name]}</option>
                         )}
                         {(template[f.name].options ?? []).map((o) => (
-                          <option key={o.value} value={o.value}>{o.label || o.value}</option>
+                          <option key={o.value} value={o.value}>{optionText(t, f.name, o)}</option>
                         ))}
                       </Select>
                     ) : f.type === "multiselect" ? (
@@ -291,6 +364,9 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
                           placeholder={f.type === "password" && action === "set" && (!f.setFlag || values[f.setFlag] === "1") ? t("network.change.keepUnchanged") : undefined}
                           onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
                         />
+                        {kind === "dns_dnsbl" && f.name === "lists" && (
+                          <DnsBlocklistCatalog value={values.lists ?? ""} disabled={isLocked(f, values, kind)} onChange={(next) => setValues((v) => ({ ...v, lists: next }))} />
+                        )}
                         {f.setFlag && (
                           <p className="mt-1 text-xs text-slate-500" data-testid={`secret-state-${f.name}`}>
                             {t(values[f.setFlag] === "1" ? "network.change.secretSet" : "network.change.secretNotSet")}
@@ -303,15 +379,24 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
               />
             )}
             {invalidField && <p role="alert" className="text-sm text-red-600">{t(invalidField.hint ?? "network.change.invalidValue")}</p>}
+            {missingRequired && !invalidField && <p className="text-sm text-slate-500" data-testid="network-required-note">{t("network.change.requiredNote")}</p>}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>
-              <Button type="submit" disabled={!template || busy || !!invalidField} loading={busy}>{t("network.change.toPreview")}</Button>
+              <Button type="submit" disabled={!template || busy || !!invalidField || missingRequired} loading={busy}>{t("network.change.toPreview")}</Button>
             </div>
           </form>
         )}
 
+        {step === "review" && !plan && !error && (
+          <div className="space-y-1" data-testid="network-review-loading">
+            {subject && <p className="font-mono text-sm text-slate-900">{subject}</p>}
+            <p className="text-sm text-slate-500">{t("common.loading")}</p>
+          </div>
+        )}
+
         {step === "review" && plan && (
           <div className="space-y-4">
+            {writtenTo}
             {plan.blocks.map((b) => (
               <p key={b.code} className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">
                 {t(`network.blocks.${b.code}`, riskParams(t, b))}
@@ -327,9 +412,23 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
                 </ul>
               </div>
             )}
-            {plan.warnings.length > 0 && (
+            {duplicate && (
+              <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="network-exists-same">
+                <p className="flex items-center gap-2 font-medium"><AlertTriangle size={16} aria-hidden /> {t("network.warnings.entry_exists_same", riskParams(t, duplicate))}</p>
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" className="mt-1" checked={duplicateAck} onChange={(e) => setDuplicateAck(e.target.checked)} />
+                  <span>{t("network.change.duplicateAck")}</span>
+                </label>
+              </div>
+            )}
+            {routeExists && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="network-route-exists">
+                <p className="flex items-center gap-2 font-medium"><AlertTriangle size={16} aria-hidden /> {t("network.warnings.entry_route_network_exists", riskParams(t, routeExists))}</p>
+              </div>
+            )}
+            {shownWarnings.length > 0 && (
               <ul className="list-disc space-y-1 pl-5 text-sm text-slate-600">
-                {plan.warnings.map((w) => <li key={w.code}>{t(`network.warnings.${w.code}`, riskParams(t, w))}</li>)}
+                {shownWarnings.map((w) => <li key={w.code}>{t(`network.warnings.${w.code}`, riskParams(t, w))}</li>)}
               </ul>
             )}
             {plan.changes.length === 0 ? (
@@ -347,8 +446,8 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
                   {plan.changes.map((c) => (
                     <tr key={c.field} className="border-t border-slate-100">
                       <td className="py-1 pr-3">{t(fieldLabelKey(kind, c.field))}</td>
-                      <td className="py-1 pr-3 font-mono text-xs text-slate-500" title={valueLabel(plan, c.field, c.before) ? (c.before ?? undefined) : undefined}>{valueLabel(plan, c.field, c.before) ?? c.before ?? "–"}</td>
-                      <td className="py-1 font-mono text-xs" title={valueLabel(plan, c.field, c.after) ? (c.after ?? undefined) : undefined}>{valueLabel(plan, c.field, c.after) ?? c.after ?? "–"}</td>
+                      <td className="py-1 pr-3 font-mono text-xs text-slate-500" title={namedValue(c.field, c.before) ? (c.before ?? undefined) : undefined}>{namedValue(c.field, c.before) ?? reviewValue(t, c.field, c.before, c.before ?? "–", isCheckField(kind, c.field))}</td>
+                      <td className="py-1 font-mono text-xs" title={namedValue(c.field, c.after) ? (c.after ?? undefined) : undefined}>{namedValue(c.field, c.after) ?? reviewValue(t, c.field, c.after, c.after ?? "–", isCheckField(kind, c.field))}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -369,13 +468,14 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
             <div className="flex justify-end gap-2">
               {action !== "del" && <Button type="button" variant="ghost" onClick={() => setStep("form")}>{t("network.change.back")}</Button>}
               <Button type="button" variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>
-              <Button type="button" onClick={apply} disabled={!canApply} loading={busy}>{approval.requires([hostId]) ? t("approvals.requestButton") : t("network.change.apply")}</Button>
+              <Button type="button" onClick={apply} disabled={!canApply} loading={busy}>{approval.requires([hostId], areaOfNetworkKind(kind)) ? t("approvals.requestButton") : t("network.change.apply")}</Button>
             </div>
           </div>
         )}
 
         {step === "done" && result && (
           <div className="space-y-3">
+            {writtenTo}
             <p className="flex items-center gap-2 text-sm">
               <Badge tone={result.verified ? "success" : "warning"}>
                 {result.verified ? t(result.status === "applied_loading" ? "network.change.appliedLoading" : "network.change.verified") : t("network.change.notVerified")}
@@ -409,7 +509,13 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
                   : t("network.change.mismatch", { fields: result.mismatches.join(", ") })}
               </p>
             )}
-            <HaSyncNotice hostId={hostId} hostName={hostName} hints={result.ha_sync} />
+            {result.health === "ok" && <p className="text-sm text-slate-600" data-testid="network-health-ok">{t("network.change.healthOk")}</p>}
+            {result.reboot_needed && <p className="text-sm text-amber-700" data-testid="network-reboot-needed">{t("network.change.rebootNeeded")}</p>}
+            <HaSyncNotice hostId={hostId} hostName={hostName} hints={result.ha_sync} onSynced={onDone} onWaiting={setSyncWaiting} />
+            {systemSync && !(action === "add" && peers && peers.length > 0 && onTransfer && syncedUnbound) && (
+              // Tunables and log targets travel with the sync of the pair: the result says it as the preview did (RV33, RV32a F-5), also where no transfer is offered at all.
+              <p className="rounded-lg border border-slate-200 p-3 text-sm text-slate-600" data-testid="network-system-sync-note">{t("network.warnings.system_sync_copies_to_partner", riskParams(t, systemSync))}</p>
+            )}
             <p className="text-xs text-slate-500">{t("network.change.backupId", { id: result.backup_id })}</p>
             {undo && (
               // The counter-change is a change like any other: it opens the dialog again (preview, risks, acknowledgement, approval).
@@ -418,7 +524,7 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
                 {kind === "dns_host" && action === "del" && plan?.warnings.some((w) => w.code === "dns_host_aliases_deleted") && (
                   <p className="text-sm text-amber-700">{t("network.change.undoAliases")}</p>
                 )}
-                <Button type="button" variant="outline" onClick={() => onUndo?.(undo)}>{t("network.change.undo")}</Button>
+                <Button type="button" variant="outline" onClick={() => onUndo?.(undo, result.event_id ?? undefined)}>{t("network.change.undo")}</Button>
               </div>
             )}
             {action === "add" && peers && peers.length > 0 && onTransfer && autoCarried && (
@@ -426,19 +532,39 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
               // would be overwritten or blocked, so no transfer is offered and no "sync now" is suggested.
               <p className="rounded-lg border border-slate-200 p-3 text-sm text-slate-600" data-testid="network-transfer-by-auto">{t("network.change.transferByAuto", { hosts: peers.map((p) => p.name).join(", ") })}</p>
             )}
-            {action === "add" && peers && peers.length > 0 && onTransfer && syncedUnbound && !autoCarried && (
-              // The sync of this pair copies Unbound to the partner itself; a second write there would be overwritten (F-DNS-3).
-              <p className="rounded-lg border border-slate-200 p-3 text-sm text-slate-600">{t("network.change.transferBySync", { hosts: peers.map((p) => p.name).join(", ") })}</p>
+            {action === "add" && peers && peers.length > 0 && onTransfer && syncedUnbound && !autoCarried && (syncWaiting || !syncNowItem(syncItem)) && (
+              // The sync of this pair copies the item to the partner itself; a second write there would be overwritten or is refused (F-DNS-3, RV30). Tunables and log targets have
+              // no "sync now" of OPNexus: their text points to the sync of OPNsense and stays.
+              <p className="rounded-lg border border-slate-200 p-3 text-sm text-slate-600" data-testid="network-transfer-by-sync">
+                {t(syncNowItem(syncItem) ? "network.change.transferBySync" : "network.change.transferBySyncSystem", { hosts: peers.map((p) => p.name).join(", "), item: t(`hasync.item.${syncItem}`) })}
+              </p>
             )}
             {action === "add" && peers && peers.length > 0 && onTransfer && !syncedUnbound && !autoCarried && (
               <div className="space-y-2 rounded-lg border border-slate-200 p-3">
                 <p className="text-sm text-slate-600">{t("network.change.transferHint")}</p>
-                <div className="flex flex-wrap gap-2">
-                  {peers.map((peer) => (
-                    <Button key={peer.id} type="button" variant="outline" onClick={() => onTransfer(peer, sent)}>
-                      {t("network.change.transfer", { host: peer.name })}
-                    </Button>
-                  ))}
+                <div className="space-y-2">
+                  {peers.map((peer) => {
+                    const found = existing[peer.id];
+                    return (
+                      <div key={peer.id} className="flex flex-wrap items-center gap-2">
+                        {found?.state === "same" ? (
+                          <span className="text-sm text-slate-500" data-testid={`network-exists-${peer.id}`}>{t("network.change.alreadyOn", { host: peer.name })}</span>
+                        ) : (
+                          <>
+                            <Button type="button" variant="outline" disabled={!found} onClick={() => onTransfer(peer, sent)}>
+                              {t("network.change.transfer", { host: peer.name })}
+                            </Button>
+                            {!found && <span className="text-xs text-slate-500">{t("network.change.existsChecking", { host: peer.name })}</span>}
+                            {found?.state === "different" && (
+                              <span className="text-xs text-amber-700" data-testid={`network-exists-other-${peer.id}`}>
+                                {t("network.change.existsDifferent", { host: peer.name, fields: found.differs.map((f) => t(fieldLabelKey(kind, f))).join(", ") })}
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -457,9 +583,11 @@ function ChangeDialog({ hostId, hostName, kind, action, uuid, preset, override, 
  * (preview, risks, acknowledgement by typing the firewall name, approval duty, audit entry), so it is held to the rules of every change (J8).
  */
 export function NetworkChangeModal({ undoStart, ...props }: Props) {
-  const [undone, setUndone] = useState<{ change: UndoChange; round: number } | null>(undoStart ? { change: undoStart.change, round: 1 } : null);
-  if (!undone) return <ChangeDialog {...props} onUndo={(change) => setUndone({ change, round: 1 })} />;
-  const { change, round } = undone;
+  // `eventId`: the history entry the NEXT counter-change takes back: the one the dialog was started from (the history), then the entry the dialog before it wrote (RV30:
+  // the result names it), so a taken-back change is marked in the history and "Undo this change" is not offered twice.
+  const [undone, setUndone] = useState<{ change: UndoChange; round: number; eventId?: string } | null>(undoStart ? { change: undoStart.change, round: 1, eventId: undoStart.eventId } : null);
+  if (!undone) return <ChangeDialog {...props} onUndo={(change, eventId) => setUndone({ change, round: 1, eventId })} />;
+  const { change, round, eventId } = undone;
   return (
     <ChangeDialog
       key={round}
@@ -471,9 +599,9 @@ export function NetworkChangeModal({ undoStart, ...props }: Props) {
       preset={change.action === "add" ? change.fields : undefined}
       override={change.action === "set" ? change.fields : undefined}
       undoOf
-      banner={round === 1 ? undoStart?.banner : undefined}
-      undoEventId={round === 1 ? undoStart?.eventId : undefined}
-      onUndo={(next) => setUndone({ change: next, round: round + 1 })}
+      banner={round === 1 && undoStart ? undoStart.banner : undefined}
+      undoEventId={eventId}
+      onUndo={(next, nextEventId) => setUndone({ change: next, round: round + 1, eventId: nextEventId })}
       onClose={props.onClose}
       onDone={props.onDone}
     />

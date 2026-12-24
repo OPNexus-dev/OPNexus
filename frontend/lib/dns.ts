@@ -135,9 +135,6 @@ export interface DnsRecordRow {
   override: DnsOverride;
 }
 
-/** "Diese Firewall" shows one firewall in detail, "Alle Firewalls" the fleet table and the records of all firewalls. */
-export type DnsScope = "host" | "fleet";
-
 /** The server never answers more than this many records (services/dns_inventory.py MAX_RECORDS). */
 export const DNS_RECORD_LIMIT = 500;
 /** A read or attempt younger than this answers from the cache (B4): the refresh button cannot get fresher data before. */
@@ -191,6 +188,9 @@ export function ageSeconds(fetchedAt: string | null | undefined, now: number): n
   return Math.max(0, Math.floor((now - at) / 1000));
 }
 
+/** RV13: a stored copy older than this is read again once in the background when the DNS pages open (the server throttles to one reading per minute anyway). */
+export const AUTO_REFRESH_AFTER_SECONDS = 60;
+
 export type AgeUnit = "justNow" | "seconds" | "minutes" | "hours" | "days";
 
 /** Age as a unit and a number for the translation: just now (< 10 s), seconds, minutes, hours, days. */
@@ -230,17 +230,6 @@ export function readErrorKey(error: string | null): DnsReadError | null {
 /** True when no data was ever read (first read failed): there is nothing to show, only the reason. */
 export function neverRead(dns: Pick<HostDns, "fetched_at">): boolean {
   return !dns.fetched_at;
-}
-
-/** Number of items per section of one firewall, for the jump chips (forwards and DoT are counted apart). */
-export function sectionCounts(dns: HostDns, entries: number): Record<"entries" | "forwards" | "dot" | "acls" | "blocklists", number> {
-  return {
-    entries,
-    forwards: dns.forwards.filter((f) => f.kind === "forward").length,
-    dot: dns.forwards.filter((f) => f.kind === "dot").length,
-    acls: dns.acls.length,
-    blocklists: dns.blocklists.length,
-  };
 }
 
 /** Flags of the Unbound settings in display order; the value shown is a switch (on/off). */
@@ -377,6 +366,31 @@ export interface DnsFinding {
   name: string;
   rr: string;
   entries: DnsFindingEntry[];
+}
+
+/** One entry of the blocklist catalog (1.47 B-7): the address of a well-known list with its license. Never the list itself. */
+export interface DnsBlocklistCatalogEntry {
+  id: string;
+  name: string;
+  url: string;
+  description: { en: string; de: string };
+  license: string;
+  license_url: string;
+  source_url: string;
+  /** The publisher's license has a restriction (for example non-commercial use): the person has to read it before using the list. */
+  license_check: boolean;
+  note: { en: string; de: string } | null;
+}
+
+/** The addresses of a list field (comma separated), trimmed, without empty entries. */
+export function listEntries(text: string): string[] {
+  return text.split(",").map((e) => e.trim()).filter(Boolean);
+}
+
+/** The text of the field `lists` after the chosen catalog addresses were added: what is already there stays, nothing is added twice. */
+export function addCatalogUrls(current: string, urls: string[]): string {
+  const have = listEntries(current);
+  return [...have, ...urls.filter((u, i) => !have.includes(u) && urls.indexOf(u) === i)].join(",");
 }
 
 export interface DnsConsistencyHost {

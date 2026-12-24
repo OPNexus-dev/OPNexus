@@ -22,7 +22,7 @@ from app.models.port_forward import PortForwardRule
 from app.models.port_forward_deployment import PortForwardDeployment
 from app.services.audit_service import tracked_rollback
 from app.services import opnsense_client, variables_service
-from app.services.deploy_flow import push_to_host
+from app.services.deploy_flow import push_to_host, reassert_push
 from app.services.opnsense_client import OpnsenseAmbiguousError, OpnsenseAPIError
 
 
@@ -89,6 +89,18 @@ async def _deploy_to_host(db: AsyncSession, rule: PortForwardRule, host: Opnsens
         write=write, apply=lambda: opnsense_client.apply_port_forward(host),
     )
     return deployment
+
+
+
+async def reassert_to_host(db: AsyncSession, obj: PortForwardRule, host: OpnsenseHost) -> tuple[PortForwardDeployment, bool]:
+    """1.47 A-12: puts the state OPNexus last rolled out back on THIS firewall after it was changed by hand there. ``(deployment, written)``; nothing is
+    written when the firewall already says the same. Not ``_deploy_to_host``: that one skips the write when ``last_payload`` equals what it would send,
+    and it would take a revert back to ``last_payload``; here the revert goes back to what the firewall had (see ``deploy_flow.reassert_push``).
+    The checks in front of the push (maintenance, management path, sync receiver) are those of ``checked_deploy.reassert_checked``."""
+    existing = await db.scalar(select(PortForwardDeployment).where(PortForwardDeployment.port_forward_id == obj.id, PortForwardDeployment.host_id == host.id))
+    return await reassert_push(
+        db, kind="port_forward", existing=existing, uuid_attr="opnsense_port_forward_uuid", host=host,
+        set_item=lambda uuid_, payload: opnsense_client.set_port_forward_rule(host, uuid_, payload), apply=lambda: opnsense_client.apply_port_forward(host))
 
 
 async def deploy_port_forward(db: AsyncSession, rule: PortForwardRule, hosts: list[OpnsenseHost]) -> list[PortForwardDeployment]:

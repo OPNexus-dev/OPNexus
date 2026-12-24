@@ -49,7 +49,7 @@ beforeEach(() => {
     row("a", { requested_by_name: "olivia" }),
     row("b", { requested_by_name: "admin" }),                                   // an open request of the signed-in account
     row("c", { status: "executed", requested_by_name: "olivia" }),
-    row("d", { status: "stale", requested_by_name: "olivia" }),
+    row("d", { status: "stale", requested_by_name: "olivia", requested_at: new Date(Date.now() - 24 * 3600 * 1000).toISOString() }),                     // outdated and recent: the counter counts it (RV21a)
     row("e", { status: "expired", requested_by_name: "olivia", expires_at: new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString() }),
   ];
   m.listApprovals.mockImplementation((f: { mine?: boolean }) => Promise.resolve(f?.mine ? rows.filter((r) => r.requested_by_name === "admin") : rows));
@@ -274,3 +274,20 @@ describe("a phone", () => {
     expect(screen.getByRole("button", { name: "common.filter" })).toBeInTheDocument();
   });
 });
+
+// RV15a M12: a slow answer for the view that was left must not replace the list of the view chosen last.
+describe("switching the view quickly", () => {
+  it("'Mine' asked first and answered last does not narrow the list of 'All'", async () => {
+    await ready();
+    let answerMine!: (v: unknown) => void;
+    m.listApprovals.mockReset();
+    m.listApprovals.mockImplementation((f: { mine?: boolean }) => (f?.mine ? new Promise((r) => { answerMine = r; }) : Promise.resolve(rows)));
+    fireEvent.click(screen.getByRole("radio", { name: "approvals.list.view.mine" }));
+    await waitFor(() => expect(m.listApprovals).toHaveBeenCalledWith({ mine: true, limit: 200 }));
+    fireEvent.click(screen.getByRole("radio", { name: "approvals.list.view.all" }));
+    await waitFor(() => expect(rowIds().length).toBeGreaterThan(1));
+    await act(async () => { answerMine(rows.filter((r) => r.requested_by_name === "admin")); });
+    expect(rowIds().length).toBeGreaterThan(1);
+  });
+});
+

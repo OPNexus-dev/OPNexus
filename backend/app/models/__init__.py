@@ -38,8 +38,8 @@ __all__ += ["AuditEvent"]
 from app.models.host_operation import HostOperation
 __all__ += ["HostOperation"]
 
-from app.models.preferences import UserPreferences
-__all__ += ["UserPreferences"]
+from app.models.preferences import DashboardLayoutDefault, UserPreferences
+__all__ += ["UserPreferences", "DashboardLayoutDefault"]
 
 from app.models.notification import NotificationSettings, NotificationProblem, NotificationMute
 __all__ += ["NotificationSettings", "NotificationProblem", "NotificationMute"]
@@ -132,3 +132,33 @@ from app.models.network_drift_seen import NetworkDriftSeen
 __all__ += ["NetworkDriftSeen"]
 from app.models.naming_sample import NamingSample
 __all__ += ["NamingSample"]
+
+from app.models.config_baseline import ConfigBaseline
+__all__ += ["ConfigBaseline"]
+
+from app.models.baseline_drift import BaselineDriftState
+__all__ += ["BaselineDriftState"]
+
+from app.models.report_schedule import ReportSchedule
+__all__ += ["ReportSchedule"]
+
+from app.models.npt import NptRule, NptDeployment, NptRevision, npt_targets, npt_groups
+__all__ += ["NptRule", "NptDeployment", "NptRevision", "npt_targets", "npt_groups"]
+
+from app.models.firmware_run_log import FirmwareRunLog
+__all__ += ["FirmwareRunLog"]
+
+from app.models.category import FirewallCategory, CategoryDeployment, CategoryRevision, category_targets, category_groups, rule_categories, alias_categories
+__all__ += ["FirewallCategory", "CategoryDeployment", "CategoryRevision", "category_targets", "category_groups", "rule_categories", "alias_categories"]
+
+from app.models.git_export import GitExportSettings, GitExportState
+__all__ += ["GitExportSettings", "GitExportState"]
+
+from app.models.ids_profile import IdsProfile, IdsProfileDeployment, IdsProfileRevision, ids_profile_targets, ids_profile_groups
+__all__ += ["IdsProfile", "IdsProfileDeployment", "IdsProfileRevision", "ids_profile_targets", "ids_profile_groups"]
+from app.models.category import FirewallCategory, CategoryDeployment, CategoryRevision, category_targets, category_groups
+__all__ += ["FirewallCategory", "CategoryDeployment", "CategoryRevision", "category_targets", "category_groups"]
+from app.models.fw_account import (FwSecretTicket, FwGroup, FwAccount, FwGroupDeployment, FwAccountDeployment, FwGroupRevision, FwAccountRevision, fw_group_targets,
+                                   fw_group_device_groups, fw_account_targets, fw_account_device_groups, fw_account_groups)
+__all__ += ["FwSecretTicket", "FwGroup", "FwAccount", "FwGroupDeployment", "FwAccountDeployment", "FwGroupRevision", "FwAccountRevision", "fw_group_targets",
+            "fw_group_device_groups", "fw_account_targets", "fw_account_device_groups", "fw_account_groups"]

@@ -17,7 +17,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # Management-Overlay (nur der wg-hub-Container nutzt das, siehe app/overlay_hub.py).
-RUN apt-get update && apt-get install -y --no-install-recommends wireguard-tools iproute2 iptables \
+# git und openssh-client: der Git-Export der Sicherungen (app/services/git_export_service.py, 1.47) schreibt die bereinigte Konfiguration in ein
+# Repository und schiebt es optional zu einem Remote (https oder ssh).
+RUN apt-get update && apt-get install -y --no-install-recommends wireguard-tools iproute2 iptables git openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

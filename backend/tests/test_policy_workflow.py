@@ -234,3 +234,97 @@ async def test_additive_schema_upgrade_keeps_existing_hosts_and_rules(client, re
     history = (await client.get(f"/api/rules/{r['id']}/revisions")).json()
     assert len(history) == 2
     assert history[1]["snapshot"]["description"] == r["description"]
+
+
+async def test_a_rule_can_be_let_go_of_without_touching_the_firewalls(client, respx_mock):
+    """U1: the central rule goes, the rule stays on every firewall (an adopted rule that is only to be looked at must not be lost); nothing is sent to the firewalls."""
+    mock_status(respx_mock)
+    h = await _create_host(client, "fw1", "https://fw1.test")
+    r = await rule(client, [h["id"]])
+    mock_push(respx_mock)
+    await client.post(f"/api/rules/{r['id']}/deploy")
+    await client.post(f"/api/rules/{r['id']}/confirm")
+    delete = respx_mock.post("https://fw1.test/api/firewall/filter/delRule/fw1-rule").mock(return_value=httpx.Response(200, json={"status": "ok"}))
+    response = await client.delete(f"/api/rules/{r['id']}", params={"keep_on_firewalls": "true"})
+    assert response.status_code == 204, response.text
+    assert delete.call_count == 0                                                                  # no call that removes the rule from the firewall
+    assert [x for x in (await client.get("/api/rules")).json() if x["id"] == r["id"]] == []        # and the central rule is gone
+
+
+async def test_without_the_switch_the_rule_is_still_taken_off_the_firewall(client, respx_mock):
+    mock_status(respx_mock)
+    h = await _create_host(client, "fw1", "https://fw1.test")
+    r = await rule(client, [h["id"]])
+    mock_push(respx_mock)
+    await client.post(f"/api/rules/{r['id']}/deploy")
+    await client.post(f"/api/rules/{r['id']}/confirm")
+    delete = respx_mock.post("https://fw1.test/api/firewall/filter/delRule/fw1-rule").mock(return_value=httpx.Response(200, json={"status": "ok"}))
+    # without the switch the old behaviour stays: the rule is taken off the firewall as well
+    plain = await client.delete(f"/api/rules/{r['id']}")
+    assert plain.status_code == 204 and delete.call_count == 1
+
+
+async def test_letting_go_is_refused_while_a_change_is_waiting_for_confirmation(client, respx_mock):
+    mock_status(respx_mock)
+    h = await _create_host(client, "fw1", "https://fw1.test")
+    r = await rule(client, [h["id"]])
+    mock_push(respx_mock)
+    await client.post(f"/api/rules/{r['id']}/deploy")                                              # pending, not confirmed
+    refused = await client.delete(f"/api/rules/{r['id']}", params={"keep_on_firewalls": "true"})
+    assert refused.status_code == 409
+    assert (await client.get("/api/rules")).json()[0]["id"] == r["id"]
+
+
+async def _arm_an_error(rule_id):
+    """A failed positioning leaves the deployment in "error" with the auto-revert still armed (rule_deploy_service keeps it armed on purpose)."""
+    async with SessionLocal() as db:
+        d = (await db.scalars(select(RuleDeployment).where(RuleDeployment.rule_id == uuid.UUID(rule_id)))).one()
+        d.status = "error"
+        d.revert_deadline = datetime.now(timezone.utc) + timedelta(seconds=300)
+        await db.commit()
+
+
+async def test_letting_go_is_refused_while_a_failed_change_still_waits_for_its_automatic_revert(client, respx_mock):
+    """H1: status "error" with an armed revert_deadline is still the sweeper's to undo; deleting the central rule would cascade the row away and leave an unconfirmed rule untracked on the firewall."""
+    mock_status(respx_mock)
+    h = await _create_host(client, "fw1", "https://fw1.test")
+    r = await rule(client, [h["id"]])
+    mock_push(respx_mock)
+    await client.post(f"/api/rules/{r['id']}/deploy")
+    await _arm_an_error(r["id"])
+    refused = await client.delete(f"/api/rules/{r['id']}", params={"keep_on_firewalls": "true"})
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "OFFENES_DEPLOYMENT_ZUERST_KLAEREN"
+    assert [x["id"] for x in (await client.get("/api/rules")).json()] == [r["id"]]               # rule and deployment are still there
+    async with SessionLocal() as db:
+        assert (await db.scalars(select(RuleDeployment))).one().revert_deadline is not None
+
+
+async def test_the_sweeper_still_undoes_the_armed_error_after_the_refused_let_go(client, respx_mock):
+    mock_status(respx_mock)
+    h = await _create_host(client, "fw1", "https://fw1.test")
+    r = await rule(client, [h["id"]])
+    mock_push(respx_mock)
+    await client.post(f"/api/rules/{r['id']}/deploy")
+    await _arm_an_error(r["id"])
+    await client.delete(f"/api/rules/{r['id']}", params={"keep_on_firewalls": "true"})
+    delete = respx_mock.post("https://fw1.test/api/firewall/filter/delRule/fw1-rule").mock(return_value=httpx.Response(200, json={"status": "ok"}))
+    async with SessionLocal() as db:
+        d = (await db.scalars(select(RuleDeployment))).one()
+        d.revert_deadline = datetime.now(timezone.utc) - timedelta(seconds=1)
+        await db.commit()
+        assert len(await sweep_expired_deployments(db)) == 1
+    assert delete.call_count == 1
+
+
+async def test_deleting_everywhere_still_works_for_an_armed_error_and_takes_the_rule_off_the_firewall(client, respx_mock):
+    mock_status(respx_mock)
+    h = await _create_host(client, "fw1", "https://fw1.test")
+    r = await rule(client, [h["id"]])
+    mock_push(respx_mock)
+    await client.post(f"/api/rules/{r['id']}/deploy")
+    await _arm_an_error(r["id"])
+    delete = respx_mock.post("https://fw1.test/api/firewall/filter/delRule/fw1-rule").mock(return_value=httpx.Response(200, json={"status": "ok"}))
+    response = await client.delete(f"/api/rules/{r['id']}")
+    assert response.status_code == 204, response.text
+    assert delete.call_count == 1                                                                # the unconfirmed rule is removed, not left behind

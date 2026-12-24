@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas import _checks
 from app.schemas.adopt import LinkTarget
 from app.schemas.rule_lifecycle import RuleLifecycleRead
 
@@ -24,7 +25,9 @@ class RuleCreate(BaseModel):
     placement: Literal["end", "top"] = "end"
     target_host_ids: list[uuid.UUID] = Field(default_factory=list)
     target_group_ids: list[uuid.UUID] = Field(default_factory=list)
-
+    # Categories (1.47, B-1b). None = OPNexus does not manage the categories of this rule (the field is never sent, categories set by hand on the firewall
+    # stay); a list - also an empty one, meaning "none" - = OPNexus owns the field.
+    category_ids: list[uuid.UUID] | None = Field(default=None, max_length=100)
 
     @field_validator("description", "interface", "protocol", "source_net", "destination_net")
     @classmethod
@@ -38,6 +41,35 @@ class RuleCreate(BaseModel):
     def interface_or_role(cls, value):
         from app.services.variables_service import validate_interface_field
         return validate_interface_field(value)
+
+    # Format checks of the form (RV9 B1); the Read side (RuleRead) does not carry them, a draft stored before still loads.
+    @field_validator("source_net")
+    @classmethod
+    def valid_source(cls, value):
+        if not _checks.net_field_ok(value):
+            raise ValueError("Quelle: Erlaubt sind any, ein Alias- oder Schnittstellenname, eine IP-Adresse oder ein Netz wie 192.0.2.0/24")
+        return value
+
+    @field_validator("destination_net")
+    @classmethod
+    def valid_destination(cls, value):
+        if not _checks.net_field_ok(value):
+            raise ValueError("Ziel: Erlaubt sind any, ein Alias- oder Schnittstellenname, eine IP-Adresse oder ein Netz wie 192.0.2.0/24")
+        return value
+
+    @field_validator("source_port")
+    @classmethod
+    def valid_source_port(cls, value):
+        if not _checks.port_field_ok(value):
+            raise ValueError("Quellport: Bitte eine Portnummer (1-65535), einen Bereich wie 8000-8100 oder einen Alias-Namen eintragen")
+        return value
+
+    @field_validator("destination_port")
+    @classmethod
+    def valid_destination_port(cls, value):
+        if not _checks.port_field_ok(value):
+            raise ValueError("Zielport: Bitte eine Portnummer (1-65535), einen Bereich wie 8000-8100 oder einen Alias-Namen eintragen")
+        return value
 
 
 class DeploymentResult(BaseModel):
@@ -75,11 +107,19 @@ class RuleRead(BaseModel):
     target_host_ids: list[uuid.UUID]
     target_group_ids: list[uuid.UUID] = Field(default_factory=list)
     effective_host_ids: list[uuid.UUID] = Field(default_factory=list)
+    categories_managed: bool = False
+    category_ids: list[uuid.UUID] = Field(default_factory=list)
     workflow_state: Literal["attention", "pending", "cleanup", "unassigned", "disabled", "draft", "synced"]
     workflow_counts: dict[str, int]
     deployments: list[DeploymentResult]
     # Owner, ticket, review date, expiry (R22): only filled while the rule lifecycle is switched on and the rule has data, else null.
     lifecycle: RuleLifecycleRead | None = None
+
+
+class RuleAdopted(RuleRead):
+    """The answer of "take over a hand-made rule": the rule, and what stays as it is on the firewall (``kept``, e.g. ``["categories"]``)."""
+
+    kept: list[str] = Field(default_factory=list)
 
 
 class RuleEdit(RuleCreate):
@@ -138,12 +178,17 @@ class UnmanagedRule(BaseModel):
     enabled: bool
     log: bool
     adoptable: bool
+    # The categories the rule carries on the firewall (names), and "categories" in ``kept`` when they cannot be matched to central ones (they then stay as they are).
+    categories: list[str] = Field(default_factory=list)
+    kept: list[str] = Field(default_factory=list)
     # Codes such as "negated_source" or "not_quick"; the UI turns them into text.
     reasons: list[str]
     # Central rules equal to this one (resolved for the host), same-description rules that differ, link possible.
     matches: list[LinkTarget] = Field(default_factory=list)
     similar: list[LinkTarget] = Field(default_factory=list)
     linkable: bool = False
+    # Settings of the live rule that OPNexus does not manage and that stay as they are on the firewall (the categories).
+    kept: list[str] = Field(default_factory=list)
 
 
 class BulkRuleResult(BaseModel):

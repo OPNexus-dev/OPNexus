@@ -3,8 +3,11 @@
 export const HEALTH_PROBLEM_TYPES: readonly string[] = [
   "host_offline", "cert_expiry", "rule_drift", "gateway_down", "resource_threshold", "service_down", "api_rights_missing", "server_disk",
   "ha_standby_down", "ha_replication_lag", "ha_slot_retention", "ha_sync_stale", "ha_split_brain", "ha_agent_down",
-  "kea_ha_partner",
+  "kea_ha_partner", "baseline_drift", "setting_api_damaged",
 ];
 
-/** Where the row of an alarm leads: the DHCP page of the firewall for the Kea HA partner alarm (the card with the state is there). */
-export const keaHaPartnerLink = (hostId: unknown) => `/network/dhcp?host=${encodeURIComponent(String(hostId ?? ""))}`;
+/** The baseline page of the firewall an alarm of the type `baseline_drift` is about. */
+export const baselineDriftLink = (hostId: unknown) => `/baselines/${encodeURIComponent(String(hostId ?? ""))}`;
+
+/** Where the row of an alarm leads: Netzwerk › DHCP › High availability of the firewall for the Kea HA partner alarm (the card with the state is there). */
+export const keaHaPartnerLink = (hostId: unknown) => `/network/dhcp/ha?host=${encodeURIComponent(String(hostId ?? ""))}`;

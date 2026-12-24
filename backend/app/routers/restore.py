@@ -160,7 +160,7 @@ async def confirm(host_id: uuid.UUID, operation_id: uuid.UUID, payload: Confirm,
     op.confirmed_at = datetime.now(timezone.utc)
     op.message = (
         (payload.message or "").strip() or "Wiederherstellung manuell geprüft und bestätigt."
-    ) + " Hinweis: Zentral verwaltete Regeln/Aliase/NAT für diesen Host vor dem nächsten Push neu abgleichen."
+    ) + " Hinweis: Zentral verwaltete Regeln/Aliase/NAT für diesen Host vor dem nächsten Ausrollen neu abgleichen."
     await db.commit()
     await audit_service.persist(
         kind="restore", action="confirm", status="verified", host_id=str(host.id), host_name=host.name,

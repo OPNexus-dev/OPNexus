@@ -127,3 +127,20 @@ describe("Bulk deploy dialog and the combined management check (R12)", () => {
     expect(items.every((i) => i.acknowledge_management_risk === false)).toBe(true);
   });
 });
+
+describe("Bulk deploy dialog: a rule that is already in sync (RV18a, O2)", () => {
+  it("gets the calm badge 'in sync', not the one of a rule that cannot be rolled out", async () => {
+    previewRule = vi.fn((id: string) => Promise.resolve({ token: `token-${id}`, can_deploy: false, warnings: [], hosts: [{ host_id: "h1", host_name: "fw-a", action: "unchanged", changes: [] }] }));
+    render(<BulkDeployModal rules={[rule("a")]} onClose={() => {}} onDone={() => {}} />);
+    expect(await screen.findByText("rules.bulk.inSync")).toBeInTheDocument();
+    expect(screen.getByText("rules.bulk.noChange")).toBeInTheDocument();
+    expect(screen.queryByText("rules.bulk.notDeployable")).toBeNull();
+  });
+
+  it("a rule that is blocked (with a warning) keeps the 'not rolled out' badge", async () => {
+    previewRule = vi.fn((id: string) => Promise.resolve({ token: `token-${id}`, can_deploy: false, warnings: ["Kein Ziel"], hosts: [] }));
+    render(<BulkDeployModal rules={[rule("a")]} onClose={() => {}} onDone={() => {}} />);
+    expect(await screen.findByText("rules.bulk.notDeployable")).toBeInTheDocument();
+    expect(screen.queryByText("rules.bulk.inSync")).toBeNull();
+  });
+});

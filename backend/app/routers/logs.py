@@ -176,8 +176,8 @@ async def log_stats(
     )).all()
 
     return LogStats(
-        by_action={(a or "unbekannt"): c for a, c in by_action_rows},
-        by_interface={(i or "unbekannt"): c for i, c in by_interface_rows},
+        by_action={(a or "unknown"): c for a, c in by_action_rows},
+        by_interface={(i or "unknown"): c for i, c in by_interface_rows},
         top_blocked_sources=[LogStatCount(value=s, count=c) for s, c in top_sources_rows],
         top_destination_ports=[LogStatCount(value=p, count=c) for p, c in top_ports_rows],
     )

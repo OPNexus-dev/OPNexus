@@ -18,7 +18,7 @@ from app.schemas.dns import (
     DnsUpstreams, HostDns,
 )
 from app.schemas.dns_core import CoreProbe, DnsCoreUsage
-from app.services import dns_consistency, dns_core_guard, dns_core_probe, dns_diagnostics, dns_e8_service, dns_inventory
+from app.services import dns_blocklist_catalog, dns_consistency, dns_core_guard, dns_core_probe, dns_diagnostics, dns_e8_service, dns_inventory
 from app.services.dhcp_leases import account_key, claim
 from app.services.opnsense_client import OpnsenseAPIError
 
@@ -63,6 +63,13 @@ async def refresh_host_dns(host_id: uuid.UUID, db: AsyncSession = Depends(get_db
 async def dns_fleet(db: AsyncSession = Depends(get_db)):
     """One row per enabled firewall from the cache: counts of what its Unbound holds."""
     return await dns_inventory.fleet(db)
+
+
+@router.get("/dns/blocklist-catalog", response_model=list[dns_blocklist_catalog.BlocklistCatalogEntry])
+async def dns_blocklist_catalog_list():
+    """The catalog of well known blocklists (B-7): addresses with description and license, fixed in the code. A help to pick an address for a policy;
+    it holds no list content, asks no firewall and is not part of the configuration. The chosen addresses are validated like typed ones when the change is previewed."""
+    return dns_blocklist_catalog.catalog()
 
 
 @router.get("/dns/records", response_model=list[DnsRecordRow])

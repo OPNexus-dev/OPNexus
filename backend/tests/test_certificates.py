@@ -125,6 +125,40 @@ async def test_push_is_noop_when_nothing_changed(client, respx_mock):
 
 
 @pytest.mark.asyncio
+async def test_a_push_that_changes_nothing_says_so_and_the_list_marks_what_is_in_sync(client, respx_mock):
+    """RV30 (audit 6): `in_sync` (list and answers) lets the page disable Push; the no-op push answers `nothing_to_change`, a real one does not."""
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    cert = (await client.post("/api/certificates/managed", json=_cert_payload(host["id"]))).json()
+    assert cert["in_sync"] is False and cert["nothing_to_change"] is False
+    respx_mock.post(url__regex=r".*/trust/cert/add$").mock(return_value=httpx.Response(200, json={"result": "saved", "uuid": "cert-uuid-1"}))
+    first = (await client.post(f"/api/certificates/managed/{cert['id']}/push")).json()
+    assert first["in_sync"] is True and first["nothing_to_change"] is False
+    assert [c["in_sync"] for c in (await client.get("/api/certificates/managed")).json()] == [True]
+    again = (await client.post(f"/api/certificates/managed/{cert['id']}/push")).json()
+    assert again["nothing_to_change"] is True and again["in_sync"] is True and again["status"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_an_edit_resets_the_status_badge_of_the_old_content(client, respx_mock):
+    """RV30 (audit 6): green "rolled out" must not stay on a draft that differs from what the firewall holds; the same edit back keeps it."""
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    cert = (await client.post("/api/certificates/managed", json=_cert_payload(host["id"]))).json()
+    respx_mock.post(url__regex=r".*/trust/cert/add$").mock(return_value=httpx.Response(200, json={"result": "saved", "uuid": "cert-uuid-1"}))
+    pushed = (await client.post(f"/api/certificates/managed/{cert['id']}/push")).json()
+    assert pushed["status"] == "success"
+    same = await client.put(f"/api/certificates/managed/{cert['id']}", json=_cert_payload(host["id"], expected_updated_at=pushed["updated_at"]))
+    assert same.status_code == 200 and same.json()["status"] == "success" and same.json()["in_sync"] is True
+    edited = await client.put(f"/api/certificates/managed/{cert['id']}", json=_cert_payload(host["id"], description="Renamed", expected_updated_at=same.json()["updated_at"]))
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["status"] == "draft" and edited.json()["in_sync"] is False and edited.json()["message"] is None
+    respx_mock.post(url__regex=r".*/trust/cert/set/.*").mock(return_value=httpx.Response(200, json={"result": "saved"}))
+    again = (await client.post(f"/api/certificates/managed/{cert['id']}/push")).json()
+    assert again["status"] == "success" and again["nothing_to_change"] is False
+
+
+@pytest.mark.asyncio
 async def test_delete_before_ever_pushed_skips_firewall_call(client, respx_mock):
     respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
     host = await _create_host(client, "fw1", "https://fw1.test")

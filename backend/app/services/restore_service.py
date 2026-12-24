@@ -73,18 +73,24 @@ def parse_and_redact(xml_bytes: bytes) -> dict:
     interfaces = []
     for iface in root.findall("./interfaces/*"):
         if_name = _text(iface, "if")
-        interfaces.append({"name": iface.tag, "if": if_name or "unbekannt"})
+        interfaces.append({"name": iface.tag, "if": if_name})
 
     return {
-        "hostname": _text(root, "./system/hostname") or "unbekannt",
-        "domain": _text(root, "./system/domain") or "unbekannt",
-        "webgui_protocol": _text(root, "./system/webgui/protocol") or "unbekannt",
-        "webgui_port": _text(root, "./system/webgui/port") or "unbekannt",
+        "hostname": _text(root, "./system/hostname"),
+        "domain": _text(root, "./system/domain"),
+        "webgui_protocol": _text(root, "./system/webgui/protocol"),
+        "webgui_port": _text(root, "./system/webgui/port"),
         "interfaces": interfaces,
-        "hasync_enabled": root.find("./hasync") is not None,
+        "hasync_enabled": _hasync_configured(root),
         "synchronize_to_ip": _text(root, "./hasync/synchronizetoip"),
         "secret_fields_redacted": secret_fields_redacted,
     }
+
+
+def _hasync_configured(root) -> bool:
+    """The backup really configures an HA sync: a sync target or a pfsync interface/peer is set.
+    The <hasync> section itself exists in every OPNsense config (empty on a firewall without a pair)."""
+    return any(_text(root, f"./hasync/{tag}") for tag in ("synchronizetoip", "pfsyncinterface", "pfsyncpeerip"))
 
 
 def diff_against_host(manifest: dict, host) -> list[str]:
@@ -92,7 +98,7 @@ def diff_against_host(manifest: dict, host) -> list[str]:
     host record already in Postgres. Self-computed — no OPNsense call."""
     warnings: list[str] = []
     hostname = manifest.get("hostname")
-    if hostname and hostname != "unbekannt" and hostname.lower() not in host.name.lower() and host.name.lower() not in hostname.lower():
+    if hostname and hostname.lower() not in host.name.lower() and host.name.lower() not in hostname.lower():
         warnings.append(
             f"Hostname in der Sicherung („{hostname}“) unterscheidet sich deutlich vom verwalteten Host „{host.name}“. "
             "Bitte prüfen, ob dies wirklich die richtige Sicherung für diesen Host ist."

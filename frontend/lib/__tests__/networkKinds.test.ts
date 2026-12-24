@@ -116,6 +116,15 @@ describe("the table of kinds of the change dialog", () => {
     expect(KIND_FIELDS.vlan.find((f) => f.name === "tag")?.label).toBeUndefined();
   });
 
+  // RV35: the route preview called its network field "Address / prefix (e.g. 192.168.1.50/24)", the text of the virtual IP
+  it("names the network field of a route Network, and leaves the virtual IP and the other kinds with the address text", () => {
+    expect(fieldLabelKey("route", "network")).toBe("network.field.routeNetwork");
+    expect(en.network.field.routeNetwork).toMatch(/^Network /);
+    expect(de.network.field.routeNetwork).toMatch(/^Netz /);
+    expect(fieldLabelKey("vip", "network")).toBe("network.field.network");
+    expect(en.network.field.network).toMatch(/^Address \/ prefix/);
+  });
+
   it("names the settings of Kea with the dotted paths of the firewall's model (the four general ones and, since 1.45, the three of the high availability), and the kind as the one object per firewall that it is", () => {
     expect(DHCP_KIND_FIELDS.kea_settings.map((f) => f.name)).toEqual(["general.enabled", "general.interfaces", "general.valid_lifetime", "general.fwrules",
       "general.dhcp_socket_type", "general.compatibility", "general.decline_probation_period", "general.service_sockets_max_retries", "general.service_sockets_retry_wait_time",

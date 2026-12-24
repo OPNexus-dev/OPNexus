@@ -32,6 +32,8 @@ export function AcmeActionConfirm({ title, actionLabel, busyLabel, onConfirm, on
       await onConfirm();
       onClose();
     } catch (e) {
+      // The failed action may already have reached the real CA (rate limits): the second click is a new decision, not the old one still standing.
+      setArmed(false);
       setError(errorMessage(e, "acme.actionFailed"));
     } finally {
       setBusy(false);

@@ -11,9 +11,10 @@ from app.services import approval_gate
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, AliasRevision
 from app.services.policy_service import effective_hosts, policy_lock, ensure_editable
-from app.services import alias_usage_service, capacity_check, checked_deploy, rule_management_guard_service
+from app.services import alias_usage_service, capacity_check, category_assign_service, category_wire, checked_deploy, firewall_twin_service, rule_management_guard_service
 from app.services.alias_policy_service import ALIAS_FIELDS, snapshot, revision, preview, workflow
 from app.models.alias import FirewallAlias
+from app.models.category import FirewallCategory
 from app.models.alias_deployment import AliasDeployment
 from app.schemas.alias import DeploymentResult, AliasCreate, AliasRead, AliasEdit, DeployApproval
 from app.services.alias_deploy_service import AliasUsedOnFirewall, confirm_alias, undeploy_alias, revert_alias_deployment
@@ -47,6 +48,7 @@ def _to_read(alias: FirewallAlias, hosts: list[OpnsenseHost], deployments: list[
         target_group_ids=[g.id for g in alias.groups],
         policy_hierarchy_group_id=alias.policy_hierarchy_group_id,
         effective_host_ids=[h.id for h in effective_hosts(alias)],
+        **category_assign_service.read_fields(alias),
         deployments=[
             DeploymentResult(
                 host_id=d.host_id,
@@ -64,8 +66,12 @@ add_adopt_routes(router, kind="alias", model=FirewallAlias, load_options=_load_o
 
 
 @router.get("", response_model=list[AliasRead])
-async def list_aliases(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(FirewallAlias).options(*_load_options()))
+async def list_aliases(category: uuid.UUID | None = None, db: AsyncSession = Depends(get_db)):
+    """``?category=<id>``: only the aliases that carry this category (database only)."""
+    query = select(FirewallAlias).options(*_load_options())
+    if category is not None:
+        query = query.where(FirewallAlias.categories.any(FirewallCategory.id == category))
+    result = await db.execute(query)
     aliases = result.scalars().unique().all()
     await hydrate_hierarchy_targets(db, aliases)
     return [_to_read(alias, alias.targets, alias.deployments) for alias in aliases]
@@ -87,6 +93,7 @@ async def create_alias(payload: AliasCreate, db: AsyncSession = Depends(get_db))
         raise api_error(409, ErrorCode.ALIAS_MIT_DIESEM_NAMEN_EXISTIERT_BEREITS)
     hosts, groups = await resolve_targets(db, payload)
     await validate_hierarchy_group(db, payload.policy_hierarchy_group_id)
+    categories = await category_assign_service.resolve(db, payload.category_ids)
 
     alias = FirewallAlias(
         name=payload.name,
@@ -98,6 +105,7 @@ async def create_alias(payload: AliasCreate, db: AsyncSession = Depends(get_db))
         groups=groups,
         policy_hierarchy_group_id=payload.policy_hierarchy_group_id,
     )
+    category_assign_service.assign(alias, categories)
     db.add(alias)
     await db.flush()
     revision(db, alias, "Alias angelegt")
@@ -122,6 +130,14 @@ async def alias_management_check(alias_id: uuid.UUID, db: AsyncSession = Depends
     alias = await _load_alias(db, alias_id)
     hosts = [h for h in effective_hosts(alias) if h.enabled]
     return await rule_management_guard_service.check_alias(db, alias, hosts)
+
+
+@router.get("/{alias_id}/firewall-twins")
+async def alias_firewall_twins(alias_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Read-only hint next to the preview (RV30): the targets that hold an alias of this name already (the same content: it will be linked; other content: the firewall refuses a second one). Reads the firewalls, writes nothing."""
+    alias = await _load_alias(db, alias_id)
+    hosts = [h for h in effective_hosts(alias) if h.enabled]
+    return await firewall_twin_service.twins("alias", alias, hosts)
 
 
 @router.get("/{alias_id}/capacity-check")
@@ -180,11 +196,13 @@ async def edit_alias(alias_id: uuid.UUID, payload: AliasEdit, db: AsyncSession =
         raise api_error(409, ErrorCode.ALIAS_MIT_DIESEM_NAMEN_EXISTIERT_BEREITS)
     hosts, groups = await resolve_targets(db, payload)
     await validate_hierarchy_group(db, payload.policy_hierarchy_group_id)
+    categories = await category_assign_service.resolve(db, payload.category_ids)
     if not await db.scalar(select(AliasRevision.id).where(AliasRevision.alias_id == alias.id).limit(1)):
         revision(db, alias, "Vor erster Bearbeitung")
     for field in ALIAS_FIELDS:
         setattr(alias, field, getattr(payload, field))
     alias.targets, alias.groups = hosts, groups
+    category_assign_service.assign(alias, categories)
     alias.policy_hierarchy_group_id = payload.policy_hierarchy_group_id
     from datetime import datetime, timezone
     alias.updated_at = datetime.now(timezone.utc)
@@ -196,7 +214,15 @@ async def edit_alias(alias_id: uuid.UUID, payload: AliasEdit, db: AsyncSession =
 
 @router.get("/{alias_id}/preview")
 async def preview_alias(alias_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
-    return preview(await _load_alias(db, alias_id))
+    alias = await _load_alias(db, alias_id)
+    plan = preview(alias)
+    if alias.categories_managed:       # database only; the key is only there for an alias that carries categories, other previews stay as they were
+        await category_wire.name_changes(db, plan)
+        blocks = await category_wire.preview_blocks(db, alias, [h for h in effective_hosts(alias) if h.enabled])
+        plan["category_blocks"] = blocks
+        if blocks:
+            plan["can_deploy"] = False
+    return plan
 
 
 @router.get("/{alias_id}/revisions")

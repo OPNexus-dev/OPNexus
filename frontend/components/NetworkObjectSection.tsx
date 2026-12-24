@@ -4,6 +4,7 @@ import { useLanguage } from "@/components/LanguageProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Column, DataTable } from "@/components/ui/DataTable";
+import { InfoTip } from "@/components/ui/Tooltip";
 import { api, NetworkAction, NetworkKind, NetworkObjects } from "@/lib/api";
 import { Pencil, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -13,6 +14,8 @@ export interface ObjectChange {
   action: NetworkAction;
   uuid?: string;
   preset?: Record<string, string>;
+  /** The name of the object a delete dialog is about: shown while the preview is still loading (RV6, V1 U3). */
+  subject?: string;
 }
 
 interface Props {
@@ -75,7 +78,13 @@ export function NetworkObjectSection({ hostId, kind, title, reloadKey, readOnly,
             priority: index === 0 ? "primary" : index <= 2 ? "high" : "medium",
             isTitle: index === 0,
             mono: !(c === "description" || c === "descr"),
-            cell: (row) => FLAG_COLUMNS.has(c)
+            cell: (row) => kind === "tunable" && c === "type" && (row[c] === "w" || row[c] === "t")
+              // 1.47 B-5: runtime = acts at once (OPNexus checks the API right after); boot = acts after the next reboot (nothing to check).
+              ? <span className="inline-flex items-center gap-1.5" data-testid={`tunable-type-${row[c]}`}>
+                  <Badge tone={row[c] === "w" ? "neutral" : "warning"}>{t(row[c] === "w" ? "network.tunableType.runtime" : "network.tunableType.boot")}</Badge>
+                  <InfoTip text={t(row[c] === "w" ? "network.tunableType.runtimeInfo" : "network.tunableType.bootInfo")} size={13} />
+                </span>
+              : FLAG_COLUMNS.has(c)
               ? <Badge tone={row[c] === "1" ? "success" : "neutral"}>{row[c] === "1" ? t("network.active") : t("common.statusDisabled")}</Badge>
               : row[c] || "–",
           }))}
@@ -83,7 +92,7 @@ export function NetworkObjectSection({ hostId, kind, title, reloadKey, readOnly,
             ? [{ key: "override", label: t("network.override"), icon: SlidersHorizontal, disabled: readOnly, onSelect: () => onChange({ kind, action: "add", preset: { tunable: row.tunable ?? "", value: row.value ?? "" } }) }]
             : [
                 { key: "edit", label: t("network.rowEdit"), icon: Pencil, disabled: readOnly, onSelect: () => onChange({ kind, action: "set", uuid: row.uuid }) },
-                { key: "delete", label: t("network.rowDelete"), icon: Trash2, tone: "danger", disabled: readOnly, onSelect: () => onChange({ kind, action: "del", uuid: row.uuid }) },
+                { key: "delete", label: t("network.rowDelete"), icon: Trash2, tone: "danger", disabled: readOnly, onSelect: () => onChange({ kind, action: "del", uuid: row.uuid, subject: row.tunable ?? row.name ?? row.description ?? row.descr ?? undefined }) },
               ]}
         />
       )}

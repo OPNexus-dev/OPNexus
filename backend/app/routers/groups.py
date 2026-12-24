@@ -2,6 +2,9 @@ import uuid
 from app.errors import ErrorCode, api_error
 from app.models.port_forward import PortForwardRule
 from app.models.policy import port_forward_groups
+from app.models.npt import NptRule, npt_groups
+from app.models.category import FirewallCategory, category_groups
+from app.models.fw_account import FwAccount, FwGroup, fw_account_device_groups, fw_group_device_groups
 from app.models.one_to_one import OneToOneRule
 from app.models.policy import one_to_one_groups
 from app.models.outbound_nat import OutboundNatRule
@@ -104,15 +107,26 @@ async def delete_group(group_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
         raise api_error(409, ErrorCode.GRUPPE_WIRD_NOCH_VON_REGELN_VERWENDET)
     if await db.scalar(select(alias_groups.c.alias_id).where(alias_groups.c.group_id == group_id).limit(1)):
         raise api_error(409, ErrorCode.GRUPPE_WIRD_NOCH_VON_ALIASEN_VERWENDET)
-    for assignment in (port_forward_groups, one_to_one_groups, outbound_nat_groups):
+    for assignment in (port_forward_groups, one_to_one_groups, npt_groups, outbound_nat_groups):
         if await db.scalar(select(assignment.c.group_id).where(assignment.c.group_id == group_id).limit(1)):
             raise api_error(409, ErrorCode.GRUPPE_WIRD_NOCH_VON_NAT_REGELN_VERWENDET)
+    if await db.scalar(select(category_groups.c.group_id).where(category_groups.c.group_id == group_id).limit(1)):
+        raise api_error(409, ErrorCode.GRUPPE_WIRD_NOCH_VON_KATEGORIEN_VERWENDET)
+    for assignment in (fw_account_device_groups, fw_group_device_groups):             # 1.47 B-2a: firewall accounts and groups target device groups too
+        if await db.scalar(select(assignment.c.device_group_id).where(assignment.c.device_group_id == group_id).limit(1)):
+            raise api_error(409, ErrorCode.GRUPPE_WIRD_NOCH_VON_FIREWALL_KONTEN_VERWENDET)
     # VPN objects target groups too; their link rows are ON DELETE CASCADE, so without this check the group would
     # vanish and the VPN would silently lose its targets (B15, found while designing the config import).
     from app.models.policy import ipsec_tunnel_groups, openvpn_instance_groups, wireguard_tunnel_groups
     for assignment in (ipsec_tunnel_groups, openvpn_instance_groups, wireguard_tunnel_groups):
         if await db.scalar(select(assignment.c.group_id).where(assignment.c.group_id == group_id).limit(1)):
             raise api_error(409, ErrorCode.GRUPPE_WIRD_NOCH_VON_VPN_VERWENDET)
+    from app.models.report_schedule import ReportSchedule      # a report narrowed to the group would silently widen to every firewall
+    if await db.scalar(select(ReportSchedule.id).where(ReportSchedule.group_id == group_id).limit(1)):
+        raise api_error(409, ErrorCode.GROUP_USED_BY_REPORT)
+    from app.models.ids_profile import ids_profile_groups
+    if await db.scalar(select(ids_profile_groups.c.group_id).where(ids_profile_groups.c.group_id == group_id).limit(1)):
+        raise api_error(409, ErrorCode.GRUPPE_WIRD_NOCH_VON_IDS_PROFILEN_VERWENDET)
     from app.services.blueprint_service import ensure_device_group_free
     await ensure_device_group_free(db, group_id)
     from app.models.rollout import rollout_wave_groups
@@ -156,19 +170,32 @@ async def group_impact(db, group, payload):
     alias_impacts = [{"alias_id": str(a.id), "description": a.name, **row}
                       for a, row in zip(aliases, _impact_rows(aliases, group, proposed, "opnsense_alias_uuid"))]
     nat_impacts = []
-    for model, kind in ((PortForwardRule, "port_forward"), (OneToOneRule, "one_to_one"), (OutboundNatRule, "outbound_nat")):
+    for model, kind in ((PortForwardRule, "port_forward"), (OneToOneRule, "one_to_one"), (NptRule, "npt"), (OutboundNatRule, "outbound_nat")):
         entities = (await db.scalars(select(model).where(model.groups.any(DeviceGroup.id == group.id)).options(
             selectinload(model.targets), selectinload(model.groups).selectinload(DeviceGroup.hosts),
             selectinload(model.deployments),
         ).order_by(model.id))).all()
         nat_impacts.extend({"id": str(e.id), "kind": kind, "description": e.description, **row}
                            for e, row in zip(entities, _impact_rows(entities, group, proposed, f"opnsense_{kind}_uuid")))
+    categories = (await db.scalars(select(FirewallCategory).where(FirewallCategory.groups.any(DeviceGroup.id == group.id)).options(
+        selectinload(FirewallCategory.targets), selectinload(FirewallCategory.groups).selectinload(DeviceGroup.hosts),
+        selectinload(FirewallCategory.deployments),
+    ).order_by(FirewallCategory.id))).all()
+    category_impacts = [{"category_id": str(c.id), "description": c.name, **row}
+                        for c, row in zip(categories, _impact_rows(categories, group, proposed, "opnsense_category_uuid"))]
+    account_impacts = []
+    for model, kind, name_attr, uuid_attr in ((FwGroup, "fw_group", "name", "opnsense_fw_group_uuid"), (FwAccount, "fw_account", "username", "opnsense_fw_account_uuid")):
+        entities = (await db.scalars(select(model).where(model.groups.any(DeviceGroup.id == group.id)).options(
+            selectinload(model.targets), selectinload(model.groups).selectinload(DeviceGroup.hosts), selectinload(model.deployments),
+        ).order_by(model.id))).all()
+        account_impacts.extend({"id": str(e.id), "kind": kind, "description": getattr(e, name_attr), **row}
+                               for e, row in zip(entities, _impact_rows(entities, group, proposed, uuid_attr)))
     old_ids = {h.id for h in group.hosts}
     new_ids = {h.id for h in proposed}
     result = {"added_members": [{"id": str(h.id), "name": h.name} for h in sorted(proposed, key=lambda h: str(h.id)) if h.id not in old_ids],
               "removed_members": [{"id": str(h.id), "name": h.name} for h in sorted(group.hosts, key=lambda h: str(h.id)) if h.id not in new_ids],
               "rules": rule_impacts,
-              "aliases": alias_impacts, "nat": nat_impacts}
+              "aliases": alias_impacts, "nat": nat_impacts, "categories": category_impacts, "fw_accounts": account_impacts}
     state = {"current": {"name": group.name, "description": group.description, "host_ids": sorted(map(str, old_ids))},
              "proposed": {"name": payload.name, "description": payload.description, "host_ids": sorted(map(str, new_ids))},
              "impact": result}

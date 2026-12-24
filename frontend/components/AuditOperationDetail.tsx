@@ -67,10 +67,11 @@ export function AuditOperationDetail({ operation }: { operation: AuditOperation 
                 <span className="tabular-nums text-slate-500">{new Date(step.created_at).toLocaleTimeString(locale)}</span>
                 <Badge tone={auditTone(step.status)}>{status(step.status, step.kind)}</Badge>
                 {step.host_name && <span className="text-slate-700">{step.host_name}</span>}
-                {step.message && !/^HTTP \d+$/.test(step.message) && <span className="min-w-0 break-words text-slate-600">{ts(step.message)}</span>}
+                {step.message && !/^HTTP \d+$/.test(step.message) && <span className="min-w-0 [overflow-wrap:anywhere] text-slate-600">{ts(step.message)}</span>}
               </div>
               {hasData && <AuditDetail event={step} />}
-              {mayPrepare && mayRead && undoOffered(step) && (
+              {step.undone_at && undoOffered(step) && <p className="mt-2" data-testid={`audit-undone-${step.id}`}><Badge tone="neutral">{t("network.undo.undoneOn", { when: new Date(step.undone_at).toLocaleString(locale) })}</Badge></p>}
+              {mayPrepare && !step.undone_at && mayRead && undoOffered(step) && (
                 <div className="mt-2 space-y-1" onClick={(e) => e.stopPropagation()}>
                   <Button type="button" variant="outline" loading={asking === step.id} disabled={asking !== null} onClick={() => void askUndo(step)} data-testid={`audit-undo-${step.id}`}>
                     {t("network.undo.button")}

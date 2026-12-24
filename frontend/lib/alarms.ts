@@ -28,3 +28,10 @@ export function whenText(iso: string, locale: string): string {
   if (Number.isNaN(date.getTime())) return iso;
   return date.toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
 }
+
+const ISO_TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g;
+
+/** A server sentence with its ISO 8601 time values (the server sends a time as a value, not in a date format of its own) written as short local date and time in the interface language. */
+export function localizeTimes(text: string, locale: string): string {
+  return text.replace(ISO_TIME, (iso) => whenText(iso, locale));
+}

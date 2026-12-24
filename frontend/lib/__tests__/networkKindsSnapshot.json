@@ -945,7 +945,8 @@
  "route": [
   {
    "name": "network",
-   "type": "text"
+   "type": "text",
+   "label": "network.field.routeNetwork"
   },
   {
    "name": "gateway",
@@ -1558,7 +1559,8 @@
   },
   {
    "name": "description",
-   "type": "text"
+   "type": "text",
+   "required": true
   }
  ],
  "dnsmasq_option": [
@@ -1613,7 +1615,8 @@
   },
   {
    "name": "filename",
-   "type": "text"
+   "type": "text",
+   "required": true
   },
   {
    "name": "servername",
@@ -1632,19 +1635,22 @@
   {
    "name": "tag",
    "type": "text",
-   "label": "network.field.dhcpTagName"
+   "label": "network.field.dhcpTagName",
+   "required": true
   }
  ],
  "dhcrelay_dest": [
   {
    "name": "name",
-   "type": "text"
+   "type": "text",
+   "required": true
   },
   {
    "name": "server",
    "type": "text",
    "label": "network.field.relayServers",
-   "hint": "network.hint.relayServers"
+   "hint": "network.hint.relayServers",
+   "required": true
   }
  ],
  "dhcrelay_relay": [
@@ -1846,7 +1852,8 @@
   {
    "name": "name",
    "type": "text",
-   "hint": "network.hint.keaPeerName"
+   "hint": "network.hint.keaPeerName",
+   "required": true
   },
   {
    "name": "role",
@@ -1856,7 +1863,8 @@
    "name": "url",
    "type": "text",
    "hint": "network.hint.keaPeerUrl",
-   "pattern": "^https?:\\/\\/[^\\s@]+$"
+   "pattern": "^https?:\\/\\/[^\\s@]+$",
+   "required": true
   }
  ],
  "kea_ctrl_agent": [

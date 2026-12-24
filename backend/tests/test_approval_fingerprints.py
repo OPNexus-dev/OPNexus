@@ -14,14 +14,14 @@ from app.models.policy_hierarchy_rule_deployment import PolicyHierarchyRuleDeplo
 from app.models.rule_deployment import RuleDeployment
 from app.services import approval_fingerprints as fp
 from app.services import approval_registry as registry
-from app.services import (acme_secret_store, cert_key_store, ipsec_psk_store, one_to_one_policy_service, alias_policy_service,
+from app.services import (category_policy_service, npt_policy_service, acme_secret_store, cert_key_store, ipsec_psk_store, one_to_one_policy_service, alias_policy_service,
                           port_forward_policy_service, outbound_nat_policy_service, policy_service, policy_hierarchy_service, ipsec_service,
                           openvpn_service, wireguard_service)
 from tests.approval_support import DEPLOY_KEYS, PUSH_KEYS, load_object, make_world
 
 FIELDS = {
     "rule": policy_service.RULE_FIELDS, "alias": alias_policy_service.ALIAS_FIELDS, "port_forward": port_forward_policy_service.PORT_FORWARD_FIELDS,
-    "one_to_one": one_to_one_policy_service.ONE_TO_ONE_FIELDS, "outbound_nat": outbound_nat_policy_service.OUTBOUND_NAT_FIELDS,
+    "one_to_one": one_to_one_policy_service.ONE_TO_ONE_FIELDS, "npt": npt_policy_service.NPT_FIELDS, "category": category_policy_service.CATEGORY_FIELDS, "outbound_nat": outbound_nat_policy_service.OUTBOUND_NAT_FIELDS,
     "hierarchy_rule": policy_hierarchy_service.HIERARCHY_RULE_FIELDS, "ipsec": ipsec_service.IPSEC_FIELDS,
     "openvpn": openvpn_service.OPENVPN_FIELDS, "wireguard": wireguard_service.WIREGUARD_FIELDS,
 }
@@ -98,7 +98,7 @@ async def test_every_editable_field_changes_it(world, kind):
     assert stale == [], f"{kind}: editing {stale} does not change the fingerprint"
 
 
-@pytest.mark.parametrize("kind", ["rule", "alias", "port_forward", "one_to_one", "outbound_nat", "ipsec", "openvpn", "wireguard"])
+@pytest.mark.parametrize("kind", ["rule", "alias", "port_forward", "one_to_one", "npt", "category", "outbound_nat", "ipsec", "openvpn", "wireguard"])
 @pytest.mark.asyncio
 async def test_the_targets_and_the_firewall_address_change_it(world, client, respx_mock, kind):
     key = DEPLOY_KEYS[kind]
@@ -365,3 +365,18 @@ async def test_a_bulk_route_has_no_fingerprint_of_its_own(world):
     async with SessionLocal() as db:
         with pytest.raises(ValueError):
             await fp.compute(registry.BY_KEY["rules.bulk_deploy"], db, None)
+
+
+@pytest.mark.asyncio
+async def test_a_category_fingerprint_has_no_hierarchy_order_part(client, respx_mock):
+    """A category changes no traffic and no rule order (1.47, B-1a): the order of the hierarchy rules is not part of what is approved for it."""
+    from tests.test_categories import _category_payload
+    assert registry.KINDS["category"].reasserts_order is False
+    assert all(registry.KINDS[k].reasserts_order for k in ("rule", "alias", "port_forward", "one_to_one", "npt", "outbound_nat"))
+    w = await _hierarchy_world(client, respx_mock)
+    category = (await client.post("/api/categories", json=_category_payload([w["host"]["id"]]))).json()["id"]
+    before = await _fingerprint("categories.deploy", category)
+    rule_before = await _fingerprint("rules.deploy", w["rule"])
+    await _swap_sequences(w["first"], w["second"])
+    assert await _fingerprint("categories.deploy", category) == before          # the order is no part of it ...
+    assert await _fingerprint("rules.deploy", w["rule"]) != rule_before         # ... but of every rule deploy

@@ -8,15 +8,37 @@ import json
 from datetime import datetime, timezone
 from app.errors import ErrorCode, api_error
 from sqlalchemy import select
-from app.models import OpnsenseHost, RuleDeployment, AliasDeployment, PortForwardDeployment, OneToOneDeployment, OutboundNatDeployment
+from app.models import OpnsenseHost, RuleDeployment, AliasDeployment, PortForwardDeployment, OneToOneDeployment, OutboundNatDeployment, NptDeployment, CategoryDeployment
+from app.models.fw_account import FwAccountDeployment, FwGroupDeployment
 from app.models.host_operation import HostOperation
+from app.models.ids_profile import IdsProfileDeployment
 from app.models.restore_operation import RestoreOperation
-from app.services import opnsense_client as client, backup_store, carp_maintenance_window_service
+from app.services import opnsense_client as client, backup_store, carp_maintenance_window_service, firmware_read_cache
 from app.services.deploy_flow import unsettled
 from app.services.host_status_service import get_statuses
 
-DEPLOYMENTS = (RuleDeployment, AliasDeployment, PortForwardDeployment, OneToOneDeployment, OutboundNatDeployment)
+DEPLOYMENTS = (RuleDeployment, AliasDeployment, PortForwardDeployment, OneToOneDeployment, OutboundNatDeployment, NptDeployment, CategoryDeployment, IdsProfileDeployment, FwGroupDeployment, FwAccountDeployment)
 ACTIVE = ("starting", "submitted", "unknown")
+CARP_MIN_WAIT = 5                                          # seconds: a CARP switch is confirmed (by hand or by itself) no sooner than this after it started
+SUPERSEDABLE = ("submitted", "unknown")                    # a handover whose toggle has been answered; ``starting`` is a toggle still in flight (RV2-4)
+
+
+def normalized_version(value) -> str:
+    """The installed version as one comparable text: trimmed, the first word only (a status may append a note), no case difference. "" when there is none."""
+    parts = str(value).split() if value is not None else []
+    return parts[0].lower() if parts else ""
+
+
+def supersedable_handover(op, host_id, now: datetime | None = None) -> bool:
+    """May "Restore CARP normal operation" of this firewall close this operation as superseded? Only a handover (``carp_enter``) whose toggle was answered
+    (``submitted``/``unknown``) and that started at least ``CARP_MIN_WAIT`` seconds ago. One that is ``starting`` has its toggle in flight: the firewall may
+    apply the flag any moment, so a restore that read the flag now must not cancel it (RV2-4)."""
+    if op.host_id != host_id or op.action != "carp_enter" or op.status not in SUPERSEDABLE:
+        return False
+    if op.started_at is None:
+        return True
+    return ((now or datetime.now(timezone.utc)) - op.started_at).total_seconds() >= CARP_MIN_WAIT
+INFO_STATE_TIMEOUT = 5.0      # seconds the card of the firewall waits for the package list (`firmware/info`); the status has the version too
 # A restore that's been handed off to a human (manually applying it via the
 # OPNsense GUI) is exactly the window where an automated push or reboot/
 # update could land mid-restore or on stale config — block both until the
@@ -33,6 +55,10 @@ OPERATION_LABELS = {
     "firmware_rollback": "Firmware-Rückweg",
     "carp_enter": "CARP-Übergabe",
     "carp_leave": "CARP-Normalbetrieb",
+    "plugin_install": "Plugin-Installation",
+    "plugin_remove": "Plugin-Entfernung",
+    "plugin_lock": "Plugin-Sperre",
+    "plugin_unlock": "Plugin-Freigabe",
 }
 # Keys of a state that are advice for the reader and not part of what a preview binds: they may change between the preview and
 # the execute (a cached DHCP read that expires) and must not make the preview "changed" (1.45, H4).
@@ -88,7 +114,8 @@ async def ensure_no_maintenance(db, hosts, *, cleanup=True):
             raise api_error(409, ErrorCode.OPEN_ORDER_CHANGE_BLOCKS_DEPLOY)
 
 
-async def _shared_change_blockers(db, fleet):
+async def _shared_change_blockers(db, fleet, ignore_operation=None):
+    """`ignore_operation(op)` -> True leaves an open maintenance operation out of the blocker (1.47: "Restore CARP normal operation" supersedes the open, not effective handover of the same firewall)."""
     blocked = []
     fleet_ids = [h.id for h in fleet]
     for model in DEPLOYMENTS:
@@ -97,6 +124,8 @@ async def _shared_change_blockers(db, fleet):
             break
     operations = list((await db.scalars(select(HostOperation).where(HostOperation.host_id.in_(fleet_ids), HostOperation.status.in_(ACTIVE))
                                         .order_by(HostOperation.created_at, HostOperation.id))).all())
+    if ignore_operation is not None:
+        operations = [op for op in operations if not ignore_operation(op)]
     if operations:
         # Names the action and the host. The frontend (lib/maintenanceNotices.ts, pendingOperations) reads this text apart again: change both together.
         named = "; ".join(f"{OPERATION_LABELS.get(op.action, op.action)} auf {op.host_name}" for op in operations)
@@ -149,12 +178,35 @@ async def dhcp_notices(db, host, fleet) -> list[dict]:
         return []
 
 
-async def inspect_host(db, host, *, skip_role_checks=False):
+async def inspect_host(db, host, *, skip_role_checks=False, cached_reads=False):
     """skip_role_checks: for the planned CARP handover, where the node is still MASTER when
-    it is inspected and becomes BACKUP only afterwards (the role is verified separately)."""
+    it is inspected and becomes BACKUP only afterwards (the role is verified separately).
+    cached_reads: only for the pages that LOOK (the Update Center status): the package list and the status come from `firmware_read_cache` (one read at a time, not
+    again at once after a slow one, last known values instead), because on a firewall without internet each of these reads starts a hanging package query (RV21a B1).
+    Everything that decides about an action reads the firewall itself."""
     fleet = await peers(db, host)
-    statuses, info, firmware, running = await asyncio.gather(
-        get_statuses(fleet), client.get_firmware_info(host), client.get_firmware_status(host), client.get_firmware_running(host))
+    # `firmware/info` (the whole package list, hundreds of KB) is the slowest read and only gives the installed version, which the (cached, small) `firmware/status` carries as
+    # well. A firewall whose package repository is broken answers it very late or not at all (seen live: 10 s timeout, the whole card failed with an empty reason): then the
+    # version comes from the status, and only when that does not have it either, the update actions are blocked. Every other read stays fail closed.
+    stale_read = None
+    if cached_reads:
+        statuses, running = await asyncio.gather(get_statuses(fleet), client.get_firmware_running(host), return_exceptions=True)
+        for reading in (statuses, running):
+            if isinstance(reading, BaseException): raise reading
+        got = await firmware_read_cache.read(host.id, lambda: client.get_firmware_info(host, read_timeout=INFO_STATE_TIMEOUT), lambda: client.get_firmware_status(host), running.get("status"))
+        firmware, info = got["firmware"], got["info"]
+        stale_read = got["read_at"] if got["stale"] else None
+    else:
+        statuses, info, firmware, running = await asyncio.gather(
+            get_statuses(fleet), client.get_firmware_info(host, read_timeout=INFO_STATE_TIMEOUT), client.get_firmware_status(host), client.get_firmware_running(host), return_exceptions=True)
+        for reading in (statuses, firmware, running):
+            if isinstance(reading, BaseException): raise reading
+        if isinstance(info, BaseException):
+            if not isinstance(info, client.OpnsenseAPIError): raise info
+            info = {}
+    # The package list is the authority; the cached status only stands in when it did not answer (it can still show the version from before an update). Either
+    # way the value is normalised, so the preview fingerprint does not depend on which of the two answered (RV2).
+    version = normalized_version(info.get("product_version")) or normalized_version(firmware.get("product_version")) or None
     blocked = []
     if not host.enabled: blocked.append("Host ist deaktiviert.")
     if statuses.get(host.id, {}).get("status") != "online": blocked.append("Host ist nicht erreichbar.")
@@ -175,7 +227,7 @@ async def inspect_host(db, host, *, skip_role_checks=False):
         "verify_tls": host.verify_tls, "cluster_name": host.cluster_name,
         "carp_status": statuses.get(host.id, {}).get("carp_status"),
         "carp_maintenance_mode": statuses.get(host.id, {}).get("carp_maintenance_mode", False),
-        "version": info.get("product_version", "unbekannt"),
+        "version": version,  # None = not readable; the page writes the word in its own language
         "running": running.get("status", "unknown"),
         "firmware_status": firmware.get("status", "unknown"), "firmware_message": firmware.get("status_msg", ""),
         "last_check": firmware.get("last_check"), "reboot_required": str(firmware.get("status_reboot", "0")) == "1",
@@ -187,10 +239,14 @@ async def inspect_host(db, host, *, skip_role_checks=False):
         "backup_fresh": fresh, "blocked": blocked,
         "notices": await dhcp_notices(db, host, fleet),
     }
+    if cached_reads:
+        snapshot["firmware_read_at"] = stale_read     # set: the version, the last check and the package list are the last known ones (the firewall answered slowly or not at all)
     backup_blocker = [] if fresh else ["Vor der Installation ein lokales Konfigurationsbackup erstellen (maximal 24 Stunden alt)."]
+    # Without the installed version nobody can check after the update that it arrived: no update, no major upgrade (a reboot does not depend on it).
+    version_blocker = [] if version else ["Die installierte Version konnte nicht gelesen werden (die Paketliste der Firewall antwortet nicht). Updates sind gesperrt, bis sie lesbar ist."]
     snapshot['actions'] = {
         "reboot": blocked,
-        "update": blocked + backup_blocker
+        "update": blocked + backup_blocker + version_blocker
                           + ([] if firmware.get("status") == "update" else ["Kein stabiles Update zur Installation gemeldet. Update-Suche ausführen."]),
         # Major upgrades reuse every gate the stable update path has (backup
         # freshness, HA ordering, no open deploy/restore) plus the same
@@ -198,10 +254,41 @@ async def inspect_host(db, host, *, skip_role_checks=False):
         # maintenance.py - OPNsense's own statusAction() only ever reports
         # "upgrade" once there are zero pending "update" packages, so this
         # can never race ahead of a pending stable update.
-        "major_update": blocked + backup_blocker
+        "major_update": blocked + backup_blocker + version_blocker
                           + ([] if firmware.get("status") == "upgrade" else ["Kein Major-Upgrade zur Installation gemeldet. Update-Suche ausführen."]),
     }
     return snapshot
+
+
+async def _firmware_busy_blockers(db, fleet, running) -> list[str]:
+    """One sentence per cluster node that is not "ready" for the CARP switch, saying WHICH node and WHAT it is busy with (RV19 F-U2): an update check that OPNexus
+    started (wait and try again), an update or upgrade (wait until it is over), or a state that cannot be read. An update check that OPNexus started and that
+    has been busy for more than 10 minutes is hung (a firewall without internet access): it does not hold the switch back, a real job always does."""
+    from app.services import firmware_check_registry as registry
+    texts = []
+    for node, answer in zip(fleet, running):
+        state = answer.get("status") if isinstance(answer, dict) else None
+        if state == "ready":
+            continue
+        if state != "busy":
+            texts.append(f"Der Firmware-Zustand von {node.name} ist unbekannt; gleich noch einmal versuchen.")
+            continue
+        kind = registry.classify_busy(node.id, await registry.has_real_job(db, node.id))
+        if kind == "check":
+            texts.append(f"Auf {node.name} läuft gerade eine Update-Suche; kurz warten und dann erneut versuchen.")
+        elif kind == "job":
+            texts.append(f"Auf {node.name} läuft ein Firmware-Auftrag; warten, bis er beendet ist, und dann erneut versuchen.")
+    return texts
+
+
+def _is_master_without_demotion(current: dict) -> bool:
+    """This firewall reports MASTER with a demotion counter of exactly 0 (it carries the traffic at full priority); an unreadable counter does not count."""
+    if current.get("carp_status") != "MASTER":
+        return False
+    try:
+        return int(str(current.get("carp_demotion")).strip()) == 0
+    except (TypeError, ValueError):
+        return False
 
 
 async def inspect_carp_switch(db, host):
@@ -235,12 +322,15 @@ async def inspect_carp_switch(db, host):
             # see opnsense/core#7877). The only valid way back is leaving
             # maintenance on the node that's still in it.
             blocked.append(f"{already_demoted.name} steht bereits im CARP-Wartungsmodus. Zuerst dort „CARP-Normalbetrieb herstellen“ verwenden, nicht hier erneut umschalten.")
-    elif not any(h.enabled and statuses.get(h.id, {}).get("status") == "online" and statuses.get(h.id, {}).get("carp_status") == "MASTER" for h in others):
+    elif not any(h.enabled and statuses.get(h.id, {}).get("status") == "online" and statuses.get(h.id, {}).get("carp_status") == "MASTER" for h in others) \
+            and not _is_master_without_demotion(current):
+        # Leaving maintenance needs a MASTER that carries the traffic: a partner, or (1.47, R1-8) this firewall itself. After a handover that did not take effect the
+        # firewall holds the maintenance flag with demotion 0 and is still MASTER: the flag does no harm to the traffic and must be removable here.
         blocked.append("Kein erreichbarer CARP-MASTER bestätigt, der den Verkehr aktuell trägt.")
     running = await asyncio.gather(*(client.get_firmware_running(h) for h in fleet))
-    if any(result.get("status") != "ready" for result in running):
-        blocked.append("Auf mindestens einem Cluster-Knoten läuft ein Firmware-Auftrag oder sein Zustand ist unbekannt.")
-    blocked.extend(await _shared_change_blockers(db, fleet))
+    blocked.extend(await _firmware_busy_blockers(db, fleet, running))
+    # The way back must not be blocked by the handover it undoes: an open "CARP handover" of this very firewall (typically one that did not take effect) is closed by the restore.
+    blocked.extend(await _shared_change_blockers(db, fleet, (lambda op: supersedable_handover(op, host.id)) if action == "carp_leave" else None))
     window = await carp_maintenance_window_service.active_window(db, host.id)
     return {
         "host_id": str(host.id), "host_name": host.name, "base_url": host.base_url,

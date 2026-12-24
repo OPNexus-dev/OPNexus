@@ -43,13 +43,19 @@ export function HostAlarms({ host }: { host: Host }) {
     load();
   }, [mayRead, load]);
 
+  // One lift per mute at a time (RV15a N4): a second click answered with an error toast right after the success toast.
+  const [lifting, setLifting] = useState<string | null>(null);
   async function lift(mute: NotificationMute) {
+    if (lifting) return;
+    setLifting(mute.id);
     try {
       await api.deleteNotificationMute(mute.id);
       toast.show(t("alarms.lifted"), "success");
       load();
     } catch (e) {
       toast.show(errorMessage(e, "alarms.muteFailed"), "danger");
+    } finally {
+      setLifting(null);
     }
   }
 
@@ -78,7 +84,7 @@ export function HostAlarms({ host }: { host: Host }) {
                         {" · "}{t("alarms.mutedBy", { name: m.created_by })}{m.reason ? ` · ${m.reason}` : ""}
                       </span>
                     </span>
-                    {mayAck && <Button type="button" variant="ghost" disabled={presenting} title={blocked} onClick={() => lift(m)}>{t("alarms.lift")}</Button>}
+                    {mayAck && <Button type="button" variant="ghost" disabled={presenting || lifting !== null} loading={lifting === m.id} title={blocked} onClick={() => lift(m)}>{t("alarms.lift")}</Button>}
                   </li>
                 ))}
               </ul>

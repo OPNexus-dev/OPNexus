@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ExpiryReason, ExpiryStateBadge, useLifecycleFormat } from "@/components/RuleLifecycleBits";
 import { useLanguage } from "@/components/LanguageProvider";
 import { Button } from "@/components/ui/Button";
@@ -89,7 +89,7 @@ export function LifecycleFields({ draft, onChange, can, ruleAction, expiryRunnin
  * The lifecycle of ONE existing rule: the fields with their own "Save" (own version mark, never the rule's: a rule waiting for confirmation can be changed here),
  * how it stands (last review, state of the automatic expiry with its reason, "try again"), "mark as reviewed" and "remove". Used in the rule editor and in the dialog.
  */
-export function RuleLifecyclePanel({ ruleId, ruleName, ruleAction, lifecycle, seed, config, embedded = false, onChanged, onLifecycle }: {
+export function RuleLifecyclePanel({ ruleId, ruleName, ruleAction, lifecycle, seed, config, embedded = false, onPendingSave, onChanged, onLifecycle }: {
   ruleId: string; ruleName: string; ruleAction: RuleAction; lifecycle: RuleLifecycle | null; config: LifecycleConfig;
   /** Inside the rule editor's own <form>: no form of its own (forms do not nest), "Save" is a plain button. */
   embedded?: boolean;
@@ -98,6 +98,8 @@ export function RuleLifecyclePanel({ ruleId, ruleName, ruleAction, lifecycle, se
   /** Something was stored (the list behind shows it). */
   onChanged?: () => void;
   onLifecycle?: (lc: RuleLifecycle) => void;
+  /** Inside the rule editor: told whenever the panel holds unsaved changes (a function that stores them) or not (null), so the editor's own Save stores them too. */
+  onPendingSave?: (store: (() => Promise<boolean>) | null) => void;
 }) {
   const { t, errorMessage, locale } = useLanguage();
   const toast = useToast();
@@ -128,12 +130,14 @@ export function RuleLifecyclePanel({ ruleId, ruleName, ruleAction, lifecycle, se
     if (lc) onLifecycle?.(lc);
   }
 
-  async function save(e?: React.FormEvent) {
+  /** Stores the fields; true when they are stored (or there was nothing to store), false when something stopped it (the reason is on the panel). */
+  async function save(e?: React.FormEvent): Promise<boolean> {
     e?.preventDefault();
     // Asked again with the time of this click: the form may have stood open past the point where its expiry was still far enough ahead.
-    if (!dirty || problem || busy) return;
+    if (!dirty) return true;
+    if (problem || busy) return false;
     const fresh = draftProblem(draft, baseDraft);
-    if (fresh) { setError(t(`ruleLifecycle.invalid.${fresh}`, { time: earliestExpiry().toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) })); return; }
+    if (fresh) { setError(t(`ruleLifecycle.invalid.${fresh}`, { time: earliestExpiry().toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) })); return false; }
     setBusy("save");
     setError("");
     try {
@@ -141,13 +145,23 @@ export function RuleLifecyclePanel({ ruleId, ruleName, ruleAction, lifecycle, se
       apply(result);
       toast.show(t("ruleLifecycle.saved"), "success");
       onChanged?.();
+      return true;
     } catch (err) {
       if (!capture(err)) setError(errorMessage(err, "ruleLifecycle.saveFailed"));
       onChanged?.();      // the first of two calls may have gone through
+      return false;
     } finally {
       setBusy(null);
     }
   }
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  const reportPending = useRef(onPendingSave);
+  reportPending.current = onPendingSave;
+  useEffect(() => {
+    reportPending.current?.(dirty ? () => saveRef.current() : null);
+    return () => reportPending.current?.(null);
+  }, [dirty]);
 
   async function recertify() {
     setBusy("recertify");
@@ -237,6 +251,7 @@ export function RuleLifecyclePanel({ ruleId, ruleName, ruleAction, lifecycle, se
         </div>
       )}
 
+      {embedded && dirty && !error && <p role="status" className="text-sm text-amber-800" data-testid="lifecycle-dirty">{t("ruleLifecycle.editor.dirtyNote")}</p>}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       {conflict && <ConflictNotice conflict={conflict} onReload={async () => { setError(""); apply(await api.getRuleLifecycle(ruleId)); }} />}
 
@@ -256,9 +271,10 @@ export function RuleLifecyclePanel({ ruleId, ruleName, ruleAction, lifecycle, se
  * The section "Lifecycle" of the rule editor (R22, B9): closed at first. For an existing rule it is the panel with its own save and version mark; for a NEW rule
  * only the fields (the rule editor stores them with a second request once the rule exists), and a duplicate starts empty on purpose.
  */
-export function LifecycleEditorSection({ rule, config, draft, onDraftChange, seed, action, can, onChanged }: {
+export function LifecycleEditorSection({ rule, config, draft, onDraftChange, seed, action, can, onChanged, onPendingSave }: {
   rule: { id: string; description: string; lifecycle?: RuleLifecycle | null } | null; config: LifecycleConfig;
   draft: LifecycleDraft; onDraftChange: (next: LifecycleDraft) => void; seed?: LifecycleDraft | null; action: RuleAction; can: LifecyclePermissions; onChanged?: () => void;
+  onPendingSave?: (store: (() => Promise<boolean>) | null) => void;
 }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(!!seed);
@@ -273,7 +289,7 @@ export function LifecycleEditorSection({ rule, config, draft, onDraftChange, see
       {open && (
         <div id={panelId} className="space-y-3 border-t border-slate-100 p-3">
           {rule ? (
-            <RuleLifecyclePanel key={rule.id} embedded ruleId={rule.id} ruleName={rule.description} ruleAction={action} lifecycle={rule.lifecycle ?? null} seed={seed} config={config} onChanged={onChanged} />
+            <RuleLifecyclePanel key={rule.id} embedded ruleId={rule.id} ruleName={rule.description} ruleAction={action} lifecycle={rule.lifecycle ?? null} seed={seed} config={config} onChanged={onChanged} onPendingSave={onPendingSave} />
           ) : (
             <>
               <p className="text-xs text-slate-500">{t("ruleLifecycle.editor.newNote")}</p>

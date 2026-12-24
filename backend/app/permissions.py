@@ -44,17 +44,23 @@ def _p(name: str, tier: str, *, secret: bool = False, admin_only: bool = False) 
 
 CATALOGUE: tuple[Permission, ...] = (
     # firewalls. hosts.leases (1.44): the DHCP lease table and the static ISC assignments (MAC addresses and device names are personal data); "secret",
-    # so no token below scope admin holds it; a custom role does not get it by itself.
-    _p("hosts.read", "read"), _p("hosts.leases", "read", secret=True), _p("hosts.prepare", "prepare"), _p("hosts.operate", "deploy"), _p("hosts.manage", "admin"), _p("hosts.gui", "admin"),
+    # so no token below scope admin holds it; a custom role does not get it by itself. hosts.accounts (1.47): the user and group names of the firewalls
+    # (fleet settings matrix; later the firewall accounts page), personal data in the same way.
+    _p("hosts.read", "read"), _p("hosts.leases", "read", secret=True), _p("hosts.accounts", "read", secret=True), _p("hosts.prepare", "prepare"), _p("hosts.operate", "deploy"), _p("hosts.manage", "admin"), _p("hosts.gui", "admin"),
     # rules, aliases, NAT, hierarchy, groups, order, analysis
     _p("policy.read", "read"), _p("policy.write", "prepare"), _p("policy.deploy", "deploy"), _p("policy.cleanup", "admin"), _p("policy.recertify", "prepare"),
     _p("vpn.read", "read"), _p("vpn.write", "prepare"), _p("vpn.deploy", "deploy"),
+    # IDS/IPS profiles (1.47 B-3): ids.write prepares (drafts, confirm, revert-now), ids.deploy rolls out (and takes a confirmed rollout back). Reading is hosts.read.
+    _p("ids.write", "prepare"), _p("ids.deploy", "deploy"),
     _p("certificates.read", "read"), _p("certificates.write", "prepare"), _p("certificates.deploy", "deploy"),
     _p("maintenance.read", "read"), _p("maintenance.plan", "prepare"), _p("maintenance.execute", "deploy"),
     _p("logs.read", "read"), _p("logs.settings", "admin"),
     _p("audit.read", "read"), _p("audit.export", "admin"),
     _p("security.read", "read"), _p("security.check", "prepare"),
     _p("backups.read", "read"), _p("backups.run", "prepare"), _p("backups.settings", "admin"), _p("backups.download", "read", secret=True, admin_only=True),
+    # backups.baseline (1.47): declare a stored backup the reference state of a firewall (and end it). Prepare tier, like policy.recertify and notifications.ack: it only
+    # changes OPNexus's own record (what the nightly comparison measures against), is audited, writes nothing to a firewall and shows no secret.
+    _p("backups.baseline", "prepare"),
     _p("config.export", "read"), _p("config.apply", "admin"),
     _p("mcp.use", "read"), _p("metrics.read", "read"),
     # OPNexus itself
@@ -63,8 +69,15 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("ha.status", "read", admin_only=True), _p("ha.manage", "admin"),
     _p("settings.read", "read"), _p("settings.view", "read", secret=True, admin_only=True), _p("settings.write", "admin"),
     _p("users.read", "read"), _p("users.manage", "admin"), _p("tokens.manage", "admin"), _p("roles.manage", "admin"),
+    # firewall accounts and groups (1.47, B-2): the users and groups ON the firewalls, kept as central objects. accounts.write changes OPNexus's own drafts (prepare tier);
+    # accounts.deploy writes to a firewall and so can lock people out, give access or end it: admin only, and "secret" (never held by a token below scope admin).
+    _p("accounts.write", "prepare", secret=True), _p("accounts.deploy", "deploy", secret=True, admin_only=True),
     # four-eyes approval of changes to a firewall (R18)
     _p("approvals.read", "read"), _p("approvals.request", "prepare"), _p("approvals.decide", "admin"),
+    # scheduled reports by e-mail (1.47 A-8). reports.read: the list of schedules with their recipient addresses (personal data, so "secret" like notifications.read: no
+    # token below scope admin). reports.plan: create, change, delete and send a schedule now; prepare tier, it changes only OPNexus's own record and sends only what the
+    # planning account may read itself (checked again at every send); recipients outside the notification recipients and a device group filter need settings.write.
+    _p("reports.read", "read", secret=True), _p("reports.plan", "prepare"),
 )
 BY_NAME: dict[str, Permission] = {p.name: p for p in CATALOGUE}
 ALL: frozenset[str] = frozenset(BY_NAME)

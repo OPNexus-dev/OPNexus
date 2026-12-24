@@ -30,11 +30,11 @@ export function PageHeader({ title, info, back, actions, tabs, meta, className }
     <header className={clsx("mb-5 space-y-3", className)}>
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="flex min-w-0 items-center gap-2">
-          {back && <IconButton href={back.href} icon={ArrowLeft} label={back.label} className="-ml-2" />}
+          {back && <IconButton href={back.href} icon={ArrowLeft} label={back.label} className="-ml-2 print:hidden" />}
           <div className="min-w-0">
             <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-900 sm:text-2xl">
               <span className="min-w-0 break-words">{title}</span>
-              {info && <InfoTip text={info} size={18} />}
+              {info && <span className="inline-flex print:hidden"><InfoTip text={info} size={18} /></span>}
             </h1>
             {meta && <div className="mt-1 text-sm text-slate-500">{meta}</div>}
           </div>

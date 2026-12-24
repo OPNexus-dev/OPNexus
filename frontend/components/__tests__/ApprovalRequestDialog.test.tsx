@@ -47,7 +47,7 @@ describe("ApprovalRequestDialog", () => {
     render(<ApprovalRequestDialog needed={needed({ call: { method: "POST", path: "/x", query: {}, body: { password: "s3cret-value", preview_token: "tok" } } })} onDone={() => {}} />);
     expect(screen.getByRole("dialog", { name: "approvals.request.title" })).toBeInTheDocument();
     expect(screen.getByText("approvals.request.intro")).toBeInTheDocument();
-    expect(screen.getByText("approvals.request.who")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "approvals.request.who" })).toBeInTheDocument();
     expect(screen.getByText("approvals.request.guardNote")).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("s3cret-value");
     expect(document.body.textContent).not.toContain("tok");

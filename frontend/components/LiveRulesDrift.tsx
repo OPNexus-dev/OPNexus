@@ -20,7 +20,8 @@ import { useReadOnly } from "@/lib/useReadOnly";
 import clsx from "clsx";
 import { AlertTriangle, Check, ChevronDown, ChevronUp, ChevronsDown, ChevronsUp, GripVertical, History, Network, Pencil, RefreshCw, X } from "lucide-react";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePollWhile } from "@/lib/usePollWhile";
 
 // All rules of a firewall (or an HA pair) in the order the firewall evaluates them: the rules OPNexus manages, the ones
 // made by hand on a firewall, the hierarchy's. Rules can be edited and moved here. A move is live at once but only on
@@ -117,6 +118,8 @@ function groupLabelKey(prio: string): string {
   return "other";
 }
 
+const OPEN_POLL_MS = 5000;
+
 function formatRemaining(deadline: string | null, now: number): string {
   if (!deadline) return "";
   const seconds = Math.max(0, Math.ceil((new Date(deadline).getTime() - now) / 1000));
@@ -185,6 +188,14 @@ export function LiveRulesDrift({ onEditRule, onRulesChanged }: Props = {}) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [anyOpen]);
+  // The probation is read again while one is open (RV15a M7): the server puts a move back by itself when the time is up, and the banner must not stay on 0:00 with a
+  // "Confirm" that would find nothing open. Not while a move or a decision of this page is running (its own answer is read then).
+  const unitsRef = useRef(units);
+  unitsRef.current = units;
+  const reloadOpen = useCallback(async () => {
+    for (const u of unitsRef.current ?? []) if (Object.values(u.orders).some((o) => o?.open.length)) await refreshUnit(u);
+  }, [refreshUnit]);
+  usePollWhile(anyOpen && busy === null, reloadOpen, OPEN_POLL_MS);
 
   // -- moving ---------------------------------------------------------------------------------------------------------
 
@@ -315,7 +326,7 @@ export function LiveRulesDrift({ onEditRule, onRulesChanged }: Props = {}) {
               ) : (
                 <span className="text-sm text-slate-500">
                   {t("drift.rulesTotal", { count: unit.rows.filter((r) => r.origin !== "system").length })}
-                  {unit.hosts.length > 1 && (drifted.size > 0 ? t("drift.someDiffer", { count: drifted.size }) : t("drift.allIdentical"))}
+                  {unit.hosts.length > 1 && (drifted.size > 0 ? t("drift.someDiffer", { count: drifted.size }) : t(unreachable.length > 0 ? "drift.allIdenticalPartial" : "drift.allIdentical"))}
                 </span>
               )}
             </div>

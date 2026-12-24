@@ -7,8 +7,10 @@
 // 1.45 K3: the button "Copy configuration to partner now" (HaSyncNow) sits here.
 import { useLanguage } from "@/components/LanguageProvider";
 import { Badge } from "@/components/ui/Badge";
+import { InfoTip } from "@/components/ui/Tooltip";
 import { api } from "@/lib/api";
 import { DhcpServices, KeaHaNode } from "@/lib/dhcp";
+import { NETWORK_CHANGED_EVENT } from "@/lib/events";
 import { useHolds } from "@/lib/usePermissions";
 import { useEffect, useState } from "react";
 import { DhcpKeaHaSetupButton } from "./DhcpKeaHaSetup";
@@ -54,11 +56,13 @@ export function DhcpKeaHa({ network, services, readOnly }: DhcpKeaHaProps) {
   return (
     <section data-testid="dhcp-kea-ha">
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-5 py-3">
-        <h2 className="text-sm font-semibold text-slate-700">{t("network.dhcp.keaHa.title")}</h2>
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-slate-700">
+          {t("network.dhcp.keaHa.title")}
+          <InfoTip text={t("network.dhcp.keaHa.hint")} size={13} />
+        </h2>
         {data && data.status === "ok" && saved && ha?.enabled && <Badge tone="warning" data-testid="dhcp-kea-ha-pending-badge">{t("network.dhcp.keaHa.pendingBadge")}</Badge>}
         {data && data.status === "ok" && !(saved && ha?.enabled) && <Badge tone={ha?.enabled ? "success" : "neutral"}>{t(ha?.enabled ? "network.dhcp.keaHa.on" : "network.dhcp.keaHa.offBadge")}</Badge>}
       </div>
-      <p className="px-5 pt-2 text-xs text-slate-500">{t("network.dhcp.keaHa.hint")}</p>
       {error && (
         <p role="alert" className="px-5 py-2 text-sm text-slate-700" data-testid="dhcp-kea-ha-error">
           {error}
@@ -77,7 +81,7 @@ export function DhcpKeaHa({ network, services, readOnly }: DhcpKeaHaProps) {
       {/* The assistant stays mounted while it is open, also when the card now reads "HA on" (saving switches it on in the configuration) */}
       {/* (an open assistant does not depend on what the card reads: Kea restarts while it applies, and that read can fail) */}
       {mayRun && (assistantOpen || (data?.status === "ok" && ha && (!ha.enabled || !!saved))) && (
-        <DhcpKeaHaSetupButton hostId={network.host_id} hostName={network.host_name} haOn={ha?.enabled ?? false} savedBatch={saved?.batch_id ?? null} onOpenChange={setAssistantOpen} onDone={() => setAgain((n) => n + 1)} />
+        <DhcpKeaHaSetupButton hostId={network.host_id} hostName={network.host_name} haOn={ha?.enabled ?? false} savedBatch={saved?.batch_id ?? null} onOpenChange={setAssistantOpen} onDone={() => { setAgain((n) => n + 1); window.dispatchEvent(new Event(NETWORK_CHANGED_EVENT)); }} />
       )}
       {data?.status === "ok" && <HaSyncNow hostId={network.host_id} hostName={network.host_name} readOnly={readOnly} onDone={() => setAgain((n) => n + 1)} />}
       {data?.status === "ok" && ha?.enabled && (
@@ -105,7 +109,7 @@ export function DhcpKeaHa({ network, services, readOnly }: DhcpKeaHaProps) {
             </dd>
           </dl>
           <KeaHaFindingList findings={data.findings} testId="dhcp-kea-ha-checks" />
-          <DhcpKeaHaState hostId={network.host_id} stale={!!saved} />
+          <DhcpKeaHaState hostId={network.host_id} stale={!!saved} reloadKey={data} />
         </>
       )}
     </section>

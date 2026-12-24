@@ -58,7 +58,6 @@ export function DhcpKeaCtrlAgent({ network, onChange, readOnly, services, reload
           <dd data-testid="kea-agent-port">{data["general.http_port"] || "–"}</dd>
         </dl>
       )}
-      <p className="px-5 pb-3 text-xs text-slate-500">{t("network.hint.keaCtrlAgent")}</p>
     </div>
   );
 }

@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     skip_migration_backup: bool = False
     migration_backup_keep: int = 5
 
+    # ── IDS/IPS profiles (app/services/ids_deploy_service.py, 1.47 B-3) ──
+    # How long an applied IDS/IPS change stays open for confirmation; unconfirmed it is taken back (the general window of 180 s is shorter than apply + start + check).
+    ids_confirm_window_seconds: int = 600
+
     # ── Capacity check before an alias rollout (app/services/capacity_check.py, R19) ──
     # From this share of the firewall's table-entry limit on, the alias preview shows the numbers (a hint, never a block).
     capacity_warn_percent: int = 80
@@ -51,6 +55,10 @@ class Settings(BaseSettings):
     kea_ha_alarm_enabled: bool = True
     ha_auto_sync_clusters: list[str] = []      # 1.46: clusters whose changes OPNexus syncs to the partner itself (Settings > Operation); none by default
     kea_ha_alarm_minutes: int = 5
+
+    # ── Configuration baseline (app/services/baseline_drift_service.py, 1.47 A-4) ──
+    # The alarm "Deviation from the configuration baseline" opens from this level up: 1 low, 2 medium, 3 high. What lies below is shown on the page, without an alarm.
+    baseline_alarm_min_level: int = 2
 
     # ── Name and address sampler (app/services/naming_sampler.py, P2-08) ──
     # Every five minutes: pool usage of the DHCP services and the Unbound sums, as numbers only (never a lease). Settings › Operation.
@@ -117,6 +125,9 @@ class Settings(BaseSettings):
     # Lab only: allow an http:// endpoint for offsite backups (credentials in the clear).
     allow_insecure_offsite: bool = False
     opnsense_backup_dir: str = "/data/opnsense-backups"
+    # Git export of the backups (1.47 A-11, services/git_export_service.py): where the repository lives. Empty = a directory below the backup volume
+    # (``<opnsense_backup_dir>/_git-export``: the only place the backend may write besides /tmp, and the name is no host id).
+    git_export_dir: str = ""
     opnsense_timeout: float = 10.0
     # Firewall API credentials are sent as HTTP Basic auth. Plain http://
     # addresses are therefore refused (on create AND on every request) unless
@@ -157,6 +168,8 @@ class Settings(BaseSettings):
 
     # ── Deploy lockout protection ────────────────────────────────────
     deploy_confirm_window_seconds: int = 180
+    # 1.47 B-2a: firewall accounts that the guard of the firewall accounts protects like the account OPNexus itself uses (monitoring, another tool's API user), comma separated
+    fw_accounts_protected: str = ""
 
     # ── Notifications ─────────────────────────────────────────────────
     # Infra-only knobs (deployment concerns); delivery config itself

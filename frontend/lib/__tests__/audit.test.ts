@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { AUDIT_KINDS, activityStatusLabel, auditEntityLabel, auditLabel, auditTone, sinceFor } from "@/lib/audit";
+import { AUDIT_KINDS, activityStatusLabel, auditEntityLabel, auditLabel, auditTone, humanizeId, sinceFor } from "@/lib/audit";
 import { translate, type Language } from "@/lib/i18n";
 
 describe("auditTone", () => {
   it("marks failures red, in-progress states orange, success green", () => {
     for (const s of ["error", "revert_failed", "denied", "rejected"]) expect(auditTone(s)).toBe("danger");
     for (const s of ["pending", "starting", "submitted", "interrupted", "unknown"]) expect(auditTone(s)).toBe("warning");
+    // R1-5: an action turned away by a rule (permission missing, HA receiver) is amber like "waiting for approval", not the red of a rejection
+    for (const s of ["refused", "awaiting_approval"]) expect(auditTone(s)).toBe("warning");
     expect(auditTone("success")).toBe("success");
     for (const s of ["reverted", "removed", "acknowledged"]) expect(auditTone(s)).toBe("info");
     for (const s of ["requested", "accepted", "whatever"]) expect(auditTone(s)).toBe("neutral");
@@ -30,11 +32,11 @@ describe("sinceFor", () => {
 const KINDS = ["network", "network_batch", "dns", "dhcp", "approval", "approval_settings", "rollout", "settings", "config", "ha", "diagnostic", "restore", "snapshot", "host_operation",
   "carp_auto_revert", "policy_hierarchy", "maintenance_window", "group", "api_token", "rule", "rule_cleanup", "rule_lifecycle", "rule_order", "alias", "port_forward", "one_to_one", "outbound_nat",
   "host", "user", "role", "auth", "backup", "ipsec_tunnel", "openvpn_instance", "wireguard_tunnel", "certificate", "acme", "notification", "gui_access", "system", "blueprint", "blueprint_run"];
-const ACTIONS = ["batch.execute", "csv.export", "isc.view", "leases.view", "addresses.search", "addresses.lease_search", "addresses.free", "migration.view", "migration.batch", "localdata.view",
+const ACTIONS = ["batch.execute", "csv.export", "isc.view", "leases.view", "accounts.view", "addresses.search", "addresses.lease_search", "addresses.free", "migration.view", "migration.batch", "localdata.view",
   "snapshot.del", "diag.dns", "diag.dns_core_probe", "diag.ping", "diag.portprobe", "diag.traceroute", "activate", "deactivate", "approve", "reject", "required", "withdraw", "auto_start", "pause", "resume", "skip_host",
   "finish", "wave", "host", "cluster_gate", "resume_gate", "preflight", "waiting_window", "window_open", "promote", "import", "expire", "state_change", "system_settings", "gateway_alert_on",
-  "gateway_alert_off", "alarm_ack", "alarm_unack", "alarm_mute", "alarm_unmute", "carp_auto_revert", "exception_skip", "exception_move", "create", "edit", "delete", "preview", "confirm", "revert", "restore", "cancel", "handoff", "carp_enter", "carp_leave",
-  "start", "settings", "move", "reassert-ordering", "ticket", "redeem", "end", "ha_sync.restart", "lease.delete", "apply"];
+  "gateway_alert_off", "alarm_ack", "alarm_unack", "alarm_mute", "alarm_unmute", "baseline_set", "baseline_off", "carp_auto_revert", "exception_skip", "exception_move", "create", "edit", "delete", "preview", "confirm", "revert", "restore", "cancel", "handoff", "carp_enter", "carp_leave",
+  "start", "settings", "move", "reassert-ordering", "ticket", "redeem", "end", "ha_sync.restart", "lease.delete", "apply", "approval_requested"];
 const STATUSES = ["requested", "accepted", "rejected", "denied", "interrupted", "success", "pending", "error", "reverted", "revert_failed", "removed", "submitted", "acknowledged", "starting", "unknown",
   "applied", "started", "unverified", "apply_uncertain", "apply_failed", "aborted", "rolled_back", "partial", "ok", "completed", "failed", "succeeded", "done", "confirmed", "verified", "cancelled",
   "saved", "skipped", "refused", "expired", "active", "open", "draft", "preview", "handed_off", "reverting", "running", "queued", "paused", "preflight", "resuming", "soaking", "gate", "waiting",
@@ -44,10 +46,28 @@ const NETWORK_KINDS = ["vlan", "vip", "gateway", "route", "interface", "dns_host
 
 describe.each<Language>(["de", "en"])("audit texts (%s)", (language) => {
   const t = (key: string, params?: Record<string, string | number>) => translate(language, key, params);
+  // the catalog itself, not the readable fallback of auditLabel (which would make every id pass)
+  const own = (ns: string, id: string) => [`audit.${ns}.${id}`, `audit.${ns}.${id}.self`].some((key) => t(key) !== key);
   it("every kind, action and status the backend writes has a text of its own", () => {
-    for (const kind of KINDS) expect(auditLabel(t, "kind", kind), `kind ${kind}`).not.toBe(kind);
-    for (const action of ACTIONS) expect(auditLabel(t, "action", action), `action ${action}`).not.toBe(action);
-    for (const status of STATUSES) expect(auditLabel(t, "status", status), `status ${status}`).not.toBe(status);
+    for (const kind of KINDS) expect(own("kind", kind), `kind ${kind}`).toBe(true);
+    for (const action of ACTIONS) expect(own("action", action), `action ${action}`).toBe(true);
+    for (const status of STATUSES) expect(own("status", status), `status ${status}`).toBe(true);
+  });
+  it("names the actions the middleware writes from the path of a request (they were shown raw: fleet.view, api-keys, revoke, advance) and the result `advanced`", () => {
+    for (const action of ["fleet.view", "list.view", "api_keys.view", "api-keys", "revoke", "advance", "batch", "login", "dns", "variables"]) {
+      expect(own("action", action), `action ${action}`).toBe(true);
+      expect(auditLabel(t, "action", action), action).not.toMatch(/[._]/);
+    }
+    expect(own("status", "advanced")).toBe(true);
+    // an action word that is also the start of dotted ones keeps both texts
+    expect(auditLabel(t, "action", "batch")).not.toBe(auditLabel(t, "action", "batch.execute"));
+  });
+  it("gives an id nobody wrote a text for readable words, never the raw id", () => {
+    expect(auditLabel(t, "action", "some-new.thing_done")).toBe("Some new thing done");
+    expect(auditLabel(t, "status", "half_done")).toBe("Half done");
+    expect(auditLabel(t, "kind", "ids_widget")).toBe("Ids widget");
+    expect(humanizeId("fleet.view")).toBe("Fleet view");
+    expect(humanizeId("---")).toBe("---");
   });
   it("tells a saved network batch (not applied) from another saved event (P-2: one key was in the catalog twice)", () => {
     expect(auditLabel(t, "status", "saved", "network_batch")).toBe(t("audit.statusByKind.network_batch.saved"));
@@ -79,14 +99,14 @@ describe.each<Language>(["de", "en"])("audit texts (%s)", (language) => {
   it("names a change of every network kind by verb and kind, without a key per kind", () => {
     for (const kind of NETWORK_KINDS) for (const verb of ["add", "set", "del"]) {
       const text = auditLabel(t, "action", `${kind}.${verb}`);
-      expect(text, `${kind}.${verb}`).not.toBe(`${kind}.${verb}`);
+      expect(text, `${kind}.${verb}`).not.toBe(humanizeId(`${kind}.${verb}`));
       expect(text).toContain(t(`network.kinds.${kind}`));
     }
   });
-  it("passes an unknown value through, also an unknown kind with a known verb", () => {
-    expect(auditLabel(t, "kind", "nothing_like_it")).toBe("nothing_like_it");
-    expect(auditLabel(t, "action", "nothing.set")).toBe("nothing.set");
-    expect(auditLabel(t, "action", "dns_host.nothing")).toBe("dns_host.nothing");
+  it("reads an unknown value as words, also an unknown kind with a known verb", () => {
+    expect(auditLabel(t, "kind", "nothing_like_it")).toBe("Nothing like it");
+    expect(auditLabel(t, "action", "nothing.set")).toBe("Nothing set");
+    expect(auditLabel(t, "action", "dns_host.nothing")).toBe("Dns host nothing");
   });
   it("calls the DHCP kind address data, not leases, since exports and searches are recorded under it", () => {
     expect(auditLabel(t, "kind", "dhcp")).toMatch(language === "de" ? /Adressdaten/ : /address data/);
@@ -96,7 +116,7 @@ describe.each<Language>(["de", "en"])("audit texts (%s)", (language) => {
 describe.each<Language>(["de", "en"])("the audit filter (%s)", (language) => {
   it("offers the batch kind, and every kind it offers has a text", () => {
     expect(AUDIT_KINDS).toContain("network_batch");
-    for (const kind of AUDIT_KINDS) expect(auditLabel((k, p) => translate(language, k, p), "kind", kind), kind).not.toBe(kind);
+    for (const kind of AUDIT_KINDS) expect(translate(language, `audit.kind.${kind}`), kind).not.toBe(`audit.kind.${kind}`);
   });
 });
 

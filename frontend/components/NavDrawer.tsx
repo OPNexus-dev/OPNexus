@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { LogOut, Search, X } from "lucide-react";
+import { BookOpen, LogOut, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -10,6 +10,7 @@ import { Logo } from "@/components/Logo";
 import { PresentationToggle } from "@/components/Presentation";
 import { approvalsNavItem, matchesNav, NavCount, navLabelKey, useVisibleNavGroups } from "@/components/Nav";
 import { useApprovalNav } from "@/lib/approvalNav";
+import { docsPathFor, docsUrl } from "@/lib/docs";
 import { OPEN_COMMAND_PALETTE_EVENT } from "@/lib/events";
 import { APP_CODENAME, APP_VERSION } from "@/lib/version";
 
@@ -37,7 +38,7 @@ export function NavDrawer({
 }) {
   const groups = useVisibleNavGroups();
   const approvals = useApprovalNav();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -129,6 +130,10 @@ export function NavDrawer({
             {username && <p className="truncate font-medium text-slate-700">{username}{roleLabel ? ` · ${roleLabel}` : ""}</p>}
             <p>{t("common.versionLabel", { version: APP_VERSION, codename: APP_CODENAME })}</p>
           </div>
+          <a href={docsUrl(language, docsPathFor(pathname))} target="_blank" rel="noopener noreferrer" className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-slate-600 hover:bg-slate-100">
+            <BookOpen size={16} aria-hidden="true" />
+            {t("nav.docs")}
+          </a>
           <button type="button" onClick={onLogout} className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-slate-600 hover:bg-slate-100">
             <LogOut size={16} aria-hidden="true" />
             {t("nav.logout")}

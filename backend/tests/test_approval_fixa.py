@@ -378,3 +378,18 @@ async def test_a_token_cannot_use_the_cleanup_exemption_and_a_person_leaves_a_no
     await set_mode("selected", host_ids=[other])
     assert (await _cleanup_deploy(api, host_id)).status_code == 409
     assert "approval_exempt" not in cleanup_probe[-1]
+
+
+@pytest.mark.asyncio
+async def test_the_cleanup_exemption_applies_only_while_the_area_policy_is_under_the_duty(client, respx_mock, cleanup_probe):
+    """Q-1: the cleanup removes rules. With "policy" taken out of the duty it is as free as before the duty: a token may use it and no note is left;
+    with another area taken out nothing changes."""
+    world = await simple_world(client, respx_mock)
+    await make_user(client, "tokadmin2", "admin")
+    _, api, _ = await login_with_token("tokadmin2", scope="admin")
+    await set_mode("all", exempt_areas=["policy"])
+    assert (await _cleanup_deploy(api, world["host_id"])).status_code == 409 and len(cleanup_probe) == 1 and "approval_exempt" not in cleanup_probe[-1]
+    await set_mode("all", exempt_areas=["vpn", "network"])
+    resp = await _cleanup_deploy(api, world["host_id"])
+    assert resp.status_code == 403 and code_of(resp) == "API_TOKEN_SCOPE_FORBIDDEN" and len(cleanup_probe) == 1
+    assert (await _cleanup_deploy(client, world["host_id"])).status_code == 409 and cleanup_probe[-1]["approval_exempt"] == "cleanup"

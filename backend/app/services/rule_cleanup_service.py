@@ -127,7 +127,7 @@ REVERTIBLE_STATUSES = SWEEP_STATUSES
 # Item states that may still differ from the rule's original state (a revert switches them back).
 _CHANGED = ("disabling", "disabled", "unknown", "reverting", "revert_failed")
 HEARTBEAT_GRACE = timedelta(seconds=60)
-_UUID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_UUID = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 _RANK = {"unknown": 0, "probable": 1, "sure": 2}
 
 

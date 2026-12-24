@@ -16,7 +16,7 @@ export type ApprovalView = "waiting" | "mine" | "all";
 
 /** Pages of the objects a request is about (the item's `object_kind` as the server's register names it). */
 const KIND_PAGE: Record<string, string> = {
-  rule: "/rules", alias: "/aliases", port_forward: "/nat", one_to_one: "/nat", outbound_nat: "/nat",
+  rule: "/rules", alias: "/aliases", category: "/categories", port_forward: "/nat", one_to_one: "/nat", npt: "/nat?type=npt", outbound_nat: "/nat",
   hierarchy_rule: "/policy-hierarchy", hierarchy_group: "/policy-hierarchy", rule_order: "/rules",
   ipsec: "/ipsec", openvpn: "/openvpn", wireguard: "/wireguard",
   certificate: "/certificates", acme_account: "/certificates", acme_request: "/certificates", network: "/network/interfaces",
@@ -42,11 +42,12 @@ export function hasRoute(routeKey: string, ...groups: string[]): boolean {
 /** A network change or a batch change: both are shown with their findings by name and both need the typed firewall name for a risk. */
 // A change that restarts a service and asks for the tick and the firewall's name: network changes, batches, the sync trigger (1.45 K3) and forgetting a Kea lease (1.46 K6).
 export const isNetwork = (routeKey: string) => routeKey === "network.execute" || routeKey === "network.batch_execute" || routeKey === "ha_sync.restart" || routeKey === "dhcp_lease.delete";
+export const isSecretTicket = (routeKey: string) => routeKey === "fw_accounts.secret_ticket";
 export const isVpn = (routeKey: string) => hasRoute(routeKey, "ipsec", "openvpn", "wireguard");
 
 // ── the picture of a change ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export interface Change { field: string; before: unknown; after: unknown }
+export interface Change { field: string; before: unknown; after: unknown; kind?: string; names?: Record<string, string>; personal_hidden?: boolean }
 export interface ChangeHost { key: string; hostId: string | null; name: string; action: string | null; message: string | null; changes: Change[] }
 /** A warning or a finding of a plan: prose (policy plans) or a code with parameters (network changes, written by the front end). */
 export interface Notice { text: string | null; code: string | null; params: Record<string, string> }
@@ -70,7 +71,12 @@ const asText = (v: unknown): string | null => (typeof v === "string" && v ? v : 
 const asRecord = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 function changesOf(v: unknown): Change[] {
-  return asList(v).map(asRecord).filter((c) => typeof c.field === "string").map((c) => ({ field: c.field as string, before: c.before, after: c.after }));
+  return asList(v).map(asRecord).filter((c) => typeof c.field === "string").map((c) => ({
+    field: c.field as string, before: c.before, after: c.after,
+    ...(typeof c.kind === "string" ? { kind: c.kind } : {}),
+    ...(c.personal_hidden === true ? { personal_hidden: true } : {}),
+    ...(c.names && typeof c.names === "object" ? { names: Object.fromEntries(Object.entries(asRecord(c.names)).map(([k, v]) => [k, String(v)])) } : {}),
+  }));
 }
 
 function noticesOf(v: unknown): Notice[] {
@@ -116,6 +122,22 @@ export function changeSections(preview: unknown): ChangeSection[] {
   return [sectionOf(p, null, "main")];
 }
 
+// The fields of a firewall account in the order a reader looks for them: who it is first, then what it may do (RV3, R6). Other fields keep the order the server sent, after these.
+const ACCOUNT_FIELD_ORDER = ["name", "descr", "email", "comment", "disabled", "expires", "shell", "priv", "group_memberships", "authorizedkeys"];
+
+const isEmptyValue = (v: unknown) => v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0);
+
+/**
+ * The rows of a field table as they are worth reading: a row whose value is empty before AND after is no change (the firewall has no value and the request sets none)
+ * and is left out, except one whose values are hidden from this reader; the rows of a firewall account come in a fixed order (identity first), every other kind keeps its order.
+ */
+export function tidyChanges(changes: Change[]): Change[] {
+  const rows = changes.filter((c) => c.personal_hidden === true || !(isEmptyValue(c.before) && isEmptyValue(c.after)));
+  if (!rows.some((c) => ACCOUNT_FIELD_ORDER.includes(c.field))) return rows;
+  const rank = (c: Change) => { const i = ACCOUNT_FIELD_ORDER.indexOf(c.field); return i < 0 ? ACCOUNT_FIELD_ORDER.length : i; };
+  return rows.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i).map(({ c }) => c);
+}
+
 /** How a value of a change is shown: empty as a dash, text as it is, anything else in its plain form. */
 export function showValue(v: unknown): string {
   if (v === null || v === undefined || v === "") return "—";
@@ -159,8 +181,17 @@ export function deploymentsOf(result: ApprovalDecision["result"] | ApprovalReque
   }));
 }
 
-/** The deployments that wait for a confirmation (the window of the automatic revert is running). */
-export const awaitingConfirmation = (d: ResultDeployment) => d.status === "pending";
+/** RV27: rolled out, but at least one firewall refused or failed (status "error" or "failed"): the request must not read as a plain success. */
+export const refusedByFirewall = (deployments: ResultDeployment[]) => deployments.some((d) => d.status === "error" || d.status === "failed");
+
+/** A roll-out that was taken back by the automatic revert: at least one firewall is "reverted" and none is still waiting (RV19: the request is no longer "Rolled out"). */
+export const takenBackAutomatically = (deployments: ResultDeployment[]) => deployments.some((d) => d.status === "reverted") && !deployments.some((d) => d.status === "pending");
+
+/** The deployments that wait for a confirmation: still "pending" and the window of the automatic revert has not run out (by the clock of this browser). */
+export const awaitingConfirmation = (d: ResultDeployment, now: number = Date.now()) => d.status === "pending" && secondsUntil(d.revertDeadline, now) !== 0;
+
+/** Still "pending" although the window ran out: the server takes the change back within seconds (RV15a H1: "Confirm" would report a success for a change that is reverted). */
+export const windowRanOut = (d: ResultDeployment, now: number = Date.now()) => d.status === "pending" && secondsUntil(d.revertDeadline, now) === 0;
 
 /** Seconds until a deadline, never negative; null when there is none. */
 export function secondsUntil(deadline: string | null | undefined, now: number): number | null {

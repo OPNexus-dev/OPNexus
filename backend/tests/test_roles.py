@@ -384,3 +384,17 @@ async def test_m1_the_openapi_schema_is_not_treated_as_an_unmapped_route(client,
     from app import route_index
     monkeypatch.setattr(route_index, "resolve", lambda app, method, path: None)
     assert (await client.get("/api/openapi.json")).status_code == 200
+
+
+# ── U3b: the account's own answer names its role (the lock texts show the name, never the key) ───────────────
+
+@pytest.mark.asyncio
+async def test_me_names_the_role_of_a_custom_role_by_its_display_name(client):
+    await _role(client, name="U3b Viewer", perms=("audit.read",))
+    viewer = await _account(client, "u3b-name-view", "u3b-viewer")
+    try:
+        body = (await viewer.get("/api/auth/me")).json()
+        assert body["role"] == "u3b-viewer" and body["role_name"] == "U3b Viewer"
+    finally:
+        await viewer.aclose()
+    assert (await client.get("/api/auth/me")).json()["role_name"] == "admin"           # a built-in role has no stored name: the key (the frontend translates it)

@@ -29,12 +29,13 @@ beforeEach(() => {
 });
 
 describe("DhcpRelay", () => {
-  it("lists the destinations first and the relays after them, with the explanation above", () => {
+  it("lists the destinations first and the relays after them, with the explanation behind the info tip", () => {
     render(<DhcpRelay {...props()} />);
     expect(screen.getAllByTestId(/^section-/).map((e) => e.getAttribute("data-testid"))).toEqual(["section-dhcrelay_dest", "section-dhcrelay_relay"]);
     expect(screen.getByTestId("section-dhcrelay_dest")).toHaveTextContent("network.kinds.dhcrelay_dest");
     expect(screen.getByTestId("section-dhcrelay_relay")).toHaveAttribute("data-reload", "4");
-    expect(screen.getByTestId("dhcp-relay-hint")).toHaveTextContent("network.dhcp.relay.hint");
+    // the explanation sits behind the "?" next to the title (a button with the text as its name, so keyboard and screen readers get it)
+    expect(screen.getByRole("button", { name: "network.dhcp.relay.hint" })).toBeInTheDocument();
   });
 
   it("passes read only through, so a reader gets no add buttons", () => {

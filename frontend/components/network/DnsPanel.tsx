@@ -1,13 +1,14 @@
 "use client";
 
-// DNS view of Netzwerk › DNS for ONE firewall (1.44, WP-12b; the fleet view is DnsFleet.tsx). Stacked cards with jump chips (plan B8):
-//   - Entries: the host overrides, read live (so a change shows at once) with the alias names from the inventory as a sub line; the write
-//     actions are the ones of the page (kind dns_host).
-//   - Forwards and DNS over TLS: the generic lists of kind dns_forward / dns_dot (live, with write actions, WP-01).
-//   - Access lists, blocklists and settings: the counts and the overview come from the cached inventory (the cards that change them are in DnsWritePanels.tsx) (GET /hosts/{id}/dns, refreshed every 15 minutes).
-//   - Diagnostics (WP-17, DnsDiagnose.tsx): Unbound statistics, name test on several firewalls, forward test, blocklist test.
-// The inventory is read-only and may be older than the live lists; the header says how old it is and offers "Refresh now" (the server answers
-// from its copy when the firewall was read less than a minute ago).
+// The sub-pages of Netzwerk › DNS for ONE firewall (1.44 WP-12b; split into sub-pages in 1.47, A-16: the fleet view is DnsFleet.tsx). Every card belongs to exactly one
+// sub-page (lib/networkSubpages.ts holds the list, networkSubpagesCards.test.tsx pins "every card once, at most six per page"). What all sub-pages share (the
+// "Updated" line, refresh, the HA banner, the cached inventory) is in DnsFrame.tsx, which the layout of the page keeps mounted:
+//   - Entries (default):  the host overrides read live (a change shows at once) with the alias names from the inventory as a sub line, the host aliases, the CSV.
+//   - Forwarding:         the generic lists of kind dns_forward / dns_dot (live) and the dnsmasq domain overrides.
+//   - Access and blocklists: ACLs and blocklists from the cached inventory (read-only view) each next to the list that changes them.
+//   - Settings:           the Unbound and dnsmasq switches (view), the buttons that change them, and "Who uses this firewall as DNS?" (the impact before a change).
+//   - Diagnostics:        Unbound statistics and tests (WP-17), the 24 h course, the upstreams and the effective names.
+// The inventory is read-only and may be older than the live lists; the frame says how old it is.
 import { useLanguage } from "@/components/LanguageProvider";
 import { NetworkObjectSection } from "@/components/NetworkObjectSection";
 import { Badge, BadgeTone } from "@/components/ui/Badge";
@@ -16,120 +17,59 @@ import { Card } from "@/components/ui/Card";
 import { Column, DataTable } from "@/components/ui/DataTable";
 import { FilterBar } from "@/components/ui/FilterBar";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { InfoTip } from "@/components/ui/Tooltip";
-import { api, ApiError, HostNetwork } from "@/lib/api";
-import {
-  DnsAcl, DnsBlocklist, HostDns, SETTING_FLAGS, aliasesByOverride, isThrottledAnswer, isUnavailable, matchesHostRow, neverRead, sectionCounts, throttleRemaining,
-} from "@/lib/dns";
-import { WaitingArea, waitingForSync } from "@/lib/haSync";
-import { Plus, RefreshCw } from "lucide-react";
+import { HostNetwork } from "@/lib/api";
+import { DnsAcl, DnsBlocklist, HostDns, SETTING_FLAGS, aliasesByOverride, isUnavailable, matchesHostRow } from "@/lib/dns";
+import { currentSubPage } from "@/lib/networkSubpages";
+import { Plus } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { ReactNode, useEffect, useState } from "react";
 import { DnsBlocklists } from "./DnsBlocklists";
 import { DnsCoreUsage } from "./DnsCoreUsage";
 import { DnsCsv } from "./DnsCsv";
 import { DnsDiagnose } from "./DnsDiagnose";
 import { DnsLiveDiag } from "./DnsLiveDiag";
 import { DnsUsageHistory } from "./DnsUsageHistory";
-import { DnsWritePanels } from "./DnsWritePanels";
-import { JumpChip, Note, OnOff, ReadErrorBadge, SectionCard, ageText, readErrorText, useNow } from "./DnsBits";
-import { HaSyncBanner } from "./HaSyncNow";
-import { Empty, TableProps, dash, objectActions } from "./shared";
-
-type LoadError = "forbidden" | "failed";
-type Notice = { tone: "info" | "warning" | "success"; text: string };
+import { DnsSettingsEdit, DnsWriteList } from "./DnsWritePanels";
+import { InventoryState, inventoryState, useDnsFrame } from "./DnsFrame";
+import { Note, OnOff, SectionCard, readErrorText } from "./DnsBits";
+import { Empty, dash, objectActions } from "./shared";
 
 const ACL_TONE: Record<string, BadgeTone> = { allow: "success", deny: "danger", refuse: "danger" };
 
-export function DnsPanel({ network, onChange, readOnly, reloadKey = 0 }: TableProps & { reloadKey?: number }) {
-  const { t, errorMessage } = useLanguage();
-  const hostId = network.host_id;
-  const now = useNow();
-  const [dns, setDns] = useState<HostDns | null>(null);
-  const [loadError, setLoadError] = useState<LoadError | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const dnsRef = useRef<HostDns | null>(null);
-  dnsRef.current = dns;
+/** One sub-page: a named section (no heading with the tab's name: the page already has its h1 and the strip) with its cards one under the other. */
+function Page({ slug, children }: { slug: string; children: ReactNode }) {
+  const { t } = useLanguage();
+  const page = currentSubPage("dns", slug);
+  return <section aria-label={page ? t(page.labelKey) : undefined} data-testid={`dns-page-${slug || "entries"}`}>{children}</section>;
+}
+
+/** The sub-page of the path segment (undefined = the default, Entries). An unknown slug shows nothing: the layout sends the browser to the right address. */
+export function DnsPanel({ sub }: { sub?: string }) {
+  switch (sub ?? "") {
+    case "": return <EntriesPage />;
+    case "forwards": return <ForwardsPage />;
+    case "access": return <AccessPage />;
+    case "settings": return <SettingsPage />;
+    case "diagnostics": return <DiagnosticsPage />;
+    default: return null;
+  }
+}
+
+function EntriesPage() {
+  const { t } = useLanguage();
+  const { network, onChange, readOnly, reloadKey, dns, loadError } = useDnsFrame();
+  const slot = { network, onChange, readOnly, reloadKey };
   // The global search opens this page with ?host=<firewall>&q=<name> (WP-13): `q` is the start value of the filter above the entries. The URL is only
   // read, never written; a new search while the page is open (another `q`) replaces what is typed.
   const urlQuery = useSearchParams()?.get("q") ?? "";
   const [filter, setFilter] = useState(urlQuery);
   useEffect(() => setFilter(urlQuery), [urlQuery]);
 
-  const fail = useCallback((e: unknown): LoadError => (e instanceof ApiError && e.status === 403 ? "forbidden" : "failed"), []);
-
-  useEffect(() => {
-    let cancelled = false;
-    setDns(null);
-    setLoadError(null);
-    setNotice(null);
-    api
-      .getHostDns(hostId)
-      .then((d) => !cancelled && setDns(d))
-      .catch((e) => !cancelled && setLoadError(fail(e)));
-    return () => {
-      cancelled = true;
-    };
-  }, [hostId, fail]);
-
-  // 1.46: rows that wait for a sync nobody started (saving on the sync source starts none): a standing line with the button. The comparison reads both nodes of the
-  // cluster of this firewall (nothing for a single firewall), so it is asked in the background and never holds the page.
-  const [waiting, setWaiting] = useState<WaitingArea[]>([]);
-  const [waitingKey, setWaitingKey] = useState(0);
-  useEffect(() => {
-    let cancelled = false;
-    Promise.resolve()
-      .then(() => api.getNetworkDrift(hostId))
-      .then((d) => !cancelled && setWaiting(d.clusters.flatMap((c) => waitingForSync(c.differences, network.host_name)).filter((a) => a.item === "unbound")))
-      .catch(() => !cancelled && setWaiting([]));
-    return () => {
-      cancelled = true;
-    };
-  }, [hostId, network.host_name, reloadKey, waitingKey]);
-
-  // After a change on this page the alias lines would be up to 15 minutes old: read again (the server may answer from its copy, that is fine).
-  const firstKey = useRef(reloadKey);
-  useEffect(() => {
-    if (reloadKey === firstKey.current) return;
-    firstKey.current = reloadKey;
-    api.refreshHostDns(hostId).then((d) => setDns(d)).catch(() => undefined);
-  }, [reloadKey, hostId]);
-
-  async function refresh() {
-    setRefreshing(true);
-    setNotice(null);
-    const before = dnsRef.current;
-    try {
-      const next = await api.refreshHostDns(hostId);
-      setDns(next);
-      setLoadError(null);
-      if (isThrottledAnswer(before, next)) {
-        const seconds = throttleRemaining(next.fetched_at, Date.now());
-        setNotice({ tone: "info", text: seconds > 0 ? t("network.dns.throttled", { s: seconds }) : t("network.dns.throttledSoon") });
-      } else if (next.error) {
-        setNotice({ tone: "warning", text: t("network.dns.refreshFailed", { reason: readErrorText(t, next.error) }) });
-      } else {
-        setNotice({ tone: "success", text: t("network.dns.refreshed") });
-      }
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 429) setNotice({ tone: "info", text: t("network.dns.throttledSoon") });
-      else if (e instanceof ApiError && e.status === 403) setLoadError("forbidden");
-      else setNotice({ tone: "warning", text: errorMessage(e, "network.dns.loadFailed") });
-    } finally {
-      setRefreshing(false);
-    }
-  }
-
   const aliases = dns ? aliasesByOverride(dns.overrides) : new Map<string, string[]>();
   // An alias name is only known from the inventory: while it loads, a filter would wrongly show "no match" for a name that is an alias.
   const aliasesPending = !!filter.trim() && !dns && !loadError;
   const shown = network.dns_hosts.filter((d) => matchesHostRow(d, aliases.get(d.uuid) ?? [], filter));
-  const counts = dns ? sectionCounts(dns, network.dns_hosts.length) : null;
-  const noData = !!dns && neverRead(dns);
 
-  // Mount points of 1.44 Phase 2 (P2-00): empty until their package; each package changes its own file only.
-  const slot = { network, onChange, readOnly, dns, reloadKey };
   type Row = HostNetwork["dns_hosts"][number];
   const edit = objectActions("dns_host", onChange, readOnly, t);
   const columns: Column<Row>[] = [
@@ -151,44 +91,7 @@ export function DnsPanel({ network, onChange, readOnly, reloadKey = 0 }: TablePr
   ];
 
   return (
-    <div>
-      {/* Stand and refresh */}
-      <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-        {loadError !== "forbidden" && (
-          <>
-            <span className="flex items-center gap-1.5 text-sm text-slate-600" data-testid="dns-age">
-              {dns ? t("network.dns.updated", { age: ageText(t, dns.fetched_at, now) }) : loadError ? t("network.dns.neverRead") : t("common.loading")}
-              <InfoTip text={t("network.dns.updatedInfo")} label={t("network.dns.updatedInfoLabel")} />
-            </span>
-            {dns?.source === "search_fallback" && (
-              <Badge tone="warning" title={t("network.dns.fallbackInfo")}>{t("network.dns.fallback")}</Badge>
-            )}
-            {dns && <ReadErrorBadge error={dns.error} />}
-            <Button variant="outline" onClick={refresh} loading={refreshing} aria-label={t("network.dns.refresh")}>
-              {!refreshing && <RefreshCw size={14} aria-hidden="true" />}
-              {t("network.dns.refresh")}
-            </Button>
-          </>
-        )}
-        <div className="flex flex-wrap gap-2" aria-label={t("network.dns.jump")} role="group">
-          <JumpChip target="dns-entries" label={t("network.dns.chips.entries")} count={counts?.entries ?? network.dns_hosts.length} />
-          <JumpChip target="dns-forwards" label={t("network.dns.chips.forwards")} count={counts?.forwards} />
-          <JumpChip target="dns-dot" label={t("network.dns.chips.dot")} count={counts?.dot} />
-          <JumpChip target="dns-acls" label={t("network.dns.chips.acls")} count={counts?.acls} />
-          <JumpChip target="dns-blocklists" label={t("network.dns.chips.blocklists")} count={counts?.blocklists} />
-          <JumpChip target="dns-settings" label={t("network.dns.chips.settings")} />
-          <JumpChip target="dns-core" label={t("network.dns.chips.core")} />
-          <JumpChip target="dns-diagnose" label={t("network.dns.chips.diagnose")} />
-        </div>
-      </div>
-      {notice && (
-        <p role="status" className={`mb-4 text-sm ${notice.tone === "warning" ? "text-[rgb(var(--tone-warning-text))]" : "text-slate-600"}`} data-testid="dns-notice">
-          {notice.text}
-        </p>
-      )}
-
-      <HaSyncBanner hostId={hostId} hostName={network.host_name} areas={waiting} readOnly={readOnly} onDone={() => setWaitingKey((n) => n + 1)} />
-
+    <Page slug="">
       <SectionCard
         id="dns-entries"
         title={t("network.dns.entries")}
@@ -216,41 +119,85 @@ export function DnsPanel({ network, onChange, readOnly, reloadKey = 0 }: TablePr
           </>
         )}
       </SectionCard>
+      <DnsWriteList {...slot} kind="dns_host_alias" />
+      <DnsCsv {...slot} />
+    </Page>
+  );
+}
 
+function ForwardsPage() {
+  const { t } = useLanguage();
+  const { network, onChange, readOnly, reloadKey } = useDnsFrame();
+  const hostId = network.host_id;
+  return (
+    <Page slug="forwards">
       <Card id="dns-forwards" className="mb-4 scroll-mt-4 overflow-hidden">
         <NetworkObjectSection hostId={hostId} kind="dns_forward" title={t("network.kinds.dns_forward")} reloadKey={reloadKey} readOnly={readOnly} onChange={onChange} />
       </Card>
       <Card id="dns-dot" className="mb-4 scroll-mt-4 overflow-hidden">
         <NetworkObjectSection hostId={hostId} kind="dns_dot" title={t("network.kinds.dns_dot")} reloadKey={reloadKey} readOnly={readOnly} onChange={onChange} />
       </Card>
+      <DnsWriteList network={network} onChange={onChange} readOnly={readOnly} reloadKey={reloadKey} kind="dnsmasq_domain" />
+    </Page>
+  );
+}
 
-      {loadError === "forbidden" && (
-        <Card className="mb-4 overflow-hidden"><Note tone="warning" testId="dns-forbidden">{t("network.dns.forbidden")}</Note></Card>
-      )}
-      {loadError === "failed" && (
-        <Card className="mb-4 overflow-hidden"><Note tone="warning" testId="dns-failed">{t("network.dns.loadFailed")}</Note></Card>
-      )}
-      {!dns && !loadError && <Skeleton className="mb-4 h-40 w-full" />}
-      {noData && (
-        <Card className="mb-4 overflow-hidden">
-          <Note tone="warning" testId="dns-never-read">{t("network.dns.neverReadReason", { reason: readErrorText(t, dns!.error) || t("network.dns.readError.unknown") })}</Note>
-        </Card>
-      )}
-      {dns && !noData && (
-        <>
-          <AclCard dns={dns} />
-          <BlocklistCard dns={dns} />
-          <DnsBlocklists {...slot} />
-          <SettingsCard dns={dns} />
-        </>
-      )}
-      <DnsCoreUsage hostId={hostId} reloadKey={reloadKey} />
-      <DnsWritePanels {...slot} />
-      <DnsCsv {...slot} />
+/** What stands in the place of the cards that show the inventory while it is missing (no right, failed, never read, still loading). */
+function InventoryNotice({ state }: { state: InventoryState }) {
+  const { t } = useLanguage();
+  const { dns } = useDnsFrame();
+  if (state === "forbidden") return <Card className="mb-4 overflow-hidden"><Note tone="warning" testId="dns-forbidden">{t("network.dns.forbidden")}</Note></Card>;
+  if (state === "failed") return <Card className="mb-4 overflow-hidden"><Note tone="warning" testId="dns-failed">{t("network.dns.loadFailed")}</Note></Card>;
+  if (state === "loading") return <Skeleton className="mb-4 h-40 w-full" />;
+  if (state === "never") {
+    return (
+      <Card className="mb-4 overflow-hidden">
+        <Note tone="warning" testId="dns-never-read">{t("network.dns.neverReadReason", { reason: readErrorText(t, dns!.error) || t("network.dns.readError.unknown") })}</Note>
+      </Card>
+    );
+  }
+  return null;
+}
+
+function AccessPage() {
+  const { network, onChange, readOnly, reloadKey, dns, loadError } = useDnsFrame();
+  const state = inventoryState(dns, loadError);
+  const slot = { network, onChange, readOnly, reloadKey };
+  const view = state === "ok" ? dns : null;
+  return (
+    <Page slug="access">
+      <InventoryNotice state={state} />
+      {view && <AclCard dns={view} />}
+      <DnsWriteList {...slot} kind="dns_acl" />
+      {view && <BlocklistCard dns={view} />}
+      <DnsBlocklists {...slot} dns={dns} />
+      <DnsWriteList {...slot} kind="dns_dnsbl" />
+    </Page>
+  );
+}
+
+function SettingsPage() {
+  const { network, onChange, readOnly, reloadKey, dns, loadError } = useDnsFrame();
+  const state = inventoryState(dns, loadError);
+  return (
+    <Page slug="settings">
+      <InventoryNotice state={state} />
+      {state === "ok" && <SettingsCard dns={dns!} />}
+      <DnsSettingsEdit onChange={onChange} readOnly={readOnly} />
+      <DnsCoreUsage hostId={network.host_id} reloadKey={reloadKey} />
+    </Page>
+  );
+}
+
+function DiagnosticsPage() {
+  const { network, onChange, readOnly, reloadKey, dns } = useDnsFrame();
+  const slot = { network, onChange, readOnly, dns, reloadKey };
+  return (
+    <Page slug="diagnostics">
+      <DnsDiagnose hostId={network.host_id} dns={dns} />
+      <DnsUsageHistory hostId={network.host_id} reloadKey={reloadKey} />
       <DnsLiveDiag {...slot} />
-      <DnsDiagnose hostId={hostId} dns={dns} />
-      <DnsUsageHistory hostId={hostId} reloadKey={reloadKey} />
-    </div>
+    </Page>
   );
 }
 

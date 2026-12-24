@@ -1,3 +1,4 @@
+import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The real API client, with the network replaced: what the refusal of a rollout looks like to the code that has to ask for an approval.
@@ -6,7 +7,7 @@ vi.stubGlobal("fetch", fetchMock);
 
 import { api, ApiError, ApprovalCall, ApprovalSummary } from "@/lib/api";
 import { forgetPermissions } from "@/lib/usePermissions";
-import { APPROVAL_REQUIRED, ApprovalNeeded, approvalNeeded, approvalRequiredFor, refreshApprovals, resetApprovalStore, withApproval } from "@/lib/approval";
+import { APPROVAL_REQUIRED, ApprovalNeeded, approvalNeeded, approvalRequiredFor, refreshApprovals, resetApprovalStore, useApprovalRaw, withApproval } from "@/lib/approval";
 
 function refusal(params: Record<string, unknown> = { hosts: "fw-a, fw-b", host_ids: ["h1", "h2"], route_key: "rules.deploy", can_request: true }, code = APPROVAL_REQUIRED) {
   return new Response(JSON.stringify({ detail: { code, params } }), { status: 409, headers: { "Content-Type": "application/json" } });
@@ -32,6 +33,12 @@ describe("the API client keeps the refused call (only for APPROVAL_REQUIRED)", (
     fetchMock.mockResolvedValue(refusal());
     const error = await refused(() => api.deleteRule("r1", true));
     expect(error.call).toEqual({ method: "DELETE", path: "/api/rules/r1", query: { acknowledge_management_risk: "true" }, body: null });
+  });
+
+  it("a delete that only lets go of the rule carries its own query switch (U1)", async () => {
+    fetchMock.mockResolvedValue(refusal());
+    const error = await refused(() => api.deleteRule("r1", false, true));
+    expect(error.call).toEqual({ method: "DELETE", path: "/api/rules/r1", query: { keep_on_firewalls: "true" }, body: null });
   });
 
   it("a call without a body and without a query (certificate push)", async () => {
@@ -144,6 +151,39 @@ describe("approvalRequiredFor (only a hint for labels)", () => {
   });
 });
 
+describe("approvalRequiredFor by kind of change (Q-1)", () => {
+  const on = (areas?: string[], extra: Partial<ApprovalSummary> = {}): ApprovalSummary => ({ enabled: true, mode: "all", applies_to: "everyone", exempt: false, host_ids: [], open: 0, waiting_for_me: 0, mine_open: 0, ...(areas ? { areas } : {}), ...extra });
+
+  it("an area that is under the duty asks for an approval, one that is taken out does not", () => {
+    const summary = on(["policy", "vpn"]);
+    expect(approvalRequiredFor(summary, ["h1"], "policy")).toBe(true);
+    expect(approvalRequiredFor(summary, ["h1"], "network")).toBe(false);
+    expect(approvalRequiredFor(summary, ["h1"], "system")).toBe(false);
+  });
+
+  it("no area named, an unknown one, or a server without the areas is the strict case", () => {
+    expect(approvalRequiredFor(on(["vpn"]), ["h1"])).toBe(true);
+    expect(approvalRequiredFor(on(["vpn"]), ["h1"], undefined)).toBe(true);
+    expect(approvalRequiredFor(on(["vpn"]), ["h1"], [undefined])).toBe(true);
+    expect(approvalRequiredFor(on(), ["h1"], "network")).toBe(true);
+    expect(approvalRequiredFor(on(["vpn"]), ["h1"], [])).toBe(true);
+  });
+
+  it("several areas (the rows of a batch): under the duty as soon as one of them is", () => {
+    expect(approvalRequiredFor(on(["policy"]), ["h1"], ["network", "system"])).toBe(false);
+    expect(approvalRequiredFor(on(["system"]), ["h1"], ["network", "system"])).toBe(true);
+    expect(approvalRequiredFor(on(["policy"]), ["h1"], ["network", undefined])).toBe(true);
+  });
+
+  it("the area never makes a rollout required that the mode, the firewalls or the account free", () => {
+    expect(approvalRequiredFor(on(["policy"], { enabled: false }), ["h1"], "policy")).toBe(false);
+    expect(approvalRequiredFor(on(["policy"], { exempt: true }), ["h1"], "policy")).toBe(false);
+    expect(approvalRequiredFor(on(["policy"], { mode: "selected", host_ids: ["h2"] }), ["h1"], "policy")).toBe(false);
+    expect(approvalRequiredFor(on(["policy"], { mode: "selected", host_ids: ["h2"] }), ["h2"], "policy")).toBe(true);
+    expect(approvalRequiredFor(on(["policy"], { mode: "selected", host_ids: ["h2"] }), ["h2"], "network")).toBe(false);
+  });
+});
+
 describe("the shared summary", () => {
   const apiMock = api as unknown as Record<string, unknown>;
   const original = { summary: api.approvalSummary, list: api.listApprovals };
@@ -189,11 +229,39 @@ describe("the shared summary", () => {
     expect(summary).toHaveBeenCalledTimes(2);
   });
 
-  it("asks once at a time: two refreshes at once share the one request", async () => {
-    const summary = vi.fn(() => Promise.resolve(on()));
+  it("asks once at a time, and a refresh that comes while one runs gets one more request (the running one may predate the change), shared by all such calls (RV15b N1)", async () => {
+    const gates: ((v: ApprovalSummary) => void)[] = [];
+    const summary = vi.fn(() => new Promise<ApprovalSummary>((resolve) => { gates.push(resolve); }));
     apiMock.approvalSummary = summary;
+    const all = Promise.all([refreshApprovals(), refreshApprovals(), refreshApprovals()]);
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    gates[0](on({ open: 0 }));                                  // the first answer: from before the decision
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+    gates[1](on({ open: 0, waiting_for_me: 0, mine_open: 7 }));   // the second: after it
+    await all;
+    expect(summary).toHaveBeenCalledTimes(2);                   // three calls, two requests
+  });
+
+  it("the store ends with the answer of the LAST request, not the one that was running when the action happened (RV15b N1)", async () => {
+    const answers = [on({ mine_open: 1 }), on({ mine_open: 2 })];
+    let n = 0;
+    apiMock.approvalSummary = () => Promise.resolve(answers[n++]);
     await Promise.all([refreshApprovals(), refreshApprovals()]);
-    expect(summary).toHaveBeenCalledTimes(1);
+    const { result } = renderHook(() => useApprovalRaw());       // mounting after the refresh: the store is loaded and fresh, it asks nothing more
+    expect(result.current.raw?.mine_open).toBe(2);
+  });
+
+  it("an answer that was asked for before a sign-out is dropped (RV15b N1)", async () => {
+    let release: (v: ApprovalSummary) => void = () => {};
+    let asked = false;
+    apiMock.approvalSummary = () => new Promise<ApprovalSummary>((resolve) => { asked = true; release = resolve; });
+    const old = refreshApprovals();
+    await vi.waitFor(() => expect(asked).toBe(true));
+    resetApprovalStore();                                         // the sign-out: the store starts again
+    release(on({ mine_open: 9 }));
+    await old;
+    const { result } = renderHook(() => useApprovalRaw());
+    expect(result.current.raw).toBeNull();
   });
 
   it("a server without the endpoint or a broken answer reads as off and does not throw", async () => {

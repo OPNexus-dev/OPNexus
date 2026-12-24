@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({
   getGuiAccess: vi.fn(), updateGuiAccess: vi.fn(),
   getBackupSettings: vi.fn(), updateBackupSettings: vi.fn(),
+  getGitExport: vi.fn(), updateGitExport: vi.fn(),
   getAuditExport: vi.fn(), updateAuditExport: vi.fn(),
   getOidcSettings: vi.fn(), updateOidcSettings: vi.fn(),
   getGovernance: vi.fn(), updateGovernance: vi.fn(), setRequireDeployComment: vi.fn(), updateCleanupSettings: vi.fn(),
@@ -34,6 +35,7 @@ import { ApiError } from "@/lib/api";
 import { AuditExportSection } from "@/components/AuditExportSection";
 import { BackupSettingsSection } from "@/components/BackupSettingsSection";
 import { CleanupSettings } from "@/components/CleanupSettings";
+import { GitExportSection } from "@/components/GitExportSection";
 import { GuiAccessSection } from "@/components/GuiAccessSection";
 import { OidcSection } from "@/components/OidcSection";
 import { OpnexusUpdateSection } from "@/components/OpnexusUpdateSection";
@@ -94,6 +96,10 @@ const backup = (version: string, keep: number) => ({
   scheduled_enabled: true, interval_hours: 24, keep_count: keep, offsite_enabled: false, last_run_at: null, last_offsite_ok_at: null, last_offsite_error: null,
   s3_endpoint: null, s3_region: "us-east-1", s3_bucket: null, s3_prefix: "opnexus", s3_access_key: null, s3_path_style: true, s3_secret_set: false, passphrase_set: false, version,
 });
+const gitExport = (version: string, remote: string) => ({
+  enabled: true, remote_url: remote, remote_branch: "main", auth_kind: "none", auth_user: null, token_set: false, ssh_key_set: false, last_run_at: null, last_ok_at: null,
+  last_commits: 0, last_error: null, push_pending: false, last_push_at: null, last_push_error: null, git_available: true, hosts: [], version,
+});
 const auditExport = (version: string, host: string) => ({
   syslog_enabled: true, syslog_host: host, syslog_port: 514, syslog_protocol: "udp", webhook_enabled: false, webhook_url: null, webhook_signing_secret_set: false,
   last_success_at: null, last_error: null, last_error_at: null, version,
@@ -132,6 +138,13 @@ describe("Settings forms send their version and report a conflict (R23)", () => 
   it("Backups", () => runScenario({
     ui: <BackupSettingsSection />, field: () => screen.getAllByRole("spinbutton")[0], typed: "50", fresh: "12",
     get: m.getBackupSettings, update: m.updateBackupSettings, first: backup("v1", 30), second: backup("v2", 12), ok: backup("v3", 50),
+    version: (c) => (c[0] as { expected_version?: string }).expected_version,
+  }));
+
+  it("Git export", () => runScenario({
+    ui: <GitExportSection />, field: () => screen.getAllByRole("textbox")[0], typed: "https://git.example.test/new.git", fresh: "https://git.example.test/other.git",
+    get: m.getGitExport, update: m.updateGitExport, first: gitExport("v1", "https://git.example.test/a.git"), second: gitExport("v2", "https://git.example.test/other.git"),
+    ok: gitExport("v3", "https://git.example.test/new.git"),
     version: (c) => (c[0] as { expected_version?: string }).expected_version,
   }));
 

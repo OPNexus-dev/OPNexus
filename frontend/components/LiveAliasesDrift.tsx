@@ -8,8 +8,9 @@ import { Spinner } from "@/components/ui/Spinner";
 import { api, AliasOption, Host } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
 import { groupHostsByCluster } from "@/lib/clusters";
-import { Network, X } from "lucide-react";
-import Link from "next/link";
+import { Button } from "@/components/ui/Button";
+import { Network, RefreshCw, X } from "lucide-react";
+import { SoloHosts } from "@/components/SoloHosts";
 import { useEffect, useState } from "react";
 
 // Unlike rules, aliases have a natural cross-host identity: their name.
@@ -27,6 +28,8 @@ interface ClusterState {
   loading: boolean;
   rows: AliasRow[];
   driftedCount: number;
+  /** Firewalls that did not answer: the comparison says nothing about them (never "no differences"). */
+  unreachable: Host[];
 }
 
 async function computeClusterDrift(clusterHosts: Host[]): Promise<Omit<ClusterState, "hosts" | "loading">> {
@@ -41,6 +44,7 @@ async function computeClusterDrift(clusterHosts: Host[]): Promise<Omit<ClusterSt
   );
 
   const reachable = perHostAliases.filter((r): r is { host: Host; aliases: AliasOption[] } => r.aliases !== null);
+  const unreachable = perHostAliases.filter((r) => r.aliases === null).map((r) => r.host);
   const byName = new Map<string, Omit<AliasRow, "drifted">>();
   for (const { host, aliases } of reachable) {
     for (const alias of aliases) {
@@ -58,39 +62,47 @@ async function computeClusterDrift(clusterHosts: Host[]): Promise<Omit<ClusterSt
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  return { rows, driftedCount: rows.filter((row) => row.drifted).length };
+  return { rows, driftedCount: rows.filter((row) => row.drifted).length, unreachable };
 }
 
 export function LiveAliasesDrift() {
-  const { t, errorMessage } = useLanguage();
+  const { t, errorMessage, locale } = useLanguage();
   const [clusterStates, setClusterStates] = useState<Record<string, ClusterState> | null>(null);
+  const [reload, setReload] = useState(0);
+  const [readAt, setReadAt] = useState<Date | null>(null);
   const [ungrouped, setUngrouped] = useState<Host[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
+    setReadAt(null);
     api
       .listHosts()
       .then((hosts) => {
+        if (!active) return;
         const { clusters, ungrouped: solo } = groupHostsByCluster(hosts);
         setUngrouped(solo);
 
         const initial: Record<string, ClusterState> = {};
         for (const [clusterName, clusterHosts] of Object.entries(clusters)) {
-          initial[clusterName] = { hosts: clusterHosts, loading: true, rows: [], driftedCount: 0 };
+          initial[clusterName] = { hosts: clusterHosts, loading: true, rows: [], driftedCount: 0, unreachable: [] };
         }
         setClusterStates(initial);
 
-        for (const [clusterName, clusterHosts] of Object.entries(clusters)) {
+        const all = Object.entries(clusters).map(([clusterName, clusterHosts]) =>
           computeClusterDrift(clusterHosts).then((result) => {
+            if (!active) return;
             setClusterStates((prev) => ({
               ...prev,
               [clusterName]: { hosts: clusterHosts, loading: false, ...result },
             }));
-          });
-        }
+          }),
+        );
+        void Promise.all(all).then(() => { if (active) setReadAt(new Date()); });
       })
-      .catch((e) => setError(errorMessage(e, "drift.loadAliasesFailed")));
-  }, [errorMessage]);
+      .catch((e) => { if (active) setError(errorMessage(e, "drift.loadAliasesFailed")); });
+    return () => { active = false; };
+  }, [errorMessage, reload]);
 
   if (error) return <p className="text-sm text-red-600">{error}</p>;
   if (!clusterStates) return <LiveAliasesSkeleton />;
@@ -99,6 +111,10 @@ export function LiveAliasesDrift() {
 
   return (
     <div className="space-y-8">
+      <div className="flex items-center justify-end gap-3 text-xs text-slate-500">
+        {readAt && <span data-testid="drift-read-at">{t("drift.readAt", { time: readAt.toLocaleTimeString(locale) })}</span>}
+        <Button variant="ghost" onClick={() => setReload((n) => n + 1)} disabled={!readAt}><RefreshCw size={14} />{t("rules.local.refresh")}</Button>
+      </div>
       {clusterEntries.length === 0 && ungrouped.length === 0 && (
         <EmptyState icon={Network} title={t("drift.noHosts")} />
       )}
@@ -114,11 +130,14 @@ export function LiveAliasesDrift() {
               </span>
             ) : (
               <span className="text-sm text-slate-500">
-                {t("drift.aliasesIdentical", { same: cluster.rows.length - cluster.driftedCount, total: cluster.rows.length })}
+                {t(cluster.unreachable.length > 0 ? "drift.aliasesIdenticalPartial" : "drift.aliasesIdentical", { same: cluster.rows.length - cluster.driftedCount, total: cluster.rows.length })}
                 {cluster.driftedCount > 0 && t("drift.someDiffer", { count: cluster.driftedCount })}
               </span>
             )}
           </div>
+          {!cluster.loading && cluster.unreachable.length > 0 && (
+            <p role="alert" className="mb-2 text-sm text-red-600" data-testid="drift-unreachable">{t("drift.unreachable", { hosts: cluster.unreachable.map((h) => h.name).join(", ") })}</p>
+          )}
 
           {cluster.loading ? (
             <Card className="p-5">
@@ -127,10 +146,10 @@ export function LiveAliasesDrift() {
               <Skeleton className="h-3 w-3/4" />
             </Card>
           ) : cluster.rows.length === 0 ? (
-            <p className="mb-4 text-sm text-slate-500">{t("drift.noAliases")}</p>
+            cluster.unreachable.length === 0 && <p className="mb-4 text-sm text-slate-500">{t("drift.noAliases")}</p>
           ) : (
             <ScrollCard>
-              {cluster.driftedCount === 0 && (
+              {cluster.driftedCount === 0 && cluster.unreachable.length === 0 && (
                 <p className="border-b border-slate-100 px-5 py-2 text-sm text-emerald-600">
                   {t("drift.noDiffs")}
                 </p>
@@ -157,9 +176,12 @@ export function LiveAliasesDrift() {
                       <td className="px-5 py-3 text-slate-500">{row.type}</td>
                       {cluster.hosts.map((host) => {
                         const alias = row.byHost.get(host.id);
+                        const unknown = cluster.unreachable.some((h) => h.id === host.id);
                         return (
                           <td key={host.id} className="px-5 py-3">
-                            {alias ? (
+                            {unknown ? (
+                              <span className="text-slate-400" title={t("drift.unknownCell")}>?</span>
+                            ) : alias ? (
                               <span className="whitespace-pre-wrap font-mono text-xs text-slate-700">
                                 {alias.content || t("drift.empty")}
                               </span>
@@ -184,17 +206,7 @@ export function LiveAliasesDrift() {
           <p className="mb-3 text-sm text-slate-500">
             {t("drift.noClusterAliasesHint")}
           </p>
-          <div className="flex flex-wrap gap-2">
-            {ungrouped.map((host) => (
-              <Link
-                key={host.id}
-                href={`/hosts/${host.id}`}
-                className="rounded-full bg-slate-100 px-3 py-1 text-sm text-sky-700 hover:bg-slate-200"
-              >
-                {host.name}
-              </Link>
-            ))}
-          </div>
+          <SoloHosts hosts={ungrouped} />
         </div>
       )}
     </div>

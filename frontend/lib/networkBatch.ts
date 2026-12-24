@@ -92,6 +92,8 @@ export interface BatchResult {
   status: "applied" | "unverified" | "saved";
   batch_id: string;
   backup_id: string;
+  /** RV30: the history entry of this batch; `inverseBatch` passes it as `undo_of`, so the history marks the batch as taken back. */
+  event_id?: string | null;
   /** Row (counted from 0) -> UUID of the object the row added. */
   created: Record<string, string>;
   rows: { index: number; kind: NetworkKind; action: NetworkAction; uuid: string | null; verified: boolean | null; mismatches: string[] }[];
@@ -154,12 +156,12 @@ export function rowErrorText(t: Translate, error: BatchRowError): string {
 }
 
 /** One line for what a row does: the changed fields and their new value ("hostname=host-a.example.test"), a delete as the object's own values. */
-export function rowSummary(row: Pick<BatchRow, "action" | "changes" | "labels" | "ref">, fieldName: (field: string) => string, cleared = "–"): string {
+export function rowSummary(row: Pick<BatchRow, "action" | "changes" | "labels" | "ref">, fieldName: (field: string) => string, cleared = "–", flag?: (field: string, value: string) => string | null): string {
   const parts = row.changes.map((c) => {
     const value = row.action === "del" ? c.before : c.after;
     const label = value ? row.labels?.[c.field]?.[value] : null;
     // A field that a change EMPTIES is named as such, not shown with the dash of "was empty"
-    return `${fieldName(c.field)}=${label ?? (value || (row.action === "del" ? "–" : cleared))}`;
+    return `${fieldName(c.field)}=${label ?? (value ? flag?.(c.field, value) ?? value : (row.action === "del" ? "–" : cleared))}`;
   });
   return parts.join(", ");
 }
@@ -188,7 +190,7 @@ export function throttleWait(error: unknown): number | null {
  */
 export function inverseBatch(
   plan: Pick<BatchPreview, "rows">,
-  result: Pick<BatchResult, "rows" | "created">,
+  result: Pick<BatchResult, "rows" | "created" | "event_id">,
   label = "",
 ): BatchRequest | null {
   const items: BatchItem[] = [];
@@ -232,5 +234,5 @@ export function inverseBatch(
       if (subnet) item.fields = { ...item.fields, [field]: batchRef(items.indexOf(subnet)) };
     }
   }
-  return { items, source: "undo", label: label.slice(0, 120) };
+  return { items, source: "undo", label: label.slice(0, 120), ...(result.event_id ? { undo_of: result.event_id } : {}) };
 }

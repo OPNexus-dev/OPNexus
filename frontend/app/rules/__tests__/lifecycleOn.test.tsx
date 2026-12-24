@@ -241,7 +241,7 @@ describe("rule editor", () => {
 
   it("a new rule: the rule is created first, then its lifecycle with the new id", async () => {
     await openNew();
-    fireEvent.change(screen.getByPlaceholderText("Allow SSH from management"), { target: { value: "Brand new" } });
+    fireEvent.change(screen.getByPlaceholderText("rules.descriptionPlaceholder"), { target: { value: "Brand new" } });
     fireEvent.click(screen.getByRole("button", { name: /ruleLifecycle\.editor\.title/ }));
     fireEvent.change(screen.getByRole("textbox", { name: /^ruleLifecycle\.field\.owner$/ }), { target: { value: "net-team" } });
     fireEvent.click(screen.getByRole("button", { name: /rules\.saveDraft/ }));
@@ -256,7 +256,7 @@ describe("rule editor", () => {
 
   it("an untouched section costs no second request", async () => {
     await openNew();
-    fireEvent.change(screen.getByPlaceholderText("Allow SSH from management"), { target: { value: "Plain" } });
+    fireEvent.change(screen.getByPlaceholderText("rules.descriptionPlaceholder"), { target: { value: "Plain" } });
     fireEvent.click(screen.getByRole("button", { name: /rules\.saveDraft/ }));
     await waitFor(() => expect(calls.createRule).toHaveBeenCalledTimes(1));
     expect(calls.saveRuleLifecycle).not.toHaveBeenCalled();
@@ -266,7 +266,7 @@ describe("rule editor", () => {
   it("when the lifecycle cannot be stored the rule stays, the dialog stays open and says so, with what was typed", async () => {
     calls.saveRuleLifecycle = vi.fn(() => Promise.reject(Object.assign(new Error("x"), { status: 422, code: "RULE_REVIEW_IN_PAST" })));
     await openNew();
-    fireEvent.change(screen.getByPlaceholderText("Allow SSH from management"), { target: { value: "Brand new" } });
+    fireEvent.change(screen.getByPlaceholderText("rules.descriptionPlaceholder"), { target: { value: "Brand new" } });
     fireEvent.click(screen.getByRole("button", { name: /ruleLifecycle\.editor\.title/ }));
     fireEvent.change(screen.getByRole("textbox", { name: /^ruleLifecycle\.field\.owner$/ }), { target: { value: "net-team" } });
     fireEvent.click(screen.getByRole("button", { name: /rules\.saveDraft/ }));
@@ -288,13 +288,57 @@ describe("rule editor", () => {
     fireEvent.click(screen.getByRole("button", { name: /ruleLifecycle\.editor\.title/ }));
     const owner = screen.getByRole("textbox", { name: /^ruleLifecycle\.field\.owner$/ });
     expect(owner).toHaveValue("net-team");
-    fireEvent.change(screen.getByPlaceholderText("Allow SSH from management"), { target: { value: "Alpha 2" } });
+    fireEvent.change(screen.getByPlaceholderText("rules.descriptionPlaceholder"), { target: { value: "Alpha 2" } });
     fireEvent.click(screen.getByRole("button", { name: /rules\.saveDraft/ }));
     await waitFor(() => expect(calls.updateRule).toHaveBeenCalledTimes(1));
     expect(calls.updateRule.mock.calls[0][0]).toBe("a");
     expect(calls.updateRule.mock.calls[0][1]).not.toHaveProperty("lifecycle");
     expect(calls.updateRule.mock.calls[0][2]).toBe("u-a");        // the rule's own version mark, untouched by the lifecycle
     expect(calls.saveRuleLifecycle).not.toHaveBeenCalled();
+  });
+
+  it("typed lifecycle fields are saved with the rule (first the lifecycle, then the rule) and a note says so while they are unsaved", async () => {
+    calls.saveRuleLifecycle = vi.fn(() => Promise.resolve(lifecycle("a", { owner: "other" })));
+    await ready();
+    fireEvent.click(within(rowOf("Alpha")).getByRole("button", { name: "rules.edit" }));
+    await screen.findByRole("button", { name: /rules\.saveDraft/ });
+    fireEvent.click(screen.getByRole("button", { name: /ruleLifecycle\.editor\.title/ }));
+    expect(screen.queryByTestId("lifecycle-dirty")).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: /^ruleLifecycle\.field\.owner$/ }), { target: { value: "other" } });
+    expect(screen.getByTestId("lifecycle-dirty")).toHaveTextContent("ruleLifecycle.editor.dirtyNote");
+    fireEvent.change(screen.getByPlaceholderText("rules.descriptionPlaceholder"), { target: { value: "Alpha 2" } });
+    fireEvent.click(screen.getByRole("button", { name: /rules\.saveDraft/ }));
+    await waitFor(() => expect(calls.updateRule).toHaveBeenCalledTimes(1));
+    expect(calls.saveRuleLifecycle).toHaveBeenCalledTimes(1);
+    expect(calls.saveRuleLifecycle.mock.calls[0][1].expected_updated_at).toBe("2026-12-01T00:00:00Z");
+    expect(calls.saveRuleLifecycle.mock.invocationCallOrder[0]).toBeLessThan(calls.updateRule.mock.invocationCallOrder[0]);
+  });
+
+  it("only the lifecycle typed: Save is enabled, stores the lifecycle and sends nothing of the rule", async () => {
+    calls.saveRuleLifecycle = vi.fn(() => Promise.resolve(lifecycle("a", { owner: "other" })));
+    await ready();
+    fireEvent.click(within(rowOf("Alpha")).getByRole("button", { name: "rules.edit" }));
+    await screen.findByRole("button", { name: /rules\.saveDraft/ });
+    expect(screen.getByRole("button", { name: /rules\.saveDraft/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /ruleLifecycle\.editor\.title/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: /^ruleLifecycle\.field\.owner$/ }), { target: { value: "other" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: /rules\.saveDraft/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: /rules\.saveDraft/ }));
+    await waitFor(() => expect(calls.saveRuleLifecycle).toHaveBeenCalledTimes(1));
+    expect(calls.updateRule).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /rules\.saveDraft/ })).toBeNull());      // the editor closed
+  });
+
+  it("when the typed lifecycle cannot be stored the rule is not saved either and the editor says so", async () => {
+    calls.saveRuleLifecycle = vi.fn(() => Promise.reject(Object.assign(new Error("x"), { status: 422, code: "RULE_REVIEW_IN_PAST" })));
+    await ready();
+    fireEvent.click(within(rowOf("Alpha")).getByRole("button", { name: "rules.edit" }));
+    await screen.findByRole("button", { name: /rules\.saveDraft/ });
+    fireEvent.click(screen.getByRole("button", { name: /ruleLifecycle\.editor\.title/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: /^ruleLifecycle\.field\.owner$/ }), { target: { value: "other" } });
+    fireEvent.click(screen.getByRole("button", { name: /rules\.saveDraft/ }));
+    expect(await screen.findByText("ruleLifecycle.editor.notSavedWithDraft")).toBeInTheDocument();
+    expect(calls.updateRule).not.toHaveBeenCalled();
   });
 
   it("its own save carries the lifecycle's version mark, not the rule's", async () => {

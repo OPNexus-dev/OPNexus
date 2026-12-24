@@ -15,9 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.host import OpnsenseHost
 from app.models.rule import FirewallRule
+from app.services.opnsense_client import OpnsenseAPIError
 from app.services import management_guard, nat_management_guard, variables_service
 from app.services.alias_deploy_service import _build_payload as _alias_payload
 from app.services.one_to_one_deploy_service import _build_payload as _one_to_one_payload
+from app.services.npt_deploy_service import _build_payload as _npt_payload
 from app.services.port_forward_deploy_service import _build_payload as _port_forward_payload
 from app.services.rule_analysis import context as ctx_mod, coverage
 from app.services.rule_analysis.engine import SURE, UNKNOWN, eval_leg
@@ -82,7 +84,7 @@ def _payload_or_none(rule, host: OpnsenseHost, build=_build_payload) -> dict | N
 
 def _live_uuid(deployment) -> str | None:
     """The rule's uuid on the firewall: rules and hierarchy rules keep it in differently named columns."""
-    for column in ("opnsense_rule_uuid", "opnsense_policy_hierarchy_uuid", "opnsense_port_forward_uuid", "opnsense_one_to_one_uuid"):
+    for column in ("opnsense_rule_uuid", "opnsense_policy_hierarchy_uuid", "opnsense_port_forward_uuid", "opnsense_one_to_one_uuid", "opnsense_npt_uuid"):
         if getattr(deployment, column, None):
             return getattr(deployment, column)
     return None
@@ -314,6 +316,26 @@ async def check_port_forward(db: AsyncSession, rule, hosts: list[OpnsenseHost], 
 
 async def check_one_to_one(db: AsyncSession, rule, hosts: list[OpnsenseHost], *, fresh: bool = False) -> dict:
     return await _check_nat(db, rule, hosts, _one_to_one_payload, nat_management_guard.one_to_one_scenario, fresh=fresh)
+
+
+async def check_npt(db: AsyncSession, rule, hosts: list[OpnsenseHost], *, fresh: bool = False) -> dict:
+    """NPTv6 (1.47, B-6): a prefix translation takes the packets for the EXTERNAL prefix of its interface away from the firewall's own address
+    (nat_management_guard.npt_scenario). Needs the rules that are on the firewall now, so they are read here (one extra GET per firewall)."""
+    from app.services import npt_service
+    results = []
+    for host in hosts:
+        payload = _payload_or_none(rule, host, _npt_payload)
+        if payload is None:
+            results.append(management_guard.skipped(host))
+            continue
+        try:
+            live = await npt_service.list_rules(host)
+        except OpnsenseAPIError:
+            live = None      # the version has no NPTv6 or the list cannot be read: "unknown", never a sure finding
+        existing = _deployed_uuid(rule, host)
+        results.append(await management_guard.assess(
+            db, host, lambda ctx, p=payload, u=existing, rows=live: nat_management_guard.npt_scenario(p, u, rows, ctx), fresh=fresh))
+    return management_guard.combine(results)
 
 
 # ── A whole set-up at once (R20, G-BP) ───────────────────────────────────────────────────────────────────────────

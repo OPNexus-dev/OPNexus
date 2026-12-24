@@ -41,6 +41,14 @@ describe("HostMaintenance: advice and retry", () => {
     await screen.findByText(/maint.notice.partner_without_dhcp/);
   });
 
+  it("writes the translated word, not null, when the installed version could not be read", async () => {
+    api.hostMaintenance.mockResolvedValue(read(state({ version: null })));
+    await open();
+    const installed = await screen.findByText("maint.unknown");
+    expect(installed.tagName).toBe("STRONG");
+    expect(screen.queryByText("unbekannt")).toBeNull();
+  });
+
   it("shows no advice when the state carries none", async () => {
     api.hostMaintenance.mockResolvedValue(read(state()));
     await open();
@@ -83,5 +91,27 @@ describe("HostMaintenance: advice and retry", () => {
     fireEvent.click(screen.getByRole("button", { name: "maint.saveFinish" }));
     expect((await screen.findAllByText("maint.finishFailed")).length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "maint.retry" })).toBeNull();
+  });
+});
+
+describe("HostMaintenance: the header follows the CARP role (RV3-B3)", () => {
+  beforeEach(() => { Object.values(api).forEach((f) => f.mockReset()); api.listScheduledMaintenance.mockResolvedValue([]); });
+  const clustered = { ...host, cluster_name: "pair", carp_status: "MASTER" } as unknown as Host;
+
+  it("asks the page to read the host again when the maintenance state reports another role than the host the page holds", async () => {
+    api.hostMaintenance.mockResolvedValue(read(state({ cluster_name: "pair", carp_status: "BACKUP", carp_maintenance_mode: true })));
+    const onHostChanged = vi.fn();
+    render(<HostMaintenance host={clustered} onHostChanged={onHostChanged} />);
+    fireEvent.click(screen.getByRole("button", { name: "maint.open" }));
+    await waitFor(() => expect(onHostChanged).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not ask while both agree", async () => {
+    api.hostMaintenance.mockResolvedValue(read(state({ cluster_name: "pair", carp_status: "MASTER" })));
+    const onHostChanged = vi.fn();
+    render(<HostMaintenance host={clustered} onHostChanged={onHostChanged} />);
+    fireEvent.click(screen.getByRole("button", { name: "maint.open" }));
+    await screen.findByText("maint.checkUpdates");
+    expect(onHostChanged).not.toHaveBeenCalled();
   });
 });

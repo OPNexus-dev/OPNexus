@@ -77,6 +77,9 @@ describe("what a batch shows", () => {
     const field = (f: string) => f;
     expect(rowSummary({ action: "add", changes: [{ field: "hostname", before: null, after: "host-a" }, { field: "server", before: null, after: "192.0.2.10" }], labels: {}, ref: null }, field)).toBe("hostname=host-a, server=192.0.2.10");
     expect(rowSummary({ action: "del", changes: [{ field: "hostname", before: "host-b", after: null }], labels: {}, ref: null }, field)).toBe("hostname=host-b");
+    // a checkbox reads Yes/No (RV12), a number that happens to be 1 stays
+    const flag = (f: string, v: string) => (f === "enabled" ? (v === "1" ? "Yes" : "No") : null);
+    expect(rowSummary({ action: "add", changes: [{ field: "enabled", before: null, after: "0" }, { field: "ttl", before: null, after: "1" }], labels: {}, ref: null }, field, "–", flag)).toBe("enabled=No, ttl=1");
     expect(rowSummary({ action: "set", changes: [{ field: "subnet", before: "s1", after: "s2" }], labels: { subnet: { s2: "192.0.2.0/24" } }, ref: null }, field)).toBe("subnet=192.0.2.0/24");
     expect(rowSummary({ action: "add", changes: [], labels: {}, ref: null }, field)).toBe("");
   });

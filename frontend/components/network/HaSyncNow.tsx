@@ -11,26 +11,31 @@ import { Button } from "@/components/ui/Button";
 import { FieldGroup, Input } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { api } from "@/lib/api";
 import { formatKey, formatKeyWithNote } from "@/lib/driftDisplay";
 import { HaSyncAuto, HaSyncEffect, HaSyncHint, HaSyncItem, HaSyncPending, HaSyncPreview, HaSyncResult, WaitingArea, blockText, syncKey } from "@/lib/haSync";
 import { riskParams } from "@/lib/networkPreview";
 import { useHolds } from "@/lib/usePermissions";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 /** What the sync carries along, per ticked area the comparison knows: counts and keys (never values). The sync copies EVERY ticked area, so this is what goes with it. */
-function PendingList({ pending, t }: { pending: HaSyncPending; t: (key: string, params?: Record<string, string>) => string }) {
+function PendingList({ pending, t, item, hideNone = false }: { pending: HaSyncPending; t: (key: string, params?: Record<string, string>) => string; item?: string; hideNone?: boolean }) {
   const name = (id: string) => {
     const key = `hasync.item.${id}`;
     const text = t(key);
     return text === key ? id : text;
   };
+  // RV33: the green "nothing waiting" box above already said it; the same fact again as a list line is dropped (and the box around it when nothing else is left)
+  if (hideNone && pending.readable && pending.areas.length === 0 && pending.unlisted.length === 0 && item !== "dhcrelay") return null;
   return (
     <div className="space-y-2 rounded-lg border border-slate-200 p-3 text-sm" data-testid="hasync-pending">
       <p className="font-medium text-slate-700">{t("hasync.pending.title")}</p>
       {!pending.readable && <p className="text-slate-600">{t("hasync.pending.unreadable")}</p>}
-      {pending.readable && pending.areas.length === 0 && <p className="text-slate-600">{t("hasync.pending.none")}</p>}
+      {/* the relays are not in the comparison at all: "nothing waiting" would say what nobody checked (RV30) */}
+      {pending.readable && pending.areas.length === 0 && item === "dhcrelay" && <p className="text-slate-600" data-testid="hasync-relay-not-compared">{t("hasync.pending.relayNotCompared")}</p>}
+      {pending.readable && pending.areas.length === 0 && item !== "dhcrelay" && !hideNone && <p className="text-slate-600">{t("hasync.pending.none")}</p>}
       {pending.areas.map((a) => (
         <div key={a.item} data-testid={`hasync-area-${a.item}`}>
           <p className="text-slate-700">
@@ -38,7 +43,7 @@ function PendingList({ pending, t }: { pending: HaSyncPending; t: (key: string, 
           </p>
           <ul className="list-disc pl-5 font-mono text-xs text-slate-600">
             {a.rows.map((r) => (
-              <li key={`${r.category}:${r.key}`}>{formatKeyWithNote(r.category, r.key, t(`hasync.pending.status.${r.status}`), t)}</li>
+              <li key={`${r.category}:${r.key}`}>{formatKeyWithNote(r.category, r.key, t(r.removed ? "hasync.pending.toRemove" : `hasync.pending.status.${r.status}`), t)}</li>
             ))}
             {a.more > 0 && <li className="font-sans">{t("hasync.pending.more", { count: String(a.more) })}</li>}
           </ul>
@@ -50,14 +55,15 @@ function PendingList({ pending, t }: { pending: HaSyncPending; t: (key: string, 
 }
 
 /** Did the sync bring it over? Said in words, with the rows that are still different and the answers of the partner's resolver. */
-function EffectView({ effect, t }: { effect: HaSyncEffect; t: (key: string, params?: Record<string, string>) => string }) {
+function EffectView({ effect, t, quiet = false }: { effect: HaSyncEffect; t: (key: string, params?: Record<string, string>) => string; quiet?: boolean }) {
   return (
     <div className="space-y-1 text-sm" data-testid="hasync-effect">
-      <p className="flex items-center gap-2">
+      {/* quiet: Kea is switched off on the partner, the grey badge above says it; a green "The partner has the change" next to it would say the opposite (RV21b F-3) */}
+      {!quiet && <p className="flex items-center gap-2">
         <Badge tone={effect.arrived === true ? "success" : effect.arrived === false ? "warning" : "neutral"}>
           {t(effect.arrived === true ? "hasync.effect.arrived" : effect.arrived === false ? "hasync.effect.notArrived" : "hasync.effect.unknown")}
         </Badge>
-      </p>
+      </p>}
       {effect.reasons.includes("still_different") && (
         <div className="text-amber-700" data-testid="hasync-effect-remaining">
           <p>{t("hasync.effect.stillDifferent", { count: String(effect.remaining_count) })}</p>
@@ -113,7 +119,15 @@ function AutoDetails({ auto, t }: { auto: HaSyncAuto; t: (key: string, params?: 
   );
 }
 
-export function SyncDialog({ hostId, hostName, onClose, onDone, item = "kea" }: { hostId: string; hostName: string; onClose: () => void; onDone?: () => void; item?: HaSyncItem }) {
+/** RV23 F-1: a sync can be started from the notice inside a result dialog while the standing line (HaSyncBanner) sits on the page behind it. The line must go at the same
+ *  moment as when the sync was started from the line itself, so every verified result is announced here and each banner of the same firewall takes it up (same path as its own). */
+export const SYNC_DONE_EVENT = "opnexus:hasync-done";
+
+function announceSynced(hostId: string, result: HaSyncResult) {
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_DONE_EVENT, { detail: { hostId, result } }));
+}
+
+export function SyncDialog({ hostId, hostName, onClose, onDone, item = "kea" }: { hostId: string; hostName: string; onClose: () => void; onDone?: (result?: HaSyncResult) => void; item?: HaSyncItem }) {
   const { t, errorMessage } = useLanguage();
   const k = (name: string) => syncKey(item, name);      // the texts that name the service come in two wordings (Kea, DHCP relay)
   const toast = useToast();
@@ -141,7 +155,12 @@ export function SyncDialog({ hostId, hostName, onClose, onDone, item = "kea" }: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hostId, item]);
 
+  // RV18b F-4: "verified" also holds for a service that is switched off on the partner by its own configuration: the badge must not say "runs" then
+  const switchedOff = !!result && result.receivers.some((name) => result.partner_state?.[name] === "disabled");
   const needsConfirm = !!plan?.requires_acknowledgement;
+  // everything the comparison knows is the same on both firewalls (the relays are not compared at all): the copy is still possible (Kea settings outside subnets, reservations and
+  // HA are not compared either) but it is no longer the main action (RV30, audit 9a)
+  const nothingWaits = !!plan?.pending && plan.pending.readable && plan.pending.areas.length === 0 && plan.pending.unlisted.length === 0 && plan.item !== "dhcrelay";
   const canApply = !!plan && plan.can_execute && !busy && (!needsConfirm || (acknowledged && typedHost === hostName));
 
   async function apply() {
@@ -155,8 +174,9 @@ export function SyncDialog({ hostId, hostName, onClose, onDone, item = "kea" }: 
       const out = await approval.guard(() => api.executeHaSync(hostId, item, plan.token, acknowledged, shown));
       if (out.pending) return;
       setResult(out.value);
-      toast.show(t("hasync.done"), "success");
-      onDone?.();
+      announceSynced(hostId, out.value);
+      toast.show(out.value.verified ? t("hasync.done") : t(k("notVerified")), out.value.verified ? "success" : "info");
+      onDone?.(out.value);
     } catch (e) {
       setError(errorMessage(e, "hasync.applyFailed"));
     } finally {
@@ -178,13 +198,14 @@ export function SyncDialog({ hostId, hostName, onClose, onDone, item = "kea" }: 
             {plan.blocks.map((b) => (
               <p key={b.code} role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{blockText(t, b)}</p>
             ))}
-            <div className="flex justify-end"><Button type="button" onClick={onClose}>{t("common.close")}</Button></div>
+            <div className="sticky bottom-0 z-10 flex justify-end border-t border-slate-100 bg-white pb-1 pt-3"><Button type="button" onClick={onClose}>{t("common.close")}</Button></div>
           </div>
         )}
         {plan && !result && plan.can_execute && (
           <div className="space-y-4">
+            {nothingWaits && <p className="flex items-center gap-2 rounded-lg border border-green-300 bg-green-50 p-3 text-sm text-green-900" role="status" data-testid="hasync-matches"><CheckCircle2 size={16} className="shrink-0" aria-hidden /> {t("hasync.matches")}</p>}
             <p className="text-sm text-slate-700">{t(k("intro"), { host: hostName, partners: plan.receivers.join(", ") || "—" })}</p>
-            {plan.pending && <PendingList pending={plan.pending} t={t} />}
+            {plan.pending && <PendingList pending={plan.pending} t={t} item={plan.item} hideNone={nothingWaits} />}
             {plan.risks.length > 0 && (
               <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
                 <p className="mb-1 flex items-center gap-2 font-medium"><AlertTriangle size={16} aria-hidden /> {t("hasync.riskTitle")}</p>
@@ -207,23 +228,24 @@ export function SyncDialog({ hostId, hostName, onClose, onDone, item = "kea" }: 
                 </FieldGroup>
               </div>
             )}
-            <div className="flex justify-end gap-2">
+            {/* RV35: the dialog body scrolls, the buttons stay in view (as in the setting roll-out dialogs) */}
+            <div className="sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 border-t border-slate-100 bg-white pb-1 pt-3" data-testid="hasync-footer">
               <Button type="button" variant="ghost" onClick={onClose}>{t("common.cancel")}</Button>
-              <Button type="button" onClick={apply} disabled={!canApply} loading={busy}>{approval.requires([hostId]) ? t("approvals.requestButton") : t("hasync.apply")}</Button>
+              <Button type="button" variant={nothingWaits ? "outline" : "primary"} onClick={apply} disabled={!canApply} loading={busy}>{approval.requires([hostId], "network") ? t("approvals.requestButton") : t(nothingWaits ? "hasync.applyAnyway" : "hasync.apply")}</Button>
             </div>
           </div>
         )}
         {result && (
           <div className="space-y-3" data-testid="hasync-result">
             <p className="flex items-center gap-2 text-sm">
-              <Badge tone={result.verified ? "success" : "warning"}>{t(result.verified ? k("verified") : k("notVerified"))}</Badge>
+              <Badge tone={result.verified && !switchedOff ? "success" : result.verified ? "neutral" : "warning"}>{t(!result.verified ? k("notVerified") : switchedOff ? k("verifiedOff") : k("verified"))}</Badge>
             </p>
             <ul className="space-y-1 text-sm text-slate-700">
               {result.receivers.map((name) => (
                 <li key={name}>{t(k("partnerState"), { host: name, state: t(k(`state.${result.partner_state[name] ?? "unknown"}`)) })}</li>
               ))}
             </ul>
-            {result.effect && <EffectView effect={result.effect} t={t} />}
+            {result.effect && <EffectView effect={result.effect} t={t} quiet={result.verified && switchedOff} />}
             {!result.verified && result.partner_state && Object.values(result.partner_state).some((s) => s !== "running" && s !== "disabled") && <p className="text-sm text-amber-700">{t(k("mismatch"))}</p>}
             <RelayMismatches mismatches={result.mismatches} effect={result.effect} t={t} className="text-sm text-amber-700" />
             <div className="flex justify-end"><Button type="button" onClick={onClose}>{t("common.close")}</Button></div>
@@ -239,12 +261,25 @@ export function HaSyncNow({ hostId, hostName, readOnly = false, onDone, item = "
   const { t } = useLanguage();
   const mayOperate = useHolds("hosts.operate");
   const [open, setOpen] = useState(false);
-  if (readOnly || !mayOperate) return null;
+  const hintId = useId();
+  const recheck = useSyncRecheck(onDone);
+  // RV30 (audit 9c): only the sync SOURCE can copy; on a single firewall, on the receiver or on a firewall without that sync the dialog could only say "cannot". A role that
+  // cannot be read keeps the button (the dialog then says why). RV33: while the role is still being read there is no button (it flashed for 0.2 s on the receiver).
+  const [role, setRole] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve().then(() => api.haSyncRole(hostId, item)).then((r) => !cancelled && setRole(r.role)).catch(() => !cancelled && setRole("unknown"));
+    return () => { cancelled = true; };
+  }, [hostId, item]);
+  if (readOnly || !mayOperate || role === null || role === "receiver" || role === "none") return null;
   return (
     <div className="px-5 py-3" data-testid={item === "kea" ? "hasync-now" : `hasync-now-${item}`}>
-      <Button type="button" variant="outline" onClick={() => setOpen(true)}>{t(syncKey(item, "button"))}</Button>
-      <p className="pt-1 text-xs text-slate-500">{t(syncKey(item, "buttonHint"))}</p>
-      {open && <SyncDialog hostId={hostId} hostName={hostName} item={item} onClose={() => setOpen(false)} onDone={onDone} />}
+      {/* The explanation is a tooltip for the eye (hover, focus, tap) and the description of the button for a screen reader: the tooltip itself hangs on the wrapper, not on the button. */}
+      <Tooltip content={t(syncKey(item, "buttonHint"))}>
+        <Button type="button" variant="outline" onClick={() => setOpen(true)} aria-describedby={hintId}>{t(syncKey(item, "button"))}</Button>
+      </Tooltip>
+      <span id={hintId} className="sr-only">{t(syncKey(item, "buttonHint"))}</span>
+      {open && <SyncDialog hostId={hostId} hostName={hostName} item={item} onClose={() => { setOpen(false); recheck.closed(); }} onDone={recheck.synced} />}
     </div>
   );
 }
@@ -252,22 +287,36 @@ export function HaSyncNow({ hostId, hostName, readOnly = false, onDone, item = "
 /** After a change that was applied on the sync source. Without the automatic sync: "the partner does not have it yet", with the button that opens the sync dialog (the right to
  *  operate is needed for it). With it on for the cluster, OPNexus has synced by itself: a green line says so (and whether it arrived); an item that was not carried over
  *  (stopped, failed, did not arrive) keeps the warning with its reason and the button. */
-export function HaSyncNotice({ hostId, hostName, hints }: { hostId: string; hostName: string; hints: HaSyncHint[] | null | undefined }) {
+export function HaSyncNotice({ hostId, hostName, hints, onSynced, onWaiting }: { hostId: string; hostName: string; hints: HaSyncHint[] | null | undefined; onSynced?: () => void; onWaiting?: (waiting: boolean) => void }) {
   // Nothing to say: no hooks, no permission read (the dialogs render this on every result).
   if (!hints || hints.length === 0) return null;
-  return <HaSyncNoticeBody hostId={hostId} hostName={hostName} hints={hints} />;
+  return <HaSyncNoticeBody hostId={hostId} hostName={hostName} hints={hints} onSynced={onSynced} onWaiting={onWaiting} />;
 }
 
-function HaSyncNoticeBody({ hostId, hostName, hints }: { hostId: string; hostName: string; hints: HaSyncHint[] }) {
+function HaSyncNoticeBody({ hostId, hostName, hints, onSynced, onWaiting }: { hostId: string; hostName: string; hints: HaSyncHint[]; onSynced?: () => void; onWaiting?: (waiting: boolean) => void }) {
   const { t } = useLanguage();
   const mayOperate = useHolds("hosts.operate");
   const [open, setOpen] = useState<HaSyncItem | null>(null);
+  // RV13: the hints are a snapshot of the answer of the change. What a sync that was started from this box found out is remembered per item, so that the box does not go on
+  // saying "not synced yet" after a verified sync, and names the new outcome after one that did not check out.
+  const [ran, setRan] = useState<Partial<Record<HaSyncItem, HaSyncResult>>>({});
+  const recheck = useSyncRecheck(onSynced);      // the page behind the dialog reads its standing line again (the banner of the DNS page)
   const done = hints.filter((h) => h.auto?.status === "applied");
-  const waiting = hints.filter((h) => h.auto?.status !== "applied");
+  const synced = hints.filter((h) => h.auto?.status !== "applied" && ran[h.item]?.verified);
+  const waiting = hints.filter((h) => h.auto?.status !== "applied" && !ran[h.item]?.verified);
+  // The dialog around this box points at it ("use the button in the note above"): it must know when nothing waits any more (RV18a, F-7).
+  const stillWaiting = waiting.length > 0;
+  useEffect(() => { onWaiting?.(stillWaiting); }, [onWaiting, stillWaiting]);
   return (
     <div className="space-y-2" data-testid="hasync-notice-wrap">
-      {done.length > 0 && (
+      {(done.length > 0 || synced.length > 0) && (
         <div className="space-y-2 rounded-lg border border-green-300 bg-green-50 p-3 text-sm text-green-900" role="status" data-testid="hasync-auto-done">
+          {synced.map((h) => (
+            <div key={h.item} className="space-y-1" data-testid={`hasync-synced-${h.item}`}>
+              <p className="flex items-center gap-2 font-medium"><CheckCircle2 size={16} aria-hidden /> {t("hasync.notice.syncedNow", { partners: (ran[h.item]?.receivers ?? h.receivers).join(", "), what: t(`hasync.what.${h.item}`) })}</p>
+              {ran[h.item]?.effect && <EffectView effect={ran[h.item]!.effect!} t={t} />}
+            </div>
+          ))}
           {done.map((h) => (
             <div key={h.item} className="space-y-1" data-testid={`hasync-auto-${h.item}`}>
               <p className="flex items-center gap-2 font-medium"><CheckCircle2 size={16} aria-hidden /> {t("hasync.auto.done", { partners: h.receivers.join(", "), what: t(`hasync.what.${h.item}`) })}</p>
@@ -280,8 +329,18 @@ function HaSyncNoticeBody({ hostId, hostName, hints }: { hostId: string; hostNam
       {waiting.length > 0 && (
         <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status" data-testid="hasync-notice">
           <p className="flex items-center gap-2 font-medium"><AlertTriangle size={16} aria-hidden /> {t("hasync.notice.title")}</p>
-          {waiting.map((h) => (
+          {waiting.map((h) => {
+            const again = ran[h.item];      // a sync was started from this box and did not check out: its outcome replaces the old text
+            return (
             <div key={h.item} className="space-y-2" data-testid={`hasync-notice-${h.item}`}>
+              {again ? (
+                <>
+                  <p role="alert" className="font-medium" data-testid={`hasync-ran-problem-${h.item}`}>{t("hasync.notice.notVerifiedNow", { partners: h.receivers.join(", ") })}</p>
+                  {again.effect && <EffectView effect={again.effect} t={t} />}
+                  {Object.values(again.partner_state ?? {}).some((s) => s !== "running" && s !== "disabled") && <p>{t(syncKey(h.item, "mismatch"))}</p>}
+                  <RelayMismatches mismatches={again.mismatches} effect={again.effect} t={t} />
+                </>
+              ) : (<>
               <p>{t("hasync.notice.text", { partners: h.receivers.join(", "), what: t(`hasync.what.${h.item}`) })}</p>
               {h.auto && (
                 <p role="alert" className="font-medium" data-testid={`hasync-auto-problem-${h.item}`}>
@@ -294,12 +353,14 @@ function HaSyncNoticeBody({ hostId, hostName, hints }: { hostId: string; hostNam
               )}
               <RelayMismatches mismatches={h.auto?.mismatches} effect={h.auto?.effect} t={t} />
               {h.auto && <AutoDetails auto={h.auto} t={t} />}
-              {mayOperate && <Button type="button" variant="outline" onClick={() => setOpen(h.item)}>{t("hasync.syncNow")}</Button>}
+              </>)}
+              {mayOperate && <Button type="button" variant="outline" disabled={open !== null} onClick={() => setOpen(h.item)}>{t("hasync.syncNow")}</Button>}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
-      {open && <SyncDialog hostId={hostId} hostName={hostName} item={open} onClose={() => setOpen(null)} />}
+      {open && <SyncDialog hostId={hostId} hostName={hostName} item={open} onClose={() => { setOpen(null); recheck.closed(); }} onDone={(r) => { if (r) setRan((p) => ({ ...p, [open]: r })); recheck.synced(r); }} />}
     </div>
   );
 }
@@ -322,19 +383,83 @@ function autoReason(t: (key: string, params?: Record<string, string>) => string,
   return text && text !== key ? text : code || t("hasync.auto.reason.error");
 }
 
+/** How long after a verified sync the waiting rows are read once more (RV21a F-1: was 3 s, plus the 3 s the read takes, the amber line stayed 6-7 s). */
+export const RECHECK_MS = 1200;
+
+/** RV18b F-1: how long the banner keeps an item hidden after its verified result (covers the second read plus the time the read takes). */
+export const DROP_HIDE_MS = 15000;
+
+/** The result says everything of the item arrived on the partner: verified, the comparison that came with it could be read and lists no row of the item any more.
+ *  RV21a F-1: whether the partner's resolver already answers for the new names (`not_answered`) is a second question; the line only speaks of the rows that wait for the sync. */
+export function syncArrivedFully(result: HaSyncResult): boolean {
+  const e = result.effect;
+  return result.verified && !!e && e.remaining_count === 0 && e.remaining.length === 0 && !e.reasons.includes("drift_unreadable") && !e.reasons.includes("still_different");
+}
+
+/** RV13: what the page behind a sync dialog reads again: when the sync returns, when its dialog is closed, and once more a moment after a verified sync (the partner may list the
+ *  rows for a few seconds longer), so that a standing line goes without closing anything else. The result dialog itself stays until the person closes it (F-K1). */
+export function useSyncRecheck(onDone?: () => void) {
+  const ran = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latest = useRef(onDone);
+  latest.current = onDone;
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  return {
+    synced(result?: HaSyncResult) {
+      ran.current = true;
+      latest.current?.();
+      if (result?.verified && latest.current) {
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(() => latest.current?.(), RECHECK_MS);
+      }
+    },
+    closed() {
+      if (ran.current) { ran.current = false; latest.current?.(); }
+    },
+  };
+}
+
 /** A standing line on the DNS page and the comparison: rows wait for a sync that nobody started. One button per item (none on a read-only page or without the right to operate). */
 export function HaSyncBanner({ hostId, hostName, areas, onDone, readOnly = false }: { hostId: string; hostName: string; areas: WaitingArea[]; onDone?: () => void; readOnly?: boolean }) {
   const { t } = useLanguage();
   const mayOperate = useHolds("hosts.operate");
   const [open, setOpen] = useState<HaSyncItem | null>(null);
-  const overdue = areas.some((a) => a.overdue > 0);
+  const recheck = useSyncRecheck(onDone);
+  // RV18b F-1: the verified result of the sync already names what arrived, so the amber rows of that item go at once instead of waiting for the next read of the drift
+  // (that read can take several seconds and the partner may list the rows for a moment longer). The hiding ends by itself after DROP_HIDE_MS, from then on the reads decide again.
+  const [dropped, setDropped] = useState<HaSyncItem[]>([]);
+  const dropTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (dropTimer.current) clearTimeout(dropTimer.current); }, []);
+  function drop(result: HaSyncResult) {
+    if (!syncArrivedFully(result)) return;
+    setDropped((p) => (p.includes(result.item) ? p : [...p, result.item]));
+    if (dropTimer.current) clearTimeout(dropTimer.current);
+    dropTimer.current = setTimeout(() => setDropped([]), DROP_HIDE_MS);
+  }
+  function synced(result?: HaSyncResult) {
+    if (result) drop(result);
+    recheck.synced(result);
+  }
+  // the same drop for a sync that was started elsewhere (the notice in a result dialog): the page behind the dialog does not wait for its next read of the drift
+  const dropNow = useRef(drop);
+  dropNow.current = drop;
+  useEffect(() => {
+    const onEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ hostId: string; result: HaSyncResult }>).detail;
+      if (detail?.hostId === hostId && detail.result) dropNow.current(detail.result);
+    };
+    window.addEventListener(SYNC_DONE_EVENT, onEvent);
+    return () => window.removeEventListener(SYNC_DONE_EVENT, onEvent);
+  }, [hostId]);
+  const shown = areas.filter((a) => !dropped.includes(a.item));
+  const overdue = shown.some((a) => a.overdue > 0);
   // The result dialog belongs to the person until they close it (F-K1): the sync itself empties the list of waiting rows, so the line of the
   // banner may go while the dialog stays. The dialog is a sibling of the line, at a fixed place, so that it is not mounted anew when the line goes.
   return (
     <>
-      {areas.length > 0 && (
+      {shown.length > 0 && (
         <div className={`mb-4 space-y-2 rounded-lg border p-3 text-sm ${overdue ? "border-red-300 bg-red-50 text-red-900" : "border-amber-300 bg-amber-50 text-amber-900"}`} role="status" data-testid="hasync-banner">
-          {areas.map((a) => (
+          {shown.map((a) => (
             <div key={a.item} className="flex flex-wrap items-center justify-between gap-2" data-testid={`hasync-banner-${a.item}`}>
               <p>
                 {t("hasync.banner.text", { count: String(a.count), what: t(`hasync.what.${a.item}`), partners: a.receivers.join(", "), host: hostName })}
@@ -345,7 +470,7 @@ export function HaSyncBanner({ hostId, hostName, areas, onDone, readOnly = false
           ))}
         </div>
       )}
-      {open && <SyncDialog hostId={hostId} hostName={hostName} item={open} onClose={() => setOpen(null)} onDone={onDone} />}
+      {open && <SyncDialog hostId={hostId} hostName={hostName} item={open} onClose={() => { setOpen(null); recheck.closed(); }} onDone={synced} />}
     </>
   );
 }

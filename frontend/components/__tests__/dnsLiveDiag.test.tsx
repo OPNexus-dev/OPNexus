@@ -61,8 +61,8 @@ describe("DnsLiveDiag upstreams", () => {
     getDnsUpstreams.mockResolvedValue(upstreams());
     render(<DnsLiveDiag {...props} />);
     const [row] = await screen.findAllByTestId("dns-upstream");
-    expect(row.closest("table")?.parentElement).toBe(screen.getByTestId("dns-upstreams-scroll"));
-    expect(screen.getByTestId("dns-upstreams-scroll").className).toContain("overflow-x-auto");
+    expect(screen.getByTestId("dns-upstreams-scroll")).toContainElement(row.closest("table"));
+    expect(row.closest("table")?.parentElement?.className).toContain("overflow-x-auto");      // the scrolling frame (ScrollRow: keyboard reachable while it scrolls)
   });
 
   it("shows a server that never answers as no answer, with the number of timed-out queries (LE-1)", async () => {

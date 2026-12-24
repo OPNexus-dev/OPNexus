@@ -193,6 +193,14 @@ describe("the switch", () => {
     expect(maskResponse({ ip: "10.0.0.1" })).toEqual({ ip: "10.0.0.1" });
   });
 
+  it("masks the server address in the redirect address of the single sign-on (U3b: it is shown on the settings page)", () => {
+    const uri = "https://172.16.40.34/api/auth/oidc/callback";
+    expect(maskDisplayText(uri)).toBe(uri);                                    // off: as it is
+    setPresentationActive(true);
+    expect(maskDisplayText(uri)).toBe("https://192.0.2.34/api/auth/oidc/callback");
+    setPresentationActive(false);
+  });
+
   it("refuses everything that is not a read, except signing in and out", () => {
     expect(isBlockedInPresentation(undefined, "/hosts")).toBe(false);
     expect(isBlockedInPresentation("GET", "/hosts")).toBe(false);

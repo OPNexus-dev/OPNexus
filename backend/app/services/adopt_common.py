@@ -77,3 +77,9 @@ def link_api_error(exc: Exception):
     if isinstance(exc, HostAlreadyHasObject):
         return api_error(409, ErrorCode.ADOPT_LINK_HOST_HAS_OBJECT)
     return api_error(409, ErrorCode.ADOPT_LINK_BUSY)
+
+
+def kept_fields(row: dict, keys: tuple[str, ...]) -> list[str]:
+    """The settings of a live object that OPNexus does not manage and that stay as they are on the firewall: those of ``keys`` that are set in ``row``
+    (not empty, not "0"). Shown with the candidate and in the answer of the adoption, so nobody is surprised that e.g. the categories stay."""
+    return [key for key in keys if clean(row.get(key)) not in ("", "0")]

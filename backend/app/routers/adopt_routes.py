@@ -32,7 +32,8 @@ async def _host(db: AsyncSession, host_id: uuid.UUID) -> OpnsenseHost:
     return host
 
 
-def add_adopt_routes(router: APIRouter, *, kind: str, model, load_options: Callable, to_read: Callable, read_model) -> None:
+def add_adopt_routes(router: APIRouter, *, kind: str, model, load_options: Callable, to_read: Callable, read_model, adopted_model=None) -> None:
+    """``adopted_model``: a subclass of ``read_model`` with a ``kept`` field; the answer of the adoption then names what stays as it is on the firewall."""
     @router.get("/unmanaged", response_model=list[UnmanagedObject])
     async def list_unmanaged(host_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
         host = await _host(db, host_id)
@@ -41,7 +42,7 @@ def add_adopt_routes(router: APIRouter, *, kind: str, model, load_options: Calla
         except OpnsenseAPIError as exc:
             raise api_error(502, ErrorCode.HOST_REQUEST_FAILED, host=host.name) from exc
 
-    @router.post("/adopt", response_model=read_model, status_code=201)
+    @router.post("/adopt", response_model=adopted_model or read_model, status_code=201)
     async def adopt(payload: AdoptObjectRequest, db: AsyncSession = Depends(get_db)):
         await policy_lock(db)
         host = await _host(db, payload.host_id)
@@ -56,6 +57,7 @@ def add_adopt_routes(router: APIRouter, *, kind: str, model, load_options: Calla
             raise link_api_error(exc) from exc
         except OpnsenseAPIError as exc:
             raise api_error(502, ErrorCode.HOST_REQUEST_FAILED, host=host.name) from exc
+        kept = list(getattr(created, "adopt_kept", []))
         await db.commit()
         # The new object sits in the session without its relationships loaded; db.get() would return it as-is.
         created = (await db.execute(
@@ -63,7 +65,8 @@ def add_adopt_routes(router: APIRouter, *, kind: str, model, load_options: Calla
             .execution_options(populate_existing=True)
         )).scalar_one()
         await hydrate_hierarchy_targets(db, [created])
-        return to_read(created, created.targets, created.deployments)
+        answer = to_read(created, created.targets, created.deployments)
+        return adopted_model(**answer.model_dump(), kept=kept) if adopted_model else answer
 
     @router.post("/adopt-all", response_model=AdoptAllResult)
     async def adopt_all(payload: AdoptAllRequest, db: AsyncSession = Depends(get_db)):

@@ -203,6 +203,7 @@ describe("importing a file", () => {
     expect(seen).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.queryByTestId("csv-result")).toBeNull());
     expect(screen.getByTestId("csv-done")).toBeInTheDocument();
+    expect(screen.getByTestId("batch-modal")).toBeInTheDocument();      // RV15a H2: the parse is gone, the result view of the dialog stays until it is closed
   });
 
   it("closing the batch dialog keeps the verdicts for another try", async () => {

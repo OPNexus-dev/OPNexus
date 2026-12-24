@@ -530,6 +530,8 @@ def test_the_dns_routes_are_all_in_the_table_and_only_refresh_is_a_post_that_rea
         ("POST", "/api/hosts/{host_id}/dns/refresh"): ("hosts.read", "r"),
         ("POST", "/api/dns/resolve"): ("hosts.prepare", ""), ("POST", "/api/hosts/{host_id}/dns/blocklist-test"): ("hosts.prepare", ""),
         ("GET", "/api/hosts/{host_id}/dns/stats"): ("hosts.read", ""), ("GET", "/api/dns/consistency"): ("hosts.read", ""),
+        # 1.47 B-7: the fixed catalog of known blocklist addresses (code only, no firewall)
+        ("GET", "/api/dns/blocklist-catalog"): ("hosts.read", ""),
         # P2-12: the upstream state (infra cache) and the effective local data (can hold DHCP client names: hosts.leases)
         ("GET", "/api/hosts/{host_id}/dns/upstreams"): ("hosts.read", ""), ("GET", "/api/hosts/{host_id}/dns/localdata"): ("hosts.leases", ""),
         # P2-08: the numbers of the sampler (queries, cache hits), no personal data

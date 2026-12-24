@@ -119,7 +119,7 @@ describe.each(cases)("$name preview dialog", (c) => {
     c.render();
     await waitFor(() => expect(screen.getByRole("button", { name: "review.deployNow" })).toBeEnabled());
     expect(screen.queryByRole("checkbox")).toBeNull();
-    expect(answer).toHaveBeenCalledWith(c.kind, expect.any(String));
+    await waitFor(() => expect(answer).toHaveBeenCalledWith(c.kind, expect.any(String)));   // under load the call can come a tick later
   });
 
   it("shows an unclear answer without holding the deploy back", async () => {

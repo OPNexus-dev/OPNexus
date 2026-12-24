@@ -38,7 +38,7 @@ from tests.test_rules import _create_host
 
 PW = "r29c-role-password-1"
 WORD = "zebra"
-CATEGORIES = set(search.CATEGORY_PERMISSION)
+CATEGORIES = set(search.CATEGORY_PERMISSION) - {"plugin-jobs"}      # the plugin jobs need a job to be found: tests/test_plugin_job_footprint.py
 
 
 async def _account(client, username, role):
@@ -79,6 +79,10 @@ async def _seed_search(client, respx_mock) -> dict:
                                        "cert_type": "server_cert", "lifetime": 397, "caref": None, "csr_payload": None,
                                        "crt_payload": "-----BEGIN CERTIFICATE-----\nMIIB...\n-----END CERTIFICATE-----", "private_key": "FAKE-PRIVATE-KEY"}),
         ("/api/groups", {"name": f"{WORD}-group", "host_ids": [host["id"]]}),
+        ("/api/ids/profiles", {"name": f"{WORD}-ids", "mode": "ids", "interfaces": ["lan"], "rulesets": [], "target_host_ids": [host["id"]]}),
+        ("/api/fw-accounts", {"username": f"{WORD}-user", "full_name": "", "email": "", "comment": "", "disabled": False, "expires": None, "shell": "", "privileges": [],
+                              "admin_group": False, "memberships_managed": True, "ssh_keys_managed": True, "ssh_keys": [], "group_ids": [], "ensure": "present",
+                              "target_host_ids": [host["id"]]}),
     ]
     for path, body in posts:
         resp = await client.post(path, json=body)
@@ -105,7 +109,7 @@ async def test_a_role_with_only_hosts_read_finds_firewalls_and_nothing_else(clie
     narrow = await _role_account(client, "hostsonly", ["hosts.read"])
     try:
         hits = (await narrow.get("/api/search", params={"q": WORD})).json()
-        assert _categories(hits) == {"hosts", "dns", "addresses"}      # the DNS names of the firewalls belong to hosts.read (WP-13), so do their addresses (P2-11)
+        assert _categories(hits) == {"hosts", "dns", "addresses", "ids"}      # the DNS names of the firewalls belong to hosts.read (WP-13), so do their addresses (P2-11)
         assert all(WORD in h["title"] for h in hits if h["category"] != "addresses") and all(WORD in (h["subtitle"] or "") for h in hits if h["category"] == "addresses")
         # nothing of the other kinds leaks into the titles, subtitles or links either
         assert not [h for h in hits if h["category"] == "hosts" and h["href"].split("?")[0] != f"/hosts/{h['id']}"]
@@ -125,7 +129,7 @@ async def test_each_kind_of_hit_follows_its_own_read_permission(client, respx_mo
     await _seed_search(client, respx_mock)
     account = await _role_account(client, "r" + perm.replace(".", ""), ["hosts.read", perm])
     try:
-        assert _categories((await account.get("/api/search", params={"q": WORD})).json()) == {"hosts", "dns", "addresses"} | expected
+        assert _categories((await account.get("/api/search", params={"q": WORD})).json()) == {"hosts", "dns", "addresses", "ids"} | expected
     finally:
         await account.aclose()
 
@@ -137,7 +141,7 @@ async def test_the_mcp_search_tool_and_a_token_see_what_the_account_sees(client,
     try:
         token = (await account.post("/api/tokens", json={"name": "ai", "scope": "read", "current_password": PW})).json()
         async with _bearer(token["token"]) as api:
-            assert _categories((await api.get("/api/search", params={"q": WORD})).json()) == {"hosts", "dns", "addresses"}
+            assert _categories((await api.get("/api/search", params={"q": WORD})).json()) == {"hosts", "dns", "addresses", "ids"}
             result = await _call(api, "search", q=WORD)
             assert result["isError"] is False
             assert _categories(json.loads(result["content"][0]["text"])) == {"hosts"}      # WP-13b: the MCP search has no DNS group
@@ -146,7 +150,7 @@ async def test_the_mcp_search_tool_and_a_token_see_what_the_account_sees(client,
     # the same tool for an administrator token still finds every group but DNS
     admin_token = (await client.post("/api/tokens", json={"name": "ai", "scope": "read", "current_password": PASSWORD})).json()
     async with _bearer(admin_token["token"]) as api:
-        assert _categories(json.loads((await _call(api, "search", q=WORD))["content"][0]["text"])) == CATEGORIES - {"dns", "addresses"}
+        assert _categories(json.loads((await _call(api, "search", q=WORD))["content"][0]["text"])) == CATEGORIES - {"dns", "addresses", "ids", "accounts"}       # the MCP search has no DNS, address and IDS group
 
 
 @pytest.mark.asyncio
@@ -163,7 +167,7 @@ async def test_the_built_in_roles_search_exactly_as_before(client, respx_mock):
     # a read token of the administrator keeps the read tier: the same hits
     token = (await client.post("/api/tokens", json={"name": "t", "scope": "read", "current_password": PASSWORD})).json()
     async with _bearer(token["token"]) as api:
-        assert (await api.get("/api/search", params={"q": WORD})).json() == expected
+        assert (await api.get("/api/search", params={"q": WORD})).json() == [h for h in expected if h["category"] != "accounts"]      # hosts.accounts is "secret": no token below scope admin holds it
 
 
 def _route_permission(method: str, path: str) -> str:
@@ -176,8 +180,11 @@ def test_the_search_categories_use_the_permissions_of_the_pages_they_link_to():
         "certificates": "/api/certificates/managed", "groups": "/api/groups", "policy-hierarchy": "/api/policy-hierarchy/rules",
         "dns": "/api/dns/records",      # the page the hits link to reads the same cache (WP-12a)
         "addresses": "/api/addresses",   # P2-11: the page the hits link to
+        "plugin-jobs": "/api/plugin-jobs",   # 1.47 B-4
+        "ids": "/api/ids/profiles",
+        "accounts": "/api/fw-accounts",   # 1.47 B-2a: the page the hits link to
     }
-    assert set(list_routes) == CATEGORIES
+    assert set(list_routes) == CATEGORIES | {"plugin-jobs"}
     for category, path in list_routes.items():
         assert search.CATEGORY_PERMISSION[category] == _route_permission("GET", path), category
         assert permissions.BY_NAME[search.CATEGORY_PERMISSION[category]].tier == "read"
@@ -192,10 +199,10 @@ def test_the_search_categories_use_the_permissions_of_the_pages_they_link_to():
 
 def test_every_category_a_hit_can_have_is_in_the_table():
     source = Path(search.__file__).read_text()
-    assert set(re.findall(r'category="([a-z-]+)"', source)) == CATEGORIES
     called = set(re.findall(r'^        "([a-z-]+)",\n        request,\n    \)', source, flags=re.M))
-    called |= set(re.findall(r'_search_addresses\(db, q, limit, "([a-z-]+)", request\)', source))      # P2-11: the one that is called on a single line
-    assert called == CATEGORIES
+    called |= set(re.findall(r'_search_(?:addresses|accounts)\(db, q, limit, "([a-z-]+)", request\)', source))      # P2-11: the one that is called on a single line
+    called |= set(re.findall(r'"([a-z-]+)" in wanted:\n\s+hits \+= await _search_plugin_jobs', source))    # 1.47 B-4
+    assert set(re.findall(r'category="([a-z-]+)"', source)) == CATEGORIES | {"plugin-jobs"} and called == CATEGORIES | {"plugin-jobs"}
 
 
 # ── B2: dashboard ────────────────────────────────────────────────────────────────────────────────────────
@@ -271,8 +278,10 @@ async def test_the_built_in_roles_get_the_same_dashboard_as_before(client, respx
             body = (await account.get("/api/dashboard")).json()
             assert body["pending_actions"] == expected["pending_actions"], role
             async with SessionLocal() as db:
-                newest = (await db.scalars(select(AuditEvent.id).order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(15))).all()
-            assert [a["id"] for a in body["recent_activity"]] == [str(i) for i in newest] and len(newest) > 0, role
+                newest = (await db.scalars(select(AuditEvent).order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(60))).all()
+                # (U3b: one row per operation instead of the newest 15 rows; a role that may read the audit trail gets the same list as before)
+                shown = [str(row.id) for row, _, _ in dashboard._one_row_per_operation(newest)[:15]]
+            assert [a["id"] for a in body["recent_activity"]] == shown and len(shown) > 0, role
         finally:
             await account.aclose()
 
@@ -289,7 +298,7 @@ def test_every_kind_of_open_action_names_a_read_permission_that_a_page_needs():
     source = Path(dashboard.__file__).read_text()
     wanted = set(re.findall(r'wanted\("([a-z_]+)"\)', source))
     assert wanted == set(dashboard.KIND_PERMISSION)
-    pages = {"policy.read": "/api/rules", "vpn.read": "/api/ipsec/tunnels", "maintenance.read": "/api/maintenance-windows"}
+    pages = {"policy.read": "/api/rules", "vpn.read": "/api/ipsec/tunnels", "maintenance.read": "/api/maintenance-windows", "hosts.read": "/api/ids/profiles", "hosts.accounts": "/api/fw-accounts"}
     for perm in set(dashboard.KIND_PERMISSION.values()):
         assert permissions.BY_NAME[perm].tier == "read"
         assert _route_permission("GET", pages[perm]) == perm
@@ -429,7 +438,7 @@ def test_the_skipped_text_is_known_to_the_frontend_translation_table():
 def test_the_central_permission_table_is_unchanged_in_shape():
     """The catalogue and the three built-in roles keep their shape: 47 permissions of 1.42, the three of the approvals (R18), policy.recertify (R22) and hosts.leases (R31)."""
     assert permissions.TIERS == ("read", "prepare", "deploy", "admin")
-    assert len(permissions.CATALOGUE) == len(permissions.ALL) == 53   # 47 + approvals.read/request/decide (R18) + policy.recertify (R22) + hosts.leases (R31, 1.44) + notifications.ack (A5, 1.46)
+    assert len(permissions.CATALOGUE) == len(permissions.ALL) == 61   # 47 + approvals.read/request/decide (R18) + policy.recertify (R22) + hosts.leases (R31, 1.44) + notifications.ack (A5, 1.46) + backups.baseline (A-3, 1.47) + hosts.accounts (A-7, 1.47) + reports.read/reports.plan (A-8, 1.47) + ids.write/ids.deploy (B-3, 1.47) + accounts.write/accounts.deploy (B-2a, 1.47)
     assert permissions.builtin_permissions("admin", operators_may_deploy=True) == permissions.ALL
     read = permissions.builtin_permissions("read_only", operators_may_deploy=True)
     for needed in ("hosts.read", "policy.read", "vpn.read", "certificates.read", "maintenance.read", "audit.read"):

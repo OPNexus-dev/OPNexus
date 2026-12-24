@@ -9,7 +9,8 @@ import { useToast } from "@/components/ui/Toast";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
 import { api, ApiError, GatewayHealth, GatewayState, Host } from "@/lib/api";
-import { useCan } from "@/lib/usePermissions";
+import { PermissionLock, useMissingPermission } from "@/components/ui/PermissionLock";
+import { permissionLabel } from "@/lib/permissionLabel";
 import { Bell, BellOff, Globe, KeyRound, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -52,8 +53,8 @@ export function ApiRightsBadge({ reads }: { reads: string[] }) {
 export function HostGateways({ host }: { host: Host }) {
   const { t, errorMessage } = useLanguage();
   const toast = useToast();
-  // The alert switch is a notification setting: admins only (the server enforces it too).
-  const notAdmin = !useCan("hosts.manage");
+  // The alert switch is a notification setting that needs `hosts.manage` (the server enforces it too): without it the switch is locked with the reason (RV10).
+  const lackManage = useMissingPermission("hosts.manage");
   const [gateways, setGateways] = useState<GatewayHealth[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Two independent sources (stored sample / live read), merged, so neither answer can wipe the other.
@@ -112,17 +113,25 @@ export function HostGateways({ host }: { host: Host }) {
                   <span className="text-xs text-slate-500">{gatewayNumbers(g, t)}</span>
                   {!g.alert_enabled && <Badge tone="neutral">{t("gateway.alert.off")}</Badge>}
                   <GatewayStateBadge state={g.state} />
-                  <Tooltip content={notAdmin ? t("gateway.alert.adminOnly") : t(g.alert_enabled ? "gateway.alert.tooltipOn" : "gateway.alert.tooltipOff")} focusable={notAdmin}>
-                    <Button
-                      type="button" variant="ghost" className="px-2 py-1"
-                      aria-pressed={g.alert_enabled}
-                      aria-label={t("gateway.alert.label", { name: g.name })}
-                      disabled={notAdmin || busy === g.name}
-                      onClick={() => toggleAlert(g)}
-                    >
-                      {g.alert_enabled ? <Bell size={14} aria-hidden="true" /> : <BellOff size={14} aria-hidden="true" />}
-                    </Button>
-                  </Tooltip>
+                  {lackManage ? (
+                    <PermissionLock missing={lackManage} text={t("gateway.alert.lock", { name: permissionLabel(t, lackManage) })}>
+                      <Button type="button" variant="ghost" className="px-2 py-1" aria-pressed={g.alert_enabled} aria-label={t("gateway.alert.label", { name: g.name })} disabled>
+                        {g.alert_enabled ? <Bell size={14} aria-hidden="true" /> : <BellOff size={14} aria-hidden="true" />}
+                      </Button>
+                    </PermissionLock>
+                  ) : (
+                    <Tooltip content={t(g.alert_enabled ? "gateway.alert.tooltipOn" : "gateway.alert.tooltipOff")}>
+                      <Button
+                        type="button" variant="ghost" className="px-2 py-1"
+                        aria-pressed={g.alert_enabled}
+                        aria-label={t("gateway.alert.label", { name: g.name })}
+                        disabled={busy === g.name}
+                        onClick={() => toggleAlert(g)}
+                      >
+                        {g.alert_enabled ? <Bell size={14} aria-hidden="true" /> : <BellOff size={14} aria-hidden="true" />}
+                      </Button>
+                    </Tooltip>
+                  )}
                 </span>
               </li>
             ))}

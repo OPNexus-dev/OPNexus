@@ -325,3 +325,54 @@ async def test_other_channels_get_the_same_text(client, respx_mock, monkeypatch)
     assert "New approval request" in json.dumps(ntfy)
     subject, body = notification_delivery.render_message(problem, "opened", "en")
     assert subject.startswith("OPNexus:") and body.startswith(subject + "\n\n")
+
+
+# ── Q-1: an area taken out of the duty is announced with the names of the areas, in both languages, on a channel nobody can mute ───
+
+@pytest.mark.parametrize("language,subject,text", [
+    ("en", "OPNexus: Approval duty weakened", "Change: kinds of change were taken out of the duty: Network: interfaces, DNS, DHCP, Firewall accounts and groups, System: tunables, syslog, cron, Plugins"),
+    ("de", "OPNexus: Freigabepflicht abgeschwächt", "Änderung: Arten von Änderungen wurden aus der Pflicht genommen: Netzwerk: Schnittstellen, DNS, DHCP, Benutzer und Gruppen der Firewalls, System: Tunables, Syslog, Cron, Plugins, IDS/IPS"),
+])
+@pytest.mark.asyncio
+async def test_an_area_taken_out_of_the_duty_raises_the_weakened_alarm_with_the_area_names(client, respx_mock, monkeypatch, language, subject, text):
+    await _only_approval_checks(monkeypatch)
+    route = await _webhook(client, respx_mock, language=language, approval_requests_enabled=False)         # the approval messages are muted: this one cannot be
+    assert (await client.put("/api/settings/approvals", json={"mode": "all"})).status_code == 200
+    assert (await _cycle()) == {"opened": 0, "resolved": 0}                                                  # switching ON is no weakening
+    assert (await client.put("/api/settings/approvals", json={"areas": ["policy", "vpn", "certificates"]})).status_code == 200
+    assert (await _cycle())["opened"] == 1
+    (message,) = _sent(route)
+    assert message["problem_type"] == "approvals_disabled" and message["subject"] == subject
+    assert text in message["message"], message["message"]
+    assert message["context"]["weakened"] == ["areas_removed"] and message["context"]["areas_removed"] == ["network", "accounts", "system", "plugins", "ids"]
+    assert message["context"]["switched_off"] is False
+
+
+@pytest.mark.asyncio
+async def test_taking_an_area_back_in_announces_nothing(client, respx_mock, monkeypatch):
+    await _only_approval_checks(monkeypatch)
+    route = await _webhook(client, respx_mock)
+    await client.put("/api/settings/approvals", json={"mode": "all", "areas": ["policy", "vpn"]})
+    await _cycle()
+    assert route.call_count == 0
+    await client.put("/api/settings/approvals", json={"areas": ["policy", "vpn", "network"]})
+    await _cycle()
+    assert route.call_count == 0
+
+
+def test_every_area_and_every_weakening_code_has_a_text():
+    from app.services import approval_policy, approval_registry, notification_i18n
+    assert set(notification_i18n._AREA_NAMES) == set(approval_registry.APPROVAL_AREAS)
+    for pair in (*notification_i18n._AREA_NAMES.values(), *notification_i18n._WEAKENED.values()):
+        assert len(pair) == 2 and all(isinstance(t, str) and t for t in pair)
+    states = {"all": {"mode": "all", "applies_to": "everyone", "allow_self_approval": False, "hosts": [], "exempt_areas": []},
+              "off": {"mode": "off", "applies_to": "everyone", "allow_self_approval": False, "hosts": [], "exempt_areas": []}}
+    produced = set()
+    for old, new in (
+            ({**states["all"]}, {**states["all"], "exempt_areas": ["vpn"]}),
+            ({**states["all"]}, {**states["all"], "mode": "selected", "hosts": ["h"], "applies_to": "non_approvers", "allow_self_approval": True}),
+            ({**states["all"], "mode": "selected", "hosts": ["a", "b"]}, {**states["all"], "mode": "selected", "hosts": ["a"]}),
+            ({**states["all"]}, {**states["off"]})):
+        produced |= set(approval_policy.weakenings(old, new))
+    assert produced == {"areas_removed", "mode_lowered", "non_approvers", "self_approval", "hosts_removed", "switched_off"}
+    assert produced - {"switched_off"} <= set(notification_i18n._WEAKENED)           # every code but the one with its own subject has a line of text

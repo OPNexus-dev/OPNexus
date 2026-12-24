@@ -604,7 +604,7 @@ async def test_failures_and_logs_never_contain_the_credential(respx_mock, caplog
         respx_mock.post(f"https://api.telegram.test/bot{token}/sendMessage").mock(side_effect=httpx.ConnectError("boom"))
         with pytest.raises(NotificationDeliveryError) as exc_info2:
             await notification_channels.send(ch, PROBLEM, "opened")
-    assert "HTTP 401" in str(exc_info.value) and "ConnectError" in str(exc_info2.value)
+    assert "HTTP 401" in str(exc_info.value) and "Verbindung fehlgeschlagen" in str(exc_info2.value)       # the cause in words (U3b), not the Python class name
     for text in (str(exc_info.value), str(exc_info2.value), caplog.text):
         assert "SECRET-BOT-TOKEN" not in text
     assert exc_info.value.__cause__ is None and exc_info.value.__suppress_context__

@@ -28,14 +28,19 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { StatChip } from "@/components/ui/StatChip";
 import { useBreakpoint } from "@/lib/useBreakpoint";
 import { useToast } from "@/components/ui/Toast";
-import { pendingRules, rolledBackRules, type PendingRules } from "@/lib/rollbackNotice";
+import { useRolledBackToast } from "@/lib/useRolledBackToast";
 import { LiveRulesDrift } from "@/components/LiveRulesDrift";
 import { AdoptRulesModal } from "@/components/AdoptRulesModal";
+import { CategoryPicker } from "@/components/CategoryPicker";
+import { CategoryTags } from "@/components/CategoryTags";
+import { categoryIdsOf, categoryIdsOfSnapshot } from "@/lib/categoryAssign";
+import { useCategories } from "@/lib/useCategories";
 import { HostLocalRules } from "@/components/HostLocalRules";
 import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { useCan } from "@/lib/usePermissions";
 import { draftIsEmpty, EMPTY_DRAFT, LifecycleDraft, matchesLifecycleFilter, runRecertify, saveLifecycleDraft, useRuleLifecycle, withoutLifecycle } from "@/lib/ruleLifecycle";
-import { confirmWithFinding, withManagementAck } from "@/lib/managementAck";
+import { RuleDeleteDialog, RuleDeleteChoice } from "@/components/RuleDeleteDialog";
+import { confirmWithFinding, riskyHosts, withManagementAck } from "@/lib/managementAck";
 import { CURSOR_CLASS, moveCursor, SHORTCUTS, useRuleShortcuts, type ShortcutAction } from "@/lib/ruleShortcuts";
 import { copyDescription, isRuleLocked, ruleToCreate, runPerRule, type BulkOutcome } from "@/lib/ruleBulk";
 import {
@@ -56,6 +61,7 @@ import {
   LifecycleFilter,
 } from "@/lib/api";
 import { useInterfaceRoleOptions } from "@/lib/useInterfaceRoleOptions";
+import { deploymentStillOpen } from "@/lib/deployOutcome";
 import {
   CalendarCheck,
   Download,
@@ -72,9 +78,14 @@ import {
   Trash2,
 } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { streamHostLookups } from "@/lib/hostLookups";
 import { useLanguage } from "@/components/LanguageProvider";
 
 import { Loading } from "@/components/ui/Loading";
+import { Spinner } from "@/components/ui/Spinner";
+import { WriteLock, WriteLockNote } from "@/components/ui/WriteLock";
+import { FormError } from "@/components/ui/FormError";
+import { canConfirm, confirmToast, windowHasRunOut } from "@/lib/deployWindow";
 interface ComboOption {
   value: string;
   label: string;
@@ -137,6 +148,7 @@ const emptyForm: RuleCreate = {
   placement: "end",
   target_host_ids: [],
   target_group_ids: [],
+  category_ids: null,
 };
 
 export default function RulesPage() {
@@ -155,6 +167,8 @@ function RulesContent() {
   const groupFilter = params.get("group") ?? "";
   const ruleFilter = params.get("rule") ?? "";
   const [stateFilter, setStateFilter] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const categories = useCategories();
   const autoOpened = useRef("");
   const [rules, setRules] = useState<Rule[] | null>(null);
   const [hosts, setHosts] = useState<Host[]>([]);
@@ -173,6 +187,9 @@ function RulesContent() {
   const dirty = useDirty(form, session);
   const [groups, setGroups] = useState<DeviceGroup[]>([]);
   const [review, setReview] = useState<{ rule: Rule; mode: "preview" | "history" } | null>(null);
+  const [deleting, setDeleting] = useState<Rule | null>(null);
+  // Rules whose delete is on its way to the firewalls (it takes several seconds): the list shows "Removing ..." until the answer is in and the list is reloaded.
+  const [removing, setRemoving] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -199,6 +216,8 @@ function RulesContent() {
   const [lifecycleFilter, setLifecycleFilter] = useState<LifecycleFilter | "">("");
   const [lifecycleRule, setLifecycleRule] = useState<Rule | null>(null);
   const [newLifecycle, setNewLifecycle] = useState<LifecycleDraft>(EMPTY_DRAFT);
+  const lifecyclePending = useRef<(() => Promise<boolean>) | null>(null);      // the open editor's unsaved lifecycle fields: stored together with the rule (set by the panel)
+  const [lifecycleDirty, setLifecycleDirty] = useState(false);                  // the same, as a flag: the rule's Save is also worth pressing when only the lifecycle was typed
   const [lifecycleSeed, setLifecycleSeed] = useState<LifecycleDraft | null>(null);
   const [interfaceOptions, setInterfaceOptions] = useState<InterfaceOption[]>([]);
   const roleOptions = useInterfaceRoleOptions();
@@ -271,6 +290,8 @@ function RulesContent() {
   // the host-id set rather than re-run on every load(), since load() also
   // polls every 5s while a deployment is pending and this hits each
   // firewall's own API.
+  const hostsRef = useRef(hosts);
+  hostsRef.current = hosts;
   const enabledHostIdsKey = useMemo(
     () => hosts.filter((h) => h.enabled).map((h) => h.id).sort().join(","),
     [hosts]
@@ -283,68 +304,14 @@ function RulesContent() {
       setProtocolOptions([]);
       return;
     }
-    let cancelled = false;
-    (async () => {
-      const ids = enabledHostIdsKey.split(",");
-      const [interfaceResults, aliasResults, protocolResults] = await Promise.all([
-        Promise.allSettled(ids.map((id) => api.getHostInterfaces(id))),
-        Promise.allSettled(ids.map((id) => api.getHostAliases(id))),
-        Promise.allSettled(ids.map((id) => api.getHostProtocols(id))),
-      ]);
-      if (cancelled) return;
-
-      const merged = new Map<string, string>();
-      let failures = 0;
-      for (const r of interfaceResults) {
-        if (r.status === "fulfilled") {
-          for (const opt of r.value) {
-            const existing = merged.get(opt.name);
-            if (!existing) merged.set(opt.name, opt.label);
-            else if (!existing.split(" / ").includes(opt.label)) merged.set(opt.name, `${existing} / ${opt.label}`);
-          }
-        } else {
-          failures++;
-        }
-      }
-      setInterfaceOptions(
-        Array.from(merged, ([name, label]) => ({ name, label })).sort((a, b) => a.label.localeCompare(b.label))
-      );
-      setInterfacesError(
-        failures > 0 ? t("rules.interfacesUnavailable", { failed: failures, total: ids.length }) : null
-      );
-
-      // Aliases are config-synced across the fleet in practice, so unlike
-      // interfaces this doesn't try to detect/merge conflicting content —
-      // just offers every distinct name once, first host wins. The deploy
-      // endpoint still checks live content-consistency before any push.
-      const aliasMerged = new Map<string, AliasOption>();
-      for (const r of aliasResults) {
-        if (r.status === "fulfilled") {
-          for (const a of r.value) {
-            if (!aliasMerged.has(a.name)) aliasMerged.set(a.name, a);
-          }
-        }
-      }
-      setAliasOptions(Array.from(aliasMerged.values()).sort((a, b) => a.name.localeCompare(b.name)));
-
-      // Protocol names are IANA constants baked into OPNsense itself, not
-      // host config, so — unlike interfaces — no cross-host conflict is
-      // possible here; first host to answer wins.
-      const protocolMerged = new Map<string, string>();
-      for (const r of protocolResults) {
-        if (r.status === "fulfilled") {
-          for (const p of r.value) if (!protocolMerged.has(p.name)) protocolMerged.set(p.name, p.label);
-        }
-      }
-      setProtocolOptions(
-        Array.from(protocolMerged, ([name, label]) => ({ name, label })).sort((a, b) =>
-          a.name === "any" ? -1 : b.name === "any" ? 1 : a.label.localeCompare(b.label)
-        )
-      );
-    })();
-    return () => {
-      cancelled = true;
-    };
+    // RV27: the choices are built from the firewalls that answered, as each one answers; an unreachable one only adds the note below the field.
+    const ids = enabledHostIdsKey.split(",");
+    return streamHostLookups(ids, { aliases: true, protocols: true }, (state) => {
+      setInterfaceOptions(state.interfaces);
+      setInterfacesError(state.failedHostIds.length > 0 ? t("rules.interfacesUnavailable", { hosts: state.failedHostIds.map((id) => hostsRef.current.find((h) => h.id === id)?.name ?? id).join(", ") }) : null);
+      setAliasOptions(state.aliases);
+      setProtocolOptions(state.protocols);
+    });
   }, [enabledHostIdsKey, t]);
 
   // Live countdown display, ticking independently of the network poll below.
@@ -360,29 +327,25 @@ function RulesContent() {
   rulesRef.current = rules;
   useEffect(() => {
     const t = setInterval(() => {
-      const hasPending = rulesRef.current?.some((r) => r.deployments.some((d) => d.status === "pending"));
+      const hasPending = rulesRef.current?.some((r) => r.deployments.some(deploymentStillOpen));
       if (hasPending) load();
     }, 5000);
     return () => clearInterval(t);
   }, []);
 
-  // A rule that was waiting for confirmation and is gone from "pending" without a confirmation has been rolled back by the
-  // server. For a new rule no deployment row remains, so say it once here (otherwise the status just falls back unnoticed).
-  const pendingBeforeRef = useRef<PendingRules>(new Map());
-  useEffect(() => {
-    if (!rules) return;
-    for (const r of rolledBackRules(pendingBeforeRef.current, rules)) toast.show(t("rules.autoRolledBack", { name: r.description, hosts: r.hosts.join(", ") }), "danger", 15000);
-    pendingBeforeRef.current = pendingRules(rules);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rules]);
+  // A rule that was waiting for confirmation and is gone from "pending" without a confirmation has been rolled back by the server (one toast, shared with the NAT, alias and category pages).
+  useRolledBackToast(rules, (rule) => rule.description);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     setFormError(null);
     try {
-      if (editing) await api.updateRule(editing.id, form, editing.updated_at);
-      else {
+      if (editing) {
+        // Typed lifecycle fields belong to the same "Save": they are stored first (their own version mark), and the rule is not touched when they cannot be stored.
+        if (lifecyclePending.current && !(await lifecyclePending.current())) { setFormError(t("ruleLifecycle.editor.notSavedWithDraft")); return; }
+        if (dirty || session?.restored) await api.updateRule(editing.id, form, editing.updated_at);        // only the lifecycle typed: nothing of the rule to store
+      } else {
         const created = await api.createRule(form);
         if (lifecycleCfg && !draftIsEmpty(newLifecycle)) {
           // Two requests (B9): the rule first, then its lifecycle. When the second one fails the rule stays; the editor goes on with the created rule and says so.
@@ -414,7 +377,7 @@ function RulesContent() {
     setLifecycleSeed(null);
     setSession({ restored: !!restored });
     // The lifecycle is only ever written through its own routes: it never travels with the rule's draft.
-    const candidate = restored ?? (rule ? { ...withoutLifecycle(rule), description: copy ? `${rule.description.slice(0, 247)}${t("rules.copySuffix")}` : rule.description } : { ...emptyForm, target_group_ids: groupFilter && groups.some(g => g.id === groupFilter) ? [groupFilter] : [] });
+    const candidate: RuleCreate = restored ? { ...restored, category_ids: categoryIdsOfSnapshot(restored) } : (rule ? { ...withoutLifecycle(rule), category_ids: categoryIdsOf(rule), description: copy ? `${rule.description.slice(0, 247)}${t("rules.copySuffix")}` : rule.description } : { ...emptyForm, target_group_ids: groupFilter && groups.some(g => g.id === groupFilter) ? [groupFilter] : [] });
     const available = restored ? {
       ...candidate,
       target_host_ids: candidate.target_host_ids.filter(id => hosts.some(h => h.id === id)),
@@ -445,9 +408,9 @@ function RulesContent() {
   async function handleConfirm(id: string) {
     setConfirmingId(id);
     try {
-      await api.confirmRule(id);
+      const out = await api.confirmRule(id);
       await load();
-      toast.show(t("rules.confirmed"), "success");
+      toast.show(...confirmToast(out, t));
     } catch (err) {
       setError(errorMessage(err, "rules.confirmFailed"));
     } finally {
@@ -464,7 +427,9 @@ function RulesContent() {
     try {
       const done = await api.bulkConfirmRules(ids);
       await load();
-      toast.show(t("rules.bulk.confirmedAll", { count: done.confirmed }), "success");
+      const skipped = done.results.filter((r) => r.status !== "deployed").length;
+      if (skipped > 0) toast.show(t("rules.bulk.confirmedSome", { ok: done.results.length - skipped, skipped }), "danger", 10000);   // 200 also for a window that ran out
+      else toast.show(t("rules.bulk.confirmedAll", { count: done.confirmed }), "success");
     } catch (err) {
       setError(errorMessage(err, "rules.confirmFailed"));
     } finally {
@@ -473,18 +438,55 @@ function RulesContent() {
   }
 
   async function handleDelete(id: string) {
+    if (removing.includes(id) || deletingIds.current.has(id)) return;
+    const rule = rules?.find((r) => r.id === id);
+    // A rule that sits on firewalls: ask what happens to it THERE (stop managing and keep it, or delete it everywhere), the safe answer first (U1).
+    if (rule && rule.deployments.length > 0) { setDeleting(rule); return; }
+    await performDelete(id, "everywhere");
+  }
+
+  // One delete per rule at a time (RV15a N5): a second DELETE answered 404 and "Delete failed" after the success.
+  const deletingIds = useRef(new Set<string>());
+  async function performDelete(id: string, choice: RuleDeleteChoice) {
+    if (deletingIds.current.has(id)) return;
+    deletingIds.current.add(id);
+    try { await performDeleteChoice(id, choice); } finally { deletingIds.current.delete(id); }
+  }
+
+  async function performDeleteChoice(id: string, choice: RuleDeleteChoice) {
     const description = rules?.find((r) => r.id === id)?.description;
-    // One question that names the finding when deleting would cut the way in (R12b-1); the server's 409 stays the safety net.
-    const ask = await confirmWithFinding({ check: () => api.ruleManagementCheck(id, "delete"), plain: t("rules.deleteConfirm"), risky: (hosts) => t("rules.management.askRemoval", { hosts }), confirm: confirmAction, strict: true, danger: true });
-    if (!ask.proceed) return;
+    let acknowledged = false;
+    if (choice === "keep") {
+      // Nothing is sent to a firewall: no question about the way to the firewall either.
+      try {
+        const out = await approval.guard(() => api.deleteRule(id, false, true));
+        if (out.pending) return;
+        await load(); toast.show(description ? t("rules.deletedKept", { name: description }) : t("rules.deleted"), "success");
+      } catch (e) { setError(errorMessage(e, "common.deleteFailed")); }
+      return;
+    }
+    // The dialog was the question: a second one only when the check says deleting would cut the way in (R12b-1); the server's 409 stays the safety net.
+    const hasDialog = (rules?.find((r) => r.id === id)?.deployments.length ?? 0) > 0;
+    if (hasDialog) {
+      const hosts = await riskyHosts(() => api.ruleManagementCheck(id, "delete"), true);
+      if (hosts && !(await confirmAction(`${t("rules.deleteDialog.everywhereHint")}\n\n${t("rules.management.askRemoval", { hosts })}`, { danger: true }))) return;
+      acknowledged = !!hosts;
+    } else {
+      const ask = await confirmWithFinding({ check: () => api.ruleManagementCheck(id, "delete"), plain: t("rules.deleteConfirmDraft"), risky: (hosts) => t("rules.management.askRemoval", { hosts }), confirm: confirmAction, strict: true, danger: true });
+      if (!ask.proceed) return;
+      acknowledged = ask.acknowledged;
+    }
+    // A draft that never reached a firewall has nothing to remove there: no "Removing from the firewalls" line for it (RV18a, U2).
+    if (hasDialog) setRemoving((ids) => [...ids, id]);
     try {
-      const out = await approval.guard(() => withManagementAck((ack) => api.deleteRule(id, ack || ask.acknowledged), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true })));
+      const out = await approval.guard(() => withManagementAck((ack) => api.deleteRule(id, ack || acknowledged), (hosts) => confirmAction(t("rules.management.askAnyway", { hosts }), { danger: true })));
       if (out.pending) return;
       const done = out.value;
       if (done.declined) return;
       await load(); toast.show(description ? t("rules.deletedNamed", { name: description }) : t("rules.deleted"), "success");
     }
     catch (e) { setError(errorMessage(e, "common.deleteFailed")); }
+    finally { setRemoving((ids) => ids.filter((x) => x !== id)); }
   }
 
   function toggleTarget(id: string) {
@@ -527,7 +529,7 @@ function RulesContent() {
 
   const selectedGroup = groups.find(g => g.id === groupFilter);
   const groupRules = (rules ?? []).filter(rule => !groupFilter || rule.target_group_ids.includes(groupFilter));
-  const visibleRules = groupRules.filter(rule => (!ruleFilter || rule.id === ruleFilter) && (!stateFilter || rule.workflow_state === stateFilter) &&
+  const visibleRules = groupRules.filter(rule => (!ruleFilter || rule.id === ruleFilter) && (!stateFilter || rule.workflow_state === stateFilter) && (!categoryFilter || (rule.category_ids ?? []).includes(categoryFilter)) &&
     [rule.description, rule.source_net, rule.source_port, rule.destination_net, rule.destination_port, rule.interface, rule.protocol].join(" ").toLowerCase().includes(search.toLowerCase()));
   const usageById = new Map(usageList.map((u) => [u.rule_id, u]));
   const stateOf = (rule: Rule) => usageById.get(rule.id)?.state ?? "unknown";
@@ -555,7 +557,8 @@ function RulesContent() {
   // Only what is on screen can be selected for a bulk deploy: nothing hidden by a filter is deployed by accident.
   const selectedRules = shownRules.filter((rule) => selected.has(rule.id));
   const allShownSelected = shownRules.length > 0 && selectedRules.length === shownRules.length;
-  const pendingRuleIds = shownRules.filter((rule) => rule.deployments.some((d) => d.status === "pending")).map((rule) => rule.id);
+  // Only a rule whose confirmation window is still running can be confirmed: one whose window has run out is taken back within seconds (RV19), so it is not counted here.
+  const pendingRuleIds = shownRules.filter((rule) => canConfirm(rule.deployments, now)).map((rule) => rule.id);
 
   // Keyboard (R15): the cursor stands on one shown rule; j/k move it, x selects, e/c/d act on it. Nothing here deploys anything:
   // "d" and the bulk buttons only change the draft, deploying stays the explicit review and confirm step.
@@ -650,14 +653,18 @@ function RulesContent() {
         info={t("rules.subtitle")}
         actions={tab === "managed" ? (
           <>
-            <Button variant="outline" onClick={() => setShowAdopt(true)} disabled={readOnly}>
-              <Download size={16} />
-              {t("rules.adopt.button")}
-            </Button>
-            <Button onClick={() => openEditor(null)} disabled={readOnly}>
-              <Plus size={16} />
-              {t("rules.new")}
-            </Button>
+            <WriteLock permission="policy.write">
+              <Button variant="outline" onClick={() => setShowAdopt(true)} disabled={readOnly}>
+                <Download size={16} />
+                {t("rules.adopt.button")}
+              </Button>
+            </WriteLock>
+            <WriteLock permission="policy.write">
+              <Button onClick={() => openEditor(null)} disabled={readOnly}>
+                <Plus size={16} />
+                {t("rules.new")}
+              </Button>
+            </WriteLock>
           </>
         ) : undefined}
         tabs={
@@ -680,6 +687,11 @@ function RulesContent() {
       ) : (
         <>
       {error && <div className="mb-4"><p role="alert" className="text-sm text-red-600">{error}</p><Button variant="ghost" onClick={load}>{t("rules.retry")}</Button></div>}
+      {removing.length > 0 && (
+        <p role="status" className="mb-4 flex items-center gap-2 text-sm text-slate-600" data-testid="rules-removing">
+          <Spinner size={14} />{t("rules.removing", { names: removing.map((id) => rules?.find((r) => r.id === id)?.description ?? "").filter(Boolean).join(", ") || "…" })}
+        </p>
+      )}
 
       <FilterBar
         className="mb-4"
@@ -687,9 +699,10 @@ function RulesContent() {
         filters={[
           { key: "group", label: t("rules.groupFilter"), value: groupFilter, onChange: setGroupFilter, allLabel: t("rules.allGroups"), options: groups.map((g) => ({ value: g.id, label: g.name })) },
           { key: "state", label: t("rules.stateFilter"), value: stateFilter, onChange: setStateFilter, allLabel: t("rules.allStates"), options: workflowStates.map((value) => ({ value, label: t(`workflow.${value}`) })) },
+          ...((categories.list ?? []).length > 0 ? [{ key: "category", label: t("categoryAssign.filter"), value: categoryFilter, onChange: setCategoryFilter, allLabel: t("categoryAssign.allCategories"), options: (categories.list ?? []).map((c) => ({ value: c.id, label: c.name })) }] : []),
           { key: "usage", label: t("rules.usage.filter"), value: usageFilter, onChange: setUsageFilter, allLabel: t("rules.usage.all"), options: ["used", "unused", "collecting", "unknown"].map((value) => ({ value, label: t(`rules.usage.${value}`) })) },
         ]}
-        onReset={() => { setSearch(""); setStateFilter(""); setUsageFilter(""); setLifecycleFilter(""); setGroupFilter(selectedGroup ? groupFilter : ""); }}
+        onReset={() => { setSearch(""); setStateFilter(""); setCategoryFilter(""); setUsageFilter(""); setLifecycleFilter(""); setGroupFilter(selectedGroup ? groupFilter : ""); }}
         segment={!phoneScreen && shownRules.length > 0 ? (
           <SegmentedControl
             label={t("rules.view.label")}
@@ -711,6 +724,7 @@ function RulesContent() {
           </>
         ) : undefined}
       />
+      <WriteLockNote permission="policy.deploy" what={t("permissionLock.what.rollout")} className="mb-3" />
       {selectedGroup && <p className="mb-3 text-sm text-slate-500">{t("rules.groupSummary", { members: selectedGroup.host_ids.length, rules: groupRules.length })}<Link href="/groups" className="text-sky-700 underline">{t("rules.manageMembers")}</Link></p>}
       {ruleFilter && <Button variant="ghost" onClick={() => setGroupFilter(groupFilter)}>{selectedGroup ? t("rules.showAllInGroup") : t("rules.showAll")}</Button>}
       {shownRules.length > 0 && !readOnly && (selectedRules.length > 0 || pendingRuleIds.length > 0 || effectiveView === "cards") && (
@@ -723,7 +737,7 @@ function RulesContent() {
           )}
           {selectedRules.length > 0 && <>
             <span className="text-slate-600">{t("rules.bulk.selected", { count: selectedRules.length })}</span>
-            <Button disabled={selectedRules.length > BULK_RULE_LIMIT} onClick={() => setShowBulk(true)}><Rocket size={14} />{t("rules.bulk.review", { count: selectedRules.length })}</Button>
+            <WriteLock permission="policy.deploy"><Button disabled={!canDeploy || selectedRules.length > BULK_RULE_LIMIT} onClick={() => setShowBulk(true)}><Rocket size={14} />{t("rules.bulk.review", { count: selectedRules.length })}</Button></WriteLock>
             <Button variant="outline" disabled={bulkWorking} onClick={() => bulkSetEnabled(false)}><Power size={14} />{t("rules.bulk.disable")}</Button>
             <Button variant="outline" disabled={bulkWorking} onClick={() => bulkSetEnabled(true)}>{t("rules.bulk.enable")}</Button>
             <Button variant="outline" disabled={bulkWorking} onClick={bulkClone}><Copy size={14} />{t("rules.bulk.clone", { count: selectedRules.length })}</Button>
@@ -745,8 +759,8 @@ function RulesContent() {
             icon={Shield}
             title={groupFilter && !selectedGroup ? t("rules.groupGone") : groupRules.length === 0 ? (selectedGroup ? t("rules.groupEmpty") : t("rules.none")) : t("rules.noMatch")}
             action={groupRules.length === 0 && (!groupFilter || selectedGroup)
-              ? <Button disabled={readOnly} onClick={() => openEditor(null)}>{selectedGroup ? t("rules.createFirstForGroup") : t("rules.createFirst")}</Button>
-              : <Button variant="ghost" onClick={() => { setSearch(""); setStateFilter(""); setUsageFilter(""); setLifecycleFilter(""); setGroupFilter(selectedGroup ? groupFilter : ""); }}>{t("rules.resetSelection")}</Button>}
+              ? <WriteLock permission="policy.write"><Button disabled={readOnly} onClick={() => openEditor(null)}>{selectedGroup ? t("rules.createFirstForGroup") : t("rules.createFirst")}</Button></WriteLock>
+              : <Button variant="ghost" onClick={() => { setSearch(""); setStateFilter(""); setCategoryFilter(""); setUsageFilter(""); setLifecycleFilter(""); setGroupFilter(selectedGroup ? groupFilter : ""); }}>{t("rules.resetSelection")}</Button>}
           />
         )}
         {effectiveView === "table" && shownRules.length > 0 && (
@@ -755,7 +769,8 @@ function RulesContent() {
             rules={shownRules} hostsById={hostsById} usage={usageById} selected={selected}
             onSelectionChange={(next) => setSelected(next)}
             sort={sort} onSortChange={(next) => setSort(next ? (next as SortState) : { key: "description", dir: "asc" })}
-            secondsLeft={secondsLeft} confirmingId={confirmingId} readOnly={readOnly} cursorId={cursorId}
+            secondsLeft={secondsLeft} confirmingId={confirmingId} readOnly={readOnly} removing={removing} cursorId={cursorId}
+            categories={categories.byId} canDeploy={canDeploy}
             lifecycle={lifecycleCfg ? { config: lifecycleCfg, canRecertify: mayRecertify, onOpen: (rule) => setLifecycleRule(rule), onRecertify: (rule) => recertifyRules([rule]) } : null}
             onEdit={(rule) => openEditor(rule)} onPreview={(rule) => setReview({ rule, mode: "preview" })} onHistory={(rule) => setReview({ rule, mode: "history" })}
             onDuplicate={(rule) => openEditor(rule, true)} onDelete={handleDelete} onConfirm={handleConfirm}
@@ -764,7 +779,6 @@ function RulesContent() {
         )}
         <fieldset disabled={readOnly} className="contents">
         {effectiveView === "cards" && shownRules.map((rule) => {
-          const hasPending = rule.deployments.some((d) => d.status === "pending");
           return (
             <Card key={rule.id} data-row-id={rule.id} aria-current={cursorId === rule.id ? "true" : undefined} className={cursorId === rule.id ? `p-5 ${CURSOR_CLASS}` : "p-5"}>
               <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
@@ -785,6 +799,7 @@ function RulesContent() {
                     {rule.destination_port ? `:${rule.destination_port}` : ""}
                   </p>
                   <p className="mt-2 text-xs text-slate-500">{t("rules.targets", { active: rule.workflow_counts.active_targets, total: rule.workflow_counts.targets })}{rule.workflow_counts.retained > 0 ? t("rules.retainedTargets", { count: rule.workflow_counts.retained }) : ""}{!rule.enabled ? t("rules.disabledSuffix") : ""}</p>
+                  <CategoryTags ids={rule.category_ids} categories={categories.byId} className="mt-2" />
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {rule.target_group_ids.map(id => <span key={id} className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs text-blue-800">{t("rules.groupTag", { name: groups.find(g => g.id === id)?.name ?? id.slice(0, 8) })}</span>)}
                     {rule.target_host_ids.map((id) => (
@@ -797,11 +812,11 @@ function RulesContent() {
                 </div>
                 <div className="flex shrink-0 flex-wrap gap-2">
                   <Button variant="outline" onClick={() => openEditor(rule)} disabled={rule.deployments.some(d => ["pending", "revert_failed"].includes(d.status))}><Pencil size={14} />{t("rules.edit")}</Button>
-                  <Button onClick={() => setReview({ rule, mode: "preview" })}><Rocket size={14} />{t("rules.reviewPush")}</Button>
+                  <WriteLock permission="policy.deploy"><Button onClick={() => setReview({ rule, mode: "preview" })} disabled={!canDeploy}><Rocket size={14} />{t("rules.reviewPush")}</Button></WriteLock>
                   <Tooltip content={t("rules.historyTitle")}><Button variant="ghost" onClick={() => setReview({ rule, mode: "history" })} aria-label={t("rules.historyTitle")}><History size={14} /></Button></Tooltip>
                   <Tooltip content={t("rules.duplicateTitle")}><Button variant="ghost" onClick={() => openEditor(rule, true)} aria-label={t("rules.duplicateTitle")}><Copy size={14} /></Button></Tooltip>
                   {lifecycleCfg && <Tooltip content={t("ruleLifecycle.rowAction.open")}><Button variant="ghost" onClick={() => setLifecycleRule(rule)} aria-label={t("ruleLifecycle.rowAction.open")}><CalendarClock size={14} /></Button></Tooltip>}
-                  <Button variant="dangerSubtle" onClick={() => handleDelete(rule.id)}>
+                  <Button variant="dangerSubtle" onClick={() => handleDelete(rule.id)} disabled={removing.includes(rule.id)}>
                     <Trash2 size={14} />
                     {t("rules.delete")}
                   </Button>
@@ -818,12 +833,13 @@ function RulesContent() {
                       <DeploymentRow key={d.host_id} deployment={d} secondsLeft={secondsLeft} />
                     ))}
                   </ul>
-                  {hasPending && (
+                  {canConfirm(rule.deployments, now) && (
                     <Button className="ml-auto" variant="secondary" onClick={() => handleConfirm(rule.id)} disabled={confirmingId === rule.id}>
                       <ShieldCheck size={14} />
                       {confirmingId === rule.id ? t("rules.confirming") : t("rules.confirm")}
                     </Button>
                   )}
+                  {windowHasRunOut(rule.deployments, now) && <span className="ml-auto text-xs font-medium text-amber-800">{t("rules.windowRanOut")}</span>}
                 </div>
               )}
             </Card>
@@ -853,21 +869,26 @@ function RulesContent() {
       )}
       {lifecycleCfg && lifecycleRule && <RuleLifecycleDialog rule={lifecycleRule} initial={lifecycleRule.lifecycle ?? null} config={lifecycleCfg} onClose={() => setLifecycleRule(null)} onChanged={load} />}
       {showBulk && <BulkDeployModal rules={selectedRules} onClose={() => setShowBulk(false)} onDone={() => { setSelected(new Set()); load(); }} />}
+      {deleting && (
+        <RuleDeleteDialog name={deleting.description} firewalls={deleting.deployments.map((d) => d.host_name)} keepBlocked={deleting.deployments.some((d) => !!d.revert_deadline)} onCancel={() => setDeleting(null)}
+          onChoose={(choice: RuleDeleteChoice) => { const id = deleting.id; setDeleting(null); void performDelete(id, choice); }} />
+      )}
       {review && <RuleReview rule={review.rule} mode={review.mode} onClose={() => setReview(null)} onDeployed={() => { setReview(null); load(); }} onChanged={load} onRestore={snapshot => openEditor(review.rule, false, snapshot)} />}
       {showModal && (
         <Modal title={editing ? t("rules.editDraft") : t("rules.new")} onClose={() => setShowModal(false)}>
-          <form onSubmit={handleCreate} className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+          <form onSubmit={handleCreate} onChange={() => setFormError(null)} className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+            <FormError error={formError} />
             <FieldGroup label={t("common.description")}>
               <Input
                 required
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
-                placeholder="Allow SSH from management"
+                placeholder={t("rules.descriptionPlaceholder")}
               />
             </FieldGroup>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FieldGroup label="Interface">
+              <FieldGroup label={t("natReview.field.interface")}>
                 {manualInterface || interfaceOptions.length === 0 ? (
                   <Input
                     required
@@ -974,12 +995,12 @@ function RulesContent() {
             {lifecycleCfg && (
               <LifecycleEditorSection
                 rule={editing} config={lifecycleCfg} draft={newLifecycle} onDraftChange={setNewLifecycle} seed={lifecycleSeed} action={form.action}
-                can={{ write: canWrite, deploy: canDeploy }} onChanged={load}
+                can={{ write: canWrite, deploy: canDeploy }} onChanged={load} onPendingSave={(store) => { lifecyclePending.current = store; setLifecycleDirty(store !== null); }}
               />
             )}
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FieldGroup label="Source">
+              <FieldGroup label={t("natReview.field.source")}>
                 <ComboInput
                   value={form.source_net}
                   onChange={(v) => setForm({ ...form, source_net: v })}
@@ -997,7 +1018,7 @@ function RulesContent() {
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FieldGroup label="Destination">
+              <FieldGroup label={t("natReview.field.destination")}>
                 <ComboInput
                   value={form.destination_net}
                   onChange={(v) => setForm({ ...form, destination_net: v })}
@@ -1021,6 +1042,7 @@ function RulesContent() {
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!form.log} onChange={e => setForm({ ...form, log: e.target.checked })} />{t("rules.logPackets")}</label>
               </div>
             </div>
+            <CategoryPicker kind="rule" value={form.category_ids ?? null} onChange={(next) => setForm({ ...form, category_ids: next })} categories={categories.list} failed={categories.failed} />
             <FieldGroup label={t("rules.deviceGroups")}>
               <div className="space-y-2 rounded-lg border border-slate-200 p-3">
                 {groups.length === 0 && <p className="text-sm text-slate-500">{t("rules.createGroupsHint")}</p>}
@@ -1053,12 +1075,11 @@ function RulesContent() {
               </div>
             </FieldGroup>
 
-            {formError && <p className="text-sm text-red-600">{formError}</p>}
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="ghost" onClick={() => setShowModal(false)}>
                 {t("common.cancel")}
               </Button>
-              <Button type="submit" disabled={saving || (!!editing && !session?.restored && !dirty)} loading={saving}>
+              <Button type="submit" disabled={saving || (!!editing && !session?.restored && !dirty && !lifecycleDirty)} loading={saving}>
                 {saving ? t("common.saving") : t("rules.saveDraft")}
               </Button>
             </div>

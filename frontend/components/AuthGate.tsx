@@ -10,11 +10,16 @@ import { api, ApiError } from "@/lib/api";
 import { forgetPresentationMap } from "@/lib/presentation";
 import { rememberAfterLogin } from "@/lib/wallboard";
 import { useLanguage } from "@/components/LanguageProvider";
+import { subPageTitleKey } from "@/lib/networkSubpages";
 import { APP_CODENAME, APP_VERSION } from "@/lib/version";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ReactNode, useCallback, useEffect, useState } from "react";
+import { Fragment, ReactNode, useCallback, useEffect, useState } from "react";
+import { useDiscardResetKey } from "@/lib/unsavedGuard";
 import { approvalsNavItem, blueprintsNavItem, matchesNav, navGroups, navLabelKey } from "@/components/Nav";
+import { navPermission } from "@/lib/navPermission";
+import { PageLocked } from "@/components/PageLocked";
+import { UnsavedLinkGuard } from "@/components/UnsavedGuard";
 
 /**
  * Single-role auth guard — there's exactly one protected "area" (everything
@@ -28,8 +33,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const { t } = useLanguage();
   const pathname = usePathname();
   const router = useRouter();
+  const formResetKey = useDiscardResetKey();        // changes when input was discarded on the same page: the forms below start from what is saved (R8)
   const [checked, setChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  // What the account holds, from the same answer (null: the server did not say, then no page is locked, as in the menu) and the key of its role.
+  const [rights, setRights] = useState<{ permissions: ReadonlySet<string>; role: string; roleName: string } | null>(null);
   // The check could not be made (network change, proxy restart, a 5xx): that says nothing about the session, so the browser stays where it is.
   const [unreachable, setUnreachable] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -50,6 +58,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         if (!active) return;
         setUnreachable(false);
         setAuthenticated(state.authenticated);
+        setRights(state.permissions ? { permissions: new Set(state.permissions), role: state.role ?? "", roleName: state.role_name ?? state.role ?? "" } : null);
         if (!state.authenticated) toLogin();
       })
       .catch((err) => {
@@ -74,7 +83,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
   // <title> is hoisted into <head> by React 19 and wins over the static metadata one.
   const item = [...navGroups.flatMap((g) => g.items), approvalsNavItem, blueprintsNavItem].find((i) => matchesNav(pathname, i.href));
   const pageName = item ? t(navLabelKey(item.href)) : pathname === "/login" ? t("login.signIn") : pathname === "/standby" ? t("standby.title") : pathname?.startsWith("/about") ? t("settings.about") : pathname === "/wallboard" ? t("wallboard.title") : null;
-  const title = <title>{pageName ? pageName.includes("OPNexus") ? pageName : `${pageName} · OPNexus` : "OPNexus"}</title>;
+  // A page with sub-pages names the sub-page first ("Diagnostics · DNS · OPNexus"): the title is how a screen reader announces a step between them.
+  const subKey = subPageTitleKey(pathname);
+  const fullName = pageName && subKey ? `${t(subKey)} · ${pageName}` : pageName;
+  const titleText = fullName ? (fullName.includes("OPNexus") ? fullName : `${fullName} · OPNexus`) : "OPNexus";
+  const title = <title>{titleText}</title>;
+  // document.title reads the FIRST <title> of the document, which is the static one of the metadata; the one rendered above is the second. Without this the browser
+  // (and a test that reads document.title) keeps showing "OPNexus" after a step to another page; it is set here as well, whenever the text changes.
+  useEffect(() => { document.title = titleText; }, [titleText]);
 
   if (pathname === "/login" || pathname === "/standby") return <>{title}{children}</>;
   if (checked && unreachable && !authenticated) {
@@ -90,6 +106,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     );
   }
   if (!checked || !authenticated) return null;
+  const need = navPermission(pathname ?? "");
+  const lockedBy = need && rights && !rights.permissions.has(need) ? need : null;
 
   // The wallboard (A14) is a full-screen page of its own: no menu, no search, no banners that could cover a tile. Signing in stays
   // required (the check above); only the frame is left away. Presentation mode still shows its band, and its shortcut works.
@@ -119,11 +137,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
         {t("common.skipToContent")}
       </a>
       <Nav />
+      <UnsavedLinkGuard />
       <CommandPalette />
       <main id="main-content" tabIndex={-1} className="mx-auto max-w-[120rem] px-4 py-6 outline-none sm:px-6 sm:py-8">
         <LoginInfoBanner />
         <UpdateBanner />
-        {children}
+        {/* A page the account may not open is not mounted at all: it asks the server for nothing (the menu hides it as well). */}
+        {lockedBy ? <PageLocked page={pageName ?? pathname ?? ""} permission={lockedBy} role={rights?.role ?? ""} roleName={rights?.roleName} held={rights?.permissions ?? new Set()} /> : <Fragment key={formResetKey}>{children}</Fragment>}
       </main>
       <footer className="mx-auto max-w-[120rem] px-4 pb-6 text-center text-xs text-slate-400 sm:px-6 print:hidden">
         <Link href="/about" className="touch-link hover:text-slate-500">

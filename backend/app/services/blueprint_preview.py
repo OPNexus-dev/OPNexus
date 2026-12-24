@@ -42,6 +42,9 @@ from app.models.blueprint import Blueprint, BlueprintRun
 from app.models.host import OpnsenseHost
 from app.models.ipsec_tunnel_deployment import IpsecTunnelDeployment
 from app.models.one_to_one import OneToOneRule
+from app.models.category import CategoryDeployment
+from app.models.npt import NptDeployment
+from app.models.ids_profile import IdsProfileDeployment
 from app.models.one_to_one_deployment import OneToOneDeployment
 from app.models.openvpn_instance_deployment import OpenVpnInstanceDeployment
 from app.models.outbound_nat import OutboundNatRule
@@ -54,11 +57,12 @@ from app.models.port_forward_deployment import PortForwardDeployment
 from app.models.rule import FirewallRule
 from app.models.rule_deployment import RuleDeployment
 from app.models.wireguard_tunnel_deployment import WireguardTunnelDeployment
-from app.services import (adopt_link_service, alias_deploy_service, alias_policy_service, approval_gate, approval_policy, blueprint_service, edit_version, interface_service,
+from app.services import (adopt_link_service, firewall_twin_service, alias_deploy_service, alias_policy_service, approval_gate, approval_policy, blueprint_service, edit_version, interface_service,
                           management_guard, object_adopt_service, one_to_one_deploy_service, one_to_one_policy_service, opnsense_client,
                           outbound_nat_deploy_service, outbound_nat_policy_service, policy_hierarchy_deploy_service, policy_hierarchy_service,
                           policy_service, port_forward_deploy_service, port_forward_policy_service, rule_adopt_service, rule_deploy_service,
                           rule_management_guard_service, rule_order_service, variables_service)
+from app.services import approval_registry
 from app.services.adopt_common import clean
 from app.services.host_maintenance_service import ensure_no_maintenance
 from app.services.outbound_nat_mode import host_mode
@@ -101,8 +105,8 @@ _SPECS: dict[str, _Spec] = {
 }
 
 # Every deployment table: a host is "new" when none of them holds a row for it.
-_DEPLOYMENTS = (RuleDeployment, AliasDeployment, PortForwardDeployment, OneToOneDeployment, OutboundNatDeployment, PolicyHierarchyRuleDeployment,
-                IpsecTunnelDeployment, OpenVpnInstanceDeployment, WireguardTunnelDeployment)
+_DEPLOYMENTS = (RuleDeployment, AliasDeployment, PortForwardDeployment, OneToOneDeployment, OutboundNatDeployment, PolicyHierarchyRuleDeployment, NptDeployment, CategoryDeployment,
+                IpsecTunnelDeployment, OpenVpnInstanceDeployment, WireguardTunnelDeployment, IdsProfileDeployment)
 
 
 def push_order_of(kind: str) -> int:
@@ -171,8 +175,8 @@ async def _read_live(host: OpnsenseHost, kinds: set[str]) -> _Live:
 
 # ── Variable values ──────────────────────────────────────────────────────────────────────────────────────────────
 
-_HOSTNAME_RE = re.compile(r"^(?=.*[A-Za-z])[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
-_PORT_ITEM_RE = re.compile(r"^(\d{1,5})(?:[-:](\d{1,5}))?$")
+_HOSTNAME_RE = re.compile(r"^(?=.*[A-Za-z])[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")
+_PORT_ITEM_RE = re.compile(r"^(\d{1,5})(?:[-:](\d{1,5}))?\Z")
 
 
 def _items(value: str) -> list[str]:
@@ -211,9 +215,9 @@ def value_fits_kind(kind: str | None, value: str) -> bool:
 
 # ── Aliases named in an object ───────────────────────────────────────────────────────────────────────────────────
 
-_ALIAS_TOKEN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ALIAS_TOKEN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\Z")
 _SPECIAL_TOKENS = frozenset({"any", "(self)"})
-_INTERFACE_WORD_RE = re.compile(r"^(?:lan|wan|opt\d+)(?:ip|net|_address)?$", re.IGNORECASE)
+_INTERFACE_WORD_RE = re.compile(r"^(?:lan|wan|opt\d+)(?:ip|net|_address)?\Z", re.IGNORECASE)
 
 
 def _flat(value) -> list[str]:
@@ -257,6 +261,19 @@ def _reason(code: str, **params) -> dict:
 
 def _changes(payload: dict) -> list[dict]:
     return [{"field": key, "before": None, "after": value} for key, value in payload.items()]
+
+
+def run_areas(items) -> frozenset | None:
+    """The areas (Q-1) of the objects of a run: the run is under the four-eyes duty when any of them is. None when there is nothing to judge (strict)."""
+    return approval_registry.run_areas(i["kind"] for i in items)
+
+
+async def unproven_labels(db: AsyncSession, items) -> list[str]:
+    """The objects a first run would create that nobody else has seen live (R18) AND that belong to an area under the duty: an object of an exempt
+    area needs no proof (Q-1). An object of an unknown kind is strict."""
+    settings = await approval_policy.read_settings(db)
+    return sorted({i["label"] for i in items if i["verdict"] == CREATE and not i["approved_elsewhere"]
+                   and approval_policy.covers_area(settings, approval_registry.BLUEPRINT_KIND_AREA.get(i["kind"]))})
 
 
 class _Builder:
@@ -403,40 +420,36 @@ class _Builder:
             return False
         selected = await approval_policy.selected_host_ids(self.db)
         for other in (await self.db.scalars(select(OpnsenseHost).where(OpnsenseHost.id.in_(proven)))).all():     # one read each, not one per row
-            if await approval_policy.requires(self.db, other, settings, selected):
+            if await approval_policy.requires(self.db, other, settings, selected, approval_area=approval_registry.BLUEPRINT_KIND_AREA.get(kind)):
                 return True
         return False
 
     def _against_firewall(self, kind: str, entity) -> dict:
-        """create / link / conflict: what is on the firewall under the object's name, compared field by field after the host's values are in."""
+        """create / link / conflict: what is on the firewall under the object's name, compared field by field after the host's values are in. The judgement is
+        ``firewall_twin_service.judge`` (RV30: the plain deploy of an object to a firewall that holds it already uses the same one, ``strict`` is the blueprint's)."""
         live = self.live
-        if kind == blueprint_service.HIERARCHY_RULE:
-            rows = [r for r in (live.rules or []) if not r.get("is_automatic") and clean(r.get("description")) == clean(entity.description)]
-            if rows:   # no link path exists for a hierarchy rule: a rule of the same description is never silently duplicated
-                return {"verdict": CONFLICT, "reason": _reason("exists_live", name=entity.description)}
-            return {}
         if kind == "rule":
             rows, build, identity = [r for r in (live.rules or []) if not r.get("is_automatic")], rule_adopt_service._values, "description"  # noqa: SLF001
-        else:
-            adopt = object_adopt_service.KINDS[kind]
-            rows, build, identity = {"alias": live.aliases, "port_forward": live.forwards, "one_to_one": live.binat,
-                                     "outbound_nat": live.outbound}[kind] or [], adopt.build, adopt.identity
-        wanted = adopt_link_service._norm(getattr(entity, identity))  # noqa: SLF001
-        candidates = [(row, build(row)) for row in rows]
-        candidates = [(row, values) for row, values in candidates if adopt_link_service._norm(values[identity]) == wanted]  # noqa: SLF001
-        if kind == "alias":
-            system = [row for row, _ in candidates if object_adopt_service._alias_is_system(row)]  # noqa: SLF001
-            if system:
-                return {"verdict": CONFLICT, "reason": _reason("system_alias", name=entity.name)}
-        if not candidates:
+            wanted = adopt_link_service._norm(getattr(entity, identity))  # noqa: SLF001
+            candidates = [(row, build(row)) for row in rows]
+            candidates = [(row, values) for row, values in candidates if adopt_link_service._norm(values[identity]) == wanted]  # noqa: SLF001
+            if not candidates:
+                return {}
+            if len(candidates) > 1:
+                return {"verdict": CONFLICT, "reason": _reason("ambiguous", name=str(getattr(entity, identity)), count=len(candidates))}
+            row, values = candidates[0]
+            diff = adopt_link_service.diff_fields(entity, values, self.host)
+            if diff:
+                return {"verdict": CONFLICT, "reason": _reason("differs", name=str(getattr(entity, identity)), fields=[d["field"] for d in diff]), "diff": diff}
+            return {"verdict": LINK, "reason": None, "live_uuid": clean(row.get("uuid")), "changes": []}
+        rows = {blueprint_service.HIERARCHY_RULE: live.rules, "alias": live.aliases, "port_forward": live.forwards, "one_to_one": live.binat,
+                "outbound_nat": live.outbound}[kind] or []
+        judged = firewall_twin_service.judge(kind, entity, self.host, rows, strict=True)
+        if judged["state"] == firewall_twin_service.CREATE:
             return {}
-        if len(candidates) > 1:
-            return {"verdict": CONFLICT, "reason": _reason("ambiguous", name=str(getattr(entity, identity)), count=len(candidates))}
-        row, values = candidates[0]
-        diff = adopt_link_service.diff_fields(entity, values, self.host)
-        if diff:
-            return {"verdict": CONFLICT, "reason": _reason("differs", name=str(getattr(entity, identity)), fields=[d["field"] for d in diff]), "diff": diff}
-        return {"verdict": LINK, "reason": None, "live_uuid": clean(row.get("uuid")), "changes": []}
+        if judged["state"] == firewall_twin_service.CONFLICT:
+            return {"verdict": CONFLICT, "reason": _reason(judged["code"], **judged["params"]), **({"diff": judged["diff"]} if "diff" in judged else {})}
+        return {"verdict": LINK, "reason": None, "live_uuid": judged["live_uuid"], "changes": []}
 
     # ── order ──
     async def _member_hosts(self) -> list[OpnsenseHost]:
@@ -564,8 +577,8 @@ class _Builder:
         if blueprint.hierarchy_group_id is not None and host.policy_hierarchy_group_id not in (None, blueprint.hierarchy_group_id):
             # a firewall is in at most one hierarchy group: joining the blueprint's would silently take it out of its own
             self.blockers.append({"code": ErrorCode.BLUEPRINT_HIERARCHY_GROUP_TAKEN.value, "params": {"host": host.name}})
-        unproven = sorted({i["label"] for i in items if i["verdict"] == CREATE and not i["approved_elsewhere"]})
-        if unproven and await approval_gate.initial_run_needs_proof(self.db, host):
+        unproven = await unproven_labels(self.db, items)
+        if unproven and await approval_gate.initial_run_needs_proof(self.db, host, run_areas(items)):
             # R18: a run is exempt from a request only for objects that are confirmed active elsewhere (approval_gate.initial_run)
             self.blockers.append({"code": ErrorCode.BLUEPRINT_OBJECT_NEVER_APPROVED.value,
                                   "params": {"host": host.name, "objects": ", ".join(unproven)[:300]}})

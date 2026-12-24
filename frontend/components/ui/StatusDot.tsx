@@ -8,12 +8,14 @@ const colors: Record<HostStatus, string> = {
   online: "bg-emerald-500",
   offline: "bg-red-500",
   disabled: "bg-slate-300",
+  unknown: "bg-slate-300",
 };
 
 const labelKeys: Record<HostStatus, string> = {
   online: "common.statusOnline",
   offline: "common.statusOffline",
   disabled: "common.statusDisabled",
+  unknown: "common.statusUnknown",
 };
 
 export function StatusDot({ status }: { status: HostStatus }) {

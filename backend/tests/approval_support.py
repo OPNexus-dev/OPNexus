@@ -13,13 +13,14 @@ ADMIN_PERMISSIONS = permissions.ALL
 OPERATOR_PERMISSIONS = permissions.builtin_permissions("operator", operators_may_deploy=True)
 
 
-async def set_mode(mode="all", *, applies_to="everyone", host_ids=(), allow_self_approval=False, expiry_hours=72):
+async def set_mode(mode="all", *, applies_to="everyone", host_ids=(), allow_self_approval=False, expiry_hours=72, exempt_areas=()):
     async with SessionLocal() as db:
         row = await db.get(ApprovalSettings, SINGLETON_ID)
         if row is None:
             row = ApprovalSettings(id=SINGLETON_ID)
             db.add(row)
         row.mode, row.applies_to, row.allow_self_approval, row.expiry_hours = mode, applies_to, allow_self_approval, expiry_hours
+        row.exempt_areas = sorted(exempt_areas)       # Q-1: the areas that are NOT under the duty (empty: all of them)
         await db.execute(ApprovalHost.__table__.delete())
         for host_id in host_ids:
             db.add(ApprovalHost(host_id=uuid.UUID(str(host_id))))
@@ -62,7 +63,7 @@ def caller(user_id, held=ADMIN_PERMISSIONS, claim=None, actor="tester"):
 
 # ── One object of every kind the register knows ──────────────────────────────────────────────────────────────────
 
-DEPLOY_KEYS = {"rule": "rules.deploy", "alias": "aliases.deploy", "port_forward": "port_forward.deploy", "one_to_one": "one_to_one.deploy",
+DEPLOY_KEYS = {"rule": "rules.deploy", "alias": "aliases.deploy", "port_forward": "port_forward.deploy", "one_to_one": "one_to_one.deploy", "npt": "npt.deploy", "category": "categories.deploy",
                "outbound_nat": "outbound_nat.deploy", "hierarchy_rule": "hierarchy.deploy", "ipsec": "ipsec.deploy", "openvpn": "openvpn.deploy",
                "wireguard": "wireguard.deploy"}
 PUSH_KEYS = {"certificate": "certificates.push", "acme_account": "acme_accounts.push", "acme_request": "acme_requests.push"}
@@ -77,9 +78,9 @@ def mock_firewalls(respx_mock):
 
 
 async def make_world(client, respx_mock, host_name="fw1") -> dict:
-    """A firewall, one central object of each of the nine deployable kinds targeting it, one certificate, one ACME account and request."""
-    from tests import test_acme, test_aliases, test_certificates, test_ipsec, test_one_to_one, test_openvpn, test_outbound_nat, test_policy_hierarchy
-    from tests import test_port_forward, test_rules, test_wireguard
+    """A firewall, one central object of each of the eleven deployable kinds targeting it, one certificate, one ACME account and request."""
+    from tests import test_acme, test_aliases, test_categories, test_certificates, test_ipsec, test_npt, test_one_to_one, test_openvpn, test_outbound_nat, test_policy_hierarchy
+    from tests import test_ids_profiles, test_port_forward, test_rules, test_wireguard
     mock_firewalls(respx_mock)
     host = await test_rules._create_host(client, host_name, f"https://{host_name}.test")
     ids = [host["id"]]
@@ -94,10 +95,13 @@ async def make_world(client, respx_mock, host_name="fw1") -> dict:
     world["alias"] = await post("/api/aliases", test_aliases._alias_payload(ids))
     world["port_forward"] = await post("/api/port-forward", test_port_forward._pf_payload(ids))
     world["one_to_one"] = await post("/api/one-to-one", test_one_to_one._nat_payload(ids))
+    world["npt"] = await post("/api/npt", test_npt._npt_payload(ids))
+    world["category"] = await post("/api/categories", test_categories._category_payload(ids))
     world["outbound_nat"] = await post("/api/outbound-nat", test_outbound_nat._nat_payload(ids))
     world["ipsec"] = await post("/api/ipsec/tunnels", test_ipsec._tunnel_payload(ids))
     world["openvpn"] = await post("/api/openvpn/instances", test_openvpn._instance_payload(ids))
     world["wireguard"] = await post("/api/wireguard/tunnels", test_wireguard._tunnel_payload(ids))
+    world["ids_profile"] = await post("/api/ids/profiles", test_ids_profiles._profile(ids))
     group = await test_policy_hierarchy._create_group(client, "Root")
     world["hierarchy_group"] = group["id"]
     world["hierarchy_host"] = await test_policy_hierarchy._create_host_in_group(client, f"{host_name}-h", f"https://{host_name}-h.test", group["id"])

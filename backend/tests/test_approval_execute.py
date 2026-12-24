@@ -95,7 +95,7 @@ async def test_the_detail_of_an_executed_request_follows_the_confirmation_window
     after = (await client.get(f"/api/approvals/{made['id']}")).json()
     assert after["result"]["summary"]["deployments"][0]["status"] == "success"
     assert after["result"]["status_code"] == 200                                  # the rest of the stored result is untouched
-    assert (await row_of(made["id"])).result["summary"]["deployments"][0]["status"] == "pending"   # the row keeps what was written
+    assert (await row_of(made["id"])).result["summary"]["deployments"][0]["status"] == "success"   # RV23: what the read found out is kept (the rest stays as written)
 
 
 @pytest.mark.asyncio
@@ -171,6 +171,15 @@ def _response(status: int, body=None) -> httpx.Response:
 ])
 def test_the_answer_of_the_endpoint_decides_the_state_of_the_request(status, body, expected):
     assert executor.classify(_response(status, body)).status == expected
+
+
+def test_the_result_of_an_approved_baseline_fix_carries_the_fix_id_so_it_can_be_confirmed():
+    """live test C, finding 10: the id of the fix was only in the audit entry."""
+    body = {"fix_id": "7c2f6a52-0d0f-4c37-9a3a-111111111111", "status": "ok", "results": [{"id": "a1", "kind": "alias", "title": "x", "status": "pending", "deployment_id": "d"}],
+            "failed": None, "needs_confirmation": True, "revert_deadline": "2026-12-19T20:00:00+00:00"}
+    out = executor.summarise(body)
+    assert out["fix_id"] == body["fix_id"] and out["needs_confirmation"] is True and out["revert_deadline"] == body["revert_deadline"]
+    assert out["results"] == [{"status": "pending"}] and "deployment_id" not in str(out)
 
 
 def test_the_retryable_refusals_are_exactly_the_documented_ones():
@@ -680,3 +689,142 @@ async def test_the_roll_out_finishes_and_is_recorded_when_the_browser_goes_away(
         await asyncio.sleep(0.1)
     assert (await row_of(made["id"])).status == "executed"
     assert [d.status for d in await _deployments(world["rule"])] == ["pending"]
+
+
+# ── RV21a C1/C2: an object created by the roll-out is gone from the deployments after the automatic revert ──────────────────────────
+
+@pytest.mark.asyncio
+async def test_a_created_object_taken_back_by_the_window_reads_as_reverted_in_the_detail_and_in_the_list(client, op, world, respx_mock):
+    """The rollback of a CREATED object deletes its deployment row (nothing to go back to). The stored result still says "pending"; both reads must say "reverted"."""
+    mock_deploy(respx_mock, world["base_url"])
+    made = await _asked(client, op, world)
+    assert (await client.post(f"/api/approvals/{made['id']}/approve", json={})).status_code == 200
+    listed = [r for r in (await client.get("/api/approvals")).json() if r["id"] == made["id"]][0]
+    assert listed["result"]["summary"]["deployments"][0]["status"] == "pending"           # window still open: pending in both
+    async with SessionLocal() as db:                                                       # what rule_deploy_service.revert_deployment does for a created rule
+        for dep in await _deployments(world["rule"]):
+            await db.delete(await db.get(RuleDeployment, dep.id))
+        await db.commit()
+    detail = (await client.get(f"/api/approvals/{made['id']}")).json()
+    assert detail["result"]["summary"]["deployments"][0]["status"] == "reverted" and detail["result"]["summary"]["deployments"][0]["revert_deadline"] is None
+    listed = [r for r in (await client.get("/api/approvals")).json() if r["id"] == made["id"]][0]
+    assert listed["result"]["summary"]["deployments"][0]["status"] == "reverted"
+    assert (await row_of(made["id"])).result["summary"]["deployments"][0]["status"] == "reverted"     # RV23: what the read found out is kept
+
+
+async def _remove_rule(rule_id):
+    from app.models.rule import FirewallRule
+    async with SessionLocal() as db:
+        await db.execute(RuleDeployment.__table__.delete().where(RuleDeployment.rule_id == uuid.UUID(rule_id)))
+        await db.delete(await db.get(FirewallRule, uuid.UUID(rule_id)))
+        await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_taken_back_request_stays_taken_back_when_the_object_is_deleted_afterwards(client, op, world, respx_mock):
+    """RV23 (RV22 B-1): roll out a new object, the window runs out, delete the object: the request must not turn back into "Rolled out"."""
+    mock_deploy(respx_mock, world["base_url"])
+    made = await _asked(client, op, world)
+    assert (await client.post(f"/api/approvals/{made['id']}/approve", json={})).status_code == 200
+    async with SessionLocal() as db:                       # the revert of a created rule: deployment rows gone
+        for dep in await _deployments(world["rule"]):
+            await db.delete(await db.get(RuleDeployment, dep.id))
+        await db.commit()
+    # the sweep (leader loop) settles the request while the rule still exists, no person has to look at it
+    from app.services import approval_service
+    async with SessionLocal() as db:
+        await approval_service.sweep(db, force=True)
+    assert (await row_of(made["id"])).result["summary"]["deployments"][0]["status"] == "reverted"
+    await _remove_rule(world["rule"])
+    detail = (await client.get(f"/api/approvals/{made['id']}")).json()
+    assert detail["result"]["summary"]["deployments"][0]["status"] == "reverted"
+    listed = [r for r in (await client.get("/api/approvals")).json() if r["id"] == made["id"]][0]
+    assert listed["result"]["summary"]["deployments"][0]["status"] == "reverted"
+
+
+@pytest.mark.asyncio
+async def test_a_taken_back_request_stays_taken_back_when_the_object_is_deleted_right_after_the_revert_without_any_read_or_sweep(client, op, world, respx_mock):
+    """RV25 (RV24 B-1): the automatic revert is recorded in the audit log; the object is deleted at once, nobody read the request and no sweep ran: the first read
+    afterwards finds the object gone and must still say "taken back" (from the audit entry of the revert), and keeps it."""
+    mock_deploy(respx_mock, world["base_url"])
+    made = await _asked(client, op, world)
+    assert (await client.post(f"/api/approvals/{made['id']}/approve", json={})).status_code == 200
+    async with SessionLocal() as db:                       # the automatic revert of a created rule: deployment rows gone, written as a "rollback" entry
+        for dep in await _deployments(world["rule"]):
+            await db.delete(await db.get(RuleDeployment, dep.id))
+        await db.commit()
+    await _remove_rule(world["rule"])                      # no read, no sweep in between
+    assert (await row_of(made["id"])).result["summary"]["deployments"][0]["status"] == "pending"
+    detail = (await client.get(f"/api/approvals/{made['id']}")).json()
+    assert detail["result"]["summary"]["deployments"][0]["status"] == "reverted" and detail["result"]["summary"]["deployments"][0]["revert_deadline"] is None
+    listed = [r for r in (await client.get("/api/approvals")).json() if r["id"] == made["id"]][0]
+    assert listed["result"]["summary"]["deployments"][0]["status"] == "reverted"
+    assert (await row_of(made["id"])).result["summary"]["deployments"][0]["status"] == "reverted"
+
+
+@pytest.mark.asyncio
+async def test_a_delete_of_the_object_is_no_evidence_of_a_take_back(client, op, world, respx_mock):
+    """The audit entries of a DELETE (action "delete") must not count: only the revert (action "rollback") does."""
+    from app.services import audit_service
+    mock_deploy(respx_mock, world["base_url"])
+    made = await _asked(client, op, world)
+    assert (await client.post(f"/api/approvals/{made['id']}/approve", json={})).status_code == 200
+    token = audit_service.context.set({"actor": "someone", "id": str(uuid.uuid4()), "action": "delete"})
+    try:
+        async with SessionLocal() as db:
+            for dep in await _deployments(world["rule"]):
+                await db.delete(await db.get(RuleDeployment, dep.id))
+            await db.commit()
+    finally:
+        audit_service.context.reset(token)
+    await _remove_rule(world["rule"])
+    detail = (await client.get(f"/api/approvals/{made['id']}")).json()
+    assert detail["result"]["summary"]["deployments"][0]["status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_the_detail_says_when_the_object_of_the_request_is_gone(client, op, world, respx_mock):
+    """RV27 F-1: the page offers "Open the object" only while the object exists; the flag comes from the detail (a deleted rule -> object_gone)."""
+    mock_deploy(respx_mock, world["base_url"])
+    made = await _asked(client, op, world)
+    assert (await client.post(f"/api/approvals/{made['id']}/approve", json={})).status_code == 200
+    assert (await client.get(f"/api/approvals/{made['id']}")).json()["object_gone"] is False
+    await _remove_rule(world["rule"])
+    assert (await client.get(f"/api/approvals/{made['id']}")).json()["object_gone"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_read_after_the_object_is_gone_keeps_the_stored_result_untouched(client, op, world, respx_mock):
+    """An object that cannot be looked up is not guessed at: a still pending entry stays as stored (it may have been confirmed)."""
+    mock_deploy(respx_mock, world["base_url"])
+    made = await _asked(client, op, world)
+    assert (await client.post(f"/api/approvals/{made['id']}/approve", json={})).status_code == 200
+    await _remove_rule(world["rule"])
+    detail = (await client.get(f"/api/approvals/{made['id']}")).json()
+    assert detail["result"]["summary"]["deployments"][0]["status"] == "pending"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["rule", "alias", "port_forward", "one_to_one", "npt", "outbound_nat", "category", "hierarchy_rule"])
+async def test_every_policy_kind_keeps_deployment_rows_so_a_missing_row_means_taken_back(kind, monkeypatch):
+    from types import SimpleNamespace
+    from app.services import approval_registry as registry, approval_service as service
+    model = registry._resolve(registry.KINDS[kind].model)
+    assert hasattr(model, "deployments"), f"{kind}: no deployments relation, current_result could not tell a taken-back change"
+    entry = {"host_id": "h1", "host_name": "fw", "status": "pending", "revert_deadline": "2026-12-22T10:00:00+00:00"}
+    row = SimpleNamespace(status="executed", result={"summary": {"deployments": [dict(entry)]}})
+    async def targets(db, r, secret):
+        return None, [SimpleNamespace(obj=SimpleNamespace(deployments=[]))]
+    monkeypatch.setattr(service, "_row_targets", targets)
+    out = await service.current_result(None, row)
+    assert out["summary"]["deployments"][0]["status"] == "reverted"
+    # an object that still has its row stays as the row says; an object without deployment rows at all (a firewall) is not guessed at
+    live = SimpleNamespace(host_id="h1", status="pending", revert_deadline=None, message=None)
+    async def kept(db, r, secret):
+        return None, [SimpleNamespace(obj=SimpleNamespace(deployments=[live]))]
+    monkeypatch.setattr(service, "_row_targets", kept)
+    assert (await service.current_result(None, row))["summary"]["deployments"][0]["status"] == "pending"
+    async def host(db, r, secret):
+        return None, [SimpleNamespace(obj=SimpleNamespace())]
+    monkeypatch.setattr(service, "_row_targets", host)
+    assert (await service.current_result(None, row))["summary"]["deployments"][0]["status"] == "pending"

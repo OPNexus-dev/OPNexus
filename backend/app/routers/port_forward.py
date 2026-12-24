@@ -11,7 +11,7 @@ from app.database import get_db
 from app.services import approval_gate
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, PortForwardRevision
-from app.services import checked_deploy, rule_management_guard_service, variables_service
+from app.services import checked_deploy, firewall_twin_service, rule_management_guard_service, variables_service
 from app.services.policy_service import effective_hosts, policy_lock, ensure_editable
 from app.services.port_forward_policy_service import PORT_FORWARD_FIELDS, snapshot, revision, preview, workflow
 from app.models.port_forward import PortForwardRule
@@ -127,6 +127,14 @@ async def port_forward_management_check(rule_id: uuid.UUID, db: AsyncSession = D
     rule = await _load_rule(db, rule_id)
     hosts = variables_service.applicable_hosts(_payload_for, rule, [h for h in effective_hosts(rule) if h.enabled])
     return await rule_management_guard_service.check_port_forward(db, rule, hosts)
+
+
+@router.get("/{rule_id}/firewall-twins")
+async def port_forward_firewall_twins(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Read-only hint next to the preview (RV30): the targets that have no deployment of this rule yet but hold the same rule already (it will be linked, not written a second time). Reads the firewalls, writes nothing."""
+    rule = await _load_rule(db, rule_id)
+    hosts = variables_service.applicable_hosts(_payload_for, rule, [h for h in effective_hosts(rule) if h.enabled])
+    return await firewall_twin_service.twins("port_forward", rule, hosts)
 
 
 @router.post("/{rule_id}/confirm", response_model=PortForwardRead)

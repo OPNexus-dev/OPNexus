@@ -124,7 +124,7 @@ async def test_a_name_instead_of_a_network_is_unclear_and_unclear_needs_the_ackn
     _mock_fw(respx_mock)
     _own(monkeypatch)
     host = await _create_host(client, "fw-a", FW)
-    tunnel = await _ipsec_tunnel(client, host["id"], remote="BRANCH_NETS")
+    tunnel = await _ipsec_tunnel(client, host["id"], remote="{{BRANCH_NETS}}")
     hint = (await client.get(f"/api/ipsec/tunnels/{tunnel['id']}/management-check")).json()
     assert hint["risk"] == "unknown" and hint["hosts"][0]["findings"][0]["reason"] == "unreadable_network"
     refused = await client.post(f"/api/ipsec/tunnels/{tunnel['id']}/deploy", json={"preview_token": await _token(client, "ipsec/tunnels", tunnel)})

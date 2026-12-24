@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import de from "@/lib/i18n/de.json";
 import { RETRY_CODES } from "@/lib/approvalView";
 import { translate, translateReasonParams, translateServerParams } from "@/lib/i18n";
-import { riskParams, valueLabel } from "@/lib/networkPreview";
+import { choiceLabel, riskParams, valueLabel } from "@/lib/networkPreview";
 
 const say = (language: "en" | "de", key: string, params?: Record<string, string>) => translate(language, key, params);
 const tIn = (language: "en" | "de") => (key: string, params?: Record<string, string>) => say(language, key, params);
@@ -71,5 +71,19 @@ describe("NETWORK_ACK_STALE (Q7-03)", () => {
 
   it("puts the request of an approval back to open: nothing was written before the refusal", () => {
     expect(RETRY_CODES).toContain("NETWORK_ACK_STALE");
+  });
+});
+
+describe("choiceLabel: a value of a select in the words of the form (RV38)", () => {
+  const template = { interface: { options: [{ value: "wan", label: "WAN" }] }, mode: { options: [{ value: "ipalias", label: "IP Alias" }] }, network: { options: null } };
+  it("the label of the choice; null for an empty value, an unknown value, a field without choices and no template", () => {
+    expect(choiceLabel(tIn("en"), template, "interface", "wan")).toBe("WAN");
+    expect(choiceLabel(tIn("en"), template, "mode", "ipalias")).toBe("IP Alias");
+    expect(choiceLabel(tIn("en"), template, "mode", "carp")).toBeNull();
+    expect(choiceLabel(tIn("en"), template, "mode", "")).toBeNull();
+    expect(choiceLabel(tIn("en"), template, "mode", null)).toBeNull();
+    expect(choiceLabel(tIn("en"), template, "network", "x")).toBeNull();
+    expect(choiceLabel(tIn("en"), template, "other", "x")).toBeNull();
+    expect(choiceLabel(tIn("en"), null, "mode", "ipalias")).toBeNull();
   });
 });

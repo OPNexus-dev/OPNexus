@@ -7,6 +7,9 @@
 import { useLanguage } from "@/components/LanguageProvider";
 import { Badge, BadgeTone } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { ScrollRow } from "@/components/ui/ScrollRow";
+import { InfoTip } from "@/components/ui/Tooltip";
 import { api } from "@/lib/api";
 import { DnsLocalData, DnsUpstream, DnsUpstreams } from "@/lib/dnsDiag";
 import { HostDns } from "@/lib/dns";
@@ -39,7 +42,10 @@ function Upstreams({ hostId, active, failed, reloadKey }: { hostId: string; acti
   }, [hostId, active, reloadKey]);
   return (
     <div data-testid="dns-upstreams">
-      <h3 className="px-5 pt-3 text-sm font-medium text-slate-700">{t("network.dns.live.upstreams.title")}</h3>
+      <h3 className="px-5 pt-3 text-sm font-medium text-slate-700">
+        {t("network.dns.live.upstreams.title")}
+        <InfoTip text={t("network.dns.live.upstreams.hint")} size={13} className="ml-1 align-middle" />
+      </h3>
       {error && (
         <p role="alert" className="px-5 py-2 text-sm text-slate-700" data-testid="dns-upstreams-error">
           {error}
@@ -50,7 +56,8 @@ function Upstreams({ hostId, active, failed, reloadKey }: { hostId: string; acti
       {data?.status === "none" && <p className="px-5 py-2 text-sm text-slate-600">{t("network.dns.live.upstreams.none")}</p>}
       {data?.status === "unavailable" && <p className="px-5 py-2 text-sm text-slate-700">{t("network.dns.live.upstreams.unavailable")}</p>}
       {data?.status === "ok" && (
-        <div className="overflow-x-auto" data-testid="dns-upstreams-scroll">
+        <div data-testid="dns-upstreams-scroll">
+        <ScrollRow layout="block" label={t("network.dns.live.upstreams.title")} fadeFrom="from-[rgb(var(--surface))]">
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-xs text-slate-500">
@@ -77,9 +84,9 @@ function Upstreams({ hostId, active, failed, reloadKey }: { hostId: string; acti
             ))}
           </tbody>
         </table>
+        </ScrollRow>
         </div>
       )}
-      <p className="px-5 pb-2 pt-1 text-xs text-slate-500">{t("network.dns.live.upstreams.hint")}</p>
     </div>
   );
 }
@@ -104,8 +111,10 @@ function LocalData({ hostId }: { hostId: string }) {
   };
   return (
     <div data-testid="dns-localdata">
-      <h3 className="px-5 pt-3 text-sm font-medium text-slate-700">{t("network.dns.live.local.title")}</h3>
-      <p className="px-5 pt-1 text-xs text-slate-500">{t("network.dns.live.local.hint")}</p>
+      <h3 className="px-5 pt-3 text-sm font-medium text-slate-700">
+        {t("network.dns.live.local.title")}
+        <InfoTip text={t("network.dns.live.local.hint")} size={13} className="ml-1 align-middle" />
+      </h3>
       <form
         className="flex flex-wrap items-center gap-2 px-5 py-2"
         onSubmit={(e) => {
@@ -160,12 +169,12 @@ export function DnsLiveDiag({ network, dns, reloadKey }: DnsLiveDiagProps) {
   const failed = dns !== null && dns.error != null;       // the inventory could not be read: say so, do not wait for it
   const ready = dns !== null && !failed;
   return (
-    <section data-testid="dns-live-diag">
+    <Card id="dns-live-diag" data-testid="dns-live-diag" className="mb-4 scroll-mt-4 overflow-hidden">
       <div className="border-b border-slate-200 px-5 py-3">
         <h2 className="text-sm font-semibold text-slate-700">{t("network.dns.live.title")}</h2>
       </div>
       <Upstreams hostId={network.host_id} active={ready} failed={failed} reloadKey={reloadKey} />
       {mayReadNames && <LocalData key={network.host_id} hostId={network.host_id} />}
-    </section>
+    </Card>
   );
 }

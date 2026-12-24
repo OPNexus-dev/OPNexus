@@ -127,6 +127,7 @@ class NetworkBatchResult(BaseModel):
     status: Literal["applied", "unverified", "saved"]
     batch_id: str
     backup_id: str
+    event_id: str | None = None                                 # RV30: the history entry (the end entry of the batch): what the result dialog passes as `undo_of`
     created: dict[str, str] = Field(default_factory=dict)       # row index -> uuid of the object the row added
     rows: list[dict[str, Any]] = []                             # per written row: index, kind, action, uuid, verified, mismatches
     apply: dict[str, str] = Field(default_factory=dict)         # service -> ok (deferred: "deferred", the apply is still to come)

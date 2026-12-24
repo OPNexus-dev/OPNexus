@@ -190,13 +190,15 @@ async def test_reassert_brackets_existing_mvc_rules_with_pre_and_post(client, re
         {"uuid": "manual-uuid", "prio_group": "4lan", "sort_order": 10},
         {"uuid": "pre-uuid", "prio_group": "4lan", "sort_order": 20},
     ]})
-    # Every deploy reads the firewall twice: first the management check before the push (R12; it cannot finish here, the
+    # Every deploy reads the firewall three times (RV30: a first deploy looks for the same rule first): first the management check before the push (R12; it cannot finish here, the
     # other pages of the picture are not mocked, but the read is made), then the ordering after it.
     respx_mock.get("https://fw1.test/api/firewall/filter/searchRule", params={"rowCount": -1}).mock(
         side_effect=[
             httpx.Response(200, json={"rows": []}),     # management check of the first deploy
+            httpx.Response(200, json={"rows": []}),     # RV30: the look for an identical rule of this description (first deploy to the firewall)
             first_picture,                              # ordering after the first deploy
             httpx.Response(200, json={"rows": []}),     # management check of the second deploy
+            httpx.Response(200, json={"rows": []}),     # RV30: the same look before the second rule is rolled out
             second_picture,                             # ordering after the second deploy
         ]
     )
