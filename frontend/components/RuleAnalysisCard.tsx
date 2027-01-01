@@ -93,7 +93,7 @@ function RuleBlock({ rule, host }: { rule: AnalysisRule; host: string }) {
       <div className="mt-2">
         {rule.editable ? (
           <Tooltip content={t("analysis.result.rulesLinkHint", { id, host })}>
-            <Link href="/rules?tab=live" className="inline-flex items-center gap-1 text-sm font-medium text-brand-600 underline">
+            <Link href="/rules/live" className="inline-flex items-center gap-1 text-sm font-medium text-brand-600 underline">
               <ExternalLink size={14} aria-hidden="true" />
               {t("analysis.result.rulesLink")}
             </Link>

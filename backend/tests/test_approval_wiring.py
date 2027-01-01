@@ -66,8 +66,8 @@ def test_every_call_names_a_key_of_the_register_and_every_key_has_exactly_one_ca
 def test_the_gate_is_only_called_from_the_routers():
     assert {c["file"] for c in CALLS} <= {f"routers/{name}.py" for name in (
         "rules", "aliases", "port_forward", "one_to_one", "npt", "categories", "outbound_nat", "policy_hierarchy", "rule_order", "ipsec", "openvpn", "wireguard",
-        "certificates", "network", "network_batch", "ha_sync", "dhcp_lease_delete", "plugin_jobs", "ids_profiles", "ids_rollouts", "setting_rollouts", "baseline_fix", "fw_groups", "fw_accounts")}
-    assert len({c["file"] for c in CALLS}) == 24                                      # IDS/IPS profiles (1.47 B-3), the twelve routers of DESIGN-APPROVAL 5.4, NPTv6 (1.47 B-6), categories (1.47 B-1a), the batch change (1.44 P2-06), the sync trigger (1.45 K3) and forgetting a lease (1.46 K6)
+        "certificates", "network", "network_batch", "ha_sync", "dhcp_lease_delete", "plugin_jobs", "ids_profiles", "ids_rollouts", "setting_rollouts", "baseline_fix", "fw_groups", "fw_accounts", "guarded_change")}
+    assert len({c["file"] for c in CALLS}) == 25                                      # IDS/IPS profiles (1.47 B-3), the twelve routers of DESIGN-APPROVAL 5.4, NPTv6 (1.47 B-6), categories (1.47 B-1a), the batch change (1.44 P2-06), the sync trigger (1.45 K3) forgetting a lease (1.46 K6) and Guarded Change
 
 
 @pytest.mark.parametrize("key", sorted(registry.BY_KEY))
@@ -86,7 +86,7 @@ def test_the_arguments_fit_the_route(key):
     assert len(call.args) == 3 and isinstance(call.args[2], (ast.Name, ast.Await, ast.Call)), key
     names = BY_KEY[key]["kwargs"]
     assert ("host" in names) == (route.action in registry.HOST_ACTIONS), (key, names)               # exactly the removes (the revoking of a key and the undo of an IDS roll-out) name the firewall they act on
-    assert ("payload" in names) == (route.kind in ("network", "network_batch", "rule_order", "ha_sync", "dhcp_lease", "plugin_job", "ids_profile", "ids_rollout", "setting_rollout", "baseline_fix")
+    assert ("payload" in names) == (route.kind in ("network", "network_batch", "rule_order", "ha_sync", "dhcp_lease", "plugin_job", "ids_profile", "ids_rollout", "setting_rollout", "baseline_fix", "guarded_change")
                                     or (route.kind in registry.ACCOUNT_KINDS and route.action != "remove")), (key, names)
     assert names <= {"host", "payload"}
     for keyword in call.keywords:
@@ -95,9 +95,9 @@ def test_the_arguments_fit_the_route(key):
             assert (isinstance(keyword.value, ast.Attribute) and keyword.value.attr == "host") or (route.kind in registry.ACCOUNT_KINDS and isinstance(keyword.value, ast.Name) and keyword.value.id == "host")
         else:
             assert isinstance(keyword.value, ast.Name) and keyword.value.id in (("payload", "body") if route.kind in registry.ACCOUNT_KINDS else ("payload",))
-    if route.kind not in ("network", "network_batch", "rule_order", "ha_sync", "dhcp_lease", "baseline_fix", *registry.ACCOUNT_KINDS) and not route.bulk:
+    if route.kind not in (*registry.HOST_KINDS, *registry.ACCOUNT_KINDS) and not route.bulk:
         assert isinstance(call.args[2], ast.Name) and call.args[2].id in ("rule", "alias", "category", "tunnel", "instance", "group", "cert", "account", "req", "job", "profile"), key
-    if route.kind in ("network", "network_batch", "rule_order", "ha_sync", "dhcp_lease", "baseline_fix"):
+    if route.kind in registry.HOST_KINDS:
         assert isinstance(call.args[2], ast.Name) and call.args[2].id == "host"
 
 
@@ -131,7 +131,7 @@ def test_nothing_that_writes_to_a_firewall_stands_after_a_missing_gate(key):
     if key == "fw_accounts.secret_ticket":
         assert "create_ticket" in names                                                         # a ticket writes only its own row: it is the permission, the write comes later and holds the ticket
         return
-    assert any(WRITES.match(n) or n in ("push_to_host", "_refuse_unacknowledged_removal", "execute", "execute_leased", "move_rule", "reassert_group_ordering", "start_job", "undo_deployment") for n in names), (key, names)
+    assert any(WRITES.match(n) or n in ("push_to_host", "_refuse_unacknowledged_removal", "execute", "execute_leased", "move_rule", "reassert_group_ordering", "start_job", "undo_deployment", "create_operation") for n in names), (key, names)
 
 
 def test_both_rule_deploys_go_through_the_shared_helper():

@@ -511,3 +511,21 @@ def test_gateway_never_loads_the_database_layer():
             "print(bad); sys.exit(1 if bad else 0)")
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.asyncio
+async def test_redeem_reports_the_address_the_proxy_appended(setup, monkeypatch):
+    """Security review 2026-11-28, OPX-02: the left entries of X-Forwarded-For are the client's own words."""
+    seen = []
+    real = setup["gateway"].backend.redeem
+
+    async def spy(ticket_hash, session_hash, slot, client_ip):
+        seen.append(client_ip)
+        return await real(ticket_hash, session_hash, slot, client_ip)
+
+    monkeypatch.setattr(setup["gateway"].backend, "redeem", spy)
+    ticket, slot = await _ticket(setup)
+    resp = await setup["browser"].get(f"/__onx/redeem?t={ticket}", headers={
+        "X-Onx-Slot": str(slot), "Sec-Fetch-Site": "same-site", "Cookie": _opnexus_cookie(setup), "X-Forwarded-For": "203.0.113.66, 192.0.2.7"})
+    assert resp.status_code == 200, resp.text
+    assert seen == ["192.0.2.7"]

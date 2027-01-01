@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadError } from "@/components/ui/LoadError";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { InfoTip } from "@/components/ui/Tooltip";
@@ -12,8 +13,10 @@ import { useToast } from "@/components/ui/Toast";
 import { api, ComplianceFinding, ComplianceHost, RuleHit, Severity } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
 import { securityFixHref } from "@/lib/dnsSecurityFix";
+import { findingLink } from "@/lib/securityLinks";
+import { mayRead } from "@/lib/mayRead";
 import { useReadOnly, useReadOnlyFor } from "@/lib/useReadOnly";
-import { ArrowRight, CheckCircle2, CircleHelp, FileText, Info, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
+import { ArrowRight, CheckCircle2, CircleHelp, ExternalLink, FileText, Info, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -37,6 +40,7 @@ export default function SecurityPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<ComplianceHost | null>(null);
   const [hits, setHits] = useState<RuleHit[]>([]);
+  const [addresses, setAddresses] = useState<Record<string, string>>({});   // host id -> address of its web interface, for the links to the firewall
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,6 +57,10 @@ export default function SecurityPage() {
 
   useEffect(() => {
     load();
+    // Without the right to read hosts (or if this fails) the links to the firewall itself are left out; the findings stay.
+    (async () => {
+      if (await mayRead("hosts.read")) setAddresses(Object.fromEntries((await api.listHosts()).map((h) => [h.id, h.base_url])));
+    })().catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -102,9 +110,9 @@ export default function SecurityPage() {
         }
       />
 
-      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && <LoadError message={error} onRetry={() => void load()} />}
 
-      {hosts === null && <Skeleton className="h-24 w-full" />}
+      {hosts === null && !error && <Skeleton className="h-24 w-full" />}
       {hosts?.length === 0 && <EmptyState icon={ShieldAlert} title={t("security.noHosts")} description={t("security.noHostsHint")} />}
 
       {hosts && hosts.length > 0 && (
@@ -152,7 +160,7 @@ export default function SecurityPage() {
           {!detail.error && findings.length === 0 && <p className="px-5 py-6 text-sm text-slate-500">{t("security.neverChecked")}</p>}
           <ul className="divide-y divide-slate-100">
             {findings.map((finding) => (
-              <FindingRow key={finding.id} finding={finding} hostId={detail.host_id} />
+              <FindingRow key={finding.id} finding={finding} hostId={detail.host_id} baseUrl={addresses[detail.host_id] ?? null} />
             ))}
           </ul>
         </Card>
@@ -187,7 +195,7 @@ export default function SecurityPage() {
 // Findings about the rule set itself: the cleanup list shows which rules and how sure that is.
 const CLEANUP_FINDINGS = new Set(["rules_unused", "rules_shadowed", "rules_duplicate"]);
 
-function FindingRow({ finding, hostId }: { finding: ComplianceFinding; hostId: string }) {
+function FindingRow({ finding, hostId, baseUrl }: { finding: ComplianceFinding; hostId: string; baseUrl: string | null }) {
   const { t } = useLanguage();
   const failed = finding.passed === false;
   // A note (severity "info") is a suggestion, not an error: neutral icon instead of the red cross.
@@ -196,6 +204,7 @@ function FindingRow({ finding, hostId }: { finding: ComplianceFinding; hostId: s
   const color = finding.passed === null || note ? "text-slate-400" : failed ? "text-red-600" : "text-emerald-600";
   const readOnlyForDns = useReadOnlyFor("hosts.prepare", "hosts.operate");
   const fixHref = failed && !readOnlyForDns ? securityFixHref(finding.id, hostId) : null;
+  const link = failed ? findingLink(finding.id, hostId, baseUrl) : null;
   const { examples = [], count = 0, reason, protocol, age_days } = finding.params;
   const vars = { count, reason: reason ? t(`security.reason.${reason}`) : "", protocol: protocol ?? "", days: age_days ?? "" };
   return (
@@ -221,8 +230,19 @@ function FindingRow({ finding, hostId }: { finding: ComplianceFinding; hostId: s
             <ArrowRight size={14} aria-hidden="true" />
           </Link>
         )}
+        {link && (link.external ? (
+          <a href={link.href} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-sm text-brand-600 hover:underline" data-testid={`go-${finding.id}`}>
+            {t(link.labelKey)}
+            <ExternalLink size={13} aria-hidden="true" />
+          </a>
+        ) : (
+          <Link href={link.href} className="mt-1 inline-flex items-center gap-1 text-sm text-brand-600 hover:underline" data-testid={`go-${finding.id}`}>
+            {t(link.labelKey)}
+            <ArrowRight size={14} aria-hidden="true" />
+          </Link>
+        ))}
         {failed && CLEANUP_FINDINGS.has(finding.id) && (
-          <Link href={`/analysis?tab=cleanup&host=${hostId}`} className="mt-1 inline-flex items-center gap-1 text-sm text-brand-600 hover:underline">
+          <Link href={`/analysis/cleanup?host=${hostId}`} className="mt-1 inline-flex items-center gap-1 text-sm text-brand-600 hover:underline">
             {t("security.cleanupLink")}
             <ArrowRight size={14} aria-hidden="true" />
           </Link>

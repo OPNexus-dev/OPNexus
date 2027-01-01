@@ -6,11 +6,11 @@
 const NAV_PERMISSION: [string, string][] = [
   ["/dashboard", "hosts.read"], ["/hosts", "hosts.read"], ["/cluster", "hosts.read"], ["/network", "hosts.read"], ["/addresses", "hosts.read"], ["/hostsystem", "hosts.read"], ["/accounts", "hosts.accounts"],
   ["/rules", "policy.read"], ["/analysis", "policy.read"], ["/policy-hierarchy", "policy.read"], ["/groups", "policy.read"],
-  ["/aliases", "policy.read"], ["/categories", "policy.read"], ["/nat", "policy.read"],
+  ["/aliases", "policy.read"], ["/blocklist", "policy.read"], ["/categories", "policy.read"], ["/nat", "policy.read"],
   ["/ipsec", "vpn.read"], ["/openvpn", "vpn.read"], ["/wireguard", "vpn.read"], ["/vpn", "vpn.read"],
   ["/certificates", "certificates.read"], ["/logs", "logs.read"], ["/security", "security.read"], ["/baselines", "backups.read"], ["/audit", "audit.read"], ["/plugins", "hosts.read"], ["/ids", "hosts.read"],
   ["/updates", "maintenance.read"], ["/rollouts", "maintenance.read"], ["/users", "users.read"], ["/config", "config.export"],
-  ["/overlay", "settings.read"], ["/reports", "reports.read"], ["/reports/recertification", "policy.read"], ["/reports/baselines", "backups.read"], ["/approvals", "approvals.read"], ["/blueprints", "policy.read"],
+  ["/overlay", "settings.read"], ["/reports", "reports.read"], ["/reports/recertification", "policy.read"], ["/reports/baselines", "backups.read"], ["/approvals", "approvals.read"], ["/blueprints", "policy.read"], ["/guarded-change", "guarded_change.read"],
 ];
 
 export function navPermission(href: string): string | null {

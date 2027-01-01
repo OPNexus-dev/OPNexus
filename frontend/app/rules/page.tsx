@@ -1,12 +1,14 @@
 "use client";
 
+import { useOnConfirmationsChanged } from "@/lib/pendingConfirmations";
+import { AllowAllWarning } from "@/components/AllowAllWarning";
 import { useDirty } from "@/lib/useDirty";
 import { useConfirm } from "@/components/ui/Confirm";
 import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
-import { protocolSelect } from "@/lib/protocols";
+import { icmp6Conflict, protocolSelect } from "@/lib/protocols";
 import { Tooltip, InfoTip } from "@/components/ui/Tooltip";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { WorkflowBadge, workflowStates } from "@/components/WorkflowBadge";
 import { RuleReview } from "@/components/RuleReview";
 import { ActionBadge, DeploymentIcon } from "@/components/RuleBits";
@@ -21,7 +23,8 @@ import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FieldGroup, Input, Select } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
-import { Tabs } from "@/components/ui/Tabs";
+import { AreaNav } from "@/components/AreaNav";
+import { areaViewOf } from "@/lib/subpages";
 import { FilterBar } from "@/components/ui/FilterBar";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
@@ -40,6 +43,7 @@ import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { useCan } from "@/lib/usePermissions";
 import { draftIsEmpty, EMPTY_DRAFT, LifecycleDraft, matchesLifecycleFilter, runRecertify, saveLifecycleDraft, useRuleLifecycle, withoutLifecycle } from "@/lib/ruleLifecycle";
 import { RuleDeleteDialog, RuleDeleteChoice } from "@/components/RuleDeleteDialog";
+import { BulkDeleteRulesDialog } from "@/components/BulkDeleteRulesDialog";
 import { confirmWithFinding, riskyHosts, withManagementAck } from "@/lib/managementAck";
 import { CURSOR_CLASS, moveCursor, SHORTCUTS, useRuleShortcuts, type ShortcutAction } from "@/lib/ruleShortcuts";
 import { copyDescription, isRuleLocked, ruleToCreate, runPerRule, type BulkOutcome } from "@/lib/ruleBulk";
@@ -72,6 +76,8 @@ import {
   History,
   Copy,
   CalendarClock,
+  ChevronLeft,
+  ChevronRight,
   Rocket,
   Shield,
   ShieldCheck,
@@ -80,12 +86,15 @@ import {
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { streamHostLookups } from "@/lib/hostLookups";
 import { useLanguage } from "@/components/LanguageProvider";
+import { wordText } from "@/lib/reviewValue";
 
 import { Loading } from "@/components/ui/Loading";
 import { Spinner } from "@/components/ui/Spinner";
 import { WriteLock, WriteLockNote } from "@/components/ui/WriteLock";
 import { FormError } from "@/components/ui/FormError";
 import { canConfirm, confirmToast, windowHasRunOut } from "@/lib/deployWindow";
+import { useGuardedChangeNav } from "@/lib/guardedChangeNav";
+import { GuardedRemoveButton, GuardedRemoveDialog, guardedRemoveHosts, useMayGuardRemove } from "@/components/guarded-change/GuardedRemove";
 interface ComboOption {
   value: string;
   label: string;
@@ -132,6 +141,9 @@ const WELL_KNOWN_PORTS: ComboOption[] = [
   { value: "9200", label: "elasticsearch" },
 ];
 
+/** Rows per page of the list. Equal to the bulk limit: the header checkbox of a page selects a set that can be rolled out as it is. */
+const RULE_PAGE_SIZE = BULK_RULE_LIMIT;
+
 const emptyForm: RuleCreate = {
   description: "",
   interface: "lan",
@@ -139,9 +151,10 @@ const emptyForm: RuleCreate = {
   ipprotocol: "inet",
   protocol: "tcp",
   action: "pass",
-  source_net: "any",
+  // Source and destination are chosen, never preset: "any" to "any" must be a decision (1.48 S3).
+  source_net: "",
   source_port: null,
-  destination_net: "any",
+  destination_net: "",
   destination_port: null,
   enabled: true,
   log: false,
@@ -159,9 +172,12 @@ export default function RulesPage() {
 function RulesContent() {
   const readOnly = useReadOnlyFor("policy.write");
   const toast = useToast();
-  const { t, errorMessage } = useLanguage();
+  const { t, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
   const approval = useApproval();
+  const guarded_change = useGuardedChangeNav();   // "remove guarded" only while Guarded Change is switched on (Settings)
+  const mayGuardRemove = useMayGuardRemove();
+  const [guardedRule, setGuardedRule] = useState<Rule | null>(null);
   const router = useRouter();
   const params = useSearchParams();
   const groupFilter = params.get("group") ?? "";
@@ -194,6 +210,7 @@ function RulesContent() {
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showBulk, setShowBulk] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState<Rule[] | null>(null);
   const [view, setViewState] = useState<"table" | "cards">("table");
   // On a phone the table is shown as cards by the table itself; the old card layout (a wide card per rule) is only offered on larger screens.
   const phoneScreen = useBreakpoint() === "phone";
@@ -206,13 +223,20 @@ function RulesContent() {
   const [showKeys, setShowKeys] = useState(false);
   const [bulkWorking, setBulkWorking] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const [activeTab, setActiveTab] = useState<"managed" | "live" | "lifecycle">("managed");
+  // The list is shown page by page (1.48: with 1,000 rules the page built 64,000 elements and re-rendered them every second). `key` is the selection the page number
+  // belongs to: another search, filter or order starts at page 1 again.
+  const [pageState, setPageState] = useState({ key: "", page: 0 });
+  const listTop = useRef<HTMLDivElement>(null);
+  // The interface, alias and protocol choices are only read once an editor has been opened (they ask every firewall).
+  const [lookupsWanted, setLookupsWanted] = useState(false);
+  // which of the three pages this is (/rules, /rules/live, /rules/lifecycle)
+  const rulesPage = areaViewOf("rules", usePathname()) as "managed" | "live" | "lifecycle";
   // R22: the rule lifecycle. `lifecycleCfg` is null while the feature is off (the default): then none of the pieces below exists.
   const lifecycleCfg = useRuleLifecycle();
   const mayRecertify = useCan("policy.recertify");
   const canWrite = useCan("policy.write");
   const canDeploy = useCan("policy.deploy");
-  const tab = activeTab === "lifecycle" && !lifecycleCfg ? "managed" : activeTab;
+  const tab = rulesPage === "lifecycle" && !lifecycleCfg ? "managed" : rulesPage;
   const [lifecycleFilter, setLifecycleFilter] = useState<LifecycleFilter | "">("");
   const [lifecycleRule, setLifecycleRule] = useState<Rule | null>(null);
   const [newLifecycle, setNewLifecycle] = useState<LifecycleDraft>(EMPTY_DRAFT);
@@ -226,11 +250,6 @@ function RulesContent() {
   const [placementTouched, setPlacementTouched] = useState(false);
   const [aliasOptions, setAliasOptions] = useState<AliasOption[]>([]);
   const [protocolOptions, setProtocolOptions] = useState<InterfaceOption[]>([]);
-
-  useEffect(() => {
-    const wanted = params.get("tab");
-    setActiveTab(wanted === "live" ? "live" : wanted === "lifecycle" ? "lifecycle" : "managed");
-  }, [params]);
 
   function setGroupFilter(id: string) {
     setSearch(""); setStateFilter("");
@@ -255,12 +274,15 @@ function RulesContent() {
   // Loads can overlap (poll, confirm, bulk actions). Only the newest one may write the state: an older answer arriving late
   // would show rules as "pending" again and could make the rollback notice fire twice.
   const loadSeq = useRef(0);
+  useOnConfirmationsChanged(() => load());
+
   async function load() {
     const seq = ++loadSeq.current;
     try {
       const [ruleList, hostList, groupList] = await Promise.all([api.listRules(), api.listHosts(), api.listGroups()]);
       if (seq !== loadSeq.current) return;
       setGroups(groupList);
+      setNow(Date.now());
       setRules(ruleList);
       setHosts(hostList);
       setError(null);
@@ -297,6 +319,7 @@ function RulesContent() {
     [hosts]
   );
   useEffect(() => {
+    if (!lookupsWanted) return;
     if (!enabledHostIdsKey) {
       setInterfaceOptions([]);
       setInterfacesError(null);
@@ -312,13 +335,16 @@ function RulesContent() {
       setAliasOptions(state.aliases);
       setProtocolOptions(state.protocols);
     });
-  }, [enabledHostIdsKey, t]);
+  }, [lookupsWanted, enabledHostIdsKey, t]);
 
-  // Live countdown display, ticking independently of the network poll below.
+  // Live countdown display, ticking independently of the network poll below. Only while something waits for a confirmation: nothing else on the page reads the clock.
+  const counting = rules?.some((r) => r.deployments.some(deploymentStillOpen)) ?? false;
   useEffect(() => {
+    if (!counting) return;
+    setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
-  }, []);
+  }, [counting]);
 
   // One stable interval for the page's lifetime; only actually re-fetches
   // while some deployment is still pending confirmation, via a ref so this
@@ -376,6 +402,7 @@ function RulesContent() {
     setNewLifecycle(EMPTY_DRAFT);       // a copy does not take over owner, ticket or expiry (B3)
     setLifecycleSeed(null);
     setSession({ restored: !!restored });
+    setLookupsWanted(true);
     // The lifecycle is only ever written through its own routes: it never travels with the rule's draft.
     const candidate: RuleCreate = restored ? { ...restored, category_ids: categoryIdsOfSnapshot(restored) } : (rule ? { ...withoutLifecycle(rule), category_ids: categoryIdsOf(rule), description: copy ? `${rule.description.slice(0, 247)}${t("rules.copySuffix")}` : rule.description } : { ...emptyForm, target_group_ids: groupFilter && groups.some(g => g.id === groupFilter) ? [groupFilter] : [] });
     const available = restored ? {
@@ -515,13 +542,14 @@ function RulesContent() {
   const selectedInterfaceLabel = interfaceOptions.find((opt) => opt.name === form.interface)?.label;
   const interfaceMismatch = selectedInterfaceLabel?.includes(" / ") ?? false;
 
-  const { options: protocolSelectOptions, value: protocolSelectValue } = protocolSelect(protocolOptions, form.protocol);
+  const { options: protocolSelectOptions, value: protocolSelectValue } = protocolSelect(protocolOptions, form.protocol, form.ipprotocol);
+  const icmp6Wrong = icmp6Conflict(form.protocol, form.ipprotocol);
 
   const portAliasOptions = aliasOptions.filter((a) => a.type === "port");
-  const netComboOptions: ComboOption[] = aliasOptions.map((a) => ({
-    value: a.name,
-    label: a.description ? `${a.description} (${a.type})` : a.type,
-  }));
+  const netComboOptions: ComboOption[] = [
+    { value: "any", label: t("rules.anyAddress") },
+    ...aliasOptions.map((a) => ({ value: a.name, label: a.description ? `${a.description} (${a.type})` : a.type })),
+  ];
   const portComboOptions: ComboOption[] = [
     ...WELL_KNOWN_PORTS,
     ...portAliasOptions.map((a) => ({ value: a.name, label: a.description || a.type })),
@@ -554,21 +582,38 @@ function RulesContent() {
         return sort.dir === "asc" ? order : -order;
       })
     : filteredRules;
-  // Only what is on screen can be selected for a bulk deploy: nothing hidden by a filter is deployed by accident.
+  const listKey = JSON.stringify([search, stateFilter, categoryFilter, usageFilter, lifecycleFilter, groupFilter, ruleFilter, sort.key, sort.dir]);
+  const pageCount = Math.max(1, Math.ceil(shownRules.length / RULE_PAGE_SIZE));
+  // Set while rendering (not in an effect): the list is never drawn with the page number of another selection.
+  if (pageState.key !== listKey) setPageState({ key: listKey, page: 0 });
+  const page = Math.min(pageState.key === listKey ? pageState.page : 0, pageCount - 1);
+  const pageRules = shownRules.slice(page * RULE_PAGE_SIZE, (page + 1) * RULE_PAGE_SIZE);
+  function showPage(next: number) {
+    setPageState({ key: listKey, page: next });
+    setCursorId(null);   // the keys act on the rule under the cursor: it must be on screen
+    listTop.current?.scrollIntoView?.({ block: "start" });
+  }
+  // Only what matches the search and the filters can be selected for a bulk action (other pages of the same list included): nothing hidden by a filter is deployed by accident.
   const selectedRules = shownRules.filter((rule) => selected.has(rule.id));
   const allShownSelected = shownRules.length > 0 && selectedRules.length === shownRules.length;
+  const allPageSelected = pageRules.length > 0 && pageRules.every((r) => selected.has(r.id));
   // Only a rule whose confirmation window is still running can be confirmed: one whose window has run out is taken back within seconds (RV19), so it is not counted here.
   const pendingRuleIds = shownRules.filter((rule) => canConfirm(rule.deployments, now)).map((rule) => rule.id);
 
   // Keyboard (R15): the cursor stands on one shown rule; j/k move it, x selects, e/c/d act on it. Nothing here deploys anything:
   // "d" and the bulk buttons only change the draft, deploying stays the explicit review and confirm step.
   const cursorRule = shownRules.find((r) => r.id === cursorId) ?? null;
+  const cursorPage = cursorRule ? Math.floor(shownRules.indexOf(cursorRule) / RULE_PAGE_SIZE) : null;
   useEffect(() => {
     if (cursorId && !cursorRule) setCursorId(null);   // filtered away or deleted
   }, [cursorId, cursorRule]);
+  // The page follows the cursor: j/k past the last row, a new order, or a rule that moved.
+  useEffect(() => {
+    if (cursorPage !== null && cursorPage !== page) setPageState({ key: listKey, page: cursorPage });
+  }, [cursorPage, page, listKey]);
   useEffect(() => {
     if (cursorId) document.querySelector(`[data-row-id="${cursorId}"]`)?.scrollIntoView?.({ block: "nearest" });
-  }, [cursorId]);
+  }, [cursorId, page]);
 
   // "d" again before the list has been read anew would act on the version and state of the rule from before the first press: one at a time.
   const switching = useRef(false);
@@ -591,7 +636,8 @@ function RulesContent() {
     const write = !readOnly && cursorRule;
     switch (action) {
       case "next":
-      case "prev": setCursorId(moveCursor(shownRules.map((r) => r.id), cursorRule?.id ?? null, action)); break;
+      // Without a cursor the keys start on the page that is shown, not on the first one.
+      case "prev": setCursorId(moveCursor((cursorRule ? shownRules : pageRules).map((r) => r.id), cursorRule?.id ?? null, action)); break;
       case "search": Array.from(document.querySelectorAll("input")).find((el) => el.getAttribute("aria-label") === t("rules.searchLabel"))?.focus(); break;
       case "help": setShowKeys(true); break;
       case "select": if (write) toggleSelected(cursorRule.id); break;
@@ -620,6 +666,34 @@ function RulesContent() {
       await load();
       reportBulk(outcome, enabled ? "rules.bulk.enabledAll" : "rules.bulk.disabledAll");
     } finally { setBulkWorking(false); }
+  }
+
+  async function bulkDelete(list: Rule[], choice: RuleDeleteChoice) {
+    setBulkDeleting(null);
+    setBulkWorking(true);
+    const onFirewalls = choice === "everywhere" ? list.filter((r) => r.deployments.length > 0).map((r) => r.id) : [];
+    setRemoving((ids) => [...ids, ...onFirewalls]);
+    try {
+      let done = await api.bulkDeleteRules(list.map((r) => ({ rule_id: r.id })), choice === "keep");
+      let deleted = done.deleted;
+      // The server refuses what would cut the way to a firewall: ask once, then send those again with the acknowledgement.
+      const risky = done.results.filter((r) => r.error?.code === "MANAGEMENT_PATH_AT_RISK");
+      if (risky.length > 0 && await confirmAction(t("rules.management.askAnyway", { hosts: String(risky[0].error?.params?.hosts ?? "") }), { danger: true })) {
+        const again = await api.bulkDeleteRules(risky.map((r) => ({ rule_id: r.rule_id, acknowledge_management_risk: true })));
+        deleted += again.deleted;
+        const redone = new Set(again.results.map((r) => r.rule_id));
+        done = { ...again, results: [...done.results.filter((r) => !redone.has(r.rule_id)), ...again.results] };
+      }
+      const failed = done.results.filter((r) => r.status === "failed");
+      setSelected(new Set());
+      await load();
+      if (deleted > 0) toast.show(t("rules.bulkDelete.done", { count: deleted }), "success");
+      if (failed.length > 0) {
+        const names = failed.slice(0, 5).map((f) => list.find((r) => r.id === f.rule_id)?.description ?? f.rule_id).join(", ");
+        setError(t("rules.bulkDelete.failedSome", { count: failed.length, names, reason: errorMessage(new ApiError(409, "", failed[0].error?.code, failed[0].error?.params as Record<string, string> | undefined), "common.deleteFailed") }));
+      }
+    } catch (e) { setError(errorMessage(e, "common.deleteFailed")); }
+    finally { setRemoving((ids) => ids.filter((x) => !onFirewalls.includes(x))); setBulkWorking(false); }
   }
 
   async function bulkClone() {
@@ -667,17 +741,7 @@ function RulesContent() {
             </WriteLock>
           </>
         ) : undefined}
-        tabs={
-          <Tabs
-            items={[
-              { key: "managed", label: t("rules.managed") },
-              { key: "live", label: t("rules.live") },
-              ...(lifecycleCfg ? [{ key: "lifecycle", label: t("ruleLifecycle.tab") }] : []),
-            ]}
-            active={tab}
-            onChange={(key) => setActiveTab(key as "managed" | "live")}
-          />
-        }
+        tabs={<AreaNav area="rules" active={tab} hide={lifecycleCfg ? [] : ["lifecycle"]} />}
       />
 
       {tab === "live" ? (
@@ -731,16 +795,22 @@ function RulesContent() {
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm">
           {effectiveView === "cards" && (
             <label className="flex items-center gap-2">
-              <input type="checkbox" checked={allShownSelected} onChange={(e) => setSelected(e.target.checked ? new Set(shownRules.slice(0, BULK_RULE_LIMIT).map((r) => r.id)) : new Set())} />
+              <input type="checkbox" checked={allPageSelected} onChange={(e) => setSelected((current) => {
+                const next = new Set(current);
+                for (const r of pageRules) { if (e.target.checked) next.add(r.id); else next.delete(r.id); }
+                return next;
+              })} />
               {t("rules.bulk.selectAll")}
             </label>
           )}
           {selectedRules.length > 0 && <>
             <span className="text-slate-600">{t("rules.bulk.selected", { count: selectedRules.length })}</span>
+            {pageCount > 1 && !allShownSelected && <Button variant="ghost" onClick={() => setSelected(new Set(shownRules.map((r) => r.id)))}>{t("rules.paging.selectAll", { count: shownRules.length.toLocaleString(locale) })}</Button>}
             <WriteLock permission="policy.deploy"><Button disabled={!canDeploy || selectedRules.length > BULK_RULE_LIMIT} onClick={() => setShowBulk(true)}><Rocket size={14} />{t("rules.bulk.review", { count: selectedRules.length })}</Button></WriteLock>
             <Button variant="outline" disabled={bulkWorking} onClick={() => bulkSetEnabled(false)}><Power size={14} />{t("rules.bulk.disable")}</Button>
             <Button variant="outline" disabled={bulkWorking} onClick={() => bulkSetEnabled(true)}>{t("rules.bulk.enable")}</Button>
             <Button variant="outline" disabled={bulkWorking} onClick={bulkClone}><Copy size={14} />{t("rules.bulk.clone", { count: selectedRules.length })}</Button>
+            <WriteLock permission="policy.deploy"><Button variant="outline" disabled={bulkWorking || !canDeploy || selectedRules.length > BULK_RULE_LIMIT} onClick={() => setBulkDeleting(selectedRules)}><Trash2 size={14} />{t("rules.bulkDelete.button", { count: selectedRules.length })}</Button></WriteLock>
             {lifecycleCfg && mayRecertify && <Button variant="outline" disabled={bulkWorking} onClick={() => recertifyRules(selectedRules)}><CalendarCheck size={14} />{t("ruleLifecycle.bulk.recertify", { count: selectedRules.length })}</Button>}
             <Button variant="ghost" onClick={() => setSelected(new Set())}>{t("rules.bulk.clear")}</Button>
             {selectedRules.length > BULK_RULE_LIMIT && <span className="text-xs text-red-600">{t("rules.bulk.limit", { max: BULK_RULE_LIMIT })}</span>}
@@ -752,7 +822,7 @@ function RulesContent() {
           )}
         </div>
       )}
-      <div className="flex flex-col gap-4">
+      <div ref={listTop} className="flex flex-col gap-4">
         {rules === null && !error && <Card className="p-6"><Loading>{t("rules.loading")}</Loading></Card>}
         {rules !== null && shownRules.length === 0 && (
           <EmptyState
@@ -766,7 +836,7 @@ function RulesContent() {
         {effectiveView === "table" && shownRules.length > 0 && (
           <div>
           <RulesTable
-            rules={shownRules} hostsById={hostsById} usage={usageById} selected={selected}
+            rules={pageRules} hostsById={hostsById} usage={usageById} selected={selected}
             onSelectionChange={(next) => setSelected(next)}
             sort={sort} onSortChange={(next) => setSort(next ? (next as SortState) : { key: "description", dir: "asc" })}
             secondsLeft={secondsLeft} confirmingId={confirmingId} readOnly={readOnly} removing={removing} cursorId={cursorId}
@@ -774,11 +844,12 @@ function RulesContent() {
             lifecycle={lifecycleCfg ? { config: lifecycleCfg, canRecertify: mayRecertify, onOpen: (rule) => setLifecycleRule(rule), onRecertify: (rule) => recertifyRules([rule]) } : null}
             onEdit={(rule) => openEditor(rule)} onPreview={(rule) => setReview({ rule, mode: "preview" })} onHistory={(rule) => setReview({ rule, mode: "history" })}
             onDuplicate={(rule) => openEditor(rule, true)} onDelete={handleDelete} onConfirm={handleConfirm}
+            guardedDelete={guarded_change.visible && mayGuardRemove ? (rule) => setGuardedRule(rule) : null}
           />
           </div>
         )}
         <fieldset disabled={readOnly} className="contents">
-        {effectiveView === "cards" && shownRules.map((rule) => {
+        {effectiveView === "cards" && pageRules.map((rule) => {
           return (
             <Card key={rule.id} data-row-id={rule.id} aria-current={cursorId === rule.id ? "true" : undefined} className={cursorId === rule.id ? `p-5 ${CURSOR_CLASS}` : "p-5"}>
               <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
@@ -793,7 +864,7 @@ function RulesContent() {
                   </div>
                   {lifecycleCfg && <LifecycleBadges lifecycle={rule.lifecycle} config={lifecycleCfg} />}
                   <p className="mt-1 text-sm text-slate-500">
-                    {rule.interface} · {rule.direction === "in" ? t("rules.dirIn") : t("rules.dirOut")} · {rule.protocol} ·{" "}
+                    {rule.interface} · {rule.direction === "in" ? t("rules.dirIn") : t("rules.dirOut")} · {wordText(t, "ipprotocol", rule.ipprotocol) ?? rule.ipprotocol} · {rule.protocol} ·{" "}
                     {rule.source_net}
                     {rule.source_port ? `:${rule.source_port}` : ""} → {rule.destination_net}
                     {rule.destination_port ? `:${rule.destination_port}` : ""}
@@ -816,6 +887,7 @@ function RulesContent() {
                   <Tooltip content={t("rules.historyTitle")}><Button variant="ghost" onClick={() => setReview({ rule, mode: "history" })} aria-label={t("rules.historyTitle")}><History size={14} /></Button></Tooltip>
                   <Tooltip content={t("rules.duplicateTitle")}><Button variant="ghost" onClick={() => openEditor(rule, true)} aria-label={t("rules.duplicateTitle")}><Copy size={14} /></Button></Tooltip>
                   {lifecycleCfg && <Tooltip content={t("ruleLifecycle.rowAction.open")}><Button variant="ghost" onClick={() => setLifecycleRule(rule)} aria-label={t("ruleLifecycle.rowAction.open")}><CalendarClock size={14} /></Button></Tooltip>}
+                  {guarded_change.visible && <GuardedRemoveButton ruleId={rule.id} ruleName={rule.description} hosts={guardedRemoveHosts(rule.deployments)} onChanged={load} />}
                   <Button variant="dangerSubtle" onClick={() => handleDelete(rule.id)} disabled={removing.includes(rule.id)}>
                     <Trash2 size={14} />
                     {t("rules.delete")}
@@ -846,6 +918,16 @@ function RulesContent() {
           );
         })}
         </fieldset>
+        {pageCount > 1 && (
+          <nav aria-label={t("rules.paging.label")} className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+            <span>{t("rules.paging.range", { from: (page * RULE_PAGE_SIZE + 1).toLocaleString(locale), to: (page * RULE_PAGE_SIZE + pageRules.length).toLocaleString(locale), total: shownRules.length.toLocaleString(locale) })}</span>
+            <span className="flex items-center gap-2">
+              <Button variant="ghost" disabled={page === 0} onClick={() => showPage(page - 1)}><ChevronLeft size={14} />{t("logs.back")}</Button>
+              <span>{t("logs.page", { page: (page + 1).toLocaleString(locale), pages: pageCount.toLocaleString(locale) })}</span>
+              <Button variant="ghost" disabled={page >= pageCount - 1} onClick={() => showPage(page + 1)}>{t("logs.next")}<ChevronRight size={14} /></Button>
+            </span>
+          </nav>
+        )}
       </div>
       {!selectedGroup && <HostLocalRules hosts={hosts} reloadKey={adoptReload} onAdopt={(id) => { setAdoptHostId(id); setShowAdopt(true); }} />}
         </>
@@ -868,11 +950,13 @@ function RulesContent() {
         </Modal>
       )}
       {lifecycleCfg && lifecycleRule && <RuleLifecycleDialog rule={lifecycleRule} initial={lifecycleRule.lifecycle ?? null} config={lifecycleCfg} onClose={() => setLifecycleRule(null)} onChanged={load} />}
+      {bulkDeleting && <BulkDeleteRulesDialog rules={bulkDeleting} onCancel={() => setBulkDeleting(null)} onChoose={(choice) => bulkDelete(bulkDeleting, choice)} />}
       {showBulk && <BulkDeployModal rules={selectedRules} onClose={() => setShowBulk(false)} onDone={() => { setSelected(new Set()); load(); }} />}
       {deleting && (
         <RuleDeleteDialog name={deleting.description} firewalls={deleting.deployments.map((d) => d.host_name)} keepBlocked={deleting.deployments.some((d) => !!d.revert_deadline)} onCancel={() => setDeleting(null)}
           onChoose={(choice: RuleDeleteChoice) => { const id = deleting.id; setDeleting(null); void performDelete(id, choice); }} />
       )}
+      {guardedRule && <GuardedRemoveDialog ruleId={guardedRule.id} ruleName={guardedRule.description} hosts={guardedRemoveHosts(guardedRule.deployments)} onClose={() => { setGuardedRule(null); load(); }} />}
       {review && <RuleReview rule={review.rule} mode={review.mode} onClose={() => setReview(null)} onDeployed={() => { setReview(null); load(); }} onChanged={load} onRestore={snapshot => openEditor(review.rule, false, snapshot)} />}
       {showModal && (
         <Modal title={editing ? t("rules.editDraft") : t("rules.new")} onClose={() => setShowModal(false)}>
@@ -971,7 +1055,7 @@ function RulesContent() {
               // property of the draft any more; it is changed in the live order view.
               <p className="text-sm text-slate-600">
                 {t("rules.placementDeployed")}{" "}
-                <button type="button" className="text-brand-700 underline" onClick={() => { setShowModal(false); setActiveTab("live"); }}>
+                <button type="button" className="text-brand-700 underline" onClick={() => { setShowModal(false); router.push("/rules/live"); }}>
                   {t("rules.placementGoLive")}
                 </button>
               </p>
@@ -1002,6 +1086,7 @@ function RulesContent() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <FieldGroup label={t("natReview.field.source")}>
                 <ComboInput
+                  required
                   value={form.source_net}
                   onChange={(v) => setForm({ ...form, source_net: v })}
                   options={netComboOptions}
@@ -1020,6 +1105,7 @@ function RulesContent() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <FieldGroup label={t("natReview.field.destination")}>
                 <ComboInput
+                  required
                   value={form.destination_net}
                   onChange={(v) => setForm({ ...form, destination_net: v })}
                   options={netComboOptions}
@@ -1035,8 +1121,10 @@ function RulesContent() {
               </FieldGroup>
             </div>
 
+            <AllowAllWarning rule={form} />
+
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FieldGroup label={t("nat.ipVersion")}><Select value={form.ipprotocol} onChange={e => setForm({ ...form, ipprotocol: e.target.value })}><option value="inet">IPv4</option><option value="inet6">IPv6</option></Select></FieldGroup>
+              <FieldGroup label={t("nat.ipVersion")}><Select value={form.ipprotocol} onChange={e => setForm({ ...form, ipprotocol: e.target.value })}><option value="inet">IPv4</option><option value="inet6">IPv6</option><option value="inet46">{t("review.value.ipprotocol.inet46")}</option></Select>{icmp6Wrong && <p className="mt-1 text-xs text-red-600">{t("rules.icmp6NeedsIpv6")}</p>}</FieldGroup>
               <div className="space-y-2">
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.enabled} onChange={e => setForm({ ...form, enabled: e.target.checked })} />{t("rules.active")}</label>
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!form.log} onChange={e => setForm({ ...form, log: e.target.checked })} />{t("rules.logPackets")}</label>
@@ -1079,7 +1167,7 @@ function RulesContent() {
               <Button type="button" variant="ghost" onClick={() => setShowModal(false)}>
                 {t("common.cancel")}
               </Button>
-              <Button type="submit" disabled={saving || (!!editing && !session?.restored && !dirty && !lifecycleDirty)} loading={saving}>
+              <Button type="submit" disabled={saving || icmp6Wrong || (!!editing && !session?.restored && !dirty && !lifecycleDirty)} loading={saving}>
                 {saving ? t("common.saving") : t("rules.saveDraft")}
               </Button>
             </div>

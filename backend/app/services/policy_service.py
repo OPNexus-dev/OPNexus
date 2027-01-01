@@ -1,11 +1,12 @@
 import hashlib
 import json
 
+from app.database import write_lock_taken
 from app.errors import ErrorCode, api_error
 from sqlalchemy import text
 
 from app.models.policy import RuleRevision
-from app.services import category_wire
+from app.services import category_wire, write_lock
 from app.services.rule_deploy_service import _build_payload
 from app.services import variables_service
 
@@ -15,7 +16,21 @@ RULE_FIELDS = ("description", "interface", "direction", "ipprotocol", "protocol"
 async def policy_lock(db):
     # Serialize management changes and the rollback worker across processes.
     # Held only until commit/rollback; no migration or external lock service.
+    if write_lock.held_by_current_task():
+        return  # this task already holds the same lock for the session (a parallel push): waiting here would wait for itself
     await db.execute(text("SELECT pg_advisory_xact_lock(728194031)"))
+    await write_lock.acquired(db)
+    write_lock_taken.set(True)   # from here on this task's further sessions do not use the request pool (see database.py)
+
+
+async def try_policy_lock(db) -> bool:
+    """``policy_lock`` without waiting: False while somebody else holds it (a background loop then tries again later)."""
+    if not write_lock.held_by_current_task():
+        if not await db.scalar(text("SELECT pg_try_advisory_xact_lock(728194031)")):
+            return False
+        await write_lock.acquired(db)
+        write_lock_taken.set(True)
+    return True
 
 
 def effective_hosts(rule):

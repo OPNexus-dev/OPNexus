@@ -1,0 +1,29 @@
+#!/bin/sh
+# os-guarded-change-alpha PRE_INSTALL. pkg 2.8.4 ignores the exit code of this script (proven in the lab): it can warn,
+# never block. The binding version check is at run time (`info`/`arm` refuse untested versions).
+LOG=/var/log/guardedchange/pkg.log
+mkdir -p /var/log/guardedchange
+echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') pre-install $1" >> "$LOG"
+V=$(/usr/local/sbin/opnsense-version -v 2>/dev/null)
+case "$V" in
+26.7.10|26.7.10p2|26.7.11p3) ;;
+*) echo "WARNING: Guarded Change alpha is tested only on OPNsense 26.7.10, 26.7.10p2 and 26.7.11p3 (found ${V:-unknown}). It installs, but refuses operations on this version until a self-test (26.7.9 or later 26.7 releases, rules only) or a new Guarded Change version admits it." | tee -a "$LOG" ;;
+esac
+# an earlier pre-release of this plugin (other paths, sc_* scripts): nothing is changed here, but every operation is
+# refused until it is gone (gc_common.other_guard)
+for f in /usr/local/opnsense/scripts/*/sc_guard.py /usr/local/etc/cron.d/*-open-op; do
+	[ -e "$f" ] || continue
+	[ "$f" = /usr/local/etc/cron.d/guardedchange-open-op ] && continue
+	echo "WARNING: an earlier pre-release of this plugin is still installed or still guards an open operation ($f). Guarded Change refuses every operation until its open operations have ended and its package is removed." | tee -a "$LOG"
+	logger -t guardedchange -p user.crit "package install: an earlier pre-release of this plugin is still present; operations are refused until it is removed"
+done
+G=/usr/local/opnsense/scripts/guardedchange/gc_guard.py
+if [ -f "$G" ]; then
+	# Update over an installed version: pkg runs only the NEW package's scripts and replaces the files after this
+	# script. Open operations are rolled back NOW with the installed guard, before its files are replaced.
+	if ! /usr/local/bin/python3 "$G" recover --pkg-pre-remove >> "$LOG" 2>&1; then
+		echo "WARNING: an open Guarded Change operation could not be rolled back before the update (see $LOG). The new version retries right after installation." | tee -a "$LOG"
+		logger -t guardedchange -p user.crit "package update: rollback of an open operation failed before the update"
+	fi
+fi
+exit 0

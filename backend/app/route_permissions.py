@@ -23,6 +23,9 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('GET', '/api/addresses/networks', 'hosts.read', ''),   # the IPv4 networks the firewalls have interfaces in, for the free-address search (no firewall call)
     ('GET', '/api/addresses/free', 'hosts.read', ''),   # network-wide free addresses over every firewall's configuration; with hosts.leases also the live leases (audited)
     ('GET', '/api/hosts/{host_id}/dhcp/free', 'hosts.read', ''),   # free addresses outside the pools; with hosts.leases also the live leases (audited) (P2-11)
+    # ── take-over assistant (1.48): database records only, nothing is written to a firewall
+    ('GET', '/api/adopt/overview', 'policy.read', ''),
+    ('POST', '/api/adopt/apply', 'policy.write', ''),
     # ── adopt_routes
     ('POST', '/api/aliases/adopt', 'policy.write', ''),
     ('POST', '/api/aliases/adopt-all', 'policy.write', ''),
@@ -44,6 +47,8 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('GET', '/api/port-forward/unmanaged', 'policy.read', ''),
     # ── aliases
     ('GET', '/api/aliases', 'policy.read', ''),
+    ('GET', '/api/aliases/geoip-status', 'policy.read', ''),
+    ('GET', '/api/aliases/on-firewalls', 'policy.read', ''),
     ('POST', '/api/aliases', 'policy.write', ''),
     ('DELETE', '/api/aliases/{alias_id}', 'policy.deploy', ''),
     ('PUT', '/api/aliases/{alias_id}', 'policy.write', ''),
@@ -53,6 +58,8 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/aliases/{alias_id}/deployments/{host_id}/remove', 'policy.deploy', ''),
     ('POST', '/api/aliases/{alias_id}/deployments/{host_id}/retry-rollback', 'policy.deploy', ''),
     ('GET', '/api/aliases/{alias_id}/firewall-twins', 'policy.read', ''),
+    ('GET', '/api/aliases/{alias_id}/live-state', 'policy.read', ''),
+    ('GET', '/api/aliases/{alias_id}/loaded-check', 'policy.read', ''),
     ('GET', '/api/aliases/{alias_id}/management-check', 'policy.read', ''),
     ('GET', '/api/aliases/{alias_id}/preview', 'policy.read', ''),
     ('GET', '/api/aliases/{alias_id}/revisions', 'policy.read', ''),
@@ -75,6 +82,15 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('GET', '/api/settings/audit-export', 'settings.view', ''),
     ('PUT', '/api/settings/audit-export', 'audit.export', ''),
     ('POST', '/api/settings/audit-export/test', 'audit.export', ''),
+    # ── block list (1.48, N2): entries and the set-up change drafts only; ending open connections writes to firewalls
+    ('GET', '/api/blocklist', 'policy.read', ''),
+    ('POST', '/api/blocklist/check', 'policy.write', ''),   # reads every firewall and names protected addresses: only for who may add an entry
+    ('POST', '/api/blocklist/end-connections', 'policy.deploy', ''),
+    ('POST', '/api/blocklist/entries', 'policy.write', ''),
+    ('DELETE', '/api/blocklist/entries/{entry_id}', 'policy.write', ''),
+    ('POST', '/api/blocklist/release', 'policy.write', ''),
+    ('POST', '/api/blocklist/setup', 'policy.write', ''),
+    ('GET', '/api/blocklist/shadowing', 'policy.read', ''),
     # ── auth
     ('GET', '/api/auth/2fa', SELF, 's'),
     ('POST', '/api/auth/2fa/disable', SELF, 's'),
@@ -237,6 +253,8 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/internal/gui/end', INTERNAL, ''),
     ('POST', '/internal/gui/redeem', INTERNAL, ''),
     ('POST', '/internal/gui/revalidate', INTERNAL, ''),
+    ('POST', '/internal/gui/write-check', INTERNAL, ''),
+    ('POST', '/internal/gui/write-done', INTERNAL, ''),
     # ── ha_manage
     ('POST', '/api/system/ha/action', 'ha.manage', ''),
     ('POST', '/api/system/ha/init', 'ha.manage', ''),
@@ -255,11 +273,13 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     # ── hosts
     ('GET', '/api/hosts', 'hosts.read', ''),
     ('POST', '/api/hosts', 'hosts.manage', ''),
+    ('POST', '/api/hosts/connection-test', 'hosts.manage', ''),
     ('POST', '/api/hosts/tls-probe', 'hosts.manage', ''),
     ('DELETE', '/api/hosts/{host_id}', 'hosts.manage', ''),
     ('GET', '/api/hosts/{host_id}', 'hosts.read', ''),
     ('PATCH', '/api/hosts/{host_id}', 'hosts.manage', ''),
     ('GET', '/api/hosts/{host_id}/aliases', 'hosts.read', ''),
+    ('PUT', '/api/hosts/{host_id}/api-credentials', 'hosts.manage', ''),   # 1.48: new API key and secret, tried on the firewall before they are stored
     ('GET', '/api/hosts/{host_id}/backups', 'hosts.read', ''),
     ('POST', '/api/hosts/{host_id}/backups', 'hosts.prepare', ''),
     ('GET', '/api/hosts/{host_id}/backups/{backup_id}', 'backups.download', ''),
@@ -562,6 +582,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/policy-hierarchy/rules/{rule_id}/deployments/{host_id}/remove', 'policy.deploy', ''),
     ('POST', '/api/policy-hierarchy/rules/{rule_id}/deployments/{host_id}/retry-rollback', 'policy.deploy', ''),
     ('GET', '/api/policy-hierarchy/rules/{rule_id}/firewall-twins', 'policy.read', ''),
+    ('GET', '/api/policy-hierarchy/rules/{rule_id}/live-state', 'policy.read', ''),
     ('GET', '/api/policy-hierarchy/rules/{rule_id}/management-check', 'policy.read', ''),
     ('POST', '/api/policy-hierarchy/rules/{rule_id}/move', 'policy.write', ''),
     ('GET', '/api/policy-hierarchy/rules/{rule_id}/preview', 'policy.read', ''),
@@ -627,6 +648,37 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/hosts/{host_id}/rule-cleanup/{op_id}/deploy', 'policy.cleanup', ''),
     ('POST', '/api/hosts/{host_id}/rule-cleanup/{op_id}/retry', 'policy.cleanup', ''),
     ('POST', '/api/hosts/{host_id}/rule-cleanup/{op_id}/revert', 'policy.deploy', ''),
+    # ── guarded_change (beta): its own rights since the release (guarded_change.read / .write / .operate)
+    ('GET', '/api/guarded-change/hosts/{host_id}/capability', 'guarded_change.read', ''),
+    ('GET', '/api/guarded-change/hosts/{host_id}/protection', 'guarded_change.read', ''),   # info + preflight: writes nothing
+    ('POST', '/api/guarded-change/hosts/{host_id}/preflight', 'guarded_change.write', ''),
+    ('POST', '/api/guarded-change/hosts/{host_id}/testip-suggest', 'guarded_change.write', ''),   # probes by ARP, writes nothing
+    ('POST', '/api/guarded-change/hosts/{host_id}/preview', 'guarded_change.write', ''),   # B5.6: reads ruleset/states, writes nothing
+    ('POST', '/api/guarded-change/hosts/{host_id}/start-notes', 'guarded_change.write', ''),   # review M13: reads the database only
+    ('POST', '/api/guarded-change/hosts/{host_id}/selftest', 'hosts.manage', 's'),   # Beta 1.6: changes the firewall briefly
+    ('GET', '/api/guarded-change/hosts/{host_id}/rules', 'guarded_change.read', ''),
+    ('GET', '/api/guarded-change/hosts/{host_id}/wireguard', 'guarded_change.read', ''),   # Beta 2.2: read-only
+    ('GET', '/api/guarded-change/hosts/{host_id}/interfaces', 'guarded_change.read', ''),  # plugin 0.1.39: source-interface choice
+    ('GET', '/api/guarded-change/hosts/{host_id}/rules/{rule_id}/change', 'guarded_change.read', ''),  # deploy guarded: the change a rule makes
+    ('GET', '/api/guarded-change/hosts/{host_id}/rules/{rule_id}/removal-change', 'guarded_change.read', ''),  # remove guarded: the delete of a deployed rule
+    ('GET', '/api/guarded-change/locks', 'guarded_change.read', ''),
+    ('GET', '/api/guarded-change/alerts', 'guarded_change.read', ''),
+    ('POST', '/api/guarded-change/alerts/{alert_id}/acknowledge', 'guarded_change.operate', 's'),
+    ('POST', '/api/guarded-change/alerts/{alert_id}/verify', 'guarded_change.operate', 's'),
+    ('GET', '/api/guarded-change/operations', 'guarded_change.read', ''),
+    ('POST', '/api/guarded-change/hosts/{host_id}/operations', 'guarded_change.operate', ''),   # B5.2: host-scoped, approval register
+    ('GET', '/api/guarded-change/operations/{op_id}', 'guarded_change.read', ''),
+    ('POST', '/api/guarded-change/operations/{op_id}/abort', 'guarded_change.operate', ''),
+    ('POST', '/api/guarded-change/operations/{op_id}/keep', 'guarded_change.operate', 's'),   # basic protection: a person says "keep"
+    ('POST', '/api/guarded-change/operations/{op_id}/acknowledge', 'guarded_change.operate', 's'),
+    ('POST', '/api/guarded-change/operations/{op_id}/release-unverified', 'hosts.manage', 's'),   # admin only (r5, F15)
+    ('POST', '/api/guarded-change/operations/{op_id}/resolve', 'guarded_change.operate', 's'),
+    ('GET', '/api/guarded-change/profiles', 'guarded_change.read', ''),
+    ('POST', '/api/guarded-change/profiles', 'guarded_change.write', ''),
+    ('DELETE', '/api/guarded-change/profiles/{profile_id}', 'guarded_change.write', ''),
+    ('PUT', '/api/guarded-change/profiles/{profile_id}', 'guarded_change.write', ''),
+    ('GET', '/api/guarded-change/rollouts', 'guarded_change.read', ''),
+    ('POST', '/api/guarded-change/rollouts', 'guarded_change.operate', ''),
     # ── rule_order
     ('GET', '/api/rule-order/hosts/{host_id}', 'policy.read', ''),
     ('POST', '/api/rule-order/hosts/{host_id}/confirm', 'policy.write', 's'),
@@ -636,11 +688,17 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/rule-order/hosts/{host_id}/move', 'policy.deploy', ''),
     ('POST', '/api/rule-order/hosts/{host_id}/revert', 'policy.deploy', ''),
     ('GET', '/api/rule-order/open', 'policy.read', ''),
+    # ── pending confirmations (1.48 A1): the bar on every page. The list is filtered per kind by what the account may read; "take back now" only brings the
+    #    automatic revert forward, with the right the confirmation of that kind needs.
+    ('GET', '/api/pending-confirmations', 'hosts.read', ''),
+    ('POST', '/api/pending-confirmations/accounts/{kind}/{entity_id}/revert', 'accounts.deploy', ''),
+    ('POST', '/api/pending-confirmations/policy/{kind}/{entity_id}/revert', 'policy.write', ''),
     # ── rules
     ('GET', '/api/rules', 'policy.read', ''),
     ('POST', '/api/rules', 'policy.write', ''),
     ('POST', '/api/rules/adopt', 'policy.write', ''),
     ('POST', '/api/rules/bulk/confirm', 'policy.write', ''),
+    ('POST', '/api/rules/bulk/delete', 'policy.deploy', ''),
     ('POST', '/api/rules/bulk/deploy', 'policy.deploy', ''),
     ('GET', '/api/rules/bulk/management-check', 'policy.read', ''),
     ('GET', '/api/rules/lifecycle', 'policy.read', ''),
@@ -653,6 +711,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('POST', '/api/rules/{rule_id}/deployments/{host_id}/remove', 'policy.deploy', ''),
     ('POST', '/api/rules/{rule_id}/deployments/{host_id}/retry-rollback', 'policy.deploy', ''),
     ('GET', '/api/rules/{rule_id}/lifecycle', 'policy.read', ''),
+    ('GET', '/api/rules/{rule_id}/live-state', 'policy.read', ''),
     ('PUT', '/api/rules/{rule_id}/lifecycle', 'policy.write', ''),
     ('POST', '/api/rules/{rule_id}/lifecycle/clear', 'policy.write', ''),
     ('PUT', '/api/rules/{rule_id}/lifecycle/expiry', 'policy.deploy', ''),
@@ -682,6 +741,7 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('PUT', '/api/settings/dashboard-defaults/{scope}', 'settings.write', ''),
     ('DELETE', '/api/settings/dashboard-defaults/{scope}', 'settings.write', ''),
     ('GET', '/api/settings/system', 'system_settings.read', ''),
+    ('GET', '/api/settings/system/storage', 'system_settings.read', ''),
     ('PUT', '/api/settings/system', 'settings.write', ''),
     # ── snapshots
     ('GET', '/api/hosts/{host_id}/snapshots', 'hosts.read', ''),
@@ -689,6 +749,12 @@ ROUTES: tuple[tuple[str, str, str, str], ...] = (
     ('DELETE', '/api/hosts/{host_id}/snapshots/{snapshot_uuid}', 'hosts.operate', ''),
     # ── system
     ('GET', '/api/system/ha', 'ha.status', ''),
+    ('GET', '/api/system/proxy', 'system.status', ''),
+    ('GET', '/api/system/proxy/pending', 'system.status', ''),
+    ('POST', '/api/system/proxy/apply', 'system.update', 's'),   # addresses and ports: only a person in a browser (the confirmation needs one)
+    ('POST', '/api/system/proxy/confirm', 'system.update', 's'),
+    ('POST', '/api/system/proxy/plan', 'system.update', 's'),
+    ('POST', '/api/system/proxy/revert', 'system.update', 's'),
     ('GET', '/api/system/update-check', 'system.status', ''),
     ('PUT', '/api/system/update-check', 'system.update', ''),
     ('GET', '/api/system/updater', 'system.status', ''),

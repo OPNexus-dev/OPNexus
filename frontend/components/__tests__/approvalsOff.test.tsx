@@ -16,6 +16,8 @@ vi.mock("@/lib/api", async () => {
     previewPolicyHierarchyRule: preview, previewIpsecTunnel: preview, previewOpenVpnInstance: preview, previewWireguardTunnel: preview,
     ruleManagementCheck: ok, aliasManagementCheck: ok, portForwardManagementCheck: ok, oneToOneManagementCheck: ok, hierarchyRuleManagementCheck: ok,
     ipsecManagementCheck: ok, openVpnManagementCheck: ok, wireguardManagementCheck: ok,
+    // The live comparison next to a preview (1.48) with nothing to report: it renders nothing.
+    ruleLiveState: () => Promise.resolve([]), aliasLiveState: () => Promise.resolve([]), policyHierarchyRuleLiveState: () => Promise.resolve([]),
     getGovernance: () => Promise.resolve({ operators_may_deploy: true, require_deploy_comment: false }),
     getNetworkTemplate: () => Promise.resolve({}),
     previewNetworkChange: () => Promise.resolve({ token: "n".repeat(64), can_execute: true, requires_acknowledgement: false, blocks: [], risks: [], warnings: [], changes: [{ field: "descr", before: "a", after: "b" }] }),

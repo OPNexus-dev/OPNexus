@@ -26,6 +26,7 @@ from app.models.rule_deployment import RuleDeployment
 from app.models.scheduled_maintenance import ScheduledMaintenance
 from app.config import settings
 from app.services import backup_store, nat_drift_service, network_drift_service, rule_drift_service
+from app.services.bounded import map_bounded, results_of
 from app.services.notification_dedup import Problems
 from app.services.host_status_service import get_statuses
 from app.services.live_certificates_service import get_live_certificates
@@ -71,15 +72,15 @@ async def check_host_offline(db: AsyncSession) -> dict[str, dict]:
 async def check_certificates(db: AsyncSession) -> dict[str, dict]:
     hosts = await _enabled_hosts(db)
     problems = Problems()
-    for host in hosts:
-        try:
-            certs = await get_live_certificates(host)
-        except OpnsenseAPIError:
+    for host, certs in zip(hosts, await map_bounded(get_live_certificates, hosts)):
+        if isinstance(certs, OpnsenseAPIError):
             # Unreachable — already reported by check_host_offline, no need
             # to double-report it here as a certificate problem. Its open
             # certificate problems stay as they are (not evaluable now).
             problems.preserve_prefixes.add(f"{host.id}:")
             continue
+        if isinstance(certs, BaseException):
+            raise certs
         for cert in certs:
             if cert.status not in ("expiring_soon", "expired"):
                 continue
@@ -103,11 +104,10 @@ async def check_rule_drift(db: AsyncSession) -> dict[str, dict]:
             by_cluster[host.cluster_name].append(host)
 
     problems = Problems()
-    for cluster_name, cluster_hosts in by_cluster.items():
-        if len(cluster_hosts) < 2:
-            continue
+    clusters = [(name, members) for name, members in by_cluster.items() if len(members) >= 2]
+    drifts = results_of(await map_bounded(lambda c: rule_drift_service.compute_cluster_drift_with_reachable(c[1]), clusters, 4))
+    for (cluster_name, cluster_hosts), (rows, reachable) in zip(clusters, drifts):
         names_by_id = {h.id: h.name for h in cluster_hosts}
-        rows, reachable = await rule_drift_service.compute_cluster_drift_with_reachable(cluster_hosts)
         if len(reachable) < 2:
             # A member is down (reboot/update): drift cannot be judged, so keep
             # what is open instead of resolving it and re-opening it later.
@@ -139,12 +139,14 @@ async def check_nat_drift(db: AsyncSession) -> dict[str, dict]:
             by_cluster[host.cluster_name].append(host)
 
     problems = Problems()
-    for cluster_name, cluster_hosts in by_cluster.items():
-        if len(cluster_hosts) < 2:
-            continue
+    clusters = [(name, members) for name, members in by_cluster.items() if len(members) >= 2]
+
+    async def drifts_of(cluster):   # the types one after the other: a firewall is not asked four things at once
+        return [await nat_drift_service.compute_cluster_drift_with_reachable(cluster[1], nat_type) for nat_type in _NAT_TYPE_LABELS]
+
+    for (cluster_name, cluster_hosts), drifts in zip(clusters, results_of(await map_bounded(drifts_of, clusters, 4))):
         names_by_id = {h.id: h.name for h in cluster_hosts}
-        for nat_type in _NAT_TYPE_LABELS:
-            rows, reachable = await nat_drift_service.compute_cluster_drift_with_reachable(cluster_hosts, nat_type)
+        for nat_type, (rows, reachable) in zip(_NAT_TYPE_LABELS, drifts):
             if len(reachable) < 2:
                 problems.preserve_prefixes.add(f"{cluster_name}:{nat_type}:")
                 continue
@@ -240,6 +242,33 @@ async def check_revert_failed(db: AsyncSession) -> dict[str, dict]:
             "hinweis": "Reihenfolge: Das automatische Zurücksetzen einer verschobenen Regel ist fehlgeschlagen. "
                        "Die Reihenfolge auf der Firewall prüfen und in OPNexus erneut zurücknehmen.",
         }
+    return problems
+
+
+_BLOCKLIST_EXPIRY_HINT = ("Eine abgelaufene Sperre ließ sich auf dieser Firewall nicht aufheben, die Adresse ist dort weiter gesperrt. OPNexus versucht es "
+                          "weiter. Unter Sperrliste und beim Alias OPNexus_Blocklist nachsehen; ein offener oder fehlgeschlagener Rollout muss zuerst erledigt werden.")
+
+
+async def check_blocklist_expiry(db: AsyncSession) -> dict[str, dict]:
+    """1.48: an expired block the expiry job could not lift on a firewall after several tries (``blocklist_service``). One problem per firewall;
+    it closes when the address is off that firewall (or listed again)."""
+    from app.models.blocklist import BlocklistSettings
+    from app.services import blocklist_service
+    row = await db.get(BlocklistSettings, 1, populate_existing=True)
+    problems: dict[str, dict] = {}
+    if row is None or not row.expired:
+        return problems
+    for host_id, entry in (row.failures or {}).items():
+        if entry.get("count", 0) < blocklist_service.NOTIFY_AFTER:
+            continue
+        host = await db.get(OpnsenseHost, uuid.UUID(host_id))
+        if host is None or not host.enabled:
+            continue
+        deployment = await db.scalar(select(AliasDeployment).where(AliasDeployment.alias_id == row.alias_id, AliasDeployment.host_id == host.id))
+        held = blocklist_service.may_hold(deployment, set(row.expired)) if deployment is not None else set()
+        if held:
+            problems[host_id] = {"host_id": host_id, "host_name": host.name, "adressen": sorted(held), "versuche": entry["count"],
+                                 "seit": entry.get("since"), "message": entry.get("reason"), "hinweis": _BLOCKLIST_EXPIRY_HINT}
     return problems
 
 
@@ -709,9 +738,48 @@ async def check_server_disk(db: AsyncSession) -> dict[str, dict]:
     return {"server": {
         "belegt_prozent": round(pct, 1), "schwelle_prozent": cfg.server_disk_threshold_pct,
         "frei_gb": round((total - used) / 1e9, 1), "gesamt_gb": round(total / 1e9, 1),
-        "hinweis": "Platz schaffen (z. B. alte Images mit 'docker image prune', Log-Obergrenze unter Einstellungen › Logs senken) "
+        "hinweis": "Platz schaffen (z. B. alte Images mit 'docker image prune', Log-Obergrenze unter Einstellungen › Log-Erfassung senken) "
                    "oder die Platte vergrößern. Läuft sie voll, bleibt die Datenbank stehen.",
     }}
+
+
+async def check_guarded_change_attention(db: AsyncSession) -> dict[str, dict]:
+    """Guarded Change (alpha): a rollback past its deadline that the firewall has not proven ("overdue"), and a conflict or
+    failure that still holds the write lock because nobody resolved it with proof (an acknowledgement is not enough)."""
+    from app.models.guarded_change import GuardedChangeOperation
+    rows = (await db.scalars(select(GuardedChangeOperation).where(GuardedChangeOperation.holds_lock.is_(True)))).all()
+    problems: dict[str, dict] = {}
+    for op in rows:
+        if op.state == "overdue":
+            hint = 'Guarded Change: Frist überschritten, Rückbau auf der Firewall nicht nachgewiesen. Firewall prüfen (fremde Konfigurationssperre? nicht erreichbar?).'
+        elif op.state == "released":
+            hint = 'Guarded Change: ohne Nachweis freigegeben, Firewall antwortet nicht. Schreibsperre bleibt bis zum Abgleich mit dem Firewall-Journal.'
+        elif op.state == "done" and op.resolution != "verified":
+            # also after a release without proof whose reconciliation found a conflict or failure (r5, review F2)
+            hint = 'Guarded Change: Konflikt oder Fehlschlag wartet auf nachgewiesene manuelle Auflösung; die Schreibsperre der Firewall bleibt bis dahin.'
+        else:
+            continue
+        problems[str(op.id)] = {"operation_id": str(op.id), "host_id": str(op.host_id), "host_name": op.host_name,
+                                "zustand": op.state if op.state in ("overdue", "released") else (op.outcome or ""),
+                                "hinweis": hint}
+    # r6: firewall alarms outside a running operation - keyed by the alarm id, so a repeated poll never notifies twice
+    from app.models.guarded_change import GuardedChangeAlert
+    from app.services.guarded_change.alerts import ALWAYS_NOTIFY
+    rows = (await db.scalars(select(GuardedChangeAlert).where(
+        # an alarm of a running operation is part of its result - unless it blocks by itself (HA sync not restored) or
+        # says something the result does not (ALWAYS_NOTIFY)
+        (GuardedChangeAlert.phase != "during_operation") | (GuardedChangeAlert.blocks.is_(True))
+        | GuardedChangeAlert.alert.in_(ALWAYS_NOTIFY),
+        GuardedChangeAlert.host_id.is_not(None),          # r7 (R6R-01): a deleted firewall's rows are history only
+        ((GuardedChangeAlert.blocks.is_(True)) & (GuardedChangeAlert.cleared_at.is_(None)))
+        | ((GuardedChangeAlert.blocks.is_(False)) & (GuardedChangeAlert.acknowledged_at.is_(None)))))).all()
+    for a in rows:
+        hint = ('Guarded Change: späterer Firewall-Alarm, Schutzzustand nicht nachgewiesen. Schreibsperre bis zur erneuten Prüfung durch die Firewall.'
+                if a.blocks else 'Guarded Change: späterer Firewall-Alarm (nur Hinweis).')
+        problems[f"alert:{a.id}"] = {"alert_id": str(a.id), "operation_id": str(a.op_id) if a.op_id else "",
+                                     "host_id": str(a.host_id), "host_name": a.host_name, "zustand": a.alert,
+                                     "hinweis": hint}
+    return problems
 
 
 # ── Rule lifecycle (R22, docs/DESIGN-CAPACITY-LIFECYCLE.md B6) ───────────────────────────────────────────────────────────────────────

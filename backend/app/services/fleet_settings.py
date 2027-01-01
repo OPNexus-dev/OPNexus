@@ -46,16 +46,16 @@ class Unreadable(ValueError):
 
 
 # static rows: key, area, type, note, compare, (the value is found by `_scalars`)
-#   note: why the row is display only ("safe_change": waits for OPNexus Safe Change; "management_path": a change could cut the way OPNexus reaches the firewall)
+#   note: why the row is display only ("guarded_change": host name, domain, time zone, NTP - no interface for single fields, not changed by OPNexus; "management_path": a change could cut the way OPNexus reaches the firewall)
 #   compare False: the value is unique per firewall by nature (the host name), no deviation is shown
 _STATIC = (
-    ("system.hostname", "system", "text", "safe_change", False),
-    ("system.domain", "system", "text", "safe_change", True),
-    ("system.timezone", "system", "text", "safe_change", True),
+    ("system.hostname", "system", "text", "guarded_change", False),
+    ("system.domain", "system", "text", "guarded_change", True),
+    ("system.timezone", "system", "text", "guarded_change", True),
     ("system.language", "system", "text", None, True),
     ("system.dns", "system", "text", None, True),
     ("system.dns_override", "system", "bool", None, True),
-    ("system.ntp", "system", "text", "safe_change", True),
+    ("system.ntp", "system", "text", "guarded_change", True),
     ("system.firmware_type", "system", "text", None, True),
     ("access.webgui_protocol", "access", "text", "management_path", True),
     ("access.webgui_port", "access", "text", "management_path", True),

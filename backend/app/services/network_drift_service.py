@@ -37,6 +37,7 @@ from app.models.network_drift_seen import NetworkDriftSeen
 from app.schemas.dhcp import DhcpServices, KeaHa
 from app.schemas.network import HostNetwork
 from app.services import dhcp_service, ha_sync_service, kea_ha_service, network_drift_cache, network_service
+from app.services.bounded import map_bounded
 from app.services.opnsense_client import OpnsenseAPIError
 
 logger = logging.getLogger(__name__)
@@ -352,15 +353,19 @@ async def compute_cluster(hosts: list[OpnsenseHost], db: AsyncSession | None = N
     services: dict[str, DhcpServices] = {}
     kea_ha: dict[str, KeaHa | None] = {}
     unreachable: list[str] = []
-    for host in hosts:
-        try:
-            per_host[host.name] = await network_service.get_host_network(host)
-        except OpnsenseAPIError:
+    async def read(host: OpnsenseHost):   # firewall calls only: the two nodes are read at the same time
+        network = await network_service.get_host_network(host)
+        found = await dhcp_service.detect(host)   # never raises: an unreadable part is None
+        # P2-09: only a firewall with Kea is asked; "none" and "unavailable" are both no verdict (None)
+        return network, found, (await kea_ha_service.read(host, runtime=False)).ha if found.kea.installed is True else None
+
+    for host, answer in zip(hosts, await map_bounded(read, hosts)):
+        if isinstance(answer, OpnsenseAPIError):
             unreachable.append(host.name)
             continue
-        services[host.name] = await dhcp_service.detect(host)   # never raises: an unreadable part is None
-        # P2-09: only a firewall with Kea is asked; "none" and "unavailable" are both no verdict (None)
-        kea_ha[host.name] = (await kea_ha_service.read(host, runtime=False)).ha if services[host.name].kea.installed is True else None
+        if isinstance(answer, BaseException):
+            raise answer
+        per_host[host.name], services[host.name], kea_ha[host.name] = answer
     if len(per_host) < 2:
         return [], sorted(per_host), sorted(unreachable)
     reachable = [h for h in hosts if h.name in per_host]

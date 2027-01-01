@@ -50,14 +50,15 @@ CUT_MARK = "\n[... {n} characters left out ...]\n"
 _REDACTED = "[redacted]"
 
 _START = re.compile(r"\*{3}\s*GOT REQUEST TO (?:UPDATE|UPGRADE)\b", re.IGNORECASE)
-_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>]+")
+# An address with a scheme: group 2, with what stands in front of its first letter in group 1. Tried only where a word starts, so that a long word is read once.
+_URL = re.compile(r"(?<![A-Za-z0-9+.\-])([0-9+.\-]*)([A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>]+)")
 _UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 _KEYLIKE = re.compile(r"(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{20,}|[0-9a-fA-F]{16,}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # What must not be left after sanitising (the second look): user info in a URL, a query value, a PEM header, a secret-like name with a value.
 _LEFTOVER = (
     re.compile(r"://[^/\s@\[]+@"),
-    re.compile(r"\?[^\s#]*="),
+    re.compile(r"\?[^\s#?]*="),       # a "?" ends the search for the "=": the next one starts its own
     re.compile(r"-----BEGIN [A-Z0-9 ]*(?:KEY|CERTIFICATE)"),
     re.compile(r"(?i)\b(?:api[_-]?key|api[_-]?secret|secret|password|passwd|token|psk)\b\s*[=:]\s*(?!\[redacted\])\S"),
 )
@@ -70,10 +71,9 @@ def _now() -> datetime:
 # ── redaction ────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _url(match: re.Match) -> str:
-    raw = match.group(0)
-    tail = ""
-    while raw and raw[-1] in ".,;)":      # punctuation after the address belongs to the sentence
-        tail, raw = raw[-1] + tail, raw[:-1]
+    address = match.group(2)
+    raw = address.rstrip(".,;)")      # punctuation after the address belongs to the sentence
+    tail = address[len(raw):]
     scheme, _, rest = raw.partition("://")
     authority, slash, after = rest.partition("/")
     if "@" in authority:
@@ -81,7 +81,7 @@ def _url(match: re.Match) -> str:
     path, qmark, query = after.partition("?")
     path = path.split("#", 1)[0]
     segments = [_REDACTED if _KEYLIKE.fullmatch(s) else s for s in path.split("/")]
-    out = f"{scheme}://{authority}"
+    out = f"{match.group(1)}{scheme}://{authority}"
     if slash:
         out += "/" + "/".join(segments)
     if qmark:

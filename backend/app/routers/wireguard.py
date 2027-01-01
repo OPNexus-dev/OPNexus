@@ -206,7 +206,8 @@ async def deploy(tunnel_id: uuid.UUID, approval: WireguardDeployApproval, db: As
     if not hosts:
         raise api_error(400, ErrorCode.TUNNEL_HAT_KEINE_ZIEL_HOSTS)
     await vpn_management_guard.refuse_unless_acknowledged(db, "wireguard", tunnel, hosts, approval.acknowledge_management_risk)
-    await deploy_tunnel(db, tunnel, hosts)
+    with vpn_management_guard.asked_again_before_writing(db, "wireguard", tunnel, approval.acknowledge_management_risk):
+        await deploy_tunnel(db, tunnel, hosts)
     await db.refresh(tunnel, attribute_names=["deployments"])
     for d in tunnel.deployments:
         await db.refresh(d, attribute_names=["host"])

@@ -47,6 +47,14 @@ def _acks(events):
     return [e.details["management_ack"] for e in events if e.details and "management_ack" in e.details]
 
 
+def _persist_broken_after_the_request(real):
+    async def persist(**values):
+        if values.get("status") == "requested":
+            return await real(**values)
+        raise RuntimeError("database hiccup")
+    return persist
+
+
 def _facts(ack):
     """The facts of one acknowledgement, and nothing that is an address."""
     assert ack, "nothing recorded"
@@ -230,10 +238,13 @@ async def test_the_reassert_button_records_the_acknowledgement_in_an_entry_of_it
     monkeypatch.setattr("app.routers.policy_hierarchy.reassert_group_ordering", reassert)
     ok = await client.post(f"/api/policy-hierarchy/groups/{group['id']}/reassert-ordering", params={"acknowledge_management_risk": "true"})
     assert ok.status_code == 200, ok.text
-    assert _acks(await _events(kind="policy_hierarchy", action="reassert-ordering", entity_id=group["id"])) == [[FINDING]]
+    async def own():       # the entry per firewall; the request itself has entries too (without a firewall)
+        return [e for e in await _events(kind="policy_hierarchy", action="reassert-ordering", entity_id=group["id"]) if e.host_name]
+
+    assert _acks(await own()) == [[FINDING]]
     asked["risk"] = "none"
     assert (await client.post(f"/api/policy-hierarchy/groups/{group['id']}/reassert-ordering", params={"acknowledge_management_risk": "true"})).status_code == 200
-    assert len(await _events(kind="policy_hierarchy", action="reassert-ordering")) == 1       # nothing to acknowledge, no entry
+    assert len(await own()) == 1       # nothing to acknowledge, no entry of its own
 
 
 # ── Moving a rule ────────────────────────────────────────────────────────────────────────────────────────────
@@ -376,10 +387,8 @@ async def test_a_move_stays_a_success_when_its_audit_entry_cannot_be_written(cli
         return {"host_id": str(host_.id), "host_name": "fw-a", "status": "ok", "risk": "blocks",
                 "findings": [{"who": "opnexus", "port": 443, "interface": "lan", "verdict": "block", "sure": True}]}
 
-    async def broken(**values):
-        raise RuntimeError("database hiccup")
     monkeypatch.setattr(guard, "check_move", check_move)
-    monkeypatch.setattr(audit_service, "persist", broken)
+    monkeypatch.setattr(audit_service, "persist", _persist_broken_after_the_request(audit_service.persist))
     resp = await client.post(f"/api/rule-order/hosts/{host['id']}/move", json={"rule_uuid": "delta", "before_uuid": "bravo", "acknowledge_management_risk": True})
     assert resp.status_code == 200, resp.text
 
@@ -402,12 +411,10 @@ async def test_the_reassert_stays_a_success_when_its_audit_entry_cannot_be_writt
     async def reassert(db, group_):
         return []
 
-    async def broken(**values):
-        raise RuntimeError("database hiccup")
     monkeypatch.setattr("app.routers.policy_hierarchy.reassert_targets", targets)
     monkeypatch.setattr(guard, "check_reassert", check)
     monkeypatch.setattr("app.routers.policy_hierarchy.reassert_group_ordering", reassert)
-    monkeypatch.setattr(audit_service, "persist", broken)
+    monkeypatch.setattr(audit_service, "persist", _persist_broken_after_the_request(audit_service.persist))
     resp = await client.post(f"/api/policy-hierarchy/groups/{group['id']}/reassert-ordering", params={"acknowledge_management_risk": "true"})
     assert resp.status_code == 200, resp.text
 

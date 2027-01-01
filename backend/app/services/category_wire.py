@@ -86,13 +86,15 @@ async def _central(db: AsyncSession, ids: list[str]) -> dict[str, FirewallCatego
     return {str(c.id): c for c in rows}
 
 
-async def wire_payload(db: AsyncSession, host: OpnsenseHost, payload: dict, *, lenient: bool = False) -> tuple[dict, list[str]]:
+async def wire_payload(db: AsyncSession, host: OpnsenseHost, payload: dict, *, lenient: bool = False,
+                       relink: bool = True) -> tuple[dict, list[str]]:
     """``payload`` with the central category ids replaced by the UUIDs ``host`` knows them by; plus the names that could not be found there.
 
     Without the key the payload comes back unchanged and nothing is read (the common case, no extra call to the firewall). With it, the category list of
     the firewall is read ONCE. A category that is not on the firewall (not rolled out, or deleted by hand) raises OpnsenseAPIError before anything is
     written - or, with ``lenient`` (a rollback may not fail over a label), is left out and named in the second value. A list that cannot be read raises
-    in both cases: the firewall cannot be reached for the write either."""
+    in both cases: the firewall cannot be reached for the write either. ``relink=False``: the recorded UUID is left as it is (for a look that writes
+    nothing)."""
     if KEY not in payload:
         return payload, []
     ids = central_ids(payload)
@@ -119,7 +121,7 @@ async def wire_payload(db: AsyncSession, host: OpnsenseHost, payload: dict, *, l
             row = next((r for r in live if r["name"] in names), None)
             if row is not None:
                 found = row["uuid"]
-                if dep is not None and dep.status in SETTLED and dep.opnsense_category_uuid != found:
+                if relink and dep is not None and dep.status in SETTLED and dep.opnsense_category_uuid != found:
                     await _relink(db, dep, category, host, found)
         if found is None:
             missing.append(category.name if category is not None else item)

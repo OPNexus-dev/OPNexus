@@ -562,7 +562,7 @@ export function buildNet147(lang, d, now, net144) {
     if (p === "/report-schedules" && method === "GET") return reportSchedules;
     if (p === "/report-schedules/summary") return reportSummary;
     if (p === "/rules/lifecycle") return recert;
-    if (p === "/settings/governance") return { operators_may_deploy: true, require_deploy_comment: false, cleanup_max_rules: 10, cleanup_delete_min_days: 7, cleanup_management_sources: [], cleanup_management_sources_configured: true,
+    if (p === "/settings/governance") return { guarded_change_enabled: true, operators_may_deploy: true, require_deploy_comment: false, cleanup_max_rules: 10, cleanup_delete_min_days: 7, cleanup_management_sources: [], cleanup_management_sources_configured: true,
       rule_lifecycle_enabled: true, rule_review_days: 180, rule_expiry_notice_days: 14 };
 
     // ----- 6. plugin jobs ------------------------------------------------------------------------------------------------------

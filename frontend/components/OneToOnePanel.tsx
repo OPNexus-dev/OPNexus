@@ -1,5 +1,6 @@
 "use client";
 
+import { useOnConfirmationsChanged } from "@/lib/pendingConfirmations";
 import { useDirty } from "@/lib/useDirty";
 import { useConfirm } from "@/components/ui/Confirm";
 import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
@@ -181,7 +182,7 @@ function OneToOneContent() {
     setSearch(""); setStateFilter("");
     const query = new URLSearchParams();
     if (id) query.set("group", id);
-    router.push(`/nat${query.size ? `?${query.toString()}` : ""}`);
+    router.push(`/nat/one-to-one${query.size ? `?${query.toString()}` : ""}`);
   }
 
   useEffect(() => {
@@ -191,11 +192,13 @@ function OneToOneContent() {
       openEditor(null);
       const query = new URLSearchParams(params.toString());
       query.delete("new");
-      router.replace(`/nat${query.size ? `?${query.toString()}` : ""}`, { scroll: false });
+      router.replace(`/nat/one-to-one${query.size ? `?${query.toString()}` : ""}`, { scroll: false });
     }
   }, [params, rules, groups, groupFilter]);
 
   const hostsById = useMemo(() => new Map(hosts.map((h) => [h.id, h])), [hosts]);
+
+  useOnConfirmationsChanged(() => load());
 
   async function load() {
     try {

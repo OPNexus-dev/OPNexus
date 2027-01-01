@@ -48,6 +48,7 @@ class _Entry:
     last_group: dict | None = None      # the _GROUP values of the last COMPLETE status (it had every _KEEP value)
     last_good: dict | None = None       # the _KEEP values of the last status that had them
     version: str | None = None
+    group_version: str | None = None    # the installed version the package changes of ``last_group`` were read with
 
 
 _entries: dict[uuid.UUID, _Entry] = {}
@@ -57,11 +58,21 @@ def _now() -> float:
     return time.monotonic()
 
 
-def invalidate(host_id: uuid.UUID) -> None:
-    """OPNexus changed something on this firewall (check, update, upgrade, reboot): the next read asks again. The last known values stay for the display."""
+def invalidate(host_id: uuid.UUID, *, installs: bool = False) -> None:
+    """OPNexus changed something on this firewall (check, update, upgrade, reboot): the next read asks again. The last known values stay for the display -
+    except after ``installs`` (update, upgrade, rollback, reboot): the package changes and "reboot required" read before are then no longer true."""
     entry = _entries.get(host_id)
     if entry is not None:
         entry.at, entry.hold_until = 0.0, 0.0
+        if installs:
+            _drop_old(entry)
+
+
+def _drop_old(entry: _Entry) -> None:
+    """Forget what describes the firewall as it was before an installation: nothing of it is filled into a later answer or shown again."""
+    entry.last_group = entry.last_good = entry.version = entry.group_version = None
+    if entry.firmware is not None:
+        entry.firmware = {key: value for key, value in entry.firmware.items() if key not in _GROUP and key not in _KEEP}
 
 
 def reading(host_id: uuid.UUID) -> bool:
@@ -130,6 +141,9 @@ async def _fetch(host_id: uuid.UUID, entry: _Entry, fetch_info: Callable[[], Awa
     if isinstance(firmware, BaseException):
         entry.hold_until, entry.running_at_read = _now() + BACKOFF, running
         raise firmware
+    installed = str(info.get("product_version") or "")
+    if installed and entry.group_version and installed != entry.group_version:
+        _drop_old(entry)        # updated outside of OPNexus (or finished since): "102 updates available" of the old version must not be filled in
     entry.hold_until = _now() + BACKOFF if took >= SLOW or not info else 0.0      # a slow read or an unanswered package list: do not ask again at once
     entry.firmware, entry.info, entry.at, entry.running_at_read = firmware, info, _now(), running
     entry.at_iso = datetime.now(timezone.utc).isoformat()
@@ -138,6 +152,7 @@ async def _fetch(host_id: uuid.UUID, entry: _Entry, fetch_info: Callable[[], Awa
         entry.last_good = {**(entry.last_good or {}), **kept}
     if all(firmware.get(k) for k in _KEEP):
         entry.last_group = {k: firmware[k] for k in _GROUP if k in firmware}
+        entry.group_version = installed or str(firmware.get("product_version"))
     if info.get("product_version") or firmware.get("product_version"):
         entry.version = str(info.get("product_version") or firmware.get("product_version"))
     return firmware, info

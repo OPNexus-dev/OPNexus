@@ -153,6 +153,8 @@ async def test_sweep_reverts_redeploy_by_restoring_previous_payload(client, resp
     old_payload = {"description": "old", "action": "pass"}
     new_payload = {"description": "new", "action": "block"}
 
+    respx_mock.get(url__regex=r".*/firewall/filter/searchRule.*").mock(      # a rollback looks for the rule first (replaces mock_status)
+        return_value=httpx.Response(200, json={"rows": [{"uuid": "existing-uuid"}]}))
     set_route = respx_mock.post("https://fw1.test/api/firewall/filter/setRule/existing-uuid").mock(
         return_value=httpx.Response(200, json={"result": "saved"})
     )

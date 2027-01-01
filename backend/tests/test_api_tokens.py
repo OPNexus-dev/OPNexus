@@ -51,6 +51,7 @@ async def _login(username: str, password: str) -> AsyncClient:
         ("deploy", "DELETE", "/api/aliases/x", False),
         ("deploy", "POST", "/api/hosts", True),
         ("deploy", "POST", "/api/hosts/tls-probe", True),
+        ("deploy", "POST", "/api/hosts/connection-test", True),
         ("deploy", "PATCH", "/api/hosts/abc", True),
         ("deploy", "DELETE", "/api/hosts/abc", True),
         ("deploy", "POST", "/api/hosts/abc/maintenance/execute", False),

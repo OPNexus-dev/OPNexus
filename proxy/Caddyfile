@@ -20,7 +20,8 @@
 }
 
 http:// {
-	redir https://{host}{uri} permanent
+	# {host} carries no port: a published HTTPS port other than 443 comes from docker-entrypoint.sh.
+	redir https://{host}{$OPNEXUS_REDIRECT_PORT_SUFFIX}{uri} permanent
 }
 
 {$OPNEXUS_SITES} {
@@ -66,6 +67,29 @@ http:// {
 
 	handle {
 		reverse_proxy frontend:3000
+	}
+
+	# The proxy itself is up, but the backend or the frontend does not answer (restart, update, database down, full disk). Instead of an
+	# empty "Bad Gateway": the API gets a JSON body in the shape the web interface already translates (errors.BACKEND_UNAVAILABLE), a
+	# browser gets a page that explains what is going on, checks /api/health and reloads by itself. Never cached.
+	handle_errors {
+		@unavailable expression `{err.status_code} in [502, 503, 504]`
+		handle @unavailable {
+			header Cache-Control "no-store"
+			header Retry-After "10"
+			@api path /api/*
+			handle @api {
+				header Content-Type "application/json"
+				respond `{"detail":{"code":"BACKEND_UNAVAILABLE","params":{"status":"{err.status_code}"}}}` {err.status_code}
+			}
+			handle {
+				root * /usr/share/opnexus/errors
+				rewrite * /unavailable.html
+				file_server {
+					status {err.status_code}
+				}
+			}
+		}
 	}
 }
 

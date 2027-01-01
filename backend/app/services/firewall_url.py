@@ -10,6 +10,8 @@ escape hatch for lab setups.
 """
 from urllib.parse import urlsplit
 
+import httpx
+
 from app.config import settings
 
 
@@ -34,8 +36,32 @@ def check_base_url(value: str) -> str | None:
     return None
 
 
+def canonical_base_url(value: str) -> str:
+    """The one spelling of an address: no surrounding blanks, scheme and host as the HTTP client reads them (lower case, an
+    international name in its ASCII form, the default port left out), no trailing slash. Raises ValueError."""
+    try:
+        url = httpx.URL(value.strip())
+        host = url.raw_host.decode("ascii")
+        path = url.raw_path.split(b"?")[0].decode("ascii").rstrip("/")
+    except (httpx.InvalidURL, UnicodeError) as exc:
+        raise ValueError("Ungültige Adresse") from exc
+    if ":" in host:      # an IPv6 address: the client keeps its letters as typed, a zone name behind "%" stays as it is
+        address, sign, zone = host.partition("%")
+        netloc = f"[{address.lower()}{sign}{zone}]"
+    else:
+        netloc = host
+    if url.port is not None:
+        netloc += f":{url.port}"
+    return f"{url.scheme}://{netloc}{path}"
+
+
 def validate_base_url(value: str) -> str:
+    """Checks an address that is about to be saved or tried and returns its canonical spelling: that one is stored and used."""
     reason = check_base_url(value)
     if reason:
         raise ValueError(reason)
-    return value
+    address = canonical_base_url(value)
+    reason = check_base_url(address) or ("Ungültige Adresse" if len(address) > 255 else None)
+    if reason:
+        raise ValueError(reason)
+    return address

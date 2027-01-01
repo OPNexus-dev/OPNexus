@@ -77,7 +77,7 @@ export default function ChangeReportPage() {
   const columns: Column<AuditOperation>[] = [
     { key: "time", header: t("audit.col.time"), priority: "high", tabular: true, className: "whitespace-nowrap", cell: (op) => new Date(op.started_at).toLocaleString(locale) },
     {
-      key: "operation", header: t("audit.col.operation"), priority: "primary",
+      key: "operation", header: t("audit.col.operation"), priority: "primary", isTitle: true,
       cell: (op) => (
         <div className="min-w-0">
           <span className="font-medium text-slate-900 [overflow-wrap:anywhere]">{lbl("action", op.action)} · {auditEntityLabel(t, op.entity_name) || lbl("kind", op.kind)}{op.batch_rows != null ? <span className="font-normal text-slate-500"> ({tn("audit.batchRows", op.batch_rows)})</span> : op.entities > 1 && <span className="font-normal text-slate-500"> {t("audit.moreEntities", { count: op.entities - 1 })}</span>}</span>

@@ -40,6 +40,7 @@ from app.models.approval import ApprovalItem, ApprovalRequest
 from app.models.audit import AuditEvent
 from app.models.host import OpnsenseHost
 from app.models.user import AdminUser
+from app.services import alias_deploy_service
 from app.services import approval_executor as executor
 from app.services import approval_fingerprints as fingerprints
 from app.services import approval_gate, approval_policy, approval_secret_store, audit_service, dhcp_leases, permission_service, redaction
@@ -182,8 +183,7 @@ async def _row_targets(db: AsyncSession, row: ApprovalRequest, secret: dict | No
     """The targets of a stored request, with the secrets of a network change put back (the fingerprint was made with them)."""
     route, params = _row_params(row)
     body = copy.deepcopy(row.call_body) if row.call_body is not None else None
-    if secret and isinstance(body, dict):
-        body["fields"] = {**(body.get("fields") or {}), **(secret.get("fields") or {})}
+    executor.merge_secrets(body, secret)
     return route, await _targets(db, route, params, body)
 
 
@@ -302,6 +302,17 @@ def _clean_call(route: registry.Route, query: dict | None, body: dict | None, co
             MoveRequest(**{k: clean[k] for k in ("rule_uuid", "before_uuid") if k in clean})
         except (ValidationError, TypeError):
             raise _bad("body") from None
+    elif route.kind == "guarded_change":
+        from app.services.guarded_change.service import validate_change
+        try:
+            if clean.get("level") == "basic":
+                if clean.get("profile_id") is not None:
+                    raise ValueError("basic protection has no test profile")
+            else:
+                uuid.UUID(str(clean.get("profile_id")))
+            clean["change"] = validate_change(clean.get("change"))
+        except (ValueError, TypeError, HTTPException):
+            raise _bad("body") from None
     if route.kind in registry.ACCOUNT_KINDS:
         _check_account_body(clean)
     if len(json.dumps(clean, default=str)) > BODY_LIMIT:
@@ -332,7 +343,10 @@ def _token(value: Any) -> str:
 
 
 def _split_secrets(route: registry.Route, body: dict | None) -> tuple[dict | None, dict | None]:
-    """A network change keeps its secret fields out of the database: (body without them, {"fields": secrets}). Other calls have none."""
+    """A network change keeps its secret fields out of the database: (body without them, {"fields": secrets}); a Guarded Change VIP
+    change its CARP password (review B6R-09). Other calls have none."""
+    if route.kind == "guarded_change":
+        return executor.split_guarded_change_secrets(body)
     if route.kind != "network" or body is None:
         return body, None
     from app.services.network_change_service import vault_fields
@@ -364,6 +378,7 @@ async def _preflight(db: AsyncSession, t: Target, body: dict | None) -> dict:
         plan = await registry.preview_of(route, db, t.obj, host=t.host, payload=t.payload)
     except OpnsenseAPIError as exc:
         raise api_error(502, ErrorCode.HOST_REQUEST_FAILED, host=getattr(t.obj, "name", "")) from exc
+    plan = await _compared_with_firewalls(t, plan)
     given = (body or {}).get("preview_token") if not route.bulk else None
     if given is not None and plan.get("token") not in (None, given):
         raise api_error(409, ErrorCode.ENTWURF_ODER_ZIELE_WURDEN_GEAENDERT_VORSCHAU_ERNEUT_OEFFNEN)
@@ -380,6 +395,14 @@ async def _preflight(db: AsyncSession, t: Target, body: dict | None) -> dict:
             raise api_error(409, ErrorCode.BASELINE_FIX_BLOCKED, reasons=", ".join(sorted({b["code"] for item in plan.get("actions") or [] for b in item.get("blocks") or []})))
     elif plan.get("can_deploy") is False and route.action == "deploy":
         raise api_error(409, ErrorCode.APPROVAL_NOT_APPLICABLE)
+    return plan
+
+
+async def _compared_with_firewalls(t: Target, plan: dict) -> dict:
+    """An alias with site variables that was changed on a firewall by hand is written again by its roll-out although the stored
+    state says "unchanged": the picture (and "is there anything to do") says so. The token and the fingerprint stay the same."""
+    if t.route.kind == "alias" and t.route.action == "deploy":
+        return await alias_deploy_service.mark_hand_changes(t.obj, plan)
     return plan
 
 
@@ -433,7 +456,10 @@ async def create(db: AsyncSession, *, user: AdminUser, held, token_id: uuid.UUID
             raise api_error(403, ErrorCode.APPROVAL_PERMISSION_MISSING, permission=needed)
     comment = comment.strip()
     from app.routers.governance import get_settings as governance
-    if route.action == "deploy" and "comment" in route.body and not comment and (await governance(db)).require_deploy_comment:
+    # a guarded rule deploy is filed as "execute" of guarded_change and is a rule deploy all the same (not a guarded removal)
+    rule_deploy = route.action == "deploy" or (route.kind == "guarded_change" and bool((body or {}).get("source_rule_id"))
+                                               and (body or {}).get("source_rule_action") != "remove")
+    if rule_deploy and "comment" in route.body and not comment and (await governance(db)).require_deploy_comment:
         raise api_error(422, ErrorCode.APPROVAL_COMMENT_REQUIRED)
     if await db.scalar(select(func.count()).select_from(ApprovalRequest).where(
             ApprovalRequest.requested_by_id == user.id, ApprovalRequest.status.in_(("open", "approved")))) >= OPEN_LIMIT:
@@ -492,7 +518,7 @@ async def create(db: AsyncSession, *, user: AdminUser, held, token_id: uuid.UUID
     db.add(_event(row, "request", "success", hosts=sorted(h.name for h in hosts), comment=comment[:COMMENT_LIMIT],
                   object={"kind": items[0]["object_kind"], "id": items[0]["object_id"], "count": len(items)},
                   fingerprint=items[0]["fingerprint"] if len(items) == 1 else [i["fingerprint"] for i in items]))
-    if route.kind == "network":
+    if route.kind in SECRET_KINDS:
         approval_secret_store.save(row.id, secret or {"fields": {}})   # always: its absence at approval means "lost"
     try:
         await db.commit()
@@ -583,8 +609,11 @@ async def self_approval_allowed(db: AsyncSession, settings, row: ApprovalRequest
     return set(await approval_policy.approver_account_ids(db)) <= {user_id}
 
 
+SECRET_KINDS = ("network", "guarded_change")
+
+
 async def _secret_of(route: registry.Route, row: ApprovalRequest) -> dict | None:
-    return approval_secret_store.load(row.id) if route.kind == "network" else None
+    return approval_secret_store.load(row.id) if route.kind in SECRET_KINDS else None
 
 
 async def _verify(db: AsyncSession, row: ApprovalRequest) -> tuple[registry.Route, list[Target], dict[int, str], dict | None, dict[int, list[str]]]:
@@ -593,7 +622,7 @@ async def _verify(db: AsyncSession, row: ApprovalRequest) -> tuple[registry.Rout
     takes ``acknowledged_risks`` (a network change), the codes of the risks the preview shows NOW - the list the approver confirms (Q7-03)."""
     route, params = _row_params(row)
     secret = await _secret_of(route, row)
-    if route.kind == "network" and secret is None:
+    if route.kind in SECRET_KINDS and secret is None:
         raise api_error(409, ErrorCode.APPROVAL_SECRET_MISSING)
     try:
         route, targets = await _row_targets(db, row, secret)
@@ -788,7 +817,7 @@ async def sweep(db: AsyncSession, *, force: bool = False) -> dict:
                 if problem is not None:
                     await _end(db, row, "withdrawn", action="withdraw", audit_status="success", close_reason=problem[1], commit=False, reason=problem[0])
                     counts["withdrawn"] += 1
-                elif route.kind not in registry.HOST_KINDS and checked < STALE_CHECKS_PER_SWEEP:
+                elif (route.kind not in registry.HOST_KINDS or route.kind == "guarded_change") and checked < STALE_CHECKS_PER_SWEEP:   # guarded_change: database only
                     checked += 1
                     try:
                         await _verify(db, row)
@@ -980,7 +1009,7 @@ async def live_view(db: AsyncSession, row: ApprovalRequest, *, account_changes: 
     try:
         route, params = _row_params(row)
         secret = await _secret_of(route, row)
-        if route.kind == "network" and secret is None:
+        if route.kind in SECRET_KINDS and secret is None:
             out["live_error"] = {"code": ErrorCode.APPROVAL_SECRET_MISSING.value, "params": {}}
             return out
         route, targets = await _row_targets(db, row, secret)
@@ -988,7 +1017,7 @@ async def live_view(db: AsyncSession, row: ApprovalRequest, *, account_changes: 
         plans, stale = [], len(stored) != len(targets)
         for item, t in zip(stored, targets):
             with registry.batch_preview_memo(display=True):
-                plan = await registry.preview_of(t.route, db, t.obj, host=t.host, payload=t.payload)
+                plan = await _compared_with_firewalls(t, await registry.preview_of(t.route, db, t.obj, host=t.host, payload=t.payload))
                 plans.append(await registry.with_field_changes(t.route, db, t.obj, plan) if account_changes else plan)
                 stale = stale or item.fingerprint != await _fingerprint(db, t)
         data = {"items": [{"object": registry.object_name(t.obj) if t.route.kind not in registry.HOST_KINDS else t.obj.name, "preview": p}

@@ -23,7 +23,7 @@ from app.models.host import OpnsenseHost
 from app.errors import ErrorCode, api_error
 from app.services import audit_service, category_service, firewall_errors, opnsense_client
 from app.services.audit_service import tracked_rollback
-from app.services.deploy_flow import REVERTED_MESSAGE, push_to_host
+from app.services.deploy_flow import REVERTED_MESSAGE, HostPush, push_hosts
 from app.services.opnsense_client import OpnsenseAmbiguousError, OpnsenseAPIError, OpnsenseInUseError
 
 # RV33: a deploy that finds the object on the firewall already says the same as the other kinds ("Linked to an existing object"); "Adopted from the firewall" is only what the adopt page does.
@@ -39,6 +39,14 @@ def _now() -> datetime:
 def _build_payload(category: FirewallCategory, host: OpnsenseHost | None = None) -> dict:
     # `auto` is always sent as 0: a category OPNsense made "automatically" is deleted by its own sync() as soon as nothing uses it.
     return {"name": category.name, "color": category.color or "", "auto": "0"}
+
+
+def _without_unset_color(payload: dict, recorded: dict | None) -> dict:
+    """``payload`` as it is posted to a category that is on the firewall. OPNexus has no colour for it and never recorded one there: the field is left out
+    (setItem keeps what is not posted), an empty value would wipe the colour the firewall shows."""
+    if payload.get("color") or (recorded or {}).get("color"):
+        return payload
+    return {k: v for k, v in payload.items() if k != "color"}
 
 
 @dataclass(frozen=True)
@@ -90,12 +98,19 @@ async def _take_over(db: AsyncSession, category: FirewallCategory, host: Opnsens
     existing._skip_audit = True       # the new UUID is recorded by the entry below, not as a state change
     await db.flush()
     existing._skip_audit = False
-    await audit_service.persist(kind="category", action="relink" if old else "adopt", status="accepted", entity_id=str(category.id), entity_name=category.name,
+    await audit_service.persist_planned(db, kind="category", action="relink" if old else "adopt", status="accepted", entity_id=str(category.id), entity_name=category.name,
                                 host_id=str(host.id), host_name=host.name, details={"remote_uuid": resolved.uuid, "before_uuid": old})
     return existing
 
 
 async def _deploy_to_host(db: AsyncSession, category: FirewallCategory, host: OpnsenseHost) -> CategoryDeployment:
+    planned = await _plan_host(db, category, host)
+    return await planned.push(db) if isinstance(planned, HostPush) else planned
+
+
+async def _plan_host(db: AsyncSession, category: FirewallCategory, host: OpnsenseHost) -> CategoryDeployment | HostPush:
+    """What has to happen on this firewall (reads only, and the take-over of a category the firewall has): the finished deployment when
+    nothing is to be written, else the write."""
     payload = _build_payload(category, host)
     existing = await db.scalar(
         select(CategoryDeployment).where(CategoryDeployment.category_id == category.id, CategoryDeployment.host_id == host.id)
@@ -113,6 +128,9 @@ async def _deploy_to_host(db: AsyncSession, category: FirewallCategory, host: Op
     if existing and existing.status in ("pending", "revert_failed"):
         return existing
 
+    # What OPNexus itself recorded here; the take-over below replaces it with the live state (a new UUID after an HA sync).
+    had_row = existing is not None
+    recorded = existing.last_payload if had_row else None
     resolved = await resolve(host, existing.opnsense_category_uuid if existing else None, _names(category, existing))
     if resolved.found_by_name and resolved.live is not None:
         existing = await _take_over(db, category, host, existing, resolved)
@@ -124,10 +142,18 @@ async def _deploy_to_host(db: AsyncSession, category: FirewallCategory, host: Op
     prior_live_payload = existing.last_payload if existing and prior_uuid else None
     if existing is not None and prior_uuid is None:
         existing.created_by_opnexus = True
+    body = _without_unset_color(payload, recorded if had_row else prior_live_payload)
+    # The rollback target has a colour only when this rollout posts one: a revert records what it writes, and a recorded colour is one a later
+    # rollout may clear. A posted colour over one that was never recorded (taken over before 1.48) is taken back to the firewall's colour.
+    if prior_live_payload is not None:
+        if "color" not in body:
+            prior_live_payload = {**prior_live_payload, "color": ""}
+        elif resolved.live and resolved.live["color"] and not prior_live_payload.get("color"):
+            prior_live_payload = {**prior_live_payload, "color": resolved.live["color"]}
 
-    async def write(uuid_):
+    async def write(uuid_, _wire):
         if uuid_:
-            await opnsense_client.set_category(host, uuid_, payload)
+            await opnsense_client.set_category(host, uuid_, body)
             return uuid_
         result = await opnsense_client.add_category(host, payload)
         new_uuid = result.get("uuid") if isinstance(result, dict) else None
@@ -138,19 +164,22 @@ async def _deploy_to_host(db: AsyncSession, category: FirewallCategory, host: Op
     async def apply():          # a category needs no apply
         return None
 
-    deployment = await push_to_host(
-        db, existing=existing, uuid_attr="opnsense_category_uuid",
-        make=lambda **fields: CategoryDeployment(category_id=category.id, host_id=host.id, created_by_opnexus=True, **fields),
-        prior_uuid=prior_uuid, prior_live_payload=prior_live_payload, payload=payload, write=write, apply=apply,
+    async def prepare():
+        return None
+
+    category_id, host_id = category.id, host.id
+    return HostPush(
+        host=host, existing=existing, uuid_attr="opnsense_category_uuid",
+        make=lambda **fields: CategoryDeployment(category_id=category_id, host_id=host_id, created_by_opnexus=True, **fields),
+        prior_uuid=prior_uuid, prior_live_payload=prior_live_payload, payload=payload, prepare=prepare, write=write, apply=apply, samples=False,
     )
-    return deployment
 
 
 async def deploy_category(db: AsyncSession, category: FirewallCategory, hosts: list[OpnsenseHost]) -> list[CategoryDeployment]:
     from app.services.host_maintenance_service import ensure_no_maintenance
     await ensure_no_maintenance(db, hosts)
-    deployments = [await _deploy_to_host(db, category, host) for host in hosts]
-    await db.commit()
+    async with push_hosts(db, hosts, lambda host: _plan_host(db, category, host), category_service.list_live) as deployments:
+        await db.commit()
     return deployments
 
 
@@ -293,7 +322,7 @@ async def revert_deployment(db: AsyncSession, deployment: CategoryDeployment) ->
             deployment.message = REVERTED_MESSAGE
             deployment.revert_deadline = None
         else:
-            await opnsense_client.set_category(host, uuid_, deployment.previous_payload)
+            await opnsense_client.set_category(host, uuid_, _without_unset_color(deployment.previous_payload, deployment.last_payload))
             deployment.opnsense_category_uuid = uuid_
             deployment.last_payload = deployment.previous_payload
             deployment.status = "reverted"

@@ -58,17 +58,17 @@ def _now() -> datetime:
 async def reauth(db: AsyncSession, user: AdminUser, current_password: str, session_token: str) -> None:
     """The person's own OPNexus password once more (the same budget and lock-out as the other security steps): a stolen session must not be enough to set the password of a
     firewall administrator. An account of single sign-on has no local password: its sign-in must be at most ``OIDC_REAUTH_MINUTES`` old, else it signs in again."""
-    from app.routers.auth import _account_failure, _account_success, _check_account_budget
-    _check_account_budget(user, BUDGET)
-    if user.auth_source != "local":
-        session = await db.scalar(select(Session).where(Session.token_hash == auth_service._hash_token(session_token))) if session_token else None
-        if session is None or session.created_at < _now() - timedelta(minutes=OIDC_REAUTH_MINUTES):
-            raise api_error(401, ErrorCode.ACCOUNTS_REAUTH_REQUIRED)
-        return
-    if not current_password or not await auth_service.verify_password_async(user.password_hash, current_password):
-        _account_failure(user, BUDGET)
-        raise api_error(401, ErrorCode.AKTUELLES_PASSWORT_IST_FALSCH)
-    _account_success(user, BUDGET)
+    from app.routers.auth import account_attempt
+    with account_attempt(user, BUDGET) as attempt:
+        if user.auth_source != "local":
+            session = await db.scalar(select(Session).where(Session.token_hash == auth_service._hash_token(session_token))) if session_token else None
+            if session is None or session.created_at < _now() - timedelta(minutes=OIDC_REAUTH_MINUTES):
+                raise api_error(401, ErrorCode.ACCOUNTS_REAUTH_REQUIRED)
+            return
+        if not current_password or not await auth_service.verify_password_async(user.password_hash, current_password):
+            attempt.fail()
+            raise api_error(401, ErrorCode.AKTUELLES_PASSWORT_IST_FALSCH)
+        attempt.succeed()
 
 
 # ── The ticket (B-2c) ─────────────────────────────────────────────────────────────────────────────────────────────────────────────

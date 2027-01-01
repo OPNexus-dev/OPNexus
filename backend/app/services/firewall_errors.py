@@ -19,7 +19,7 @@ IN_USE_PREFIX = "Kategorie wird noch von Regeln benutzt"
 IN_USE_MORE = " und weitere"
 
 # "{Filter.rules.rule.<uuid>}": the model path OPNsense appends to every object it names; no use for a person.
-_MODEL_REF = re.compile(r"\s*\{[A-Za-z][\w.]*\.[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}\}")
+_MODEL_REF = re.compile(r"(?<!\s)\s*\{[A-Za-z][\w.]*\.[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}\}")
 _IN_USE = re.compile(r"\bin use by\b", re.IGNORECASE)
 _MODULE = re.compile(r"^[A-Za-z][\w .]{0,40}? - (?P<what>.+)$")
 _SEPARATORS = " ,;:-–—"
@@ -92,9 +92,11 @@ def readable(data: Any, *known_secrets: str | None, limit: int = LIMIT) -> str:
     """The refusal ``data`` (parsed JSON, or its text) as one readable line, free of secrets. An answer of an unknown shape falls back to the bounded,
     scrubbed rendering of the whole answer (redaction.redact_data)."""
     if isinstance(data, str):
+        if len(data) > redaction.MAX_ANSWER:       # not parsed (redaction.unshown says so)
+            return clip(redaction.redact_text(data), limit)
         try:
             data = json.loads(data)
-        except ValueError:
+        except (ValueError, RecursionError):
             return clip(redaction.redact_text(data, *known_secrets), limit)
     if not isinstance(data, dict):
         return "" if data in (None, "", [], ()) else clip(redaction.redact_data(data, *known_secrets), limit)
@@ -111,12 +113,14 @@ def in_use_rule_names(body: Any) -> list[str] | None:
     if not isinstance(body, dict) or not _IN_USE.search(_flat(body.get("errorTitle"))):
         return None
     names: list[str] = []
+    seen: set[str] = set()          # the same check as against the list, without reading the list for every line
     for line in _lines(body.get("errorMessage")):
         found = _MODULE.match(line)
         name = (found.group("what") if found else line).strip()
         name = name[:-len(" edited")].rstrip() if name.endswith(" edited") else name     # OPNsense appends " edited" to the description
-        if name and name not in names:
+        if name and name not in seen:
             names.append(clip(name, 60))
+            seen.add(names[-1])
     return names
 
 

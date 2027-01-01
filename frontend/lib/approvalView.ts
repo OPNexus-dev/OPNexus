@@ -16,10 +16,11 @@ export type ApprovalView = "waiting" | "mine" | "all";
 
 /** Pages of the objects a request is about (the item's `object_kind` as the server's register names it). */
 const KIND_PAGE: Record<string, string> = {
-  rule: "/rules", alias: "/aliases", category: "/categories", port_forward: "/nat", one_to_one: "/nat", npt: "/nat?type=npt", outbound_nat: "/nat",
+  rule: "/rules", alias: "/aliases", category: "/categories", port_forward: "/nat", one_to_one: "/nat/one-to-one", npt: "/nat/npt", outbound_nat: "/nat/outbound",
   hierarchy_rule: "/policy-hierarchy", hierarchy_group: "/policy-hierarchy", rule_order: "/rules",
   ipsec: "/ipsec", openvpn: "/openvpn", wireguard: "/wireguard",
-  certificate: "/certificates", acme_account: "/certificates", acme_request: "/certificates", network: "/network/interfaces",
+  certificate: "/certificates/trust", acme_account: "/certificates/acme", acme_request: "/certificates/acme", network: "/network/interfaces",
+  guarded_change: "/guarded-change",
 };
 export function objectPage(kind: string): string | null {
   return KIND_PAGE[kind] ?? null;
@@ -167,7 +168,7 @@ export function cannotDecideKey(reason: ApprovalCannotDecide | null | undefined)
 /** The answers of the approval that put the request back to "open" (nothing was written): the decision is made again after the acknowledgement or later. */
 export const RETRY_CODES = [
   "MANAGEMENT_PATH_AT_RISK", "NETWORK_ACK_REQUIRED", "NETWORK_ACK_STALE", "OPEN_HOST_MAINTENANCE_BLOCKS_DEPLOY", "OPEN_RESTORE_BLOCKS_DEPLOY",
-  "OPEN_CLEANUP_BLOCKS_DEPLOY", "OPEN_ORDER_CHANGE_BLOCKS_DEPLOY", "OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN",
+  "OPEN_CLEANUP_BLOCKS_DEPLOY", "OPEN_ORDER_CHANGE_BLOCKS_DEPLOY", "FIREWALL_HOLDS_UNAPPLIED_CHANGE", "OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN",
 ];
 
 // ── after the roll-out ──────────────────────────────────────────────────────────────────────────────────────────────────────────

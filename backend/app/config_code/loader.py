@@ -24,6 +24,7 @@ from yaml.resolver import BaseResolver
 from yaml.scanner import Scanner
 
 from app.config_code import schema
+from app.services import alias_secrets
 
 MAX_BYTES = 1024 * 1024
 MAX_DEPTH = 8
@@ -245,7 +246,8 @@ def _schema_errors(exc: ValidationError, lines: dict[tuple, int]) -> list[dict]:
         if error["type"] == "extra_forbidden":
             params["field"] = display(loc[-1]) if loc else ""
         elif code not in ("missing_field",) and "input" in error and not isinstance(error["input"], (dict, list)):
-            params["value"] = display(error["input"])
+            value = error["input"]
+            params["value"] = display(alias_secrets.mask_text(value) if isinstance(value, str) else value)      # never a token of a URL alias
         out.append(_err(code, _path(loc), _line_for(lines, loc), **params))
     return out
 
@@ -262,6 +264,11 @@ def _check_counts(data: dict, lines: dict[tuple, int]) -> list[dict]:
                     if isinstance(values, dict) and len(values) > MAX_VARIABLES_PER_HOST:
                         errors.append(_err("too_many_objects", _path((kind, host)), _line_for(lines, (kind, host)),
                                            max=MAX_VARIABLES_PER_HOST))
+            continue
+        if kind == "guarded_change_profiles":
+            for host, profiles in (section.items() if isinstance(section, dict) else []):
+                if isinstance(profiles, list) and len(profiles) > MAX_OBJECTS_PER_KIND:
+                    errors.append(_err("too_many_objects", _path((kind, host)), _line_for(lines, (kind, host)), max=MAX_OBJECTS_PER_KIND))
             continue
         if isinstance(section, list) and len(section) > MAX_OBJECTS_PER_KIND:
             errors.append(_err("too_many_objects", kind, _line_for(lines, (kind,)), max=MAX_OBJECTS_PER_KIND))

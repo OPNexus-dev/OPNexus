@@ -6,9 +6,10 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/components/LanguageProvider";
+import { wordText } from "@/lib/reviewValue";
 import { AdoptLinkChoice } from "@/components/AdoptLinkChoice";
-import { api, Host, UnmanagedRule } from "@/lib/api";
-import { useEffect, useState } from "react";
+import { api, CategoriesSource, Host, UnmanagedRule } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
 import { Select } from "@/components/ui/Field";
 import { useRequestSeq } from "@/lib/useRequestSeq";
 
@@ -42,17 +43,27 @@ export function AdoptRulesModal({ hosts, onClose, onAdopted, initialHostId }: Pr
   const [busy, setBusy] = useState<string | null>(null);
 
   const begin = useRequestSeq();      // the list of the firewall that was chosen before must not land under the one chosen now: "Adopt" would send its rule to the wrong firewall (RV15a M12)
-  function load(id: string) {
+  const shownHost = useRef(hostId);
+  shownHost.current = hostId;
+  // `keep`: the list stays while it is read again after a take-over, so the dialog does not jump back to the top (GitHub issue #9).
+  // It stays when that read fails too, without the entries just taken over (`taken`).
+  // The row stays `busy` until then, which locks every action of the old list.
+  function load(id: string, keep = false, taken: string[] = []) {
     const current = begin();
-    setRules(null);
+    if (!keep) setRules(null);
     setError(null);
-    api
+    return api
       .listUnmanagedRules(id)
       .then((list) => { if (current()) setRules(list); })
       .catch((e) => {
         if (!current()) return;
-        setRules([]);
-        setError(errorMessage(e, "rules.adopt.loadFailed"));
+        if (keep) {
+          setRules((old) => (old ?? []).filter((x) => !taken.includes(x.uuid)));
+          setError(`${t("adopt.reloadFailed")} ${errorMessage(e, "rules.adopt.loadFailed")}`);
+        } else {
+          setRules([]);
+          setError(errorMessage(e, "rules.adopt.loadFailed"));
+        }
       });
   }
 
@@ -61,16 +72,16 @@ export function AdoptRulesModal({ hosts, onClose, onAdopted, initialHostId }: Pr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hostId]);
 
-  async function adopt(rule: UnmanagedRule, linkTo?: string, role?: string) {
+  async function adopt(rule: UnmanagedRule, linkTo?: string, role?: string, categoriesFrom?: CategoriesSource) {
     setBusy(rule.uuid);
     try {
-      const done = await api.adoptRule(hostId, rule.uuid, linkTo, role);
+      const done = await api.adoptRule(hostId, rule.uuid, linkTo, role, categoriesFrom);
       // The answer says what stays as it is on the firewall (the categories); a link keeps the central object and says nothing of the kind.
       const kept = linkTo ? [] : done.kept ?? [];
       toast.show(kept.length ? t("adopt.adoptedKept", { name: rule.description, fields: kept.map((field) => t(`adopt.keptFields.${field}`)).join(", ") })
         : t(linkTo ? "adopt.linked" : "rules.adopt.adopted", { name: rule.description }), "success");
       onAdopted();
-      load(hostId);
+      if (shownHost.current === hostId) await load(hostId, true, [rule.uuid]);      // another firewall chosen meanwhile: its own read is running
     } catch (e) {
       toast.show(errorMessage(e, "rules.adopt.failed"), "danger");
     } finally {
@@ -109,7 +120,7 @@ export function AdoptRulesModal({ hosts, onClose, onAdopted, initialHostId }: Pr
                 <div className="min-w-0">
                   <p className="truncate font-medium text-slate-900">{rule.description}</p>
                   <p className="text-xs text-slate-500">
-                    {rule.interface_label} · {rule.direction} · {rule.action} · {summary(rule)}
+                    {rule.interface_label} · {wordText(t, "direction", rule.direction) ?? rule.direction} · {wordText(t, "action", rule.action) ?? rule.action} · {wordText(t, "ipprotocol", rule.ipprotocol) ?? rule.ipprotocol} · {summary(rule)}
                     {!rule.enabled ? ` · ${t("common.statusDisabled")}` : ""}
                     {rule.log ? ` · ${t("rules.logPackets")}` : ""}
                   </p>
@@ -140,7 +151,7 @@ export function AdoptRulesModal({ hosts, onClose, onAdopted, initialHostId }: Pr
                 canAdoptNew={rule.adoptable}
                 busy={busy === rule.uuid}
                 anyBusy={busy !== null}
-                onLink={(objectId) => adopt(rule, objectId)}
+                onLink={(objectId, _description, categoriesFrom) => adopt(rule, objectId, undefined, categoriesFrom)}
                 onAdoptNew={() => adopt(rule)}
               />
               {!rule.adoptable && !rule.linkable && (

@@ -59,6 +59,16 @@ class CliState(unittest.TestCase):
         r = self.run_cli("protect_env")
         self.assertEqual(r.stdout.strip(), "")  # nothing to report the second time
 
+    def test_restore_keeps_the_ports_of_this_server(self):
+        env = self.tmp / ".env"
+        env.write_text("PROXY_HTTPS_PORT=8443\nPROXY_HTTP_PORT=8080\nGUI_PORTS=9541-9544\n")
+        backup = self.tmp / "env.saved"
+        backup.write_text("PROXY_HTTPS_PORT=443\nPROXY_HTTP_PORT=80\nGUI_PORTS=9441-9444\nCOOKIE_SECURE=false\n")
+        r = self.run_cli(f'merge_env_from_backup "{backup}" 1')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(env.read_text().splitlines()[:3], ["PROXY_HTTPS_PORT=8443", "PROXY_HTTP_PORT=8080", "GUI_PORTS=9541-9544"])
+        self.assertIn("COOKIE_SECURE=false", env.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -48,6 +48,7 @@ class Spec:
     maximum: float | None = None
     scale: int = 1        # stored/shown in `unit`; the code reads value * scale (days -> seconds)
     env: str | None = None
+    off_below: int | None = None   # 0 means "off"; any other value has to be at least this
 
 
 SPECS: list[Spec] = [
@@ -57,8 +58,13 @@ SPECS: list[Spec] = [
     Spec("login_ip_max_attempts", "security", "int", "login_ip_max_attempts", "count", 5, 500),
     Spec("login_window_seconds", "security", "int", "login_window_seconds", "seconds", 60, 3600),
     Spec("login_lockout_seconds", "security", "int", "login_lockout_seconds", "seconds", 60, 86400),
+    # Optional, both off by default (services/auth_service.py): the idle timeout of browser sessions and the mandatory second factor
+    Spec("session_idle_timeout_minutes", "security", "int", "session_idle_timeout", "minutes", 0, 1440, scale=60, off_below=5),
+    Spec("require_second_factor", "security", "bool", "require_second_factor"),
     # Operation
     Spec("deploy_confirm_window_seconds", "operation", "int", "deploy_confirm_window_seconds", "seconds", 60, 1800),
+    # 1.48: firewalls a rule or alias rollout works on at once; 1 = one after the other, the way it was before (the way out if something misbehaves)
+    Spec("deploy_parallel_firewalls", "operation", "int", "deploy_parallel_firewalls", "count", 1, 8),
     Spec("opnsense_timeout", "operation", "float", "opnsense_timeout", "seconds", 5, 120),
     # 1.47 B-3: the confirmation window of an IDS/IPS change. It is longer than the general one: applying takes up to 28 s (51 000 rules), Suricata needs up to 90 s to start
     # and the reachability check runs for its own 60 to 900 s before "confirm" is allowed.
@@ -74,6 +80,7 @@ SPECS: list[Spec] = [
     # Monitoring
     Spec("resource_poll_interval_seconds", "monitoring", "int", "resource_poll_interval_seconds", "seconds", 30, 3600),
     Spec("resource_sample_retention_days", "monitoring", "int", "resource_sample_retention_days", "days", 1, 365),
+    Spec("resource_sample_detail_days", "monitoring", "int", "resource_sample_detail_days", "days", 1, 365),
     Spec("rule_observe_interval_seconds", "monitoring", "int", "rule_observe_interval_seconds", "seconds", 60, 86400),
     # No env lock: Compose passes UPDATE_CHECK_INTERVAL_HOURS=12 when unset (it must: the backend before 1.34 cannot
     # parse an empty value, and a rollback runs that backend with the new compose file), so the variable cannot tell
@@ -151,6 +158,11 @@ def value(key: str) -> Any:
 
 # ── validation ───────────────────────────────────────────────────────────
 
+def is_reset(raw: Any) -> bool:
+    """None or a blank text sets a setting back to its default."""
+    return raw is None or (isinstance(raw, str) and not raw.strip())
+
+
 def validate(spec: Spec, raw: Any) -> Any:
     if spec.kind == "bool":
         if not isinstance(raw, bool):
@@ -164,6 +176,8 @@ def validate(spec: Spec, raw: Any) -> Any:
         number = int(raw) if spec.kind == "int" else float(raw)
         if (spec.minimum is not None and number < spec.minimum) or (spec.maximum is not None and number > spec.maximum):
             raise SettingError(spec.key, f"Erlaubt ist {spec.minimum:g} bis {spec.maximum:g}")
+        if spec.off_below is not None and 0 < number < spec.off_below:
+            raise SettingError(spec.key, f"Nur 0 (aus) oder mindestens {spec.off_below} ist möglich")
         return number
     if spec.kind == "list":
         if not isinstance(raw, list) or len(raw) > _MAX_LIST or any(not isinstance(x, str) or not x.strip() or len(x) > 120 for x in raw):
@@ -218,6 +232,22 @@ async def refresh(db: AsyncSession | None = None) -> None:
         _cache = await load(session)
 
 
+async def first_read(attempts: int = 5, pause: float = 1.0) -> bool:
+    """The read before serving. The optional sign-in rules are off as long as nothing was read, so a failure is tried again a few
+    times; it never holds the start up for good (refresh_loop goes on trying)."""
+    for attempt in range(1, attempts + 1):
+        try:
+            await asyncio.wait_for(refresh(), 10)
+            return True
+        except Exception:
+            if attempt == attempts:
+                # a replica whose schema is older than this code (standby updated first) has no such table yet
+                logger.warning("Settings from the web interface not readable, defaults apply until the next attempt", exc_info=True)
+            else:
+                await asyncio.sleep(pause)
+    return False
+
+
 async def refresh_loop() -> None:
     while True:
         await asyncio.sleep(REFRESH_SECONDS)
@@ -236,7 +266,7 @@ async def save(db: AsyncSession, values: dict[str, Any], actor: str) -> list[str
             raise SettingError(key, "Unbekannte Einstellung")
         if from_server(spec):
             raise SettingError(key, f"Wird vom Server festgelegt ({spec.env} in der .env)")
-        clean[key] = None if raw is None or (isinstance(raw, str) and not raw.strip()) else validate(spec, raw)
+        clean[key] = None if is_reset(raw) else validate(spec, raw)
     for key, val in clean.items():
         spec = BY_KEY[key]
         if val is None:

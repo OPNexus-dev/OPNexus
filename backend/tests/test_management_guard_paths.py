@@ -233,7 +233,7 @@ async def test_an_unclear_answer_never_stops_a_move_and_taking_a_move_back_is_ne
     assert (await _move(client, host, "delta", "bravo")).status_code == 200
     monkeypatch.setattr(guard, "check_move", lambda *a, **k: (_ for _ in ()).throw(AssertionError("the way back must not be checked")))
     assert (await client.post(f"/api/rule-order/hosts/{host['id']}/revert")).status_code == 200
-    assert asked == ["delta"] and fw.order() == ["alpha", "bravo", "charlie", "delta"]
+    assert asked == ["delta"] and fw.order() == ["alpha", "bravo", "charlie", "delta"]      # alone: not asked twice; never for the way back
 
 
 # ── Hierarchy rules ──────────────────────────────────────────────────────────────────────────────────────────

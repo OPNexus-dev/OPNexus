@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 
 from sqlalchemy import text
 
-from app.database import engine
+from app.database import side_engine
 from app.errors import ErrorCode, api_error
 
 # Written when the first row is committed, before any remote call: a crash or cancellation leaves this, and a new
@@ -24,7 +24,7 @@ VPN_INTERRUPTED = (
 @asynccontextmanager
 async def resource_lease(kind: str, resource_id: uuid.UUID, busy: ErrorCode = ErrorCode.VPN_DEPLOY_LAEUFT_BEREITS):
     params = {"a": zlib.crc32(kind.encode()) & 0x7FFFFFFF, "b": resource_id.int & 0x7FFFFFFF}
-    async with engine.connect() as conn:
+    async with side_engine.connect() as conn:   # not the pool: the caller may hold the write lock
         if not await conn.scalar(text("SELECT pg_try_advisory_lock(:a, :b)"), params):
             raise api_error(409, busy)
         try:

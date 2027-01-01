@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { NetworkBackground } from "@/components/NetworkBackground";
 import { Spinner } from "@/components/ui/Spinner";
 import { FieldGroup, Input } from "@/components/ui/Field";
+import { IDLE_ENDED_KEY } from "@/lib/activity";
 import { api, ApiError } from "@/lib/api";
 import { LOGIN_INFO_STORAGE_KEY } from "@/lib/loginInfo";
 import { forgetPermissions } from "@/lib/usePermissions";
@@ -23,6 +24,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [needCode, setNeedCode] = useState(false);
+  const [idleEnded, setIdleEnded] = useState(false);
   // The three fields are uncontrolled on purpose: React resets a controlled field to its (empty) state while it hydrates, which threw away
   // whatever was typed, or filled in by a password manager, before the JavaScript started. The state below only remembers the values for
   // the next step and for a field that is shown again; what is submitted is read from the fields themselves, so it is always what is on screen.
@@ -38,6 +40,15 @@ export default function LoginPage() {
   // Whoever signs in here may hold other permissions than the account the page last showed (a sign-out, an expired session):
   // what the menu and the buttons were decided by must not carry over.
   useEffect(() => forgetPermissions(), []);
+
+  // Said once: a reload of this page, or the next sign-out by hand, does not repeat it.
+  useEffect(() => {
+    try {
+      if (!sessionStorage.getItem(IDLE_ENDED_KEY)) return;
+      sessionStorage.removeItem(IDLE_ENDED_KEY);
+      setIdleEnded(true);
+    } catch { /* storage blocked */ }
+  }, []);
 
   useEffect(() => {
     api.oidcConfig().then(setSso).catch(() => setSso(null));
@@ -108,6 +119,7 @@ export default function LoginPage() {
           <div className="login-card login-rise rounded-2xl p-8 shadow-xl">
             <Logo className="login-rise mb-3 h-8 w-auto" />
             <h1 className="login-rise mb-6 text-sm font-normal text-slate-500" style={rise(90)}>{t("login.prompt")}</h1>
+            {idleEnded && <p role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{t("login.idleSignedOut")}</p>}
             <form method="post" onSubmit={handleSubmit} className="space-y-4">
               {!needCode ? (
                 <>

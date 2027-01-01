@@ -10,10 +10,13 @@ firewall is addressed by IP or by name, and a man-in-the-middle presenting any
 other certificate is rejected before credentials are sent.
 """
 import asyncio
+import os
 import ssl
 from datetime import datetime, timezone
+from functools import lru_cache
 from urllib.parse import urlparse
 
+import certifi
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.x509.oid import ExtensionOID, NameOID
@@ -83,13 +86,31 @@ def pinned_context(pem: str) -> ssl.SSLContext:
     return ctx
 
 
+# Every request to a firewall builds its own HTTP client; building the TLS context for it each time cost about 10 ms of CPU
+# on the event loop for system CAs (httpx reads the whole certifi bundle) and 1 ms for a pin. A context holds only trust
+# settings and is safe to share between connections; nobody changes it after it is built.
+@lru_cache(maxsize=256)
+def _cached_pinned_context(pem: str) -> ssl.SSLContext:
+    return pinned_context(pem)
+
+
+@lru_cache(maxsize=1)
+def _system_context(cert_file: str | None, cert_dir: str | None) -> ssl.SSLContext:
+    """What httpx builds for ``verify=True`` (its own rule for SSL_CERT_FILE / SSL_CERT_DIR), once."""
+    if cert_file:
+        return ssl.create_default_context(cafile=cert_file)
+    if cert_dir:
+        return ssl.create_default_context(capath=cert_dir)
+    return ssl.create_default_context(cafile=certifi.where())
+
+
 def verify_argument(verify_tls: bool, tls_ca_pem: str | None):
-    """Value for httpx's `verify=`: False (unchecked), True (system CAs) or a pinned context."""
+    """Value for httpx's `verify=`: False (unchecked), a context with the system CAs or a pinned context."""
     if not verify_tls:
         return False
     if tls_ca_pem:
-        return pinned_context(tls_ca_pem)
-    return True
+        return _cached_pinned_context(tls_ca_pem)
+    return _system_context(os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR"))
 
 
 async def _open_tls(base_url: str, parsed, ctx: ssl.SSLContext, timeout: float):

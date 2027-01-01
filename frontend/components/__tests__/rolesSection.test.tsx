@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 const catalogue = [
   { name: "hosts.read", area: "hosts", tier: "read", secret: false, admin_only: false },
@@ -12,9 +12,9 @@ const custom = { key: "auditor", name: "Auditor", description: "reads", builtin:
 
 let held: Set<string>;
 let listed: Array<typeof builtin | typeof custom>;
-let createRole: ReturnType<typeof vi.fn>;
-let updateRole: ReturnType<typeof vi.fn>;
-let deleteRole: ReturnType<typeof vi.fn>;
+let createRole: Mock<(...args: unknown[]) => unknown>;
+let updateRole: Mock<(...args: unknown[]) => unknown>;
+let deleteRole: Mock<(...args: unknown[]) => unknown>;
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   return {

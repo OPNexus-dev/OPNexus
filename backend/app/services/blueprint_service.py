@@ -104,7 +104,7 @@ async def blueprint_objects(db: AsyncSession, blueprint: Blueprint) -> list[Blue
 
 
 def _names_of(obj: BlueprintObject) -> set[str]:
-    if obj.kind == HIERARCHY_RULE:   # reached through the group tree: only the interface field can hold a role
+    if obj.kind == HIERARCHY_RULE:   # reached through the group tree
         return variables_service.names_in_payload(policy_hierarchy_deploy_service._base_payload(obj.entity))
     service = next(s for k, _, s in _KINDS if k == obj.kind)
     return variables_service.names_in_payload(service._base_payload(obj.entity)) if service is not None else set()

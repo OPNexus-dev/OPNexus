@@ -381,7 +381,7 @@ async def start_run(db: AsyncSession, run_id: uuid.UUID, *, preview_token: str, 
         if preview["token"] != preview_token:
             raise api_error(409, ErrorCode.BLUEPRINT_RUN_STALE)
         _refuse_blockers(preview)
-        findings = _management_findings(preview, host, acknowledge, confirm_name)
+        findings, paths = _management_findings(preview, host, acknowledge, confirm_name)
         unproven = await blueprint_preview.unproven_labels(db, preview["items"])
         areas = blueprint_preview.run_areas(preview["items"])
         approval = await approval_gate.initial_run(db, host, unproven=unproven, areas=areas)
@@ -420,7 +420,7 @@ async def start_run(db: AsyncSession, run_id: uuid.UUID, *, preview_token: str, 
             "comment": comment.strip()[:300], "membership": {"groups_added": added, "hierarchy_set": hierarchy_set}, "backup": backup_id,
             "objects": objects, "counters": preview["counters"],
         }
-        run.preview_token, run.management_ack, run.approval = preview["token"], {"findings": findings} if findings else None, approval
+        run.preview_token, run.management_ack, run.approval = preview["token"], {"findings": findings, "paths": paths} if findings else None, approval
         run.started_by, run.started_by_id, run.started_at, run.detail = started_by[:150], started_by_id, _now(), None
         run.stage, run.chunk = 0, 0
         run.status = "running" if objects else "verifying"
@@ -448,17 +448,20 @@ def _refuse_blockers(preview: dict) -> None:
     raise api_error(409, ErrorCode.BLUEPRINT_BLOCKED, reasons=", ".join(codes))
 
 
-def _management_findings(preview: dict, host: OpnsenseHost, acknowledged: bool, confirm_name: str) -> list[dict]:
+def _management_findings(preview: dict, host: OpnsenseHost, acknowledged: bool, confirm_name: str) -> tuple[list[dict], list[list]]:
     """A SURE finding of the check of the finished set-up needs the tick and the typed name of the firewall (the way back into a new
-    firewall is often only the console). A doubtful one ("unknown") is a hint, not a stop. Returns what was acknowledged (for the audit)."""
+    firewall is often only the console). A doubtful one ("unknown") is a hint, not a stop. Returns what was acknowledged: (for the audit,
+    with sources and destinations for the comparison during the run; that part stays in the run's row)."""
     if preview["management"]["risk"] != "blocks":
-        return []
+        return [], []
     if not acknowledged:
         raise api_error(409, ErrorCode.MANAGEMENT_PATH_AT_RISK, hosts=host.name)
     if confirm_name.strip() != host.name:
         raise api_error(409, ErrorCode.BLUEPRINT_NAME_REQUIRED, host=host.name)
-    guard = {"hosts": [{"host_name": host.name, "risk": "blocks", "findings": preview["management"]["findings"]}]}
-    return management_guard.acknowledged_findings(guard)
+    answer = management_guard.HostAnswer({"host_name": host.name, "risk": "blocks", "findings": preview["management"]["findings"]})
+    answer.sure = getattr(preview["management"], "sure", frozenset())
+    guard = {"hosts": [answer]}
+    return management_guard.acknowledged_findings(guard), management_guard.path_keys(guard)
 
 
 # ── advance ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -500,7 +503,7 @@ async def advance_run(db: AsyncSession, run_id: uuid.UUID) -> dict:
         await db.commit()
 
         window = float(runtime_settings.value("deploy_confirm_window_seconds"))
-        granted, comment = list((run.management_ack or {}).get("findings") or []), _comment(run)
+        granted, comment = list((run.management_ack or {}).get("paths") or []), _comment(run)
         handled, problem, closed = 0, None, False
         while handled < PER_CALL and problem is None and not closed:
             items = await _items(db, run.id)
@@ -547,7 +550,7 @@ async def advance_run(db: AsyncSession, run_id: uuid.UUID) -> dict:
         return await run_view(db, run)
 
 
-async def _process(db: AsyncSession, run_id: uuid.UUID, item_id: uuid.UUID, host: OpnsenseHost, *, granted: list[dict], comment: str) -> tuple[str, dict | None]:
+async def _process(db: AsyncSession, run_id: uuid.UUID, item_id: uuid.UUID, host: OpnsenseHost, *, granted: list[list], comment: str) -> tuple[str, dict | None]:
     """One object: ("pushed" | "linked" | "failed" | "changed", the run's detail for a problem). Never raises for a refusal of the object:
     the item says what happened and the run pauses."""
     item = await db.get(BlueprintRunItem, item_id, populate_existing=True)
@@ -589,17 +592,14 @@ async def _fail(db: AsyncSession, item_id: uuid.UUID, outcome: str, reason: dict
     return outcome, detail
 
 
-def _finding_key(finding: dict) -> tuple:
-    return (finding.get("who"), finding.get("port"), finding.get("interface"))
+def _covered(found: list[list], granted: list[list]) -> bool:
+    """Is every finding the check just refused over one the person acknowledged at the start (``management_guard.path_keys``: same
+    firewall, who, port, interface, source and destination)? Nothing new?"""
+    known = {tuple(k) for k in granted}
+    return bool(found) and all(tuple(k) in known for k in found)
 
 
-def _covered(found: list[dict], granted: list[dict]) -> bool:
-    """Is every finding the check just refused over one the person acknowledged at the start (same who, port, interface)? Nothing new?"""
-    known = {_finding_key(f) for f in granted}
-    return bool(found) and all(_finding_key(f) in known for f in found)
-
-
-async def _deploy_one(db: AsyncSession, item: BlueprintRunItem, host: OpnsenseHost, *, granted: list[dict], comment: str, ctx: dict | None):
+async def _deploy_one(db: AsyncSession, item: BlueprintRunItem, host: OpnsenseHost, *, granted: list[list], comment: str, ctx: dict | None):
     """One push through the checked path, WITHOUT the acknowledgement: the check of this very push is asked afresh (docs/DESIGN-BLUEPRINT.md 11).
     It is repeated with the acknowledgement only when everything it refuses over is something the person acknowledged at the start; a new
     sure finding (hours later, another operator, another object) stops the run before anything is written."""
@@ -616,7 +616,7 @@ async def _deploy_one(db: AsyncSession, item: BlueprintRunItem, host: OpnsenseHo
     return await checked_deploy.deploy_checked(db, info.checked, item.object_id, acknowledge=True, comment=comment, origin="run", hosts=[host])
 
 
-async def _push(db: AsyncSession, run: BlueprintRun, item: BlueprintRunItem, host: OpnsenseHost, *, granted: list[dict], comment: str) -> tuple[str, dict | None]:
+async def _push(db: AsyncSession, run: BlueprintRun, item: BlueprintRunItem, host: OpnsenseHost, *, granted: list[list], comment: str) -> tuple[str, dict | None]:
     ctx = audit_service.context.get()
     before = None
     if ctx is not None:

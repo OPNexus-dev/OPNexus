@@ -256,3 +256,38 @@ async def test_the_automatic_check_is_not_started_while_a_status_read_is_under_w
     finally:
         entry.inflight.cancel()
         cache.clear()
+
+
+UPDATES = {"status": "update", "status_msg": "There are 102 updates available.", "status_reboot": "1", "all_packages": {"x": {}},
+           "last_check": "Mon Dec 22 06:00:00 UTC 2026", "product_version": "26.7.3"}
+ASK_AGAIN = {"status": "none", "status_msg": "Firewall requires to check for update first."}      # after an update and its restart
+
+
+@pytest.mark.asyncio
+async def test_the_package_changes_of_the_old_version_are_not_filled_in_after_an_update(clock):
+    """The firewall was updated (here or by hand): "updates available" and "restart needed" of the old version are over."""
+    host, n = uuid.uuid4(), {"info": 0, "status": 0}
+    await cache.read(host, *fetchers(n, firmware=UPDATES), "ready")
+    clock.t += cache.FRESH + 1
+    got = await cache.read(host, *fetchers(n, firmware=ASK_AGAIN, info={"product_version": "26.7.4"}), "ready")
+    assert got["firmware"]["status"] == "none" and got["firmware"].get("status_reboot") is None
+    assert got["firmware"].get("last_check") is None and got["firmware"]["status_msg"].startswith("Firewall requires")
+
+
+@pytest.mark.asyncio
+async def test_after_an_installation_started_by_opnexus_nothing_old_is_filled_in(clock):
+    host, n = uuid.uuid4(), {"info": 0, "status": 0}
+    await cache.read(host, *fetchers(n, firmware=UPDATES), "ready")
+    cache.invalidate(host, installs=True)
+    got = await cache.read(host, *fetchers(n, firmware=ASK_AGAIN, info={}), "ready")
+    assert got["firmware"]["status"] == "none" and got["firmware"].get("status_reboot") is None and got["firmware"].get("all_packages") is None
+
+
+@pytest.mark.asyncio
+async def test_a_restarting_firewall_answers_with_a_web_page_that_is_not_passed_on(client, respx_mock):
+    from app.services import opnsense_client
+    mock_reads(respx_mock)
+    host = await _create_host(client, "fw1", BASE)
+    respx_mock.get(f"{BASE}/api/core/firmware/running").mock(return_value=httpx.Response(404, text="<!DOCTYPE html>\n<html><body>nope</body></html>"))
+    answer = (await client.get(f"/api/hosts/{host['id']}/maintenance")).json()
+    assert opnsense_client.WEB_PAGE_ANSWER in answer["error"] and "<" not in answer["error"], answer

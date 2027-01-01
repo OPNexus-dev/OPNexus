@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
-let me: ReturnType<typeof vi.fn>;
+let me: Mock<(...args: unknown[]) => unknown>;
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   return { ...actual, api: { me: (...a: unknown[]) => me(...a) } };
@@ -36,6 +36,19 @@ describe("permissions of the signed-in account (R29)", () => {
     forgetPermissions();
     renderHook(() => usePermissions());
     await waitFor(() => expect(me).toHaveBeenCalledTimes(2));
+  });
+
+  it("a late answer to the question before forgetPermissions() never overwrites the newer one", async () => {
+    let releaseOld: (v: unknown) => void = () => {};
+    me = vi.fn(() => new Promise((res) => { releaseOld = res; }));          // the old account's answer is slow
+    const { result } = renderHook(() => useHolds("policy.recertify"));
+    await waitFor(() => expect(me).toHaveBeenCalledTimes(1));
+    me = vi.fn(() => Promise.resolve({ authenticated: true, role: "read", permissions: ["policy.read"], read_only: true }));
+    forgetPermissions();                                                    // role changed: ask again
+    await waitFor(() => expect(me).toHaveBeenCalledTimes(1));
+    releaseOld({ authenticated: true, role: "reviewer", permissions: ["policy.read", "policy.recertify"], read_only: false });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(result.current).toBe(false);                                     // the old role's right does not come back
   });
 
   it("an older server without the list leaves the role name as the only hint", async () => {

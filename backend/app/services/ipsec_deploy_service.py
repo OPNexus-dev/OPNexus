@@ -109,7 +109,7 @@ from app.models.ipsec_tunnel import IpsecTunnel
 from app.models.ipsec_tunnel_deployment import IpsecTunnelDeployment
 from app.services import opnsense_client, ipsec_psk_store
 from app.services.opnsense_client import OpnsenseAPIError
-from app.services.deploy_flow import checkpoint
+from app.services.deploy_flow import checkpoint, may_write
 from app.services.deploy_lease import VPN_INTERRUPTED, resource_lease
 
 _VERSION_MAP = {"ike": "0", "ikev1": "1", "ikev2": "2"}
@@ -261,10 +261,13 @@ async def _deploy_to_host(db: AsyncSession, tunnel: IpsecTunnel, host: OpnsenseH
 
     # Durable intent BEFORE the first remote call: from here on a crash or cancellation leaves a row, and every UUID the
     # firewall hands out is committed at once (see _write_config), so a retry continues instead of duplicating.
+    before = {f: getattr(existing, f) for f in ("status", "message", "last_payload", "deployed_at")} if existing else None
     deployment.status, deployment.message, deployment.deployed_at = "error", VPN_INTERRUPTED, _now()
     if not existing:
         db.add(deployment)
     await checkpoint(db)
+    if not await may_write(db, host, deployment, before):     # asked again under the retaken lock
+        return deployment
 
     try:
         await _write_config(db, host, payloads, deployment)

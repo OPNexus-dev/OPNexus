@@ -42,13 +42,13 @@ const subNav = () => screen.findByRole("navigation", { name: "nav.subNavigation"
 const hrefs = (nav: HTMLElement) => Array.from(nav.querySelectorAll("a")).map((a) => a.getAttribute("href"));
 
 describe("switch off (the default)", () => {
-  it("the policy group is the list of every release before: no entry for blueprints in the bar, and the page is not in navGroups", async () => {
+  it("the policy group is the fixed list: no entry for blueprints in the bar, and the page is not in navGroups", async () => {
     setViewport(1440);
     render(<Nav />);
     const sub = await subNav();
     await waitFor(() => expect(s.governanceCalls).toBeGreaterThan(0));
     await act(async () => {});
-    expect(hrefs(sub)).toEqual(["/rules", "/analysis", "/policy-hierarchy", "/groups", "/aliases", "/categories", "/nat"]);
+    expect(hrefs(sub)).toEqual(["/rules", "/nat", "/aliases", "/groups", "/blocklist", "/ids", "/analysis"]);
     expect(navGroups.flatMap((g) => g.items).some((i) => i.href === "/blueprints")).toBe(false);
   });
 
@@ -84,12 +84,12 @@ describe("switch off (the default)", () => {
 });
 
 describe("switch on", () => {
-  it("adds the entry as the last page of the policy group", async () => {
-    s.enabled = true;
+  it("adds the entry as the last page of the fleet group", async () => {
+    s.enabled = true; pathname = "/dashboard";
     setViewport(1440);
     render(<Nav />);
     await waitFor(() => expect(document.querySelector('a[href="/blueprints"]')).not.toBeNull());
-    expect(hrefs(await subNav())).toEqual(["/rules", "/analysis", "/policy-hierarchy", "/groups", "/aliases", "/categories", "/nat", "/blueprints"]);
+    expect(hrefs(await subNav())).toEqual(["/dashboard", "/hosts", "/cluster", "/updates", "/blueprints"]);
     expect(blueprintsNavItem.href).toBe("/blueprints");
   });
 
@@ -130,6 +130,7 @@ describe("switch on", () => {
   });
 
   it("follows the settings form at once when the switch is saved", async () => {
+    pathname = "/dashboard";
     setViewport(1440);
     render(<Nav />);
     await subNav();

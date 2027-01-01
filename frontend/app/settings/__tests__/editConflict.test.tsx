@@ -44,26 +44,25 @@ const logs = (version: string, retention: number) => ({
   enabled: true, poll_interval_seconds: 30, retention_days: retention, max_size_gb: 10, used_bytes: 0, entries: 0, oldest_at: null, version,
 });
 
-let SettingsPage: typeof import("../page").default;
+let SettingsArea: typeof import("@/components/settings/SettingsArea").SettingsArea;
 
 beforeEach(async () => {
   window.history.replaceState(null, "", "/");        // the page follows the #area of the address
   window.scrollTo = () => {};
   Object.values(m).forEach((fn) => fn.mockReset());
   m.settings.mockResolvedValue({ username: "admin", theme: "light", language: "en", setup_done: true, deploy_confirm_window_seconds: 60, session_lifetime_seconds: 3600 });
-  SettingsPage = (await import("../page")).default;
+  SettingsArea = (await import("@/components/settings/SettingsArea")).SettingsArea;
 });
 
-async function openArea(name: string) {
-  render(<SettingsPage />);
-  fireEvent.click(await screen.findByRole("button", { name: `settings.nav.${name}` }));
+async function openArea(slug: string) {
+  render(<SettingsArea slug={slug} />);
 }
 
 describe("Notification settings (R23)", () => {
   it("sends the version, shows the notice on a refusal, keeps the input, reloads, and then uses the new version", async () => {
     m.notificationSettings.mockResolvedValue(notify("v1", 321));
     m.saveNotificationSettings.mockRejectedValueOnce(conflict());
-    await openArea("notifications");
+    await openArea("notification-events");
     const poll = (await screen.findByDisplayValue("321")) as HTMLInputElement;
     fireEvent.change(poll, { target: { value: "600" } });
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
@@ -90,7 +89,7 @@ describe("Log intake settings (R23)", () => {
   it("sends the version, shows the notice on a refusal, keeps the input, reloads, and then uses the new version", async () => {
     m.logSettings.mockResolvedValue(logs("v1", 7));
     m.saveLogSettings.mockRejectedValueOnce(conflict());
-    await openArea("operation");
+    await openArea("logs");
     const retention = (await screen.findByDisplayValue("7")) as HTMLInputElement;
     fireEvent.change(retention, { target: { value: "14" } });
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
@@ -109,5 +108,60 @@ describe("Log intake settings (R23)", () => {
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
     await waitFor(() => expect(m.saveLogSettings).toHaveBeenCalledTimes(2));
     expect(m.saveLogSettings.mock.calls[1][0].expected_version).toBe("v2");
+  });
+});
+
+describe("Log intake settings: disk guard", () => {
+  const GIB = 1024 ** 3;
+  const disk = (free: number, paused: boolean) => ({ ...logs("v1", 7), disk_free_bytes: free * GIB, disk_total_bytes: 50 * GIB, ingest_paused: paused });
+
+  it("shows the free disk space without a warning while there is plenty", async () => {
+    m.logSettings.mockResolvedValue(disk(30, false));
+    await openArea("logs");
+    expect(await screen.findByText(/settings\.logs\.diskFree/)).toBeInTheDocument();
+    expect(screen.queryByText(/settings\.logs\.diskLow/)).toBeNull();
+    expect(screen.queryByText(/settings\.logs\.diskPaused/)).toBeNull();
+  });
+
+  it("warns when the disk is filling up", async () => {
+    m.logSettings.mockResolvedValue(disk(5, false));
+    await openArea("logs");
+    expect(await screen.findByText(/settings\.logs\.diskLow/)).toBeInTheDocument();
+  });
+
+  it("says so when the import is paused because of the disk", async () => {
+    m.logSettings.mockResolvedValue(disk(1, true));
+    await openArea("logs");
+    expect(await screen.findByText(/settings\.logs\.diskPaused/)).toBeInTheDocument();
+  });
+});
+
+describe("Log intake settings: what the limit and the disk hold", () => {
+  const GB = 1024 ** 3;
+  const stored = (perDay: number | null, free: number) => ({ ...logs("v1", 7), used_bytes: 2 * GB, entries: 1000, bytes_per_day: perDay, disk_free_bytes: free, disk_total_bytes: 40 * GB });
+
+  async function show(perDay: number | null, free: number) {
+    m.logSettings.mockResolvedValue(stored(perDay, free));
+    await openArea("logs");
+    await screen.findByText(/settings\.logs\.usage/);
+  }
+
+  it("says how many days the limit holds when that is less than the retention", async () => {
+    await show(7.6 * GB, 30 * GB);
+    expect(screen.getByTestId("logs-limit-short").textContent).toContain('"days":"1.3","retention":7');
+    expect(screen.queryByTestId("logs-disk-short")).toBeNull();
+  });
+
+  it("warns when the free disk space does not hold it", async () => {
+    await show(1 * GB, 4 * GB);                         // 7 GB needed, 2 GB used, 4 GB free of which 2 GB must stay free
+    expect(screen.getByTestId("logs-disk-short")).toBeInTheDocument();
+    expect(screen.queryByTestId("logs-limit-short")).toBeNull();
+  });
+
+  it("says nothing when both fit, or while there is too little to tell the rate", async () => {
+    await show(0.5 * GB, 30 * GB);
+    expect(screen.queryByTestId("logs-limit-short")).toBeNull();
+    expect(screen.queryByTestId("logs-disk-short")).toBeNull();
+    expect(screen.getByText(/settings\.logs\.rate/)).toBeInTheDocument();
   });
 });

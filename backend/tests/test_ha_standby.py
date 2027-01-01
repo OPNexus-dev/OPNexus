@@ -29,9 +29,11 @@ def _standby(monkeypatch):
     monkeypatch.setattr(settings, "ha_vip", "192.168.2.22/24")
     monkeypatch.setattr(leader, "current_role", lambda: leader.REPLICA)
     standby_session.throttle._records.clear()
+    standby_session.code_throttle._records.clear()
     standby_session._last_step.clear()
     yield
     standby_session.throttle._records.clear()
+    standby_session.code_throttle._records.clear()
 
 
 @pytest_asyncio.fixture

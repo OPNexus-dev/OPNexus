@@ -1,6 +1,7 @@
 "use client";
 
 import { DataTable } from "@/components/ui/DataTable";
+import { AreaNav } from "@/components/AreaNav";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -50,10 +51,12 @@ export default function HostSystemPage() {
       .catch((e) => setError(errorMessage(e, "network.loadFailed")));
   }, [errorMessage]);
 
+  const areaNav = KIND_BY_TAB[section] ? <AreaNav area="base" active={section} /> : undefined;      // tunables, cron, syslog: basic settings (snapshots and diagnostics are menu entries)
+
   if (hosts && hosts.length === 0) {
     return (
       <div>
-        <PageHeader title={t(`nav.items.hostsystem-${section}`)} />
+        <PageHeader title={t(`nav.items.hostsystem-${section}`)} tabs={areaNav} />
         <EmptyState icon={HardDrive} title={t("drift.noHosts")} />
       </div>
     );
@@ -65,6 +68,7 @@ export default function HostSystemPage() {
     <div>
       <PageHeader
         title={t(`nav.items.hostsystem-${section}`)}
+        tabs={areaNav}
         actions={hosts ? (
           <label className="flex items-center gap-2 text-sm text-slate-600">
             {t("network.host")}

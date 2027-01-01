@@ -21,6 +21,7 @@ from app.models.policy_hierarchy_group import PolicyHierarchyGroup
 from app.models.policy_hierarchy_rule import PolicyHierarchyRule
 from app.models.port_forward import PortForwardRule
 from app.models.rule import FirewallRule
+from app.services import alias_secrets
 from app.version import APP_VERSION
 
 HEADER = (
@@ -116,6 +117,8 @@ async def canonical(db: AsyncSession, kinds: set[str] | None = None) -> dict[str
                 "description": a.description or "",
                 "enabled": a.enabled,
                 "entries": [line for line in (a.content or "").split("\n") if line],
+                "proto": (a.proto.split(",") if a.proto else ["IPv4", "IPv6"]) if a.type == "geoip" else (a.proto.split(",") if a.type == "asn" and a.proto else None),
+                "update_hours": round((a.update_days or 1.0) * 24) if a.type == "urltable" else None,
                 "categories": sorted(c.name for c in a.categories) if a.categories_managed else None,
                 "targets": _targets(schema.TargetsWithHierarchy, a, hierarchy_names),
             })
@@ -154,6 +157,17 @@ async def canonical(db: AsyncSession, kinds: set[str] | None = None) -> dict[str
             for h in sorted(hosts, key=lambda h: h.name)
             if h.variables
         }
+    if "guarded_change_profiles" in wanted:
+        from app.models.guarded_change import GuardedChangeProfile
+        hosts = {h.id: h.name for h in (await db.execute(select(OpnsenseHost))).scalars().all()}
+        profiles = (await db.execute(select(GuardedChangeProfile))).scalars().all()
+        grouped: dict[str, list] = {}
+        for prof in sorted(profiles, key=lambda x: (hosts.get(x.host_id, ""), x.name, str(x.id))):
+            if prof.host_id in hosts:
+                grouped.setdefault(hosts[prof.host_id], []).append(_ordered(schema.GuardedChangeProfileDoc, {
+                    "name": prof.name, "source_iface": prof.source_iface, "test_ip": prof.test_ip,
+                    "window_seconds": prof.window_seconds, "probes": list(prof.probes or [])}))
+        out["guarded_change_profiles"] = {name: grouped[name] for name in sorted(grouped)}
     return out
 
 
@@ -165,4 +179,11 @@ def dump_yaml(content: dict[str, list | dict]) -> str:
 
 
 async def export_yaml(db: AsyncSession, kinds: set[str] | None = None) -> str:
-    return dump_yaml(await canonical(db, kinds))
+    """The file for a person: access tokens in alias addresses are masked (``canonical`` keeps them, the plan compares them)."""
+    content = await canonical(db, kinds)
+    for alias in content.get("aliases", []):
+        alias["entries"] = [alias_secrets.mask_content(entry) for entry in alias["entries"]]
+        for name in ("proto", "update_hours"):       # only GeoIP, URL tables and ASN with a restriction have them: the file of every other alias stays as before 1.48
+            if alias[name] is None:
+                del alias[name]
+    return dump_yaml(content)

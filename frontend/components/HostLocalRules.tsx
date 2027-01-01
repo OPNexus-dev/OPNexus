@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
+import { wordText } from "@/lib/reviewValue";
 import { api, Host, UnmanagedRule } from "@/lib/api";
 import { groupHostsByCluster } from "@/lib/clusters";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
@@ -27,7 +28,7 @@ interface UnitState {
 // is what the operator sees). Rules that differ in any of these fields count as different rules.
 function fingerprint(rule: UnmanagedRule): string {
   return [rule.description, rule.interface_label, rule.direction, rule.protocol, rule.source_net, rule.source_port,
-    rule.destination_net, rule.destination_port, rule.action].join("|");
+    rule.destination_net, rule.destination_port, rule.action, rule.ipprotocol ?? ""].join("|");
 }
 
 function summary(rule: UnmanagedRule): string {
@@ -135,7 +136,7 @@ export function HostLocalRules({ hosts, reloadKey, onAdopt }: { hosts: Host[]; r
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium text-slate-900">{rule.description}</p>
                           <p className="text-xs text-slate-500">
-                            {rule.interface_label} · {rule.direction} · {rule.action} · {summary(rule)}
+                            {rule.interface_label} · {wordText(t, "direction", rule.direction) ?? rule.direction} · {wordText(t, "action", rule.action) ?? rule.action} · {wordText(t, "ipprotocol", rule.ipprotocol) ?? rule.ipprotocol} · {summary(rule)}
                             {!rule.enabled ? ` · ${t("common.statusDisabled")}` : ""}
                           </p>
                         </div>

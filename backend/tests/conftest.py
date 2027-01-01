@@ -1,5 +1,6 @@
 import os
 import sys
+from pathlib import Path
 
 # Point at a dedicated *_test database (created by postgres-init/001-create-
 # test-db.sh) instead of whatever DATABASE_URL the backend service was
@@ -39,13 +40,16 @@ import pytest_asyncio  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
 
 from app.config import settings  # noqa: E402
-from app.database import Base, SessionLocal, engine  # noqa: E402
+from app.database import Base, SessionLocal, engine, side_engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services import auth_service  # noqa: E402
 
 # admin_users must survive _clean_tables (see below) — the bootstrap admin
 # is created once for the whole test session, not re-created per test.
 _PRESERVE_TABLES = {"admin_users"}
+# ... but the accounts a test adds are taken away after it: a user one file made ("reader") used to collide with the same
+# name in another file, depending on which files shared a run (flaky full runs)
+_BOOTSTRAP_USERS: set[str] = set()
 
 
 @pytest_asyncio.fixture(scope="session", autouse=True)
@@ -55,7 +59,11 @@ async def _setup_database():
         await conn.run_sync(Base.metadata.create_all)
     async with SessionLocal() as db:
         await auth_service.bootstrap_admin(db)
+    from sqlalchemy import text
+    async with engine.begin() as conn:
+        _BOOTSTRAP_USERS.update(r[0] for r in (await conn.execute(text("SELECT username FROM admin_users"))).fetchall())
     yield
+    await side_engine.dispose()
     await engine.dispose()
 
 
@@ -70,14 +78,24 @@ async def _clean_tables():
                     await conn.execute(text("TRUNCATE TABLE audit_events"))
                 else:
                     await conn.execute(table.delete())
-        # Accounts that approval_flow_support.make_user made: admin_users survives, so they would stay for every later test (a test that creates
-        # the same user name itself, e.g. "reader", then failed with 409 depending on the order of the files).
-        support = sys.modules.get("tests.approval_flow_support")
-        if support is not None and support.MADE_USERS:
-            from sqlalchemy import delete
+        if _BOOTSTRAP_USERS:
             from app.models.user import AdminUser
-            await conn.execute(delete(AdminUser).where(AdminUser.username.in_(sorted(support.MADE_USERS))))
-            support.MADE_USERS.clear()
+            await conn.execute(AdminUser.__table__.delete().where(AdminUser.__table__.c.username.not_in(sorted(_BOOTSTRAP_USERS))))
+        support = sys.modules.get("tests.approval_flow_support")
+        if support is not None:
+            support.MADE_USERS.clear()      # removed with all other added accounts just now
+
+
+@pytest.fixture(autouse=True)
+def _no_leftover_notification_secrets():
+    # The notification secrets are stored under FIXED names (webhook signing key, SMTP password), not per object: one a test saved
+    # stayed in /tmp and a later test (or run) found it already there. Only ever the test directory set at the top of this file.
+    def wipe():
+        for leftover in Path("/tmp/opnexus-test-notification-secrets").glob("*.secret"):
+            leftover.unlink(missing_ok=True)
+    wipe()
+    yield
+    wipe()
 
 
 @pytest.fixture(autouse=True)
@@ -137,10 +155,10 @@ def _reset_login_throttle():
     # across requests/sessions in production), so it leaks between tests
     # unless explicitly cleared. Without this, a lockout test running before
     # a login-success test would spuriously 429 it.
-    for throttle in (auth_service.throttle, auth_service.account_throttle):
+    for throttle in (auth_service.throttle, auth_service.account_throttle, auth_service.code_throttle):
         throttle._records.clear()
     yield
-    for throttle in (auth_service.throttle, auth_service.account_throttle):
+    for throttle in (auth_service.throttle, auth_service.account_throttle, auth_service.code_throttle):
         throttle._records.clear()
 
 
@@ -170,3 +188,12 @@ async def anon_client():
 def outbound_mode_hybrid(respx_mock):
     import httpx
     respx_mock.get(url__regex=r".*/firewall/source_nat/get$").mock(return_value=httpx.Response(200, json={"filter": {"general": {"snat_mode": {"hybrid": {"selected": 1}}}}}))
+
+
+@pytest_asyncio.fixture
+async def gc_experimental():
+    """Guarded Change's experimental change types switched on (governance), for the tests of those types."""
+    from app.models.governance import GovernanceSettings
+    async with SessionLocal() as db:
+        db.add(GovernanceSettings(operators_may_deploy=True, guarded_change_experimental_enabled=True))
+        await db.commit()

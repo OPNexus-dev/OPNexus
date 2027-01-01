@@ -30,6 +30,8 @@ OPERATOR_ALLOWED_WRITES = {
     ("POST", "/api/setting-rollouts/x/undo"),
     ("POST", "/api/setting-rollouts/x/confirm"),
     ("POST", "/api/setting-rollouts/x/revert"),
+    # 1.48 A1: "take back now" only brings the automatic revert of an unconfirmed change forward - a way back, with the right of the confirmation
+    ("POST", "/api/pending-confirmations/policy/x/x/revert"),
     # Drafts: creating and editing objects, which only becomes a change on a firewall by /deploy or /push
     ("POST", "/api/acme/accounts"),
     ("PUT", "/api/acme/accounts/x"),
@@ -82,6 +84,15 @@ OPERATOR_ALLOWED_WRITES = {
     ("PUT", "/api/rollouts/plans/x"),
     ("POST", "/api/rules"),
     ("PUT", "/api/rules/x"),
+    # Guarded Change alpha: test profiles are drafts in OPNexus; the live preflight starts a read-only check job on the
+    # firewall (no configuration change). Operations, aborts and acknowledgements are rollouts (policy.deploy).
+    ("POST", "/api/guarded-change/profiles"),
+    ("PUT", "/api/guarded-change/profiles/x"),
+    ("DELETE", "/api/guarded-change/profiles/x"),
+    ("POST", "/api/guarded-change/hosts/x/preflight"),
+    ("POST", "/api/guarded-change/hosts/x/testip-suggest"),
+    ("POST", "/api/guarded-change/hosts/x/preview"),
+    ("POST", "/api/guarded-change/hosts/x/start-notes"),           # reads the database only (asked while the form is filled in)
     # Rule lifecycle (R22): owner, ticket, review date and "reviewed" are OPNexus's own data; only the expiry (policy.deploy) is a rollout
     ("PUT", "/api/rules/x/lifecycle"),
     ("POST", "/api/rules/x/lifecycle/clear"),
@@ -106,6 +117,14 @@ OPERATOR_ALLOWED_WRITES = {
     ("POST", "/api/port-forward/adopt"),
     ("POST", "/api/port-forward/adopt-all"),
     ("POST", "/api/rules/adopt"),
+    ("POST", "/api/adopt/apply"),       # 1.48: the take-over assistant, database only
+    # 1.48 N2, block list: entries and its alias and rules are drafts in the database, rolled out over the alias and rule routes
+    # (deploy right, approval); "check" only reads the firewalls. Writing route: /api/blocklist/end-connections (a rollout).
+    ("POST", "/api/blocklist/check"),
+    ("POST", "/api/blocklist/entries"),
+    ("DELETE", "/api/blocklist/entries/x"),
+    ("POST", "/api/blocklist/release"),
+    ("POST", "/api/blocklist/setup"),
     # 1.47 B-2a: the drafts of the firewall accounts and groups (accounts.write, prepare tier): nothing is written to a firewall; a delete is refused while a firewall has the
     # object, "release" lets go of a firewall without touching it, the take-over only creates records. Rolling out is accounts.deploy (a rollout, administrators only).
     ("POST", "/api/fw-accounts"),

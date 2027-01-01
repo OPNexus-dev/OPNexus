@@ -156,7 +156,7 @@ def test_rule_bad_ports_are_named(value):
 
 
 def test_alias_content_checked_by_type():
-    ok = AliasCreate(name="a", type="host", content="192.0.2.1\n  foo.example.com \n!198.51.100.0/24\n192.0.2.5-192.0.2.9\n\n{{SITE_HOST}}")
+    ok = AliasCreate(name="a", type="host", content="192.0.2.1\n  foo.example.com \n!198.51.100.7\n192.0.2.5-192.0.2.9\n\n{{SITE_HOST}}")
     assert ok.content.splitlines()[:2] == ["192.0.2.1", "foo.example.com"]
     assert AliasCreate(name="n", type="network", content="198.51.100.0/24\n2001:db8::/32").type == "network"
     assert AliasCreate(name="p", type="port", content="80\n8000-8100\nother_ports").type == "port"

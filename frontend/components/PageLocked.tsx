@@ -27,7 +27,7 @@ export function PageLocked({ page, permission, role, roleName, held }: { page: s
       </p>
       <p className="mt-2 text-sm text-slate-600">
         {customRole ? t("dashboard.locked.customRole", { role: customRole }) : t("dashboard.locked.ask")}
-        {customRole && held.has("roles.manage") && <> <Link href="/settings#roles" className="touch-link text-sky-700 hover:underline">{t("dashboard.locked.rolesLink")}</Link></>}
+        {customRole && held.has("roles.manage") && <> <Link href="/users/roles" className="touch-link text-sky-700 hover:underline">{t("dashboard.locked.rolesLink")}</Link></>}
       </p>
       {held.has("hosts.read") && <p className="mt-4"><Link href="/dashboard" className="touch-link text-sm font-medium text-sky-700 hover:underline">{t("pageLocked.back")}</Link></p>}
     </section>

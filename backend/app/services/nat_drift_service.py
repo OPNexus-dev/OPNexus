@@ -24,6 +24,7 @@ drift if compared across hosts (see nat_live_service.py's own docstring).
 """
 from app.models.host import OpnsenseHost
 from app.services import opnsense_client
+from app.services.bounded import map_bounded, results_of
 from app.services.nat_live_service import split_rows
 from app.services.opnsense_client import OpnsenseAPIError
 
@@ -83,7 +84,7 @@ async def compute_cluster_drift_with_reachable(hosts: list[OpnsenseHost], nat_ty
     """Same shape/contract as rule_drift_service.compute_cluster_drift:
     one row per fingerprint missing from at least one reachable host."""
     _, fingerprint_fn = _SPECS[nat_type]
-    per_host = {host.id: await _live_rows_or_none(host, nat_type) for host in hosts}
+    per_host = dict(zip((h.id for h in hosts), results_of(await map_bounded(lambda h: _live_rows_or_none(h, nat_type), hosts))))
     reachable_ids = {host_id for host_id, rows in per_host.items() if rows is not None}
 
     by_fingerprint: dict[str, dict] = {}

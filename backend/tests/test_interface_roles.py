@@ -232,10 +232,12 @@ def test_hierarchy_order_uses_the_interface_each_host_resolves_to():
 async def test_hierarchy_rule_with_a_role_deploys_each_firewall_its_own_interface(client, respx_mock, monkeypatch):
     ordered = []
 
-    async def fake_reassert(db, host, interface):
-        ordered.append((host.name, interface))
+    async def fake_order(db, host, interface, draft=None):          # the step both ways of positioning (one firewall / all at once) start from
+        if draft is None:          # with a draft: the management check asking, not the deploy
+            ordered.append((host.name, interface))
+        return {"pre": [], "post": []}
 
-    monkeypatch.setattr("app.services.policy_hierarchy_deploy_service.reassert_ordering", fake_reassert)
+    monkeypatch.setattr("app.services.policy_hierarchy_deploy_service.desired_order", fake_order)
     for base, names in (("fw1", ("lan", "opt3")), ("fw2", ("lan", "vlan0.20")), ("fw3", ("lan",))):
         respx_mock.get(f"https://{base}.test/api/firewall/filter/getRule").mock(return_value=_options(*names))
         respx_mock.get(f"https://{base}.test/api/firewall/filter/searchRule").mock(return_value=httpx.Response(200, json={"rows": []}))

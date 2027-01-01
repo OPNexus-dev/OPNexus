@@ -7,7 +7,8 @@ const getPluginFleet = vi.fn();
 const getIdsFleet = vi.fn();
 const routerReplace = vi.fn();
 const router = { replace: routerReplace, push: vi.fn() };                        // one object, like the router of Next, so an effect that depends on it runs once
-vi.mock("next/navigation", () => ({ useRouter: () => router }));
+let pathname = "/plugins";
+vi.mock("next/navigation", () => ({ useRouter: () => router, usePathname: () => pathname }));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: {
@@ -29,7 +30,7 @@ import { PluginsPanel } from "@/components/plugins/PluginsPanel";
 import { IdsPanel } from "@/components/plugins/IdsPanel";
 import { PluginPairCard } from "@/components/plugins/PluginPairCard";
 import PluginsPage from "@/app/plugins/page";
-import { missingIdsParts, pairDifferenceCount, pluginTabFromQuery, visiblePluginRows } from "@/lib/plugins";
+import { missingIdsParts, pairDifferenceCount, visiblePluginRows } from "@/lib/plugins";
 
 const host = (id: string, name: string, over: Partial<PluginFleet["hosts"][number]> = {}) =>
   ({ host_id: id, host_name: name, cluster_name: "pair", status: "ok" as const, privilege: null, fetched_at: null, installed: 1, ...over });
@@ -55,7 +56,9 @@ const ids = (over: Partial<IdsState> = {}): IdsState => ({
 const idsFleet = (hosts: IdsState[], findings: IdsFleet["findings"] = []): IdsFleet => ({ hosts, findings, privilege: "page-services-ids", stale_days: 7 });
 
 beforeEach(() => {
-  window.history.replaceState(null, "", "/plugins");                       // the page writes the open tab into the address: every test starts on the plain page
+  window.history.replaceState(null, "", "/plugins");
+  pathname = "/plugins";
+  window.sessionStorage.clear();
   setViewport(1440);
   getPluginFleet.mockReset();
   getIdsFleet.mockReset();
@@ -227,52 +230,42 @@ describe("PluginPairCard (cluster view)", () => {
 });
 
 describe("Plugins page", () => {
-  it("loads the plugin inventory only, has the tabs Plugins and Jobs and no IDS tab, and reads again with fresh=1 from the button", async () => {
+  it("loads the plugin inventory only, links its two pages Plugins and Jobs and no IDS page, and reads again with fresh=1 from the button", async () => {
     getPluginFleet.mockResolvedValue(fleet());
     render(<PluginsPage />);
     expect(await screen.findByRole("table", { name: "plugins.matrix.title" })).toBeInTheDocument();
     expect(getPluginFleet).toHaveBeenCalledWith(undefined, false);
     expect(getIdsFleet).not.toHaveBeenCalled();                                   // the IDS state is read by /ids (RV37)
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["plugins.tab.plugins", "plugins.tab.jobs"]);
-    expect(screen.queryByRole("tab", { name: "plugins.tab.ids" })).toBeNull();
+    const links = within(screen.getByRole("navigation", { name: "areaNav.label" })).getAllByRole("link");
+    expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([["plugins.tab.plugins", "/plugins"], ["plugins.tab.jobs", "/plugins/jobs"]]);
     fireEvent.click(screen.getByRole("button", { name: /plugins.refresh/ }));
     await waitFor(() => expect(getPluginFleet).toHaveBeenLastCalledWith(undefined, true));
     expect(getIdsFleet).not.toHaveBeenCalled();
   });
 
-  it("sends the old link /plugins?tab=ids to /ids without showing or reading the plugin page (RV37)", async () => {
-    window.history.replaceState(null, "", "/plugins?tab=ids");
+  it("opens the jobs at their own address", async () => {
+    pathname = "/plugins/jobs";
     getPluginFleet.mockResolvedValue(fleet());
-    const { container } = render(<PluginsPage />);
-    await waitFor(() => expect(routerReplace).toHaveBeenCalledWith("/ids"));
-    expect(routerReplace).toHaveBeenCalledTimes(1);
-    expect(container).toBeEmptyDOMElement();
-    expect(getPluginFleet).not.toHaveBeenCalled();
-    expect(getIdsFleet).not.toHaveBeenCalled();
-  });
-
-  it("does not redirect the other links: /plugins and /plugins?tab=jobs stay on the page", async () => {
-    getPluginFleet.mockResolvedValue(fleet());
-    window.history.replaceState(null, "", "/plugins?tab=jobs");
     render(<PluginsPage />);
     await waitFor(() => expect(getPluginFleet).toHaveBeenCalled());
-    expect(routerReplace).not.toHaveBeenCalled();
-    expect(screen.getByRole("tab", { name: "plugins.tab.jobs" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: "plugins.tab.jobs" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("table", { name: "plugins.matrix.title" })).toBeNull();
   });
 
-  it("says when the matrix was read, keeps the open tab in the address and reads the matrix again when the person comes back to it (U14, U19)", async () => {
-    const f = fleet();
-    f.hosts[0] = { ...f.hosts[0], fetched_at: "2026-12-20T10:05:00Z" };
-    getPluginFleet.mockResolvedValue(f);
-    getIdsFleet.mockResolvedValue(idsFleet([ids()]));
-    render(<PluginsPage />);
-    expect(await screen.findByTestId("plugins-last-read")).toHaveTextContent("plugins.lastRead");
-    fireEvent.click(screen.getByRole("tab", { name: "plugins.tab.jobs" }));
-    expect(window.location.search).toBe("?tab=jobs");
-    const calls = getPluginFleet.mock.calls.length;
-    fireEvent.click(screen.getByRole("tab", { name: "plugins.tab.plugins" }));
-    expect(window.location.search).toBe("");
-    await waitFor(() => expect(getPluginFleet.mock.calls.length).toBeGreaterThan(calls));
+  it("says when the matrix was read, and reads it again after a job that was started on the other page has ended (U14, U19)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      window.sessionStorage.setItem("opnexus.plugins.watching", "j1");
+      const f = fleet();
+      f.hosts[0] = { ...f.hosts[0], fetched_at: "2026-12-20T10:05:00Z" };
+      getPluginFleet.mockResolvedValue(f);
+      render(<PluginsPage />);
+      expect(await screen.findByTestId("plugins-last-read")).toHaveTextContent("plugins.rereadAfterJob");
+      await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+      await waitFor(() => expect(getPluginFleet).toHaveBeenLastCalledWith(undefined, true));
+      expect(window.sessionStorage.getItem("opnexus.plugins.watching")).toBeNull();
+      expect(screen.getByTestId("plugins-last-read")).toHaveTextContent("plugins.lastRead");
+    } finally { vi.useRealTimers(); }
   });
 
   it("shows the error of the read", async () => {
@@ -283,12 +276,6 @@ describe("Plugins page", () => {
 });
 
 describe("helpers", () => {
-  it("pluginTabFromQuery knows the tabs plugins and jobs only: the former tab ids falls back to the matrix (the page redirects it before)", () => {
-    expect(pluginTabFromQuery("jobs")).toBe("jobs");
-    expect(pluginTabFromQuery("ids")).toBe("plugins");
-    expect(pluginTabFromQuery(null)).toBe("plugins");
-    expect(pluginTabFromQuery("x")).toBe("plugins");
-  });
 
   it("visiblePluginRows filters by flag and by name or comment, ignoring case", () => {
     const rows = fleet().plugins;

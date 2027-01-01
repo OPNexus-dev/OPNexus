@@ -8,6 +8,7 @@
 //   - the title, the firewall picker, the row of sub-pages, the notes, and the loading state,
 //   - the redirects of old addresses (lib/networkSubpages.ts, legacyTarget): unknown sub-pages, "?fix=", old #dns-... anchors.
 // The pages below render only the content: app/network/[tab]/page.tsx (the default sub-page or the tables) and [sub]/page.tsx (the other sub-pages).
+import { AreaNav } from "@/components/AreaNav";
 import { useLanguage } from "@/components/LanguageProvider";
 import { DhcpFrame } from "@/components/network/DhcpFrame";
 import { DnsFrame } from "@/components/network/DnsFrame";
@@ -23,6 +24,7 @@ import { api, Host, HostNetwork } from "@/lib/api";
 import { securityFix } from "@/lib/dnsSecurityFix";
 import { NETWORK_CHANGED_EVENT } from "@/lib/events";
 import { ANCHOR_SUBPAGE, NAV_LABEL_KEY, hasSubPages, isFleetPage, legacyTarget, subPageHref, subPagesOf } from "@/lib/networkSubpages";
+import { AREAS } from "@/lib/subpages";
 import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { Cable } from "lucide-react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -164,7 +166,10 @@ function NetworkShell({ children }: { children: ReactNode }) {
     ? (hosts ?? []).filter((h) => h.cluster_name === current.cluster_name && h.id !== current.id).map((h) => ({ id: h.id, name: h.name }))
     : [];
 
-  const strip = hasSubPages(section) ? (
+  // interfaces, VLANs and devices share one menu entry, gateways and routes another: a row of links between them
+  const area = (["interfaces", "routing"] as const).find((key) => AREAS[key].some((p) => p.key === section));
+
+  const strip = area ? <AreaNav area={area} active={section} /> : hasSubPages(section) ? (
     <SubPageNav
       label={t(NAV_LABEL_KEY[section])}
       hint={t("network.subpages.scrollHint")}

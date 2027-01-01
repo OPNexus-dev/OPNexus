@@ -618,15 +618,15 @@
  {
   "name": "H1 the place check is not used",
   "file": "app/services/backup_diff_service.py",
-  "old": "or len(text) > _BLOB or _hidden_by_place(el, parents)",
+  "old": "or len(text) > _BLOB or el in hidden",
   "new": "or len(text) > _BLOB",
   "tests": "tests/test_dns_blocklists.py -k \"test_the_backup_diff_hides_the_list_addresses_by_their_place\""
  },
  {
   "name": "H1 only the direct parent is looked at",
   "file": "app/services/backup_diff_service.py",
-  "old": "            return True\n        node = parents.get(node)",
-  "new": "            return True\n        break",
+  "old": "        for el in box.iter():\n            if el is not box:",
+  "new": "        for el in box:\n            if el is not box:",
   "tests": "tests/test_dns_blocklists.py -k \"test_the_backup_diff_hides_the_list_addresses_by_their_place\""
  },
  {

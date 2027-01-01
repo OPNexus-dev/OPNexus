@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/Button";
 import { Column, DataTable, Sort } from "@/components/ui/DataTable";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
+import { wordText } from "@/lib/reviewValue";
 import clsx from "clsx";
 import { CURSOR_CLASS } from "@/lib/ruleShortcuts";
 import type { LifecycleConfig } from "@/lib/ruleLifecycle";
@@ -34,7 +35,7 @@ const endpoint = (net: string, port: string | null) => (port ? `${net}:${port}` 
  * something. Sorting is done by the page (`sort` is controlled), so the order also applies to the cards view and the bulk selection.
  */
 export function RulesTable({ rules, hostsById, usage, selected, onSelectionChange, sort, onSortChange, secondsLeft, confirmingId, readOnly, removing = [], canDeploy = true, cursorId, lifecycle, categories,
-  onEdit, onPreview, onHistory, onDuplicate, onDelete, onConfirm }: {
+  onEdit, onPreview, onHistory, onDuplicate, onDelete, onConfirm, guardedDelete }: {
   rules: Rule[]; hostsById: Map<string, Host>; usage: Map<string, RuleUsage>; selected: Set<string>;
   onSelectionChange: (next: Set<string>) => void; sort: SortState; onSortChange: (sort: SortState | null) => void;
   secondsLeft: (deadline: string) => number; confirmingId: string | null; readOnly: boolean; /** Rules whose delete is running: their delete action is off (RV15a N5). */ removing?: string[];
@@ -47,6 +48,8 @@ export function RulesTable({ rules, hostsById, usage, selected, onSelectionChang
   categories?: Map<string, FirewallCategory>;
   onEdit: (rule: Rule) => void; onPreview: (rule: Rule) => void; onHistory: (rule: Rule) => void; onDuplicate: (rule: Rule) => void;
   onDelete: (id: string) => void; onConfirm: (id: string) => void;
+  /** "Delete guarded" (Guarded Change): given only while Guarded Change is on and the person may start it, so without it the list is exactly the old one. */
+  guardedDelete?: ((rule: Rule) => void) | null;
 }) {
   const { t, locale } = useLanguage();
 
@@ -88,7 +91,7 @@ export function RulesTable({ rules, hostsById, usage, selected, onSelectionChang
           <>
             <span className="block break-words font-medium text-slate-900 sm:truncate" title={rule.description}>{rule.description}</span>
             <span className="block break-words text-xs font-normal text-slate-500 sm:truncate" title={hostNames}>
-              {rule.interface} · {rule.direction === "in" ? t("rules.dirIn") : t("rules.dirOut")} · {rule.protocol} · {t("rules.table.col.targets")} {rule.workflow_counts.active_targets}/{rule.workflow_counts.targets}
+              {rule.interface} · {rule.direction === "in" ? t("rules.dirIn") : t("rules.dirOut")} · {wordText(t, "ipprotocol", rule.ipprotocol) ?? rule.ipprotocol} · {rule.protocol} · {t("rules.table.col.targets")} {rule.workflow_counts.active_targets}/{rule.workflow_counts.targets}
               {!rule.enabled ? t("rules.disabledSuffix") : ""}
             </span>
             {categories && <CategoryTags ids={rule.category_ids} categories={categories} className="mt-1" />}
@@ -158,6 +161,8 @@ export function RulesTable({ rules, hostsById, usage, selected, onSelectionChang
             { key: "lifecycle", label: t("ruleLifecycle.rowAction.open"), icon: CalendarClock, onSelect: () => lifecycle.onOpen(rule) },
             { key: "recertify", label: t("ruleLifecycle.rowAction.recertify"), icon: CalendarCheck, onSelect: () => lifecycle.onRecertify(rule), disabled: !lifecycle.canRecertify },
           ] : []),
+          ...(guardedDelete && rule.deployments.some(d => d.status === "success")
+            ? [{ key: "guardedDelete", label: t("guarded_change.guardedRemove.button"), icon: ShieldCheck, onSelect: () => guardedDelete(rule), disabled: readOnly || locked }] : []),
           { key: "delete", label: t("rules.delete"), icon: Trash2, tone: "danger", onSelect: () => onDelete(rule.id), disabled: readOnly || removing.includes(rule.id) },
         ];
       }}

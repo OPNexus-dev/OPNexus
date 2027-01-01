@@ -35,6 +35,7 @@ from app.services.approval_fingerprints import digest
 from app.services.deploy_lease import resource_lease
 from app.services.network_kinds_core import flatten, risk
 from app.services.opnsense_client import OpnsenseAPIError, OpnsenseForbiddenError
+from app.services.guarded_change import gate as guarded_change_gate
 
 logger = logging.getLogger(__name__)
 
@@ -783,6 +784,7 @@ async def _revert_item(db: AsyncSession, job: FleetJob, item: FleetJobItem, writ
     runner.finish_item(item, "reverted", "reverted")
 
 
+@guarded_change_gate.taking_back
 async def revert_wave(db: AsyncSession, job: FleetJob, *, reason: str) -> FleetJob:
     """Takes the undecided wave back (last written first). All back: the job is cancelled (what is left is skipped). One firewall that could not be taken back: the job pauses and
     cannot be resumed (it would write again); the person looks at the firewall and cancels.

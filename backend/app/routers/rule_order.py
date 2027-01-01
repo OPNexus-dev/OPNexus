@@ -83,7 +83,8 @@ async def host_order(host_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
         out.append({
             "uuid": u, "description": r.get("description") or "", "action": r.get("action") or "",
             "action_label": r.get("%action") or r.get("action") or "", "direction": r.get("direction") or "",
-            "direction_label": r.get("%direction") or r.get("direction") or "", "interface": r.get("interface") or None,
+            "direction_label": r.get("%direction") or r.get("direction") or "", "ipprotocol": r.get("ipprotocol") or None,
+            "interface": r.get("interface") or None,
             "interface_label": r.get("%interface") or r.get("interface") or None, "protocol": r.get("protocol") or None,
             "protocol_label": r.get("%protocol") or r.get("protocol") or None, "source_net": r.get("source_net") or "any",
             "source_port": r.get("source_port") or None, "destination_net": r.get("destination_net") or "any",

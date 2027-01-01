@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { HostNetwork } from "@/lib/api";
 import { DhcpServiceName } from "@/lib/dhcp";
 import { currentSubPage } from "@/lib/networkSubpages";
+import { addressSortValue, macSortValue } from "@/lib/sortKeys";
 import { Globe } from "lucide-react";
 import { ReactNode } from "react";
 import { DhcpChecksCard } from "./DhcpChecks";
@@ -86,14 +87,14 @@ function AssignmentsPage() {
   type Subnet = HostNetwork["kea_subnets"][number];
   type Reservation = HostNetwork["kea_reservations"][number];
   const hostColumns: Column<Host>[] = [
-    { key: "host", header: t("network.field.host"), priority: "primary", isTitle: true, cell: (h) => `${h.host}${h.domain ? `.${h.domain}` : ""}` },
-    { key: "ip", header: t("network.field.ip"), priority: "primary", mono: true, cell: (h) => h.ip || dash },
-    { key: "hwaddr", header: t("network.field.hwaddr"), priority: "high", mono: true, cell: (h) => h.hwaddr || dash },
+    { key: "host", header: t("network.field.host"), priority: "primary", isTitle: true, cell: (h) => `${h.host}${h.domain ? `.${h.domain}` : ""}`, sortable: true, sortValue: (h) => `${h.host}${h.domain ? `.${h.domain}` : ""}` || null },
+    { key: "ip", header: t("network.field.ip"), priority: "primary", mono: true, cell: (h) => h.ip || dash, sortable: true, sortValue: (h) => addressSortValue(h.ip.split(",")[0]) },
+    { key: "hwaddr", header: t("network.field.hwaddr"), priority: "high", mono: true, cell: (h) => h.hwaddr || dash, sortable: true, sortValue: (h) => macSortValue(h.hwaddr) },
     { key: "description", header: t("common.description"), priority: "medium", cell: (h) => h.description || dash },
   ];
   const rangeColumns: Column<Range>[] = [
-    { key: "range", header: `${t("network.field.start_addr")} – ${t("network.field.end_addr")}`, priority: "primary", isTitle: true, mono: true, cell: (r) => `${r.start_addr} – ${r.end_addr}` },
-    { key: "interface", header: t("network.field.interface"), priority: "primary", mono: true, cell: (r) => r.interface || dash },
+    { key: "range", header: `${t("network.field.start_addr")} – ${t("network.field.end_addr")}`, priority: "primary", isTitle: true, mono: true, cell: (r) => `${r.start_addr} – ${r.end_addr}`, sortable: true, sortValue: (r) => addressSortValue(r.start_addr) },
+    { key: "interface", header: t("network.field.interface"), priority: "primary", mono: true, cell: (r) => r.interface || dash, sortable: true, sortValue: (r) => r.interface || null },
     { key: "lease_time", header: t("network.field.lease_time"), priority: "high", mono: true, cell: (r) => r.lease_time || dash },
     { key: "domain", header: t("network.field.domain"), priority: "medium", cell: (r) => r.domain || dash },
     { key: "ra_mode", header: t("network.field.ra_mode"), priority: "medium", mono: true, cell: (r) => r.ra_mode || dash },
@@ -101,16 +102,16 @@ function AssignmentsPage() {
     { key: "description", header: t("common.description"), priority: "medium", cell: (r) => r.description || dash },
   ];
   const subnetColumns: Column<Subnet>[] = [
-    { key: "subnet", header: t("network.field.subnet"), priority: "primary", isTitle: true, mono: true, cell: (s) => s.subnet },
+    { key: "subnet", header: t("network.field.subnet"), priority: "primary", isTitle: true, mono: true, cell: (s) => s.subnet, sortable: true, sortValue: (s) => addressSortValue(s.subnet) },
     { key: "pools", header: t("network.field.pools"), priority: "high", mono: true, cell: (s) => s.pools || dash },
     { key: "routers", header: t("network.field.option_data.routers"), priority: "high", mono: true, cell: (s) => s.routers || dash },
     { key: "description", header: t("common.description"), priority: "medium", cell: (s) => s.description || dash },
   ];
   const reservationColumns: Column<Reservation>[] = [
-    { key: "ip", header: t("network.field.ip_address"), priority: "primary", isTitle: true, mono: true, cell: (r) => r.ip_address },
-    { key: "hw", header: t("network.field.hw_address"), priority: "high", mono: true, cell: (r) => r.hw_address || dash },
-    { key: "hostname", header: t("network.field.hostname"), priority: "high", cell: (r) => r.hostname || dash },
-    { key: "subnet", header: t("network.field.subnet"), priority: "medium", mono: true, cell: (r) => r.subnet },
+    { key: "ip", header: t("network.field.ip_address"), priority: "primary", isTitle: true, mono: true, cell: (r) => r.ip_address, sortable: true, sortValue: (r) => addressSortValue(r.ip_address) },
+    { key: "hw", header: t("network.field.hw_address"), priority: "high", mono: true, cell: (r) => r.hw_address || dash, sortable: true, sortValue: (r) => macSortValue(r.hw_address) },
+    { key: "hostname", header: t("network.field.hostname"), priority: "high", cell: (r) => r.hostname || dash, sortable: true, sortValue: (r) => r.hostname || null },
+    { key: "subnet", header: t("network.field.subnet"), priority: "medium", mono: true, cell: (r) => r.subnet, sortable: true, sortValue: (r) => addressSortValue(r.subnet) },
   ];
   const sectionOff = (name: DhcpServiceName) =>
     off(name) && (

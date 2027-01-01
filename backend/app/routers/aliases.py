@@ -1,6 +1,7 @@
+import asyncio
 import uuid
 
-from fastapi import APIRouter, Depends, Body
+from fastapi import APIRouter, Depends, Body, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -8,19 +9,21 @@ from sqlalchemy.orm import selectinload
 from app.errors import ErrorCode, api_error
 from app.database import get_db
 from app.services import approval_gate
+from app.services import live_state_service, sync_link
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, AliasRevision
 from app.services.policy_service import effective_hosts, policy_lock, ensure_editable
-from app.services import alias_usage_service, capacity_check, category_assign_service, category_wire, checked_deploy, firewall_twin_service, rule_management_guard_service
+from app.services import opnsense_client, alias_secrets, alias_source_check, blocklist_service, alias_usage_service, capacity_check, category_assign_service, category_wire, checked_deploy, firewall_twin_service, rule_management_guard_service
 from app.services.alias_policy_service import ALIAS_FIELDS, snapshot, revision, preview, workflow
 from app.models.alias import FirewallAlias
 from app.models.category import FirewallCategory
 from app.models.alias_deployment import AliasDeployment
 from app.schemas.alias import DeploymentResult, AliasCreate, AliasRead, AliasEdit, DeployApproval
-from app.services.alias_deploy_service import AliasUsedOnFirewall, confirm_alias, undeploy_alias, revert_alias_deployment
+from app.services.alias_deploy_service import AliasUsedOnFirewall, confirm_alias, mark_hand_changes, undeploy_alias, revert_alias_deployment
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services.policy_hierarchy_target_service import hydrate_hierarchy_targets, validate_hierarchy_group
 from app.routers.adopt_routes import add_adopt_routes
+from app.routers.auth import client_ip
 
 router = APIRouter(prefix="/aliases", tags=["aliases"])
 
@@ -39,7 +42,9 @@ def _to_read(alias: FirewallAlias, hosts: list[OpnsenseHost], deployments: list[
         id=alias.id,
         name=alias.name,
         type=alias.type,
-        content=alias.content,
+        content=alias_secrets.mask_content(alias.content),
+        proto=(alias.proto.split(",") if alias.proto else None) if alias.type in ("geoip", "asn") else None,
+        update_days=alias.update_days if alias.type == "urltable" else None,
         description=alias.description,
         enabled=alias.enabled,
         created_at=alias.created_at,
@@ -94,10 +99,14 @@ async def create_alias(payload: AliasCreate, db: AsyncSession = Depends(get_db))
     hosts, groups = await resolve_targets(db, payload)
     await validate_hierarchy_group(db, payload.policy_hierarchy_group_id)
     categories = await category_assign_service.resolve(db, payload.category_ids)
+    if alias_secrets.is_masked(payload.content):        # a copy of another alias: its hidden parts are not handed out
+        raise api_error(400, ErrorCode.ALIAS_ADDRESS_MASKED)
 
     alias = FirewallAlias(
         name=payload.name,
         type=payload.type,
+        proto=",".join(payload.proto or []),
+        update_days=payload.update_days,
         content=payload.content,
         description=payload.description,
         enabled=payload.enabled,
@@ -112,6 +121,22 @@ async def create_alias(payload: AliasCreate, db: AsyncSession = Depends(get_db))
     await db.commit()
     await hydrate_hierarchy_targets(db, [alias])
     return _to_read(alias, hosts, [])
+
+
+@router.get("/on-firewalls")
+async def name_on_firewalls(name: str = Query(min_length=1, max_length=64), db: AsyncSession = Depends(get_db)):
+    """Read-only hint in the "new alias" form: which firewalls hold an alias of this name already? A firewall that cannot be read is left out."""
+    hosts = list((await db.scalars(select(OpnsenseHost).where(OpnsenseHost.enabled.is_(True)).order_by(OpnsenseHost.name))).all())
+
+    async def read(host):
+        try:
+            data = await opnsense_client.search_aliases(host)
+        except Exception:  # noqa: BLE001 - a hint only: a firewall that cannot be read is left out
+            return None
+        row = next((r for r in data.get("rows", []) if str(r.get("name") or "").strip() == name), None)
+        return row and {"host_id": str(host.id), "host_name": host.name}
+
+    return [found for found in await asyncio.gather(*(read(h) for h in hosts)) if found]
 
 
 @router.post("/{alias_id}/deploy", response_model=AliasRead)
@@ -130,6 +155,19 @@ async def alias_management_check(alias_id: uuid.UUID, db: AsyncSession = Depends
     alias = await _load_alias(db, alias_id)
     hosts = [h for h in effective_hosts(alias) if h.enabled]
     return await rule_management_guard_service.check_alias(db, alias, hosts)
+
+
+@router.get("/{alias_id}/live-state")
+async def alias_live_state(alias_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Read-only, a SEPARATE call next to the preview: does each firewall the alias is deployed to still hold what was rolled out last (changed
+    by hand, missing, not readable), and would a roll-out write there? Preview, token and ``can_deploy`` do not depend on it."""
+    # not _load_alias: no write lock is held while firewalls are read
+    alias = await db.get(FirewallAlias, alias_id, options=_load_options())
+    if not alias:
+        raise api_error(404, ErrorCode.ALIAS_NICHT_GEFUNDEN)
+    await hydrate_hierarchy_targets(db, [alias])
+    await db.commit()      # nor a database connection
+    return await live_state_service.alias_state(db, alias, effective_hosts(alias))
 
 
 @router.get("/{alias_id}/firewall-twins")
@@ -157,15 +195,23 @@ async def confirm(alias_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
 
 
 @router.delete("/{alias_id}", status_code=204)
-async def delete_alias(alias_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+async def delete_alias(alias_id: uuid.UUID, keep_on_firewall: bool = False, db: AsyncSession = Depends(get_db)):
     alias = await _load_alias(db, alias_id)
     await approval_gate.enforce("aliases.delete", db, alias)
+    if alias.id == await blocklist_service.managed_alias_id(db):
+        raise api_error(409, ErrorCode.BLOCKLIST_ALIAS_LOCKED)
     if any(d.status in ("pending", "revert_failed") for d in alias.deployments):
         raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_KLAEREN)
     used = await alias_usage_service.usage(db, alias)
     if used["total"]:
         names = ", ".join(i["name"] for i in used["items"][:5]) + (" …" if used["total"] > 5 else "")
-        raise api_error(409, ErrorCode.ALIAS_STILL_USED, count=used["total"], names=names)
+        # Never rolled out and every firewall concerned has an alias of this name already: the record may go, the firewalls stay as they are.
+        kept = await alias_usage_service.kept_on_firewalls(db, alias)
+        if kept is None:
+            raise api_error(409, ErrorCode.ALIAS_STILL_USED, count=used["total"], names=names)
+        if not keep_on_firewall:
+            raise api_error(409, ErrorCode.ALIAS_STILL_USED_KEEPABLE, count=used["total"], names=names,
+                            hosts=", ".join(kept["hosts"]), differs=", ".join(kept["differs"]))
     try:
         await undeploy_alias(db, alias)
     except AliasUsedOnFirewall as exc:
@@ -197,10 +243,20 @@ async def edit_alias(alias_id: uuid.UUID, payload: AliasEdit, db: AsyncSession =
     hosts, groups = await resolve_targets(db, payload)
     await validate_hierarchy_group(db, payload.policy_hierarchy_group_id)
     categories = await category_assign_service.resolve(db, payload.category_ids)
+    if alias.id == await blocklist_service.managed_alias_id(db) and (
+            (payload.name, payload.type, payload.content, payload.enabled) != (alias.name, alias.type, alias.content, alias.enabled)):
+        raise api_error(409, ErrorCode.BLOCKLIST_ALIAS_LOCKED)     # its content is the block list; targets and description may change
     if not await db.scalar(select(AliasRevision.id).where(AliasRevision.alias_id == alias.id).limit(1)):
         revision(db, alias, "Vor erster Bearbeitung")
+    if alias_secrets.is_masked(payload.content):
+        older = (await db.scalars(select(AliasRevision).where(AliasRevision.alias_id == alias.id).order_by(AliasRevision.created_at.desc()))).all()
+        try:
+            payload.content = alias_secrets.unmask_content(payload.content, [alias.content, *[r.snapshot.get("content", "") for r in older]])
+        except alias_secrets.MaskedAddress:
+            raise api_error(400, ErrorCode.ALIAS_ADDRESS_MASKED) from None
     for field in ALIAS_FIELDS:
         setattr(alias, field, getattr(payload, field))
+    alias.proto, alias.update_days = ",".join(payload.proto or []), payload.update_days
     alias.targets, alias.groups = hosts, groups
     category_assign_service.assign(alias, categories)
     alias.policy_hierarchy_group_id = payload.policy_hierarchy_group_id
@@ -215,21 +271,49 @@ async def edit_alias(alias_id: uuid.UUID, payload: AliasEdit, db: AsyncSession =
 @router.get("/{alias_id}/preview")
 async def preview_alias(alias_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     alias = await _load_alias(db, alias_id)
-    plan = preview(alias)
+    plan = await mark_hand_changes(alias, preview(alias))       # reads the firewalls only for an alias with site variables
     if alias.categories_managed:       # database only; the key is only there for an alias that carries categories, other previews stay as they were
         await category_wire.name_changes(db, plan)
         blocks = await category_wire.preview_blocks(db, alias, [h for h in effective_hosts(alias) if h.enabled])
         plan["category_blocks"] = blocks
         if blocks:
             plan["can_deploy"] = False
+    if alias.type == "geoip":          # read from the firewalls: without a GeoIP database the alias would load empty
+        plan["geoip"] = await alias_source_check.geoip_status([h for h in effective_hosts(alias) if h.enabled])
+        if any(row["state"] in (alias_source_check.MISSING, alias_source_check.NOT_DOWNLOADED) for row in plan["geoip"]):
+            plan["can_deploy"] = False
     return plan
+
+
+@router.get("/{alias_id}/loaded-check")
+async def alias_loaded_check(alias_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db)):
+    """What the loaded table of the alias holds on its firewalls, and whether it holds an address OPNexus or the person comes from."""
+    alias = await _load_alias(db, alias_id)
+    return {"hosts": await alias_source_check.loaded_check(db, alias, client_ip(request))}
+
+
+@router.get("/geoip-status")
+async def geoip_status(host_id: list[uuid.UUID] = Query(default_factory=list, max_length=200), db: AsyncSession = Depends(get_db)):
+    """Per firewall whether a GeoIP database is set up (the alias editor shows it before anything is saved)."""
+    query = select(OpnsenseHost).where(OpnsenseHost.enabled.is_(True)).order_by(OpnsenseHost.name)
+    if host_id:
+        query = query.where(OpnsenseHost.id.in_(host_id))
+    return {"hosts": await alias_source_check.geoip_status(list((await db.execute(query)).scalars().all()))}
+
+
+def _form_snapshot(stored: dict) -> dict:
+    """A stored revision as the form takes it: addresses masked, the IP versions of a geoip or ASN alias as a list."""
+    out = dict(alias_secrets.mask_payload(stored))
+    if isinstance(out.get("proto"), str):
+        out["proto"] = [p for p in out["proto"].split(",") if p] or None
+    return out
 
 
 @router.get("/{alias_id}/revisions")
 async def list_revisions(alias_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     await _load_alias(db, alias_id)
     rows = (await db.scalars(select(AliasRevision).where(AliasRevision.alias_id == alias_id).order_by(AliasRevision.created_at.desc(), AliasRevision.id))).all()
-    return [{"id": r.id, "created_at": r.created_at, "note": r.note, "snapshot": r.snapshot} for r in rows]
+    return [{"id": r.id, "created_at": r.created_at, "note": r.note, "snapshot": _form_snapshot(r.snapshot)} for r in rows]
 
 
 @router.post("/{alias_id}/deployments/{host_id}/remove", status_code=204)
@@ -247,10 +331,11 @@ async def remove_previous_target(alias_id: uuid.UUID, host_id: uuid.UUID, approv
     await approval_gate.enforce("aliases.remove", db, alias, host=deployment.host)
     from app.services.host_maintenance_service import ensure_no_open_cleanup
     await ensure_no_open_cleanup(db, [deployment.host])  # a rule cleanup (1.31) owns the firewall: no other writes
-    from app.services import opnsense_client
     try:
-        await opnsense_client.del_alias_item(deployment.host, deployment.opnsense_alias_uuid)
-        await opnsense_client.reconfigure_aliases(deployment.host)
+        uuid_ = (await sync_link.follow(db, sync_link.ALIAS, deployment, deployment.host)).uuid
+        if uuid_:        # None: already gone from the firewall (HA sync)
+            await opnsense_client.del_alias_item(deployment.host, uuid_)
+            await opnsense_client.reconfigure_aliases(deployment.host)
     except OpnsenseAPIError as exc:
         deployment.status = "error"
         deployment.message = str(exc)

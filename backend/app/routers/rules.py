@@ -10,20 +10,21 @@ from sqlalchemy.orm import selectinload
 
 from app.errors import ErrorCode, api_error
 from app.database import get_db
-from app.services import approval_gate, audit_service
+from app.services import approval_gate, audit_service, bulk_rule_service, deploy_flow
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, RuleRevision
 from app.services.policy_service import effective_hosts, snapshot, revision, preview, policy_lock, ensure_editable, RULE_FIELDS, workflow
 from app.models.category import FirewallCategory
 from app.models.rule import FirewallRule
 from app.models.rule_deployment import RuleDeployment
-from app.schemas.rule import (BulkConfirmRequest, BulkConfirmResult, BulkDeployRequest, BulkDeployResult, BulkRuleResult,
+from app.schemas.rule import (BulkConfirmRequest, BulkConfirmResult, BulkDeleteRequest, BulkDeleteResult, BulkDeleteRuleResult, BulkDeployRequest, BulkDeployResult, BulkRuleResult,
                               DeploymentResult, RuleAdopted, RuleCreate, RuleRead, RuleEdit, DeployApproval)
 from app.services.rule_deploy_service import _build_payload as _payload_for
 from app.services.opnsense_client import OpnsenseAPIError
-from app.services.rule_deploy_service import confirm_rule, undeploy_rule, revert_deployment
+from app.services.deploy_flow import is_order_held
+from app.services.rule_deploy_service import confirm_rule, held_back_on, revert_together, undeploy_rule, revert_deployment
 from app.services import category_assign_service, category_wire, checked_deploy, rule_deploy_entry
-from app.services import management_guard, rule_adopt_service, rule_management_guard_service, rule_overlap_service, rule_usage_service, variables_service
+from app.services import live_state_service, management_guard, rule_adopt_service, rule_management_guard_service, rule_overlap_service, rule_usage_service, variables_service
 from app.services.adopt_common import LINK_ERRORS, link_api_error
 from app.schemas.rule import AdoptRequest, BULK_LIMIT, UnmanagedRule
 from app.schemas.rule_lifecycle import RuleLifecycleRead
@@ -128,7 +129,8 @@ async def adopt_rule(payload: AdoptRequest, db: AsyncSession = Depends(get_db)):
     from app.services.host_maintenance_service import ensure_no_open_cleanup
     await ensure_no_open_cleanup(db, [host])
     try:
-        rule = await rule_adopt_service.adopt(db, host, payload.rule_uuid, link_to=payload.link_to, interface_role=payload.interface_role)
+        rule = await rule_adopt_service.adopt(db, host, payload.rule_uuid, link_to=payload.link_to, interface_role=payload.interface_role,
+                                              categories_from=payload.categories_from)
     except rule_adopt_service.RuleNotFoundOnHost as exc:
         raise api_error(404, ErrorCode.REGEL_NICHT_GEFUNDEN) from exc
     except rule_adopt_service.NotAdoptable as exc:
@@ -199,10 +201,13 @@ async def _rules_for_approval(db: AsyncSession, items) -> list[FirewallRule]:
 
 @router.post("/bulk/deploy", response_model=BulkDeployResult)
 async def bulk_deploy(body: BulkDeployRequest, db: AsyncSession = Depends(get_db)):
-    """Deploys several rules one after the other, each through exactly the single-rule path (its own preview approval,
-    consistency checks, pending window and auto-revert). One rule being refused does not stop the others; an unexpected
-    error does, and the rest is reported as skipped. Declared before ``/{rule_id}/...`` so "bulk" is never read as an id."""
+    """Deploys several rules in one request: every rule passes the checks of a single deploy (its own preview approval,
+    consistency checks, pending window and auto-revert), one being refused does not stop the others. They are written together and
+    applied once per firewall (``services/bulk_rule_service``); with ``deploy_parallel_firewalls`` 1 one after the other, each through
+    exactly the single-rule path. Declared before ``/{rule_id}/...`` so "bulk" is never read as an id."""
     await approval_gate.enforce_bulk("rules.bulk_deploy", db, await _rules_for_approval(db, body.items))
+    if deploy_flow.parallel_limit() > 1:
+        return await _bulk_deploy_together(db, body)
     results: list[BulkRuleResult] = []
     seen: set[uuid.UUID] = set()
     stopped = False
@@ -232,9 +237,56 @@ async def bulk_deploy(body: BulkDeployRequest, db: AsyncSession = Depends(get_db
                                           error={"code": ErrorCode.BULK_DEPLOY_UNEXPECTED.value, "params": {}}))
         finally:
             db.expunge_all()  # the next rule is read fresh, never from this one's identity map
+    return _bulk_result(results)
+
+
+def _bulk_result(results: list[BulkRuleResult]) -> BulkDeployResult:
     count = lambda status: sum(1 for r in results if r.status == status)
     return BulkDeployResult(results=results, deployed=count("deployed"), attention=count("attention"),
                             failed=count("failed"), skipped=count("skipped"))
+
+
+async def _bulk_deploy_together(db: AsyncSession, body: BulkDeployRequest) -> BulkDeployResult:
+    items = list({item.rule_id: item for item in reversed(body.items)}.values())[::-1]      # the first entry of a rule counts
+
+    async def prepare(item):
+        return await _deploy_checked(db, item.rule_id, item.preview_token, item.acknowledge_management_risk, body.comment, prepare_only=True)
+
+    outcomes = await bulk_rule_service.deploy(db, items, prepare)
+    results = []
+    for outcome in outcomes:
+        if outcome.status != "pushed":
+            results.append(BulkRuleResult(rule_id=outcome.rule_id, status=outcome.status, error=outcome.error))
+            continue
+        db.expunge_all()
+        rule = await _load_rule(db, outcome.rule_id)
+        read = _to_read(rule, outcome.hosts, rule.deployments, await rule_lifecycle_store.read_one(db, rule.id))
+        results.append(BulkRuleResult(rule_id=outcome.rule_id, status=_bulk_status(read), rule=read))
+    return _bulk_result(results)
+
+
+@router.post("/bulk/delete", response_model=BulkDeleteResult)
+async def bulk_delete(body: BulkDeleteRequest, db: AsyncSession = Depends(get_db)):
+    """Delete several central rules (and, unless ``keep_on_firewalls``, take them off their firewalls) as one operation: every rule passes
+    the checks of the single delete, the management path is judged for all removals together, and each firewall is applied once. A rule that
+    needs an approval (four-eyes duty) is refused here: it is deleted on its own, which asks for the approval."""
+    items = list({item.rule_id: item for item in reversed(body.items)}.values())[::-1]
+
+    async def check(rule_id: uuid.UUID) -> FirewallRule:
+        rule = await _load_rule(db, rule_id)
+        if not await approval_gate.ensure_free_to_deploy("rules.delete", db, rule):
+            raise api_error(409, ErrorCode.APPROVAL_REQUIRED, hosts=", ".join(sorted(d.host.name for d in rule.deployments if d.host)),
+                            can_request=False)
+        if any(d.status in ("pending", "revert_failed") for d in rule.deployments):
+            raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_KLAEREN)
+        if body.keep_on_firewalls and any(d.revert_deadline is not None for d in rule.deployments):
+            raise api_error(409, ErrorCode.OFFENES_DEPLOYMENT_ZUERST_KLAEREN)
+        return rule
+
+    outcomes = await bulk_rule_service.delete(db, items, check, keep_on_firewalls=body.keep_on_firewalls)
+    results = [BulkDeleteRuleResult(rule_id=o.rule_id, status=o.status, error=o.error) for o in outcomes]
+    return BulkDeleteResult(results=results, deleted=sum(r.status == "deleted" for r in results),
+                            failed=sum(r.status == "failed" for r in results))
 
 
 @router.get("/bulk/management-check")
@@ -271,13 +323,15 @@ async def bulk_confirm(body: BulkConfirmRequest, db: AsyncSession = Depends(get_
 
 
 async def _deploy_checked(db: AsyncSession, rule_id: uuid.UUID, preview_token: str | None,
-                          acknowledge_management_risk: bool = False, comment: str | None = None) -> RuleRead:
+                          acknowledge_management_risk: bool = False, comment: str | None = None, prepare_only: bool = False):
     """The one write path of "deploy this rule": approval check, consistency checks, deploy. Shared by the single and
     the bulk endpoint so a bulk deploy can never skip a check the single one makes. The checks themselves are
     ``services/checked_deploy.py`` (the same function the expiry job of the rule lifecycle calls); the route brings the R18 gate."""
     async def gate(rule: FirewallRule) -> None:
         await approval_gate.enforce("rules.deploy", db, rule)
-    done = await rule_deploy_entry.deploy_checked(db, rule_id, preview_token, acknowledge_management_risk, comment, gate=gate)
+    done = await rule_deploy_entry.deploy_checked(db, rule_id, preview_token, acknowledge_management_risk, comment, gate=gate, prepare_only=prepare_only)
+    if prepare_only:
+        return done
     rule = done.entity
     return _to_read(rule, done.hosts, rule.deployments, await rule_lifecycle_store.read_one(db, rule.id))
 
@@ -382,7 +436,20 @@ async def preview_rule(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
         plan["category_blocks"] = blocks
         if blocks:
             plan["can_deploy"] = False
+    checked_deploy.add_deploy_blocks(plan, checked_deploy.RULE.payload_builder, rule, [h for h in effective_hosts(rule) if h.enabled])
     return plan
+
+
+@router.get("/{rule_id}/live-state")
+async def rule_live_state(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Read-only, a SEPARATE call next to the preview: does each firewall the rule is deployed to still hold what was rolled out last (changed
+    by hand, missing, not readable), and would a roll-out write there? Preview, token and ``can_deploy`` do not depend on it."""
+    # not _load_rule: no write lock is held while firewalls are read
+    rule = await db.get(FirewallRule, rule_id, options=checked_deploy.rule_load_options())
+    if not rule:
+        raise api_error(404, ErrorCode.REGEL_NICHT_GEFUNDEN)
+    await db.commit()      # nor a database connection
+    return await live_state_service.rule_state(db, rule, effective_hosts(rule))
 
 
 @router.get("/{rule_id}/overlap")
@@ -456,7 +523,14 @@ async def retry_rollback(rule_id: uuid.UUID, host_id: uuid.UUID, approval: Deplo
     if not entry["can_retry_rollback"]:
         raise api_error(409, ErrorCode.FUER_DIESES_ZIEL_LIEGT_KEIN_WIEDERHOLBARER_ROLLBACK_VOR)
     deployment = next(d for d in rule.deployments if d.host_id == host_id)
-    reverted = await revert_deployment(db, deployment)
+    held = [d for d in await held_back_on(db, host_id) if d.id != deployment.id]
+    if not is_order_held(deployment):
+        held = [d for d in held if not is_order_held(d)]      # a wrong order is only applied when a person asks for that rule
+    if held:      # changes that were never applied leave the configuration together, one apply (1.48 review E2)
+        await revert_together(db, [deployment, *held])
+        reverted = deployment.status != "revert_failed"
+    else:
+        reverted = await revert_deployment(db, deployment)
     await db.commit()
     if not reverted:
         raise api_error(502, ErrorCode.ROLLBACK_ERNEUT_FEHLGESCHLAGEN_PRUEFE_DIE_ERREICHBARKEIT_DER_FIREWALL)

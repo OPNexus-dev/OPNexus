@@ -31,7 +31,7 @@ function show(value: unknown): string {
 }
 
 export default function ConfigCodePage() {
-  const { t, errorMessage } = useLanguage();
+  const { t, ts, errorMessage } = useLanguage();
   const toast = useToast();
   const notAdmin = !useCan("config.apply");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -200,7 +200,7 @@ export default function ConfigCodePage() {
                   <li key={i} className="font-mono text-xs">
                     {fe.line ? `${t("configCode.line", { n: fe.line })}: ` : ""}
                     {fe.path ? `${fe.path}: ` : ""}
-                    <span className="font-sans text-sm">{t(`configCode.err.${fe.code}`)}</span>
+                    <span className="font-sans text-sm">{t(`configCode.err.${fe.code}`)}{fe.params?.message != null && `: ${ts(String(fe.params.message))}`}</span>
                     {fe.params?.field != null && <span className="text-slate-500"> ({String(fe.params.field)})</span>}
                     {fe.params?.value != null && <span className="text-slate-500"> ({String(fe.params.value)})</span>}
                   </li>
@@ -311,7 +311,7 @@ export default function ConfigCodePage() {
                 <p className="mb-1 text-sm font-medium text-amber-800">{t("configCode.warnings")}</p>
                 <ul className="space-y-1 text-sm text-amber-900">
                   {plan.warnings.slice(0, 30).map((w, i) => (
-                    <li key={i}>{w.path && <span className="font-mono text-xs">{w.path}: </span>}{t(`configCode.warn.${w.code}`, w.params as Record<string, string | number>)}</li>
+                    <li key={i}>{w.path && <span className="font-mono text-xs">{w.path}: </span>}{t(`configCode.warn.${w.code}`, (w.params.message ? { ...w.params, message: ts(String(w.params.message)) } : w.params) as Record<string, string | number>)}</li>
                   ))}
                   {plan.warnings.length > 30 && <li>{t("configCode.moreErrors", { n: plan.warnings.length - 30 })}</li>}
                 </ul>

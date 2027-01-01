@@ -215,11 +215,6 @@ export function undoJobOf(job: Pick<PluginJob, "id">, jobs: readonly Pick<Plugin
   return jobs.find((j) => j.undo_of === job.id && j.status !== "cancelled") ?? null;
 }
 
-/** Which sub-page of the plugin page a link names (`?tab=jobs`): unknown names fall back to the matrix. The former tab "ids" is gone (1.47): the page sends such a link to /ids. */
-export function pluginTabFromQuery(value: string | null): "plugins" | "jobs" {
-  return value === "jobs" ? value : "plugins";
-}
-
 /**
  * A-14: the firewalls that lack a plugin and the reason the matrix names. A plugin that is missing on one node of a pair ("pair_missing") or whose
  * configuration is there without the package ("configured_missing"); a cell that is merely empty is no reason to install anything.

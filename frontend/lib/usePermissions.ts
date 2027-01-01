@@ -26,6 +26,9 @@ export interface Held {
 const EMPTY: Held = { loaded: false, known: false, permissions: new Set(), readOnly: false, role: "", roleName: "" };
 const MAX_AGE_MS = 60_000;
 let cache: { at: number; promise: Promise<Held> } | null = null;
+// Bumped by forgetPermissions(): an answer to a question asked before must never overwrite the newer one (found by a test that
+// switched roles between two cases: the previous role's late answer arrived after the new one and showed its buttons).
+let generation = 0;
 
 const listeners = new Set<() => void>();
 
@@ -33,6 +36,7 @@ const listeners = new Set<() => void>();
  *  next account may hold something else, and the old answer must never decide what it sees) and after a role was changed. */
 export function forgetPermissions(): void {
   cache = null;
+  generation += 1;
   forgetApprovalSummary();
   forgetRuleLifecycle();
   for (const listener of listeners) listener();
@@ -63,8 +67,9 @@ export function usePermissions(): Held {
   useEffect(() => {
     let active = true;
     const ask = () => {
+      const asked = generation;
       load().then((h) => {
-        if (active && h.loaded) setHeld(h);
+        if (active && h.loaded && asked === generation) setHeld(h);
       });
     };
     ask();

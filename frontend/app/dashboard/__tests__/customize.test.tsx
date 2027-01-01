@@ -65,7 +65,7 @@ describe("the layout decides what the dashboard shows and asks for", () => {
     await screen.findByText("fw1");
     await waitFor(() => expect(cardTitles(container)).toEqual(["Gateways", "Fleet/CARP health"]));
     expect(container.querySelector("[data-dashboard-tiles]")).toHaveTextContent("Online");
-    expect(screen.queryByText("Managed hosts")).toBeNull();
+    expect(screen.queryByText("Managed firewalls")).toBeNull();
   });
 
   it("a card that is off asks nothing, although the right is held", async () => {

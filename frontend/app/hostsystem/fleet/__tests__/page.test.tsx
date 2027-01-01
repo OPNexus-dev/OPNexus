@@ -9,6 +9,7 @@ import type { FleetAccounts, FleetMatrix, FleetRow } from "@/lib/fleetSettings";
 let held: string[];
 const getFleetSettings = vi.fn();
 const getFleetAccounts = vi.fn();
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: {
@@ -34,7 +35,7 @@ const matrix = (over: Partial<FleetMatrix> = {}): FleetMatrix => ({
   hosts, reference: null, truncated: [],
   rows: [
     row("system.language", { cells: { a: "en_US", b: "en_US" } }),
-    row("system.timezone", { note: "safe_change", cells: { a: "Europe/Berlin", b: "UTC" }, differs: true, tie: true, deviating: ["a", "b"] }),
+    row("system.timezone", { note: "guarded_change", cells: { a: "Europe/Berlin", b: "UTC" }, differs: true, tie: true, deviating: ["a", "b"] }),
     row("tunable:kern.x", { area: "tunables", kind: "tunable", type: "tunable", name: "kern.x", cells: { a: "1", b: null }, differs: true, baseline: null, deviating: ["a"] }),
   ],
   ...over,
@@ -79,7 +80,7 @@ describe("the fleet settings page", () => {
     held = ["hosts.read"];
     render(<FleetSettingsPage />);
     const tz = (await screen.findByRole("rowheader", { name: /system_timezone/ })).closest("tr")!;
-    expect(within(tz).getByRole("button", { name: "fleetSettings.notes.safe_change" })).toBeInTheDocument();
+    expect(within(tz).getByRole("button", { name: "fleetSettings.notes.guarded_change" })).toBeInTheDocument();
     const lang = screen.getByRole("rowheader", { name: /system_language/ }).closest("tr")!;
     expect(within(lang).queryByRole("button")).toBeNull();
   });

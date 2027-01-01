@@ -1,12 +1,12 @@
 "use client";
 
 import { LayoutGrid } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
+import { AreaNav } from "@/components/AreaNav";
 import { FleetSettingsMatrix, rowLabel } from "@/components/FleetSettingsMatrix";
 import { SettingRolloutDialog } from "@/components/settings/SettingRolloutDialog";
-import { SettingRolloutsPanel } from "@/components/settings/SettingRolloutsPanel";
-import { Tabs } from "@/components/ui/Tabs";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FilterBar } from "@/components/ui/FilterBar";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -40,10 +40,8 @@ export default function FleetSettingsPage() {
   const [firewalls, setFirewalls] = useState("");
   const [query, setQuery] = useState("");
   const [onlyDifferences, setOnlyDifferences] = useState(false);
-  const [tab, setTab] = useState<"matrix" | "rollouts">("matrix");
+  const router = useRouter();
   const [rollout, setRollout] = useState<{ row: FleetRow; mode: "apply" | "remove" } | null>(null);
-  const [highlight, setHighlight] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -79,10 +77,11 @@ export default function FleetSettingsPage() {
   const noBackup = ordered.filter((h) => h.backup.state !== "ok").length;
   const referenceState = matrix?.reference?.state;
 
+  const areaHead = <PageHeader title={t("fleetSettings.title")} info={t("fleetSettings.info")} tabs={<AreaNav area="base" active="compare" />} />;
   if (!matrix && !error) {
     return (
       <div>
-        <PageHeader title={t("fleetSettings.title")} info={t("fleetSettings.info")} />
+        {areaHead}
         <Skeleton className="h-64 w-full" />
       </div>
     );
@@ -90,7 +89,7 @@ export default function FleetSettingsPage() {
   if (!matrix) {
     return (
       <div>
-        <PageHeader title={t("fleetSettings.title")} info={t("fleetSettings.info")} />
+        {areaHead}
         <p role="alert" className="text-sm text-[rgb(var(--tone-danger-text))]">{error}</p>
       </div>
     );
@@ -98,37 +97,22 @@ export default function FleetSettingsPage() {
   if (matrix.hosts.length === 0) {
     return (
       <div>
-        <PageHeader title={t("fleetSettings.title")} info={t("fleetSettings.info")} />
+        {areaHead}
         <EmptyState icon={LayoutGrid} title={t("fleetSettings.empty.hosts")} />
       </div>
     );
   }
 
   const options = hostFilterOptions(matrix.hosts);
-  const tabs = (
-    <Tabs items={[{ key: "matrix", label: t("fleetSettings.tabs.matrix") }, { key: "rollouts", label: t("fleetSettings.tabs.rollouts") }]} active={tab} onChange={(key) => setTab(key as "matrix" | "rollouts")} />
-  );
   function rolloutDone(job: Rollout | null) {
     setRollout(null);
-    setHighlight(job?.id ?? null);
-    setReloadKey((n) => n + 1);
-    setTab("rollouts");
+    router.push(job ? `/hostsystem/rollouts?job=${encodeURIComponent(job.id)}` : "/hostsystem/rollouts");
   }
   const truncated = [...matrix.truncated];
   const legend = matrix.reference && referenceState === "ok" ? t("fleetSettings.legend.reference") : t("fleetSettings.legend.majority");
-  if (tab === "rollouts") {
-    return (
-      <div className="space-y-3">
-        <PageHeader title={t("fleetSettings.title")} info={t("fleetSettings.info")} />
-        {tabs}
-        <SettingRolloutsPanel highlightJobId={highlight} reloadKey={reloadKey} />
-      </div>
-    );
-  }
   return (
     <div className="space-y-3">
-      <PageHeader title={t("fleetSettings.title")} info={t("fleetSettings.info")} />
-      {tabs}
+      {areaHead}
       <FilterBar
         search={{ value: query, onChange: setQuery, label: t("fleetSettings.searchLabel"), placeholder: t("fleetSettings.searchPlaceholder") }}
         filters={[

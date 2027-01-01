@@ -4,7 +4,7 @@
 export const FLEET_AREAS = ["system", "access", "logging", "tunables", "cron", "categories", "accounts"] as const;
 export type FleetArea = (typeof FLEET_AREAS)[number];
 export type BackupState = "ok" | "none" | "unreadable";
-export type FleetNote = "safe_change" | "management_path";
+export type FleetNote = "guarded_change" | "management_path";
 export type FleetRowType = "text" | "bool" | "state" | "tunable" | "account";
 
 export interface FleetHost {

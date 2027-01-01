@@ -8,8 +8,9 @@ import { Select } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
 import { useLanguage } from "@/components/LanguageProvider";
 import { AdoptLinkChoice } from "@/components/AdoptLinkChoice";
-import { AdoptAllResult, AdoptKind, api, Host, UnmanagedObject } from "@/lib/api";
-import { useEffect, useMemo, useState } from "react";
+import { describeAdoptItem } from "@/lib/adoptDescribe";
+import { AdoptAllResult, AdoptKind, api, CategoriesSource, DescriptionSource, Host, UnmanagedObject } from "@/lib/api";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRequestSeq } from "@/lib/useRequestSeq";
 
 interface Props {
@@ -27,14 +28,6 @@ const TITLE_KEY: Record<AdoptKind, string> = {
   npt: "adopt.title.npt",
   categories: "adopt.title.categories",
 };
-
-// The alias types OPNexus manages (the others only show OPNsense's own English label).
-const ALIAS_TYPES = ["host", "network", "port", "networkgroup", "mac", "asn"];
-
-function endpoint(net: string | undefined, port: string | undefined): string {
-  const base = net || "any";
-  return port ? `${base}:${port}` : base;
-}
 
 function isSystem(item: UnmanagedObject): boolean {
   return item.reasons.length === 1 && item.reasons[0] === "system";
@@ -60,17 +53,27 @@ export function AdoptObjectsModal({ kind, hosts, onClose, onAdopted }: Props) {
   const [confirming, setConfirming] = useState(false);
 
   const begin = useRequestSeq();      // an old answer must not land under the firewall chosen now (RV15a M12)
-  function load(id: string) {
+  const shownHost = useRef(hostId);
+  shownHost.current = hostId;
+  // `keep`: the list stays while it is read again after a take-over, so the dialog does not jump back to the top (GitHub issue #9).
+  // It stays when that read fails too, without the entries just taken over (`taken`).
+  // The caller stays `busy` until then, which locks every action of the old list.
+  function load(id: string, keep = false, taken: string[] = []) {
     const current = begin();
-    setItems(null);
+    if (!keep) setItems(null);
     setError(null);
-    api
+    return api
       .listUnmanagedObjects(kind, id)
       .then((list) => { if (current()) setItems(list); })
       .catch((e) => {
         if (!current()) return;
-        setItems([]);
-        setError(errorMessage(e, "adopt.loadFailed"));
+        if (keep) {
+          setItems((old) => (old ?? []).filter((x) => !taken.includes(x.uuid)));
+          setError(`${t("adopt.reloadFailed")} ${errorMessage(e, "adopt.loadFailed")}`);
+        } else {
+          setItems([]);
+          setError(errorMessage(e, "adopt.loadFailed"));
+        }
       });
   }
 
@@ -90,40 +93,28 @@ export function AdoptObjectsModal({ kind, hosts, onClose, onAdopted }: Props) {
   const systemCount = (items ?? []).filter(isSystem).length;
   const linkCount = shown.filter((i) => i.bulk_action === "link").length;
   const newCount = shown.filter((i) => i.bulk_action === "new").length;
-  const leftCount = shown.length - linkCount - newCount;
+  const skippedCount = shown.filter((i) => i.adoptable && i.bulk_action !== "link" && i.bulk_action !== "new").length;      // to be decided one by one
+  const leftCount = shown.length - linkCount - newCount - skippedCount;
   const bulkCount = linkCount + newCount;
 
   function reasonText(code: string, details: Record<string, string>): string {
     return t(`adopt.reasons.${code}`, { detail: details[code] ?? "" });
   }
 
-  function describe(item: UnmanagedObject): string {
-    const i = item.info;
-    switch (kind) {
-      case "aliases":
-        return [ALIAS_TYPES.includes(i.type) ? t(`aliases.type.${i.type}`) : i.type_label, t("adopt.entries", { count: i.entries })].filter(Boolean).join(" · ");
-      case "port-forward":
-        return `${i.interface_label} · ${i.protocol} ${endpoint(i.source, i.source_port)} → ${endpoint(i.destination, i.destination_port)} ⇒ ${endpoint(i.target, i.target_port)}`;
-      case "one-to-one":
-        return `${i.interface_label} · ${i.type.toUpperCase()} · ${i.source} ⇄ ${i.external}${i.destination && i.destination !== "any" ? ` · ${t("adopt.towards", { destination: i.destination })}` : ""}`;
-      case "categories":
-        return i.color ? `#${i.color}` : t("categories.colorNone");
-      case "npt":
-        return `${i.interface_label} · ${i.source} → ${i.destination || (i.trackif ? t("nat.npt.trackShort", { interface: i.trackif }) : t("nat.npt.interfaceAddress"))}`;
-      case "outbound-nat":
-        return `${i.interface_label} · ${i.protocol} ${endpoint(i.source, i.source_port)} → ${endpoint(i.destination, i.destination_port)} ⇒ ${i.target ? endpoint(i.target, i.target_port) : t("adopt.interfaceAddress")}`;
-    }
+  /** After a take-over on `id`: nothing to do when another firewall has been chosen meanwhile (its own read is running and must not be replaced). */
+  async function refresh(id: string, taken: string[]) {
+    if (shownHost.current === id) await load(id, true, taken);
   }
 
-  async function adopt(item: UnmanagedObject, linkTo?: string, role?: string) {
+  async function adopt(item: UnmanagedObject, linkTo?: string, role?: string, descriptionFrom?: DescriptionSource, categoriesFrom?: CategoriesSource) {
     setBusy(item.uuid);
     try {
-      const done = await api.adoptObject(kind, hostId, item.uuid, linkTo, role);
+      const done = await api.adoptObject(kind, hostId, item.uuid, linkTo, role, descriptionFrom, categoriesFrom);
       const kept = linkTo ? [] : done.kept ?? [];
       toast.show(kept.length ? t("adopt.adoptedKept", { name: item.title, fields: kept.map((field) => t(`adopt.keptFields.${field}`)).join(", ") })
         : t(linkTo ? "adopt.linked" : "adopt.adopted", { name: item.title }), "success");
       onAdopted();
-      load(hostId);
+      await refresh(hostId, [item.uuid]);
     } catch (e) {
       toast.show(errorMessage(e, "adopt.failed"), "danger");
     } finally {
@@ -136,10 +127,10 @@ export function AdoptObjectsModal({ kind, hosts, onClose, onAdopted }: Props) {
     setConfirming(false);
     try {
       const done = await api.adoptAllObjects(kind, hostId, true);
-      setResult(done);
+      if (shownHost.current === hostId) setResult(done);
       toast.show(allDoneText(done), done.adopted.length ? "success" : "info");
       onAdopted();
-      load(hostId);
+      await refresh(hostId, done.adopted.map((a) => a.uuid));
     } catch (e) {
       toast.show(errorMessage(e, "adopt.failed"), "danger");
     } finally {
@@ -178,7 +169,7 @@ export function AdoptObjectsModal({ kind, hosts, onClose, onAdopted }: Props) {
         </div>
         {confirming && (
           <div role="alertdialog" aria-label={t("adopt.confirm.title")} className="space-y-2 rounded-lg border border-slate-300 bg-slate-50 p-3 text-sm text-slate-700">
-            <p className="font-medium">{t("adopt.confirm.summary", { link: linkCount, created: newCount, left: leftCount })}</p>
+            <p className="font-medium">{t("adopt.confirm.summary", { link: linkCount, created: newCount, skipped: skippedCount, left: leftCount })}</p>
             <p className="text-xs text-slate-500">{t("adopt.confirm.note")}</p>
             <div className="flex flex-wrap gap-2">
               <Button onClick={adoptAll} disabled={busy !== null} loading={busy === "all"}>
@@ -217,14 +208,14 @@ export function AdoptObjectsModal({ kind, hosts, onClose, onAdopted }: Props) {
                     {item.title}
                     {!item.enabled && <span className="ml-2 text-xs font-normal text-slate-500">{t("common.statusDisabled")}</span>}
                   </p>
-                  <p className="break-words text-xs text-slate-500">{describe(item)}</p>
+                  <p className="break-words text-xs text-slate-500">{describeAdoptItem(kind, item.info, t)}</p>
                   {kind === "aliases" && item.info.content && (
                     <p className="mt-1 whitespace-pre-line break-all font-mono text-xs text-slate-500">{item.info.content}</p>
                   )}
                   {kind === "aliases" && item.info.description && <p className="mt-1 text-xs text-slate-500">{item.info.description}</p>}
                   {kind === "aliases" && item.info.categories && <p className="mt-1 text-xs text-slate-500">{t("categoryAssign.adopted", { names: item.info.categories })}</p>}
                 </div>
-                {item.linkable ? (
+                {item.linkable || item.similar.some((s) => s.choose?.length) ? (
                   <Badge tone="info">{t("adopt.link.badge")}</Badge>
                 ) : item.adoptable ? (
                   <div className="flex flex-wrap items-center gap-2">
@@ -250,10 +241,10 @@ export function AdoptObjectsModal({ kind, hosts, onClose, onAdopted }: Props) {
                 canAdoptNew={item.adoptable}
                 busy={busy === item.uuid}
                 anyBusy={busy !== null}
-                onLink={(objectId) => adopt(item, objectId)}
+                onLink={(objectId, descriptionFrom, categoriesFrom) => adopt(item, objectId, undefined, descriptionFrom, categoriesFrom)}
                 onAdoptNew={() => adopt(item)}
               />
-              {!item.adoptable && !item.linkable && (
+              {!item.adoptable && !item.linkable && !item.similar.some((s) => s.choose?.length || s.categories_blocked?.length) && (
                 <p className="mt-2 text-xs text-slate-500">{item.reasons.map((code) => reasonText(code, item.reason_details)).join(" · ")}</p>
               )}
               {item.kept.length > 0 && (

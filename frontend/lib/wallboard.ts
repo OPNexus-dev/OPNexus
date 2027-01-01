@@ -21,11 +21,13 @@ export const SEVERITIES: readonly Severity[] = ["critical", "warning", "info"];
 const SEVERITY_BY_TYPE: Record<string, Severity> = {
   host_offline: "critical", revert_failed: "critical", carp_split_brain: "critical", ha_split_brain: "critical", carp_auto_revert_failed: "critical",
   gateway_down: "critical", ha_standby_down: "critical", ha_agent_down: "critical", server_disk: "critical", rollout_start_failed: "critical",
-  kea_ha_partner: "critical", dhcp_pool_exhausted: "critical", setting_api_damaged: "critical",
+  kea_ha_partner: "critical", dhcp_pool_exhausted: "critical", setting_api_damaged: "critical", proxy_change_failed: "critical", proxy_change_reverted: "warning",
+  guarded_change_attention: "critical",
   baseline_drift: "warning", report_not_sent: "warning", cert_expiry: "warning", rule_drift: "warning", nat_drift: "warning", network_drift: "warning", maintenance_unknown: "warning", fleet_job_attention: "warning",
   scheduled_maintenance_failed: "warning", backup_stale: "warning", backup_offsite_failed: "warning", git_export_failed: "warning", compliance_finding: "warning",
   resource_threshold: "warning", service_down: "warning", api_rights_missing: "warning", rollout_paused: "warning",
   ha_replication_lag: "warning", ha_slot_retention: "warning", ha_sync_stale: "warning", network_batch_partial: "warning", approvals_disabled: "warning",
+  blocklist_expiry: "warning",
   approval_pending: "info", alarm_muted: "info", rule_review_due: "info", rule_expiring: "info", rule_expiry_problem: "info",
 };
 

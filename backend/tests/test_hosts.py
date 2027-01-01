@@ -582,7 +582,7 @@ async def test_firmware_info_broken_http_framing_gives_actionable_message(client
 async def test_host_address_can_be_changed_after_the_firewall_moved(client, respx_mock):
     respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
     host = (await client.post("/api/hosts", json={"name": "fw-moved", "base_url": "https://10.9.9.1", "api_key": "k", "api_secret": "s"})).json()
-    resp = await client.patch(f"/api/hosts/{host['id']}", json={"base_url": "https://10.9.9.2"})
+    resp = await client.patch(f"/api/hosts/{host['id']}", json={"base_url": "https://10.9.9.2", "api_key": "k", "api_secret": "s"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["base_url"] == "https://10.9.9.2" and resp.json()["id"] == host["id"]
     for bad in ("ftp://x", "http://10.9.9.3", "https://user:pw@10.9.9.3", "https://10.9.9.3/?a=b"):

@@ -30,13 +30,14 @@ vi.mock("@/lib/api", async () => {
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }));
 
 import { NetworkChangeModal } from "@/components/NetworkChangeModal";
+import { networkFormReady } from "@/test/networkDialog";
 
 const PEERS = [{ id: "h2", name: "fw-b" }];
 
 async function addToDone(props: { peers?: { id: string; name: string }[]; cameFrom?: { id: string; name: string }[] } = {}) {
   const onTransfer = vi.fn();
   render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host" action="add" peers={props.peers ?? PEERS} cameFrom={props.cameFrom} onTransfer={onTransfer} onClose={() => {}} onDone={() => {}} />);
-  fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+  fireEvent.click(await networkFormReady());
   fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
   await screen.findByText("network.change.verified");
   return onTransfer;
@@ -117,7 +118,7 @@ describe("the preview of the dialog on the partner says when the entry is there 
   async function toReview() {
     state.warnings = [{ code: "entry_exists_same", params: { host: "fw-a" } }];
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host" action="add" onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     await screen.findByTestId("network-exists-same");
   }
 
@@ -136,7 +137,7 @@ describe("the preview of the dialog on the partner says when the entry is there 
 
   it("asks for no tick when the entry is not there", async () => {
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host" action="add" onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     expect(await screen.findByRole("button", { name: "network.change.apply" })).toBeEnabled();
     expect(screen.queryByTestId("network-exists-same")).not.toBeInTheDocument();
   });
@@ -146,7 +147,7 @@ describe("RV33: warnings of the preview", () => {
   it("shows a route for a known network as an amber note, not in the grey list, and does not block", async () => {
     state.warnings = [{ code: "entry_route_network_exists", params: { host: "fw-a", via: "WAN_GW" } }];
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="route" action="add" onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     expect(await screen.findByTestId("network-route-exists")).toHaveTextContent("network.warnings.entry_route_network_exists");
     expect(screen.getAllByText("network.warnings.entry_route_network_exists")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "network.change.apply" })).toBeEnabled();
@@ -155,7 +156,7 @@ describe("RV33: warnings of the preview", () => {
   it("does not say the same change may be needed on the firewall the dialog came from", async () => {
     state.warnings = [{ code: "cluster_peers", params: { hosts: "fw-b" } }];
     render(<NetworkChangeModal hostId="h2" hostName="fw-b" kind="dns_host" action="add" cameFrom={[{ id: "h1", name: "fw-b" }]} onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     expect(await screen.findByRole("button", { name: "network.change.apply" })).toBeEnabled();
     expect(screen.queryByText("network.warnings.cluster_peers")).not.toBeInTheDocument();
   });
@@ -163,7 +164,7 @@ describe("RV33: warnings of the preview", () => {
   it("carries the sync note of a tunable or log target into the result (no transfer is offered there)", async () => {
     state.warnings = [{ code: "system_sync_copies_to_partner", params: { host: "fw-a", item: "System Tunables", receivers: "fw-b" } }];
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="tunable" action="add" onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
     await screen.findByText("network.change.verified");
     expect(screen.getByTestId("network-system-sync-note")).toHaveTextContent("network.warnings.system_sync_copies_to_partner");
@@ -178,7 +179,7 @@ describe("RV39: a dialog handed on by 'Transfer to ...' names the firewall it wr
   it("puts the firewall into the title and a 'written to' line into the review and the result", async () => {
     openOnPartner();
     expect(await screen.findByRole("heading", { name: "network.change.titleOn" })).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     expect(await screen.findByTestId("network-written-to")).toHaveTextContent("network.change.writtenTo");
     fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
     await screen.findByText("network.change.verified");
@@ -193,7 +194,7 @@ describe("RV39: a dialog handed on by 'Transfer to ...' names the firewall it wr
   it("leaves the dialog that was opened on its own firewall as it was", async () => {
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host" action="add" onClose={() => {}} onDone={() => {}} />);
     expect(await screen.findByRole("heading", { name: "network.change.title.add" })).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     await screen.findByRole("button", { name: "network.change.apply" });
     expect(screen.queryByTestId("network-written-to")).not.toBeInTheDocument();
   });
@@ -204,7 +205,7 @@ describe("RV39: the cluster hint next to 'the entry exists already'", () => {
     state.warnings = [{ code: "entry_exists_same", params: { host: "fw-b" } }, { code: "cluster_peers", params: { hosts: "fw-a" } }];
     if (peerVerdict) state.verdicts = { h1: peerVerdict };
     render(<NetworkChangeModal hostId="h2" hostName="fw-b" kind="dns_host" action="add" peers={[{ id: "h1", name: "fw-a" }]} onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     await screen.findByTestId("network-exists-same");
   }
 

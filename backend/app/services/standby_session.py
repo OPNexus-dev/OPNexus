@@ -30,6 +30,7 @@ TTL_SECONDS = 15 * 60
 _KEY = secrets.token_bytes(32)          # per process: a restart (and a promote restarts the backend) ends all standby sessions
 _last_step: dict[uuid.UUID, int] = {}   # replay guard for TOTP codes, in memory only (the database is read-only here)
 throttle = auth_service._LoginThrottle()  # separate budget from the normal sign-in
+code_throttle = auth_service._LoginThrottle()  # wrong codes per account, whatever address they come from
 
 
 def cookie_name() -> str:
@@ -66,30 +67,31 @@ def verify(token: str | None, now: float | None = None) -> str | None:
 
 async def authenticate(db: AsyncSession, username: str, password: str, totp_code: str | None, ip: str) -> str:
     """Check the credentials without writing anything. Returns the account's user name or raises an API error."""
-    wait = throttle.retry_after(ip, username)
-    if wait > 0:
-        raise api_error(429, ErrorCode.TOO_MANY_LOGIN_ATTEMPTS, wait=wait)
-    user = (await db.execute(select(AdminUser).where(AdminUser.username == username))).scalar_one_or_none()
-    if user is None:
-        await auth_service.verify_password_async(auth_service._DUMMY_HASH, password)  # keep the timing alike
-        throttle.record_failure(ip, username)
-        raise api_error(401, ErrorCode.UNGUELTIGER_BENUTZERNAME_ODER_PASSWORT)
-    if not await auth_service.verify_password_async(user.password_hash, password):
-        throttle.record_failure(ip, username)
-        raise api_error(401, ErrorCode.UNGUELTIGER_BENUTZERNAME_ODER_PASSWORT)
-    # Only revealed after the password was right, so it tells nothing about which names exist.
-    if user.auth_source != "local" or user.role != "admin":
-        raise api_error(403, ErrorCode.STANDBY_ADMIN_ONLY)
-    if user.totp_enabled:
-        secret = totp_service.read_secret(user.id)
-        if secret is None:   # the secret file has not been synced yet: never let the account in without its second factor
-            raise api_error(503, ErrorCode.STANDBY_LOGIN_UNAVAILABLE)
-        if not totp_code:
-            raise api_error(401, ErrorCode.TOTP_REQUIRED)
-        step = totp_service.verify_code(secret, totp_code, last_step=max(user.totp_last_step or 0, _last_step.get(user.id, 0)))
-        if step is None:   # recovery codes land here too: spending one is a write
-            throttle.record_failure(ip, username)
-            raise api_error(401, ErrorCode.TOTP_INVALID)
-        _last_step[user.id] = step
-    throttle.reset(ip, username)
-    return user.username
+    with throttle.reserve(ip, username) as attempt:
+        user = (await db.execute(select(AdminUser).where(AdminUser.username == username))).scalar_one_or_none()
+        if user is None:
+            await auth_service.verify_password_async(auth_service._DUMMY_HASH, password)  # keep the timing alike
+            attempt.fail()
+            raise api_error(401, ErrorCode.UNGUELTIGER_BENUTZERNAME_ODER_PASSWORT)
+        if not await auth_service.verify_password_async(user.password_hash, password):
+            attempt.fail()
+            raise api_error(401, ErrorCode.UNGUELTIGER_BENUTZERNAME_ODER_PASSWORT)
+        # Only revealed after the password was right, so it tells nothing about which names exist.
+        if user.auth_source != "local" or user.role != "admin":
+            raise api_error(403, ErrorCode.STANDBY_ADMIN_ONLY)
+        if user.totp_enabled:
+            secret = totp_service.read_secret(user.id)
+            if secret is None:   # the secret file has not been synced yet: never let the account in without its second factor
+                raise api_error(503, ErrorCode.STANDBY_LOGIN_UNAVAILABLE)
+            if not totp_code:
+                raise api_error(401, ErrorCode.TOTP_REQUIRED)
+            with code_throttle.reserve(auth_service.code_budget(user), auth_service.LOGIN_CODE) as code_attempt:
+                step = totp_service.verify_code(secret, totp_code, last_step=max(user.totp_last_step or 0, _last_step.get(user.id, 0)))
+                if step is None:   # recovery codes land here too: spending one is a write
+                    code_attempt.fail()
+                    attempt.fail()
+                    raise api_error(401, ErrorCode.TOTP_INVALID)
+                _last_step[user.id] = step
+                code_attempt.succeed()
+        attempt.succeed()
+        return user.username

@@ -1,4 +1,5 @@
 """Scheduled backups: status for everybody, settings and offsite test for admins, "run now" for operators."""
+import asyncio
 import uuid
 from datetime import datetime, timezone
 
@@ -107,7 +108,7 @@ async def backup_diff(
     if old is None or new is None:
         raise api_error(404, ErrorCode.BACKUP_NICHT_GEFUNDEN)
     try:
-        result = backup_diff_service.diff(old, new)
+        result = await asyncio.to_thread(backup_diff_service.diff, old, new)      # seconds for a large file: not on the event loop
     except backup_diff_service.InvalidConfig as exc:
         raise api_error(422, ErrorCode.BACKUP_UNLESBAR, reason=str(exc)) from exc
     return {"a": old_id, "b": new_id, **result}

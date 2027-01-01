@@ -32,6 +32,7 @@ class OrderRow(BaseModel):
     action_label: str
     direction: str
     direction_label: str
+    ipprotocol: str | None = None      # inet, inet6 or inet46 ("IPv4+IPv6")
     interface: str | None
     interface_label: str | None
     protocol: str | None

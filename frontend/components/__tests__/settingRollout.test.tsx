@@ -91,7 +91,7 @@ describe("helpers of the settings roll-out", () => {
   });
 
   it("says why a row is display only", () => {
-    expect(readOnlyReason({ kind: "setting", note: "safe_change", key: "system.hostname", area: "system" })).toBe("safe_change");
+    expect(readOnlyReason({ kind: "setting", note: "guarded_change", key: "system.hostname", area: "system" })).toBe("guarded_change");
     expect(readOnlyReason({ kind: "setting", note: "management_path", key: "x", area: "access" })).toBe("management_path");
     expect(readOnlyReason({ kind: "cron", note: null, key: "c", area: "cron" })).toBe("cron");
     expect(readOnlyReason({ kind: "user", note: null, key: "u", area: "accounts" })).toBe("accounts");

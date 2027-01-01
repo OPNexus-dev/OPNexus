@@ -90,7 +90,7 @@ export default function ClusterPage() {
                 </span>
               ) : drift ? (
                 <Link
-                  href="/rules?tab=live"
+                  href="/rules/live"
                   className="flex items-center gap-1 rounded-full bg-flame-100 px-2.5 py-0.5 text-xs font-medium text-flame-700 hover:bg-flame-200"
                 >
                   <AlertTriangle size={12} />
@@ -163,7 +163,7 @@ function HostCard({ host, ruleCount }: { host: Host; ruleCount: RuleCountState |
         ) : ruleCount?.count !== null && ruleCount?.count !== undefined ? (
           <span className="text-slate-600">{t("cluster.rulesCount", { count: ruleCount.count })}</span>
         ) : (
-          <span className="text-red-500" title={ruleCount?.error ?? undefined}>
+          <span className="text-red-700" title={ruleCount?.error ?? undefined}>
             {t("cluster.rulesUnavailable")}
           </span>
         )}

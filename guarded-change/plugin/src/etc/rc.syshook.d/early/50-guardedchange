@@ -1,0 +1,11 @@
+#!/bin/sh
+# Guarded Change alpha: runs BEFORE rc.bootup loads the first ruleset. Every unconfirmed change is restored to its last
+# confirmed state in config.xml, so a reboot inside the confirmation window never activates it.
+G=/usr/local/opnsense/scripts/guardedchange/gc_guard.py
+[ -f "$G" ] || exit 0
+# a full disk may leave no way to create the log file, and `cmd >> file` then does not run cmd at all
+mkdir -p /var/log/guardedchange 2>/dev/null
+L=/var/log/guardedchange/boot.log
+( : >> "$L" ) 2>/dev/null || L=/dev/null
+/usr/local/bin/python3 "$G" recover --early >> "$L" 2>&1
+exit 0

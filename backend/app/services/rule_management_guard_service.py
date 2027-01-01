@@ -9,6 +9,8 @@ from __future__ import annotations
 import copy
 import logging
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,30 +19,46 @@ from app.models.host import OpnsenseHost
 from app.models.rule import FirewallRule
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services import management_guard, nat_management_guard, variables_service
-from app.services.alias_deploy_service import _build_payload as _alias_payload
+from app.services.alias_deploy_service import _build_payload as _alias_payload, holds_definition, uses_site_variables
 from app.services.one_to_one_deploy_service import _build_payload as _one_to_one_payload
 from app.services.npt_deploy_service import _build_payload as _npt_payload
 from app.services.port_forward_deploy_service import _build_payload as _port_forward_payload
+from app.services.outbound_nat_deploy_service import _build_payload as _outbound_nat_payload
 from app.services.rule_analysis import context as ctx_mod, coverage
-from app.services.rule_analysis.engine import SURE, UNKNOWN, eval_leg
+from app.services.rule_analysis.engine import SURE, UNKNOWN, Verdicts
 from app.services.rule_analysis.normalize import normalize
 from app.services.policy_hierarchy_deploy_service import _build_payload as _hierarchy_payload
-from app.services.rule_deploy_service import _build_payload
+from app.services.rule_deploy_service import _build_payload, moves_to_top
 from app.services.rule_overlap_service import DRAFT_UUID, _new_sort_order, _row_from_payload, _tail
 
 logger = logging.getLogger(__name__)
 
 
-def _apply(rows: list[dict], payload: dict, deployed_uuid: str | None, ctx: ctx_mod.Context, draft_uuid: str) -> tuple[list[dict], bool]:
+def _make_room(rows: list[dict], sort_order: str) -> None:
+    """Two rules that both go to the front would get the same number, and the order between equal numbers is not the order they are written
+    in: the one written later is in front, so the others move back by one."""
+    head, _, tail = sort_order.partition(".")
+    group = [r for r in rows if str(r.get("sort_order") or "").partition(".")[0] == head and _tail(r) is not None]
+    if any(_tail(r) == int(tail) for r in group):
+        for r in group:
+            if _tail(r) >= int(tail):
+                r["sort_order"] = f"{head}.{_tail(r) + 1:0{len(tail)}d}"
+
+
+def _apply(rows: list[dict], payload: dict, deployed_uuid: str | None, ctx: ctx_mod.Context, draft_uuid: str,
+           moves: bool = False) -> tuple[list[dict], bool]:
     """The rule list after this rule is deployed: the draft takes the place of the deployed copy, or the end/front of
-    its group when it is new. Returns the new list and whether it replaced a deployed copy."""
+    its group when it is new or the deploy moves it there (``moves``). Returns the new list and whether it replaced a deployed copy."""
     existing = next((r for r in rows if deployed_uuid and str(r.get("uuid", "")).lower() == deployed_uuid.lower()), None)
     in_place = existing is not None and _tail(existing) is not None
     if in_place:
-        sort_order = str(existing["sort_order"])
         rows = [r for r in rows if r is not existing]
+    if in_place and not moves:
+        sort_order = str(existing["sort_order"])
     else:
         sort_order = _new_sort_order(rows, payload, ctx)
+        if payload.get("placement") == "top":
+            _make_room(rows, sort_order)
     return [*rows, _row_from_payload(payload, sort_order, draft_uuid)], in_place
 
 
@@ -59,13 +77,17 @@ def _mark_drafts(after) -> None:
             rule.loaded, rule.pf_numbers = None, []   # not deployed (yet): nothing is "sure" about its position
 
 
+def _draft(number: int, total: int) -> str:
+    return DRAFT_UUID if total == 1 else f"{DRAFT_UUID}-{number}"
+
+
 def _scenario(steps: list[tuple[dict, str | None]], ctx: ctx_mod.Context) -> management_guard.Scenario:
-    """The picture before and after deploying ``steps`` (payload, uuid of the deployed copy) one after the other."""
+    """The picture before and after deploying ``steps`` (payload, uuid of the deployed copy[, the deploy moves it]) one after the other."""
     before_rows = copy.deepcopy(ctx.rows)
     rows, can_only_add = copy.deepcopy(ctx.rows), True
-    for number, (payload, deployed_uuid) in enumerate(steps):
+    for number, (payload, deployed_uuid, *moves) in enumerate(steps):
         before_action = _action_of(rows, deployed_uuid)
-        rows, in_place = _apply(rows, payload, deployed_uuid, ctx, DRAFT_UUID if len(steps) == 1 else f"{DRAFT_UUID}-{number}")
+        rows, in_place = _apply(rows, payload, deployed_uuid, ctx, _draft(number, len(steps)), any(moves))
         # A new pass rule cannot take away a pass; only a blocking rule or the change of an existing one can. Switching a blocking rule
         # off (it stays a blocking rule, only ``enabled`` goes to 0: the expiry of a block, DESIGN-CAPACITY-LIFECYCLE B4.7) only adds permission too.
         adds_only = (payload.get("action") == "pass" and not in_place) or (
@@ -90,8 +112,160 @@ def _live_uuid(deployment) -> str | None:
     return None
 
 
+def _deployment(rule, host: OpnsenseHost):
+    """The deployment row of ``rule`` on ``host`` that has a rule on the firewall, else any."""
+    there = [d for d in rule.deployments if d.host_id == host.id]
+    return next((d for d in there if _live_uuid(d)), there[0] if there else None)
+
+
 def _deployed_uuid(rule, host: OpnsenseHost) -> str | None:
     return next((u for d in rule.deployments if d.host_id == host.id and (u := _live_uuid(d))), None)
+
+
+def _step(rule, host: OpnsenseHost, payload: dict) -> tuple[dict, str | None, bool]:
+    return payload, _deployed_uuid(rule, host), moves_to_top(payload, _deployment(rule, host))
+
+
+def _rollback_payload(deployment) -> dict | None:
+    """What a rollback of the push writes back (``deploy_flow._record_intent``); None: the rule was not there, a rollback deletes it."""
+    if deployment is None:
+        return None
+    armed = deployment.status == "pending" or (deployment.status == "error" and deployment.revert_deadline is not None)
+    return deployment.previous_payload if armed else deployment.last_payload
+
+
+def _rollback_step(rule, host: OpnsenseHost, step: tuple) -> tuple[dict, str, bool] | None:
+    """For a deployed rule that the deploy moves to the top: the state a rollback leaves. It restores the old content but not the old
+    place, so the OLD content at the top must not cut off the way either."""
+    _, uuid_, moves = step
+    old = _rollback_payload(_deployment(rule, host)) if moves and uuid_ else None
+    return ({**old, "placement": "top"}, uuid_, True) if old else None
+
+
+# ── The order of the hierarchy rules, which a deploy re-asserts (review J1-J4) ────────────────────────────────
+# A deploy writes and applies, THEN moves the inherited hierarchy rules into their order and applies again (hierarchy rules:
+# ``_deploy_to_host``; rules, aliases and NAT: ``reassert_after_managed_change``). Three states can cut off the way, each one
+# for good, because the rollback travels over the same way: (1) the change where it is written, (2) the re-ordered list,
+# (3) the re-ordered list after a rollback, which restores content and moves nothing back. (1) is the normal question of each
+# kind; (2) and (3) are asked here, from the same reading, only where the order actually moves something.
+
+# The deploy puts the last rolled-out state back on a firewall that was changed by hand (``checked_deploy.reassert_checked``):
+# it writes although the central object is unchanged, and its rollback restores what the firewall has now.
+REASSERTING: ContextVar[bool] = ContextVar("reasserting_a_hand_change", default=False)
+
+
+_REORDERS: ContextVar[bool] = ContextVar("deploy_reorders_the_hierarchy", default=True)
+
+
+@contextmanager
+def without_reorder():
+    """For a push that does not re-assert the order of the hierarchy rules (``deploy_rule(reassert_hierarchy=False)``)."""
+    token = _REORDERS.set(False)
+    try:
+        yield
+    finally:
+        _REORDERS.reset(token)
+
+
+def _writes(deployment, payload: dict) -> bool:
+    """False: the same as deployed and confirmed. Such a deploy writes nothing, so it orders nothing either."""
+    return REASSERTING.get() or not (
+        deployment is not None and deployment.status in ("success", "reverted") and deployment.last_payload == payload)
+
+
+async def _orders(db: AsyncSession, host: OpnsenseHost, interfaces: set[str] | None, draft: tuple | None = None) -> list[dict]:
+    """The hierarchy order the deploy will re-assert, per interface (``interfaces`` None: every inherited one, as an alias deploy does).
+    Empty for a firewall without hierarchy rules: nothing more is asked there."""
+    from app.services.policy_hierarchy_deploy_service import desired_order, inherited_interfaces
+    if draft is None and host.policy_hierarchy_group_id is None:
+        return []
+    if interfaces is None:
+        interfaces = await inherited_interfaces(db, host)
+    orders = [await desired_order(db, host, interface, draft) for interface in sorted(i for i in interfaces if i)]
+    return [o for o in orders if o["pre"] or o["post"]]
+
+
+async def _asked(db: AsyncSession, host: OpnsenseHost, build, *, fresh: bool, contexts: dict | None = None) -> tuple[dict, ctx_mod.Context | None]:
+    """``management_guard.assess``, and the reading it used (None: not readable)."""
+    read: dict = {}
+
+    def seen(ctx):
+        read["ctx"] = ctx
+        return build(ctx)
+
+    result = await management_guard.assess(db, host, seen, fresh=fresh, **_given(contexts, host))
+    return result, read.get("ctx")
+
+
+def _live_order(rows: list[dict]) -> list[str]:
+    ordered = sorted((r for r in rows if _tail(r) is not None), key=lambda r: (str(r["sort_order"]).partition(".")[0], _tail(r)))
+    return [str(r.get("uuid", "")).lower() for r in ordered]
+
+
+async def _after_reorder(db: AsyncSession, host: OpnsenseHost, result: dict, ctx: ctx_mod.Context | None, orders: list[dict],
+                         changed=lambda ctx: ctx, rolled_back=None) -> dict:
+    """``result`` merged with the answers for states (2) and (3). ``changed(ctx)``: the picture with the change in place;
+    ``rolled_back(ctx, rows)``: the picture after a rollback, ``rows`` being the re-ordered list (None: nothing of it is in the filter)."""
+    if not orders or ctx is None:
+        return result
+    new = changed(ctx)
+    rows = _reordered(new.rows, orders)
+    if _live_order(rows) == _live_order(new.rows):
+        return result
+    pictures = [replace(new, rows=rows)]
+    if REASSERTING.get():
+        pictures.append(replace(ctx, rows=_reordered(ctx.rows, orders)))
+    elif rolled_back is not None:
+        pictures.append(rolled_back(ctx, rows))
+    for after in pictures:
+        # Rules move: what pf has loaded is the OLD order, so neither side uses it (see ``_move_scenario``).
+        result = management_guard.merge(result, await management_guard.assess(
+            db, host, lambda c, a=after: management_guard.Scenario(
+                before=replace(c, rows=copy.deepcopy(c.rows), pf=None), after=replace(a, pf=None), adjust=_mark_drafts), context=ctx))
+    return result
+
+
+async def _assess_deploy(db: AsyncSession, host: OpnsenseHost, steps: list, rollback: list, *, fresh: bool, contexts: dict | None = None,
+                         orders: list[dict] | None = None, old: list[dict | None] | None = None) -> dict:
+    """The picture after the deploy, after a rollback of the rules it moves to the top, and around the re-ordering of the hierarchy
+    rules: all from one reading. ``old``: per step, what a rollback writes."""
+    result, ctx = await _asked(db, host, lambda c: _scenario(steps, c), fresh=fresh, contexts=contexts)
+    if ctx is None:
+        return result
+    if rollback:
+        # A rule that is not on the firewall any more is not rolled back.
+        result = management_guard.merge(result, await management_guard.assess(
+            db, host, lambda c: _scenario([s for s in rollback if _action_of(c.rows, s[1]) is not None], c), context=ctx))
+
+    def rolled_back(c, rows):
+        back = {_draft(n, len(steps)): (payload if _action_of(c.rows, steps[n][1]) is not None else None)
+                for n, payload in enumerate(old)}
+        out = []
+        for row in rows:
+            if row.get("uuid") not in back:
+                out.append(row)
+            elif back[row["uuid"]]:
+                out.append(_row_from_payload(back[row["uuid"]], row["sort_order"], row["uuid"]))
+        return replace(c, rows=out)
+
+    return await _after_reorder(db, host, result, ctx, orders or [], lambda c: _scenario(steps, c).after, rolled_back)
+
+
+def _given(contexts: dict | None, host: OpnsenseHost) -> dict:
+    """The picture of ``host`` to judge instead of reading one, when the caller has it (``management_guard.assess``)."""
+    return {"context": contexts[host.id]} if contexts and host.id in contexts else {}
+
+
+async def _assess_rules(db: AsyncSession, host: OpnsenseHost, pairs: list[tuple[FirewallRule, dict]], *, fresh: bool,
+                        contexts: dict | None = None) -> dict:
+    """The central rules of one operation on one firewall, (rule, payload) in the order they are written."""
+    steps = [_step(rule, host, payload) for rule, payload in pairs]
+    rows = [_deployment(rule, host) for rule, _ in pairs]
+    rollback = [back for (rule, _), step in zip(pairs, steps) if (back := _rollback_step(rule, host, step))]
+    written = {payload.get("interface") for (_, payload), row in zip(pairs, rows) if _writes(row, payload)}
+    orders = await _orders(db, host, written) if _REORDERS.get() and written else []
+    return await _assess_deploy(db, host, steps, rollback, fresh=fresh, contexts=contexts, orders=orders,
+                                old=[_rollback_payload(row) for row in rows])
 
 
 async def check_rule(db: AsyncSession, rule: FirewallRule, hosts: list[OpnsenseHost], *, fresh: bool = False) -> dict:
@@ -101,23 +275,22 @@ async def check_rule(db: AsyncSession, rule: FirewallRule, hosts: list[OpnsenseH
         if payload is None:
             results.append(management_guard.skipped(host))
             continue
-        steps = [(payload, _deployed_uuid(rule, host))]
-        results.append(await management_guard.assess(db, host, lambda ctx, steps=steps: _scenario(steps, ctx), fresh=fresh))
+        results.append(await _assess_rules(db, host, [(rule, payload)], fresh=fresh))
     return management_guard.combine(results)
 
 
-async def check_rules(db: AsyncSession, rules: list[tuple[FirewallRule, list[OpnsenseHost]]], *, fresh: bool = False) -> dict:
+async def check_rules(db: AsyncSession, rules: list[tuple[FirewallRule, list[OpnsenseHost]]], *, fresh: bool = False,
+                      contexts: dict | None = None) -> dict:
     """All of them together (bulk deploy, R12 L-b): per host, the rules that target it are applied to the firewall's
     picture one after the other, in the order given, like the bulk deploy writes them. Every rule on its own can look
     harmless and still be a problem in combination (an allow rule switched off, a block rule behind it)."""
-    per_host: dict[str, tuple[OpnsenseHost, list[tuple[dict, str | None]]]] = {}
+    per_host: dict[str, tuple[OpnsenseHost, list]] = {}
     for rule, hosts in rules:
         for host in hosts:
             payload = _payload_or_none(rule, host)
             if payload is not None:
-                per_host.setdefault(str(host.id), (host, []))[1].append((payload, _deployed_uuid(rule, host)))
-    results = [await management_guard.assess(db, host, lambda ctx, steps=steps: _scenario(steps, ctx), fresh=fresh)
-               for host, steps in per_host.values()]
+                per_host.setdefault(str(host.id), (host, []))[1].append((rule, payload))
+    results = [await _assess_rules(db, host, pairs, fresh=fresh, contexts=contexts) for host, pairs in per_host.values()]
     return management_guard.combine(results)
 
 
@@ -145,13 +318,14 @@ async def check_removal(db: AsyncSession, rule, hosts: list[OpnsenseHost], *, fr
     return management_guard.combine(results)
 
 
-async def check_removals(db: AsyncSession, rules, host: OpnsenseHost, *, fresh: bool = False) -> dict:
+async def check_removals(db: AsyncSession, rules, host: OpnsenseHost, *, fresh: bool = False, contexts: dict | None = None) -> dict:
     """What happens on ``host`` when the deployed copies of ALL these rules go away together. One question, not one per rule: two rules that
     each cover for the other pass the check one by one and still cut the way in when both are gone (a delete cannot be rolled back)."""
     uuids = {u for rule in rules if (u := _deployed_uuid(rule, host))}
     if not uuids:
         return management_guard.combine([])
-    return management_guard.combine([await management_guard.assess(db, host, lambda ctx: _removal_scenario(uuids, ctx), fresh=fresh)])
+    return management_guard.combine([await management_guard.assess(db, host, lambda ctx: _removal_scenario(uuids, ctx), fresh=fresh,
+                                                              **_given(contexts, host))])
 
 
 # ── Moving a rule (R12, G3) ──────────────────────────────────────────────────────────────────────────────────
@@ -195,14 +369,18 @@ async def check_move(db: AsyncSession, host: OpnsenseHost, rule_uuid: str, befor
 # "post" behind them (reassert_ordering), so that is where the draft lands in the picture.
 
 async def check_hierarchy_rule(db: AsyncSession, rule, hosts: list[OpnsenseHost], *, fresh: bool = False) -> dict:
+    """The deploy writes the rule where it is (a new one at the end) and then puts the hierarchy rules of its interface into their
+    order, the draft in its slot (see ``_after_reorder``)."""
     results = []
     for host in hosts:
         payload = _payload_or_none(rule, host, _hierarchy_payload)
         if payload is None:
             results.append(management_guard.skipped(host))
             continue
-        steps = [({**payload, "placement": "top" if rule.rulebase == "pre" else "end"}, _deployed_uuid(rule, host))]
-        results.append(await management_guard.assess(db, host, lambda ctx, steps=steps: _scenario(steps, ctx), fresh=fresh))
+        row = _deployment(rule, host)
+        orders = await _orders(db, host, {payload["interface"]}, (rule.id, DRAFT_UUID)) if _writes(row, payload) else []
+        results.append(await _assess_deploy(db, host, [(payload, _deployed_uuid(rule, host))], [], fresh=fresh, orders=orders,
+                                            old=[_rollback_payload(row)]))
     return management_guard.combine(results)
 
 
@@ -292,7 +470,13 @@ async def check_alias(db: AsyncSession, alias, hosts: list[OpnsenseHost], *, fre
         if payload is None:
             results.append(management_guard.skipped(host))
             continue
-        results.append(await management_guard.assess(db, host, lambda ctx, p=payload: _alias_scenario(p, ctx), fresh=fresh))
+        result, ctx = await _asked(db, host, lambda c, p=payload: _alias_scenario(p, c), fresh=fresh)
+        # An alias with site variables that the firewall no longer holds is written too, although the record says "unchanged".
+        by_hand = ctx is not None and uses_site_variables(alias) and not holds_definition(alias, host, list(ctx.aliases.values()))
+        orders = await _orders(db, host, None) if by_hand or _writes(_deployment(alias, host), payload) else []
+        # A rollback restores the alias (the content read now) and leaves the rules where the re-ordering put them.
+        results.append(await _after_reorder(db, host, result, ctx, orders, lambda c, p=payload: _alias_scenario(p, c).after,
+                                            lambda c, rows: replace(c, rows=rows, refs={})))
     return management_guard.combine(results)
 
 
@@ -306,8 +490,14 @@ async def _check_nat(db: AsyncSession, entity, hosts: list[OpnsenseHost], build,
             results.append(management_guard.skipped(host))
             continue
         existing = _deployed_uuid(entity, host)
-        results.append(await management_guard.assess(db, host, lambda ctx, p=payload, u=existing: scenario(p, u, ctx), fresh=fresh))
+        result, ctx = await _asked(db, host, lambda c, p=payload, u=existing: scenario(p, u, c), fresh=fresh)
+        results.append(await _after_reorder(db, host, result, ctx, await _nat_orders(db, host, entity, payload)))
     return management_guard.combine(results)
+
+
+async def _nat_orders(db: AsyncSession, host: OpnsenseHost, entity, payload: dict) -> list[dict]:
+    """A NAT deploy re-asserts the hierarchy order of its interface; the NAT entry itself is no part of the filter."""
+    return await _orders(db, host, {payload.get("interface")}) if _writes(_deployment(entity, host), payload) else []
 
 
 async def check_port_forward(db: AsyncSession, rule, hosts: list[OpnsenseHost], *, fresh: bool = False) -> dict:
@@ -333,8 +523,23 @@ async def check_npt(db: AsyncSession, rule, hosts: list[OpnsenseHost], *, fresh:
         except OpnsenseAPIError:
             live = None      # the version has no NPTv6 or the list cannot be read: "unknown", never a sure finding
         existing = _deployed_uuid(rule, host)
-        results.append(await management_guard.assess(
-            db, host, lambda ctx, p=payload, u=existing, rows=live: nat_management_guard.npt_scenario(p, u, rows, ctx), fresh=fresh))
+        result, ctx = await _asked(db, host, lambda c, p=payload, u=existing, rows=live: nat_management_guard.npt_scenario(p, u, rows, c), fresh=fresh)
+        results.append(await _after_reorder(db, host, result, ctx, await _nat_orders(db, host, rule, payload)))
+    return management_guard.combine(results)
+
+
+async def check_outbound_nat(db: AsyncSession, rule, hosts: list[OpnsenseHost], *, fresh: bool = False) -> dict:
+    """An outbound NAT rule cannot take the way in away, but its deploy re-asserts the hierarchy order like every other: only that is
+    asked, and nothing is read from a firewall where it does not apply."""
+    results = []
+    for host in hosts:
+        payload = _payload_or_none(rule, host, _outbound_nat_payload)
+        orders = [] if payload is None else await _nat_orders(db, host, rule, payload)
+        if not orders:
+            results.append(management_guard.skipped(host) if payload is None else management_guard.new_result(host))
+            continue
+        result, ctx = await _asked(db, host, lambda c: management_guard.Scenario(before=c, after=c, cannot_block=True), fresh=fresh)
+        results.append(await _after_reorder(db, host, result, ctx, orders))
     return management_guard.combine(results)
 
 
@@ -364,14 +569,14 @@ class BundlePlan:
 def _bundle_verdict(after: ctx_mod.Context, adjust, *, forwards: bool, binat: bool):
     """The verdict of a packet with destination NAT in the picture: NAT decides first (a redirect takes the packet away from the
     firewall), then the filter rules. What the NAT lists cannot settle makes a "pass" an "unknown", never a "block"."""
-    cache: dict[int, list] = {}
+    cache: dict[int, Verdicts] = {}
 
     def rules_of(ctx: ctx_mod.Context):
         if id(ctx) not in cache:
             rules, _ = normalize(ctx)
             if ctx is after and adjust is not None:
                 adjust(rules)
-            cache[id(ctx)] = rules
+            cache[id(ctx)] = Verdicts(rules, ctx)
         return cache[id(ctx)]
 
     def verdict(ctx: ctx_mod.Context, q, iface: str) -> tuple[str | None, str]:
@@ -383,10 +588,10 @@ def _bundle_verdict(after: ctx_mod.Context, adjust, *, forwards: bool, binat: bo
             if nat == "redirect":
                 return nat, SURE
             unclear = unclear or nat is None
-        leg = eval_leg(rules_of(ctx), q, ctx, "in", iface)
-        if unclear and leg.action == "pass":
+        action, confidence, _ = rules_of(ctx).leg(q, "in", iface)
+        if unclear and action == "pass":
             return None, UNKNOWN
-        return leg.action, leg.confidence
+        return action, confidence
     return verdict
 
 

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // RV18a (RV17a F-5, F-7): the DNS record type reads in the language of the page whatever the firewall calls it, and the dialog stops pointing at "the note above" once the
@@ -72,7 +72,9 @@ describe("RV17a F-7: 'use the button in the note above' goes once the sync happe
   async function applied() {
     template.current = {};
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host" action="add" peers={[{ id: "h2", name: "fw-b" }]} onTransfer={() => {}} onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Weiter zur Vorschau" }));
+    const toPreview = await screen.findByRole("button", { name: "Weiter zur Vorschau" });
+    await waitFor(() => expect(toPreview).toBeEnabled());     // there from the start, disabled until the firewall has answered
+    fireEvent.click(toPreview);
     fireEvent.click(await screen.findByRole("button", { name: /^Jetzt anwenden$/ }));
     await screen.findByRole("button", { name: "synced" });
   }

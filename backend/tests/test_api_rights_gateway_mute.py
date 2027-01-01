@@ -462,15 +462,15 @@ async def test_the_resource_poll_skips_a_host_that_was_deleted_while_it_was_read
     gone = await _create_host(client, "fw-gone", "https://fw1.test")
     kept = await _create_host(client, "fw-kept", "https://fw2.test")
 
-    async def fake_sample(db, host):
+    async def fake_sample(host):
         if host.name == "fw-gone":                               # the operator deletes the firewall in the middle of its reading
             async with SessionLocal() as other:
                 await other.execute(OpnsenseHost.__table__.delete().where(OpnsenseHost.id == host.id))
                 await other.commit()
-        db.add(HostResourceSample(host_id=host.id, sampled_at=resource_monitor_service._now(), mem_used_pct=1.0, load_avg_1m=None,
-                                  disk_used_pct=None, raw={"denied": [], "ok": ["base"]}))
+        return HostResourceSample(host_id=host.id, sampled_at=resource_monitor_service._now(), mem_used_pct=1.0, load_avg_1m=None,
+                                  disk_used_pct=None, raw={"denied": [], "ok": ["base"]})
 
-    monkeypatch.setattr(resource_monitor_service, "sample_host", fake_sample)
+    monkeypatch.setattr(resource_monitor_service, "read_sample", fake_sample)
     with caplog.at_level(logging.DEBUG, logger="app.services.resource_monitor_service"):
         async with SessionLocal() as db:
             result = await resource_monitor_service.poll_all_hosts(db)

@@ -9,6 +9,8 @@ nie. Er kann bewusst nur drei Dinge:
     POST /update    {"version": "X.Y.Z"}  auf eine neuere stabile Version wechseln
     POST /rollback  das letzte Update rückgängig machen
 
+Dazu kommen die HA-Aufträge, das eigene Webzertifikat und (1.48) Adressen, Ports und Zertifikatsmodus des Proxys (/proxy/...),
+alle mit fest gebauten Argumenten für dasselbe Skript,
 und es gibt keinen Weg, einen eigenen Befehl auszuführen. Erreichbar ist er nur
 aus dem Compose-Netz (kein veröffentlichter Port) und nur mit dem Token, den er
 beim ersten Start selbst erzeugt und in sein Zustands-Volume schreibt (das
@@ -67,6 +69,12 @@ CERT_IN_PREFIX = "cert-in-"                      # Arbeitsverzeichnisse mit dem 
 CERT_MAX_BODY = 80 * 1024
 CERT_PEM_MAX = 32 * 1024
 HA_LOG_FILE = STATE_DIR / "ha-job.log"
+PROXY_JOB_FILE = STATE_DIR / "proxy-job.json"    # Adressen/Ports des Proxys ändern, bestätigen, zurücknehmen
+PROXY_LOG_FILE = STATE_DIR / "proxy-job.log"
+PROXY_MAX_BODY = 4096
+PROXY_CONFIRM_WINDOW = 300                       # Frist der Bestätigung von der neuen Adresse (Oberfläche, fest)
+PROXY_TIMER_SECONDS = 5
+PROXY_START_DELAY = float(os.environ.get("UPDATER_PROXY_START_DELAY", "2"))   # die Antwort soll den Browser erreichen, bevor der Proxy neu entsteht
 HA_API = 1                       # Version der Partner-Schnittstelle (/ha/pair, /ha/peer), Teil der Vorprüfung
 HA_MAX_STREAM = 4 << 30          # größter Datenstrom eines `receive` (Konfigurationssicherungen der Firewalls können groß werden)
 _commit_lock = threading.Lock()  # zwei Kopplungen gleichzeitig würden sich überschreiben
@@ -289,6 +297,8 @@ def start_ha_job(verb: str, argv: list[str], extra_env: dict[str, str] | None = 
     if not _lock.acquire(blocking=False):
         raise Reject("busy")
     try:
+        if proxy_pending():
+            raise Reject("proxy_pending")
         if read_job().get("state") == "running" or read_ha_job().get("state") == "running":
             raise Reject("busy")
         job = {"id": secrets.token_hex(8), "verb": verb, "state": "running", "started_at": now_iso(), "finished_at": None, "exit_code": None}
@@ -403,7 +413,7 @@ def ha_timers_step(now: float) -> list[str]:
     ran: list[str] = []
     sync_pairing_marker()
     role = ha_role(read_env_file())
-    if not role or not ha_store().cluster() or _lock.locked():
+    if not role or not ha_store().cluster() or _lock.locked() or proxy_pending():   # kein Abgleich vorläufiger Werte zum Standby
         return ran
     for name, interval, argv, timeout, only_role in (
             ("vip", HA_VIP_INTERVAL, ["ha", "vip", "reconcile"], 180, None),
@@ -636,6 +646,8 @@ def start_cert_job(verb: str, body: dict) -> dict:
     try:
         if read_job().get("state") == "running" or read_ha_job().get("state") == "running" or read_cert_job().get("state") == "running":
             raise Reject("busy")
+        if proxy_pending():
+            raise Reject("proxy_pending")
         if ha_role(read_env_file()) == "standby":
             raise Reject("ha_standby")   # der Standby bekommt es vom Primär; eine eigene Änderung würde beim nächsten Abgleich überschrieben
         if live_status()["mode"] != "release":
@@ -676,6 +688,265 @@ def _run_cert_job(job: dict, argv: list[str], work: Path | None) -> None:
     _lock.release()
 
 
+# --- Adressen, Ports und Zertifikatsmodus des Proxys (opnexus proxy ...) --------------------------------------------------
+# Die Logik steht in der CLI (Prüfen, Anwenden, Frist, Rücknahme). Hier: feste Argumente nach strenger Prüfung, ein Hintergrundauftrag (der Proxy,
+# der die Anfrage trägt, wird neu erstellt) und der Zeitgeber der Frist. Die CLI prüft alles noch einmal und ist maßgeblich.
+SITE_ITEM_RE = re.compile(r"[A-Za-z0-9\[][A-Za-z0-9\[\]:./-]{0,259}")
+SNI_RE = re.compile(r"[A-Za-z0-9\[:][A-Za-z0-9\[\]:.-]{0,252}")
+HOST_RE = re.compile(r"[A-Za-z0-9\[][A-Za-z0-9\[\]:.-]{0,259}")
+PLAN_ID_RE = re.compile(r"[0-9a-f]{64}")
+CERT_MODE_RE = re.compile(r"auto|internal")
+PROXY_KEYS = ("OPNEXUS_SITES", "OPNEXUS_DEFAULT_SNI", "OPNEXUS_WEB_CERT", "PROXY_HTTPS_PORT", "PROXY_HTTP_PORT", "PROXY_BIND_ADDRESS",
+              "PROXY_HTTP_BIND_ADDRESS")
+PROXY_OPTION_KEYS = {"sites", "default_sni", "cert_mode", "https_port", "http_port", "bind", "http_redirect"}
+
+
+def proxy_state_file(name: str) -> dict[str, str]:
+    values: dict[str, str] = {}
+    try:
+        for line in (PROJECT_DIR / ".opnexus-proxy" / name).read_text(encoding="utf-8").splitlines():
+            key, sep, value = line.partition("=")
+            if sep:
+                values[key] = value
+    except (OSError, UnicodeDecodeError):
+        pass
+    return values
+
+
+def proxy_pending() -> bool:
+    return (PROJECT_DIR / ".opnexus-proxy" / "pending").exists()
+
+
+def _proxy_changes(state: dict[str, str]) -> list[dict]:
+    changes = []
+    for key in PROXY_KEYS:
+        if f"target.{key}" in state:
+            changes.append({"key": key, "old": state.get(f"backup.{key}", ""), "new": state[f"target.{key}"]})
+    return changes
+
+
+def _int(value: str | None) -> int | None:
+    return int(value) if value and value.isdigit() else None
+
+
+def proxy_view() -> dict:
+    """Offener Auftrag und letztes Ergebnis, nur aus den Dateien (billig: das Banner der Oberfläche fragt häufig)."""
+    pending, last = proxy_state_file("pending"), proxy_state_file("last")
+    job = read_proxy_job()
+    return {
+        "pending": None if not pending else {
+            "id": pending.get("id"), "phase": pending.get("phase"), "class": pending.get("class"), "source": pending.get("source"),
+            "deadline": _int(pending.get("deadline")), "window": _int(pending.get("window")), "hosts": pending.get("hosts", "").split(),
+            "final_sites": pending.get("final_sites"), "changes": _proxy_changes(pending)},
+        "last": None if not last else {
+            "id": last.get("id"), "outcome": last.get("outcome"), "reason": last.get("reason"), "at": _int(last.get("at")),
+            "class": last.get("class"), "source": last.get("source"), "changes": _proxy_changes(last)},
+        "job": job or None,
+        "now": int(time.time()),
+    }
+
+
+def read_proxy_job() -> dict:
+    try:
+        return json.loads(PROXY_JOB_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def write_proxy_job(job: dict) -> None:
+    tmp = PROXY_JOB_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(job), encoding="utf-8")
+    tmp.replace(PROXY_JOB_FILE)
+
+
+def proxy_log_tail() -> list[str]:
+    try:
+        data = PROXY_LOG_FILE.read_bytes()[-LOG_TAIL_BYTES:].decode("utf-8", "replace")
+    except OSError:
+        return []
+    return ANSI_RE.sub("", data).splitlines()[-40:]
+
+
+def proxy_args(body: dict, extra: tuple[str, ...] = ()) -> list[str]:
+    """Die Optionen der CLI aus dem Körper einer Anfrage: nur bekannte Schlüssel, genaue Typen, feste Muster."""
+    if set(body) - PROXY_OPTION_KEYS - set(extra):
+        raise Reject("bad_request", 400)
+    argv: list[str] = []
+    sites = body.get("sites")
+    if sites is not None:
+        if not isinstance(sites, list) or not 1 <= len(sites) <= 40 or not all(isinstance(s, str) and SITE_ITEM_RE.fullmatch(s) for s in sites):
+            raise Reject("bad_request", 400)
+        argv += ["--sites", ",".join(sites)]
+    for key, flag, pattern in (("default_sni", "--default-sni", SNI_RE), ("cert_mode", "--cert-mode", CERT_MODE_RE), ("bind", "--bind", IPV4_RE)):
+        value = _text(body, key, pattern, optional=True)
+        if value is not None:
+            argv += [flag, value]
+    for key, flag in (("https_port", "--https-port"), ("http_port", "--http-port")):
+        value = body.get(key)
+        if value is not None:
+            if type(value) is not int or not 1 <= value <= 65535:
+                raise Reject("bad_request", 400)
+            argv += [flag, str(value)]
+    redirect = body.get("http_redirect")
+    if redirect is not None:
+        if not isinstance(redirect, bool):
+            raise Reject("bad_request", 400)
+        argv += ["--http-redirect", "on" if redirect else "off"]
+    if not argv:
+        raise Reject("bad_request", 400)
+    return argv
+
+
+def _run_cli(argv: list[str], timeout: int) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run([SCRIPT, *argv], cwd=PROJECT_DIR, env=script_env({"TERM": "dumb"}), capture_output=True, text=True,
+                              timeout=timeout, stdin=subprocess.DEVNULL)
+    except (subprocess.TimeoutExpired, OSError):
+        raise Reject("script_failed", 500)
+
+
+def proxy_status() -> dict:
+    payload = {"status": None, "error": None, "log": [], "ha_role": ha_role(read_env_file()), **proxy_view()}
+    job = payload["job"] or {}
+    payload["log"] = proxy_log_tail() if job else []
+    if job.get("state") == "running":
+        return payload
+    proc = _run_cli(["proxy", "status", "--json"], 90)
+    if proc.returncode == 0:
+        try:
+            payload["status"] = json.loads(proc.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            payload["error"] = "script_failed"
+    else:
+        payload["error"] = _cli_message(proc) or "script_failed"
+    return payload
+
+
+def proxy_plan(body: dict) -> dict:
+    argv = proxy_args(body)
+    proc = _run_cli(["proxy", "plan", *argv, "--json"], 150)
+    try:
+        result = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise Reject("script_failed", 500, _cli_message(proc))
+    if proc.returncode not in (0, 2, 4) or not isinstance(result, dict):
+        raise Reject("script_failed", 500, _cli_message(proc))
+    return result
+
+
+def _proxy_preconditions() -> None:
+    """Unter gehaltenem Lock: kein anderer Auftrag, Release-Modus, nicht am Standby."""
+    for read in (read_job, read_ha_job, read_cert_job, read_proxy_job):
+        if read().get("state") == "running":
+            raise Reject("busy")
+    if ha_role(read_env_file()) == "standby":
+        raise Reject("ha_standby")
+    if not read_env_file().get("OPNEXUS_IMAGE_REPO"):
+        raise Reject("not_release_mode")
+
+
+def start_proxy_job(verb: str, body: dict) -> dict:
+    """verb: apply (Optionen und plan_id), confirm (host) oder revert."""
+    if not _lock.acquire(blocking=False):
+        raise Reject("busy")
+    try:
+        _proxy_preconditions()
+        job_id = secrets.token_hex(8)
+        if verb == "apply":
+            if proxy_pending():
+                raise Reject("proxy_pending")
+            plan_id = _text(body, "plan_id", PLAN_ID_RE)
+            argv = ["proxy", "set", *proxy_args(body, ("plan_id",)), "--detach", "--plan-id", plan_id, "--change-id", job_id,
+                    "--confirm-window", str(PROXY_CONFIRM_WINDOW)]
+        else:
+            if set(body) - ({"host"} if verb == "confirm" else set()):
+                raise Reject("bad_request", 400)
+            if not proxy_pending():
+                raise Reject("nothing_pending")
+            job_id = proxy_state_file("pending").get("id") or job_id
+            if verb == "confirm":
+                host = _text(body, "host", HOST_RE)
+                check = _run_cli(["proxy", "confirm", "--host", host, "--check"], 60)
+                if check.returncode != 0:
+                    raise Reject("wrong_address" if check.returncode == 5 else "not_confirmable", 409, _cli_message(check))
+                argv = ["proxy", "confirm", "--host", host]
+            else:
+                argv = ["proxy", "revert", "--pending-only"]
+        job = _new_proxy_job(verb, job_id)
+    except BaseException:
+        _lock.release()
+        raise
+    threading.Thread(target=_run_proxy_job, args=(job, argv, PROXY_START_DELAY), daemon=True).start()
+    return job
+
+
+def _new_proxy_job(verb: str, job_id: str) -> dict:
+    job = {"id": job_id, "verb": verb, "state": "running", "started_at": now_iso(), "finished_at": None, "exit_code": None, "error": None}
+    PROXY_LOG_FILE.write_text("", encoding="utf-8")
+    write_proxy_job(job)
+    return job
+
+
+def _run_proxy_job(job: dict, argv: list[str], delay: float = 0) -> None:
+    try:
+        time.sleep(delay)
+        try:
+            with PROXY_LOG_FILE.open("ab") as log:
+                proc = subprocess.Popen([SCRIPT, *argv], cwd=PROJECT_DIR, env=script_env({"TERM": "dumb"}), stdout=log, stderr=subprocess.STDOUT,
+                                        stdin=subprocess.DEVNULL, start_new_session=True)
+                code = proc.wait()
+        except OSError as exc:
+            code = 127
+            with PROXY_LOG_FILE.open("a", encoding="utf-8") as log:
+                log.write(t(f"Updater: Skript konnte nicht gestartet werden: {exc}\n", f"Updater: the script could not be started: {exc}\n"))
+        lines = [line for line in proxy_log_tail() if line.strip()]
+        error = None if code == 0 else re.sub(r"^(Fehler|Error):\s*", "", lines[-1])[:300] if lines else None
+        job.update(state="succeeded" if code == 0 else "rolled_back" if code == 3 else "failed", exit_code=code, finished_at=now_iso(), error=error)
+        write_proxy_job(job)
+        _status_cache["value"] = None
+    finally:
+        _lock.release()
+
+
+def proxy_timer_step() -> bool:
+    """Frist abgelaufen (oder Auftrag beim Neustart unterbrochen)? Dann nimmt die CLI zurück. Gibt True, wenn ein Auftrag begann."""
+    pending = proxy_state_file("pending")
+    deadline = _int(pending.get("deadline"))
+    if not proxy_pending() or (deadline is not None and time.time() < deadline):
+        return False
+    return _start_auto_revert(pending, ["proxy", "expire"])
+
+
+def _start_auto_revert(pending: dict[str, str], argv: list[str]) -> bool:
+    if not _lock.acquire(blocking=False):
+        return False
+    try:
+        job = _new_proxy_job("revert", pending.get("id") or secrets.token_hex(8))
+    except BaseException:
+        _lock.release()
+        raise
+    threading.Thread(target=_run_proxy_job, args=(job, argv), daemon=True).start()
+    return True
+
+
+def proxy_recover() -> bool:
+    """Nach einem Neustart: ein Auftrag der Weboberfläche, der mitten im Umbau war, wird sofort zurückgenommen. Wartet er auf die Bestätigung,
+    läuft seine Frist mit der gespeicherten Uhrzeit weiter. Ein Auftrag der Konsole gehört dem Prozess dort (oder dessen Wächter)."""
+    pending = proxy_state_file("pending")
+    if pending.get("source") == "web" and pending.get("phase") in ("applying", "probing", "finalizing", "reverting"):
+        return _start_auto_revert(pending, ["proxy", "revert", "--pending-only", "--reason", "updater_restart"])
+    return False
+
+
+def proxy_timer_loop() -> None:
+    while True:
+        try:
+            proxy_timer_step()
+        except Exception as exc:   # der Zeitgeber darf nie sterben: er ist die Rücknahme ohne Browser
+            _timer_log(f"proxy: {exc.__class__.__name__}: {exc}")
+        time.sleep(PROXY_TIMER_SECONDS)
+
+
 class Reject(Exception):
     def __init__(self, code: str, status: int = 409, detail: str | None = None):
         super().__init__(code)
@@ -688,6 +959,8 @@ def start_job(action: str, target: str | None) -> dict:
     try:
         if read_job().get("state") == "running":
             raise Reject("busy")
+        if proxy_pending():
+            raise Reject("proxy_pending")
         _status_cache["value"] = None
         live = live_status()
         if live["mode"] != "release":
@@ -972,6 +1245,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, ha_local_status())
         if path == "/cert/status":
             return self._send(200, cert_status())
+        if path == "/proxy/pending":
+            return self._send(200, proxy_view())
+        if path == "/proxy/status":
+            try:
+                return self._send(200, proxy_status())
+            except Reject as rejected:
+                return self._send(rejected.status, {"error": rejected.code})
         self._send(404, {"error": "not_found"})
 
     def do_POST(self):
@@ -981,7 +1261,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return self._send(401, {"error": "unauthorized"})
         try:
-            body = self._body(CERT_MAX_BODY if path.startswith("/cert/") else MAX_BODY)
+            body = self._body(CERT_MAX_BODY if path.startswith("/cert/") else PROXY_MAX_BODY if path.startswith("/proxy/") else MAX_BODY)
+            if path == "/proxy/plan":
+                return self._send(200, {"plan": proxy_plan(body)})
+            if path in ("/proxy/apply", "/proxy/confirm", "/proxy/revert"):
+                return self._send(202, {"job": start_proxy_job(path[len("/proxy/"):], body)})
             if path == "/cert/check":
                 return self._send(200, {"certificate": cert_check(body)})
             if path in ("/cert/install", "/cert/remove"):
@@ -1023,6 +1307,10 @@ def mark_interrupted() -> None:
         write_cert_job(cert_job)
         with CERT_LOG_FILE.open("a", encoding="utf-8") as log:
             log.write(t("Updater: wurde während des Auftrags neu gestartet — Zustand bitte prüfen (opnexus cert status).\n", "Updater: was restarted during the job — please check the state (opnexus cert status).\n"))
+    proxy_job = read_proxy_job()
+    if proxy_job.get("state") == "running":
+        proxy_job.update(state="failed", finished_at=now_iso())
+        write_proxy_job(proxy_job)
     ha_job = read_ha_job()
     if ha_job.get("state") == "running":
         ha_job.update(state="failed", finished_at=now_iso())
@@ -1056,6 +1344,8 @@ def main() -> None:
     probe_docker()
     _docker("rm", SELF_UPDATE_HELPER)  # Rest einer früheren Selbst-Erneuerung (nur ein beendeter wird entfernt)
     threading.Thread(target=ha_timer_loop, daemon=True).start()
+    proxy_recover()
+    threading.Thread(target=proxy_timer_loop, daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     server.daemon_threads = True
     print(f"updater: listening on :{PORT}", flush=True)

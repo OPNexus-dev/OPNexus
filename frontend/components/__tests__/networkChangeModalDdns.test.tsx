@@ -29,6 +29,7 @@ vi.mock("@/lib/api", async () => {
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }));
 
 import { NetworkChangeModal } from "@/components/NetworkChangeModal";
+import { networkFormReady } from "@/test/networkDialog";
 
 const held = { subnet: "192.168.77.0/24", description: "dmz", ddns_forward_zone: "", ddns_reverse_zone: "", ddns_qualifying_suffix: "", ddns_dns_server: "", ddns_dns_port: "",
   ddns_domain_key_name: "rndc-key", ddns_domain_key_algorithm: "hmac-sha256", ddns_override_no_update: "0", ddns_override_client_update: "0", ddns_update_on_renew: "0",
@@ -36,7 +37,7 @@ const held = { subnet: "192.168.77.0/24", description: "dmz", ddns_forward_zone:
 
 async function open() {
   render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="kea_subnet_ddns" action="set" uuid="s1" onClose={() => {}} onDone={() => {}} />);
-  await screen.findByRole("button", { name: "network.change.toPreview" });
+  await networkFormReady();
 }
 const secretInput = () => document.querySelector('input[type="password"]') as HTMLInputElement;
 const textbox = (label: string) => screen.getByText(label).closest("div")!.querySelector("input") as HTMLInputElement;

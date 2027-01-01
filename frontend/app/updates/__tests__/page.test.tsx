@@ -6,10 +6,12 @@ const lang = vi.hoisted(() => ({
   ts: (text: string) => text, locale: "en-GB", language: "en", setLanguage: () => {}, errorMessage: (_e: unknown, key?: string) => key ?? "err",
 }));
 vi.mock("@/components/LanguageProvider", () => ({ useLanguage: () => lang }));
+const navigation = vi.hoisted(() => ({ pathname: "/updates" }));
+vi.mock("next/navigation", () => ({ usePathname: () => navigation.pathname }));
 vi.mock("@/lib/useReadOnly", () => ({ useReadOnly: () => false, useReadOnlyFor: () => false }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }));
 vi.mock("@/components/RolloutStatusBanner", () => ({ RolloutStatusBanner: () => null }));
-vi.mock("next/link", () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
+vi.mock("next/link", () => ({ default: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => <a href={href} {...rest}>{children}</a> }));
 const api = vi.hoisted(() => ({
   listHosts: vi.fn(), hostMaintenance: vi.fn(), me: vi.fn(), previewMaintenance: vi.fn(), acknowledgeMaintenance: vi.fn(), firmwareLatestRuns: vi.fn(),
 }));
@@ -36,6 +38,7 @@ describe("Updates page: advice, named blocker, retry", () => {
     Object.values(api).forEach((f) => f.mockReset());
     api.listHosts.mockResolvedValue([HOST]);
     api.me.mockResolvedValue({ role: "read_only" });   // no automatic update check
+    navigation.pathname = "/updates";
   });
 
   it("shows the DHCP advice next to the downtime sentence of the update preview", async () => {
@@ -47,18 +50,19 @@ describe("Updates page: advice, named blocker, retry", () => {
     expect(screen.getByText(/maint.notice.partner_without_dhcp/)).toBeInTheDocument();
   });
 
-  it("keeps the firmware cards on their own tab: the check-and-log tab replaces them instead of adding to the page (1.47, B-8)", async () => {
+  it("keeps the firmware cards on their own page: the package check replaces them instead of adding to the page (1.47, B-8)", async () => {
     api.hostMaintenance.mockResolvedValue(read(state()));
     api.firmwareLatestRuns.mockResolvedValue([]);
-    render(<UpdatesPage />);
+    const first = render(<UpdatesPage />);
     await screen.findByRole("button", { name: /updates.prepareUpdate/ });
-    expect(screen.getByRole("tab", { name: "updates.tab.firmware" })).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(screen.getByRole("tab", { name: "updates.tab.audit" }));
+    expect(screen.getByRole("link", { name: "updates.tab.firmware" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "updates.tab.audit" })).toHaveAttribute("href", "/updates/audit");
+    first.unmount();
+    navigation.pathname = "/updates/audit";
+    render(<UpdatesPage />);
     await screen.findByText("updates.audit.none");
     expect(screen.queryByRole("button", { name: /updates.prepareUpdate/ })).toBeNull();
     expect(screen.queryByText("updates.sumHosts")).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: "updates.tab.firmware" }));
-    expect(await screen.findByRole("button", { name: /updates.prepareUpdate/ })).toBeInTheDocument();
   });
 
   it("shows no advice when there is none", async () => {

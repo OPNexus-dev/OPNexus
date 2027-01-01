@@ -1,0 +1,5 @@
+# Guarded Change alpha (os-guarded-change-alpha): third, independent rollback trigger. Read by cron(8) from
+# /usr/local/etc/cron.d, independent of OPNsense's own cron configuration.
+SHELL=/bin/sh
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
+* * * * * root /usr/local/bin/python3 /usr/local/opnsense/scripts/guardedchange/gc_guard.py sweep >/dev/null 2>&1

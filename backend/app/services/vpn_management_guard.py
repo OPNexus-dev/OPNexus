@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.host import OpnsenseHost
 from app.services import management_guard
+from app.services.deploy_flow import guard_before_write
 
 
 def far_side_networks(kind: str, entity) -> list[str]:
@@ -74,3 +75,9 @@ async def refuse_unless_acknowledged(db: AsyncSession, kind: str, entity, hosts:
         return
     # The question is asked with the acknowledgement given too: what it finds is what the audit entry records (R12b-2).
     await management_guard.checked(lambda: check_vpn(db, kind, entity, hosts), acknowledged, strict=True)
+
+
+def asked_again_before_writing(db: AsyncSession, kind: str, entity, acknowledged: bool):
+    """Around a deploy: the question of ``refuse_unless_acknowledged`` is asked once more for each firewall, after the deploy has
+    committed its intent and holds the lock again (the answer may have changed meanwhile). Not after an acknowledgement."""
+    return guard_before_write(None if acknowledged else (lambda hosts: refuse_unless_acknowledged(db, kind, entity, hosts, False)))

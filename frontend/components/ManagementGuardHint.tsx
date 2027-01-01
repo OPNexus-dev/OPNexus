@@ -25,9 +25,11 @@ const SUFFIX: Record<GuardKind, string> = { rule: "", alias: "Alias", nat: "Nat"
  * A firewall that cannot be read shows nothing. The check is the rule's check by default (``ruleId``, or ``ruleIds`` for several
  * rules deployed one after the other); every other path gives its own ``check`` and a ``checkKey`` that says when to ask again.
  */
-export function ManagementGuardHint({ ruleId, ruleIds, check, checkKey, kind = "rule", strict = false, compact = false, onChange }: {
+export function ManagementGuardHint({ ruleId, ruleIds, check, checkKey, kind = "rule", strict = false, compact = false, scope, onChange }: {
   ruleId?: string; ruleIds?: string[]; check?: () => Promise<RuleManagementCheck>; checkKey?: string; kind?: GuardKind; strict?: boolean;
   compact?: boolean; onChange?: (state: ManagementGuardState) => void;
+  /** Said above a finding where the dialog offers a second way the finding is not about. */
+  scope?: string;
 }) {
   const { t } = useLanguage();
   const [data, setData] = useState<RuleManagementCheck | null | undefined>(undefined);
@@ -55,7 +57,7 @@ export function ManagementGuardHint({ ruleId, ruleIds, check, checkKey, kind = "
   if (!data || data.risk === "none") return null;
 
   if (data.risk === "unknown" && !required) {
-    return <p className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600" aria-live="polite">{word("unknown")}</p>;
+    return <p className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600" aria-live="polite">{scope && <span className="block font-medium">{scope}</span>}{word("unknown")}</p>;
   }
   const hosts = data.hosts.filter((h) => (data.risk === "blocks" ? h.risk === "blocks" : h.risk !== "none"));
   const who = (h: RuleManagementCheck["hosts"][number]) => {
@@ -64,6 +66,7 @@ export function ManagementGuardHint({ ruleId, ruleIds, check, checkKey, kind = "
   };
   return (
     <div className="space-y-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">
+      {scope && <p className="font-medium">{scope}</p>}
       {data.risk === "unknown"
         ? <p>{word("unknown")}</p>
         : hosts.map((h) => <p key={h.host_id}>{t(together ? "rules.management.blocksTogether" : `rules.management.blocks${SUFFIX[kind]}`, { host: h.host_name, who: who(h) })}</p>)}

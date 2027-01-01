@@ -12,10 +12,11 @@ import { useEffect, useState } from "react";
 
 type Phase = "idle" | "password" | "scan" | "codes" | "disable";
 
-/** Settings card: set up / disable TOTP two-factor sign-in for the current user. */
-export function TwoFactorSection() {
+/** Settings card: set up / disable TOTP two-factor sign-in for the current user.
+ *  `onDone`: called once a new set-up is finished (the recovery codes were acknowledged). */
+export function TwoFactorSection({ onDone }: { onDone?: () => void } = {}) {
   const { t, errorMessage } = useLanguage();
-  const [status, setStatus] = useState<{ enabled: boolean; recovery_codes_left: number } | null>(null);
+  const [status, setStatus] = useState<{ enabled: boolean; recovery_codes_left: number; mandatory?: boolean } | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -82,7 +83,9 @@ export function TwoFactorSection() {
           {status.enabled ? (
             <>
               <span className="flex items-center gap-1.5 text-sm text-slate-600"><ShieldCheck size={16} className="text-emerald-600" />{t("twofa.codesLeft", { count: status.recovery_codes_left })}</span>
-              <Button type="button" variant="outline" onClick={() => setPhase("disable")}>{t("twofa.disable")}</Button>
+              {status.mandatory
+                ? <span className="text-sm text-slate-500">{t("accountSecurity.cannotDisable")}</span>
+                : <Button type="button" variant="outline" onClick={() => setPhase("disable")}>{t("twofa.disable")}</Button>}
             </>
           ) : (
             <Button type="button" onClick={() => setPhase("password")}>{t("twofa.enable")}</Button>
@@ -130,7 +133,7 @@ export function TwoFactorSection() {
             <Button type="button" variant="outline" onClick={downloadCodes}>{t("twofa.download")}</Button>
           </div>
           <label className="flex items-start gap-2 text-sm"><input className="mt-0.5" type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />{t("twofa.savedAck")}</label>
-          <Button type="button" disabled={!saved} onClick={reset}>{t("twofa.done")}</Button>
+          <Button type="button" disabled={!saved} onClick={() => { reset(); onDone?.(); }}>{t("twofa.done")}</Button>
         </div>
       )}
 

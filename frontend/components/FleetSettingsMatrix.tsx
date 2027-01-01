@@ -73,7 +73,7 @@ function readOnlyId(row: FleetRow): string {
 
 /** The reason a row is display only, when it is worth saying (a fixed row without a note is just a value to compare). */
 function shownReason(row: FleetRow): "cron" | "accounts" | "categories" | "logging_general" | null {
-  const reason = readOnlyReason(row);   // a row with a note (safe change, management path) already says it in its own words
+  const reason = readOnlyReason(row);   // a row with a note (Guarded Change, management path) already says it in its own words
   return reason === "cron" || reason === "accounts" || reason === "categories" || reason === "logging_general" ? reason : null;
 }
 

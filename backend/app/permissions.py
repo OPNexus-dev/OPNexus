@@ -78,6 +78,8 @@ CATALOGUE: tuple[Permission, ...] = (
     # token below scope admin). reports.plan: create, change, delete and send a schedule now; prepare tier, it changes only OPNexus's own record and sends only what the
     # planning account may read itself (checked again at every send); recipients outside the notification recipients and a device group filter need settings.write.
     _p("reports.read", "read", secret=True), _p("reports.plan", "prepare"),
+    # Guarded Change: guarded changes with an automatic rollback on the firewall (read / prepare profiles and previews / run them)
+    _p("guarded_change.read", "read"), _p("guarded_change.write", "prepare"), _p("guarded_change.operate", "deploy"),
 )
 BY_NAME: dict[str, Permission] = {p.name: p for p in CATALOGUE}
 ALL: frozenset[str] = frozenset(BY_NAME)

@@ -24,6 +24,7 @@ vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }
 
 import { NetworkChangeModal } from "@/components/NetworkChangeModal";
 import type { NetworkKind } from "@/lib/api";
+import { networkFormReady } from "@/test/networkDialog";
 
 function offering(names: string[]) {
   return Object.fromEntries(names.map((n) => [n, { value: "", options: null }]));
@@ -32,7 +33,7 @@ function offering(names: string[]) {
 async function labelsOf(kind: NetworkKind, names: string[]): Promise<string[]> {
   template.current = offering(names);
   render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind={kind} action="add" onClose={() => {}} onDone={() => {}} />);
-  await screen.findByRole("button", { name: "network.change.toPreview" });
+  await networkFormReady();
   return Array.from(document.querySelectorAll("label")).map((l) => l.textContent ?? "").filter((t) => t.startsWith("network.field."));
 }
 
@@ -72,7 +73,7 @@ describe("transfer to the partner after a DNS change", () => {
     render(
       <NetworkChangeModal hostId="h1" hostName="fw-a" kind={kind} action="add" peers={[{ id: "h2", name: "fw-b" }]} onTransfer={() => {}} onClose={() => {}} onDone={() => {}} />,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
     await screen.findByText("network.change.verified");
   }
@@ -140,7 +141,7 @@ describe("transfer to the partner when the automatic sync is on", () => {
     render(
       <NetworkChangeModal hostId="h1" hostName="fw-a" kind={kind} action="add" peers={[{ id: "h2", name: "fw-b" }]} onTransfer={() => {}} onClose={onClose} onDone={onDone} />,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
     await screen.findByText("network.change.verified");
   }
@@ -180,7 +181,7 @@ describe("the table behind the dialog is read again when the dialog is closed", 
     preview.current = {};
     template.current = {};
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host" action="add" onClose={onClose} onDone={onDone} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
     await screen.findByText("network.change.verified");
     expect(onDone).toHaveBeenCalledTimes(1);
@@ -194,7 +195,7 @@ describe("the table behind the dialog is read again when the dialog is closed", 
     const onClose = vi.fn();
     template.current = {};
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host" action="add" onClose={onClose} onDone={onDone} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     fireEvent.click(screen.getByRole("button", { name: "common.cancel" }));
     expect(onDone).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -208,7 +209,7 @@ describe("a choice without an empty entry", () => {
   it("shows 'choose' as the selected entry while nothing is chosen, and the saved choice when there is one", async () => {
     template.current = { ...offering(["enabled", "hostname", "domain", "description"]), host: { value: "", options } as never };
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host_alias" action="add" onClose={() => {}} onDone={() => {}} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     const select = screen.getByRole("combobox") as HTMLSelectElement;
     expect(select.value).toBe("");
     expect(select.options[select.selectedIndex].textContent).toBe("network.change.pleaseChoose");
@@ -222,7 +223,7 @@ describe("a choice without an empty entry", () => {
   it("adds no placeholder when a value is already chosen", async () => {
     template.current = { ...offering(["enabled", "hostname", "domain", "description"]), host: { value: "d1", options } as never };
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host_alias" action="add" onClose={() => {}} onDone={() => {}} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     const select = screen.getByRole("combobox") as HTMLSelectElement;
     expect(select.value).toBe("d1");
     expect(Array.from(select.options).map((o) => o.value)).toEqual(["d1", "d2"]);
@@ -236,7 +237,7 @@ describe("host override form: TXT and TTL", () => {
   async function labelsFor(rr: string) {
     template.current = { ...offering(offered), rr: { value: rr, options: null } };
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host" action="add" onClose={() => {}} onDone={() => {}} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     return Array.from(document.querySelectorAll("label")).map((l) => l.textContent ?? "");
   }
 
@@ -278,7 +279,7 @@ describe("Kea subnet: collect options automatically", () => {
   it("greys the three fields out while the switch is on and sends none of them", async () => {
     template.current = offered("1");
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="kea_subnet" action="add" onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     await screen.findByRole("button", { name: "network.change.apply" });
     expect(Object.keys(preview.sent[0].fields).filter((k) => k.startsWith("option_data."))).toEqual([]);
     expect(preview.sent[0].fields.option_data_autocollect).toBe("1");
@@ -287,7 +288,7 @@ describe("Kea subnet: collect options automatically", () => {
   it("sends the domain name with the switch on: the firewall keeps it (live 1.44)", async () => {
     template.current = { ...offered("1"), "option_data.domain_name": { value: "lab.example.test", options: null } };
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="kea_subnet" action="add" onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     await screen.findByRole("button", { name: "network.change.apply" });
     expect(preview.sent[0].fields["option_data.domain_name"]).toBe("lab.example.test");
     expect(preview.sent[0].fields["option_data.routers"]).toBeUndefined();
@@ -296,7 +297,7 @@ describe("Kea subnet: collect options automatically", () => {
   it("the fields are disabled with the switch on and free again with it off", async () => {
     template.current = offered("1");
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="kea_subnet" action="add" onClose={() => {}} onDone={() => {}} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     expect(inputOf("network.field.option_data.routers")).toBeDisabled();
     expect(inputOf("network.field.option_data.ntp_servers")).toBeDisabled();
     // the firewall never overwrites the domain name (KeaDhcpv4::setNodes 26.7.10, live 1.44): it stays editable
@@ -317,7 +318,7 @@ describe("the risks that were shown go with the apply call", () => {
   async function toReview(kind: NetworkKind) {
     template.current = {};
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind={kind} action="add" onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     await screen.findByRole("button", { name: "network.change.apply" });
   }
 
@@ -350,7 +351,7 @@ describe("the review names a value that is an id on the firewall", () => {
     preview.current = { changes: [{ field: "subnet", before: null, after: "uuid-s1" }, { field: "ip_address", before: null, after: "192.0.2.50" }], labels: { subnet: { "uuid-s1": "192.0.2.0/24" } } };
     template.current = {};
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="kea_reservation" action="add" onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     const cell = await screen.findByText("192.0.2.0/24");
     expect(cell).toHaveAttribute("title", "uuid-s1");
     expect(screen.queryByText("uuid-s1")).toBeNull();
@@ -364,7 +365,7 @@ describe("the live check line of the result", () => {
     preview.result = live === undefined ? {} : { live_check: live };
     template.current = {};
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host" action="add" onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
     await screen.findByText("network.change.verified");
   }
@@ -392,7 +393,7 @@ describe("a field that holds several ids (P2-14)", () => {
   it("offers one box per choice, labels the DHCP tag as a DHCP tag (not a VLAN tag) and sends the comma list", async () => {
     withChoices([{ value: "", label: "" }, { value: "t-1", label: "pxe" }, { value: "t-2", label: "voip" }]);
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dnsmasq_option" action="add" onClose={() => {}} onDone={() => {}} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     expect(screen.getByText("network.field.dhcpTag")).toBeInTheDocument();
     const boxes = screen.getByTestId("multiselect-tag").querySelectorAll("input[type=checkbox]");
     expect(boxes).toHaveLength(2);              // the empty choice is not offered
@@ -408,7 +409,7 @@ describe("a field that holds several ids (P2-14)", () => {
   it("says so when the firewall has nothing to choose from", async () => {
     withChoices([]);
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dnsmasq_option" action="add" onClose={() => {}} onDone={() => {}} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     expect(within(screen.getByTestId("multiselect-tag")).getByText("network.change.noChoices")).toBeInTheDocument();
   });
 
@@ -417,7 +418,7 @@ describe("a field that holds several ids (P2-14)", () => {
     "%s: an empty list from the firewall (even the text \"[]\") is never sent when the object is created", async (kind, field) => {
       template.current = { ...offering(["subnet", "description", "filename"]), [field]: { value: "[]", options: [] } } as unknown as typeof template.current;
       render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind={kind} action="add" preset={{ description: "t", filename: "x.pxe" }} onClose={() => {}} onDone={() => {}} />);
-      await screen.findByRole("button", { name: "network.change.toPreview" });
+      await networkFormReady();
       expect(within(screen.getByTestId(`multiselect-${field}`)).getByText("network.change.noChoices")).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "network.change.toPreview" }));
       await screen.findByRole("button", { name: "network.change.apply" });
@@ -433,7 +434,7 @@ describe("a field that holds several ids (P2-14)", () => {
     "%s: a single choice field that arrives as the text \"[]\" without any choice is sent as nothing", async (kind, field) => {
       template.current = { ...offering(["description", "hw_address"]), [field]: { value: "[]", options: [] } } as unknown as typeof template.current;
       render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind={kind} action="add" preset={{ description: "t" }} onClose={() => {}} onDone={() => {}} />);
-      await screen.findByRole("button", { name: "network.change.toPreview" });
+      await networkFormReady();
       fireEvent.click(screen.getByRole("button", { name: "network.change.toPreview" }));
       await screen.findByRole("button", { name: "network.change.apply" });
       expect(preview.sent[0].fields).not.toHaveProperty(field);
@@ -443,7 +444,7 @@ describe("a field that holds several ids (P2-14)", () => {
   it("does not send a list without choices on an add even when a value was preset", async () => {
     template.current = { ...offering(["subnet", "description"]), option: { value: "", options: [] } } as unknown as typeof template.current;
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="kea_subnet" action="add" preset={{ description: "t", option: "gone-1" }} onClose={() => {}} onDone={() => {}} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     fireEvent.click(screen.getByRole("button", { name: "network.change.toPreview" }));
     await screen.findByRole("button", { name: "network.change.apply" });
     expect(preview.sent[0].fields).not.toHaveProperty("option");
@@ -454,7 +455,7 @@ describe("a field that holds several ids (P2-14)", () => {
     template.current = { ...offering(["subnet", "description"]), option: { value: "", options: [] } } as unknown as typeof template.current;
     item.current = { subnet: "198.18.0.0/24", description: "old", option: "[]" };
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="kea_subnet" action="set" uuid="u1" onClose={() => {}} onDone={() => {}} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     fireEvent.change(screen.getByDisplayValue("old"), { target: { value: "new" } });
     fireEvent.click(screen.getByRole("button", { name: "network.change.toPreview" }));
     await screen.findByRole("button", { name: "network.change.apply" });
@@ -464,7 +465,7 @@ describe("a field that holds several ids (P2-14)", () => {
   it("keeps the label of a VLAN tag for the VLAN", async () => {
     template.current = offering(["if", "tag", "pcp", "descr"]);
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="vlan" action="add" onClose={() => {}} onDone={() => {}} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     expect(screen.getByText("network.field.tag")).toBeInTheDocument();
     expect(screen.queryByText("network.field.dhcpTag")).toBeNull();
   });
@@ -481,7 +482,7 @@ describe("the Kea settings (an object without a uuid)", () => {
     };
     item.current = { "general.enabled": "1", "general.interfaces": "lan", "general.valid_lifetime": "4000", "general.fwrules": "1", "ha.enabled": "0" };
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="kea_settings" action="set" onClose={() => {}} onDone={() => {}} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     expect(item.asked).toEqual([["h1", "kea_settings", "settings"]]);
     const labels = Array.from(document.querySelectorAll("label")).map((l) => l.textContent ?? "").filter((t) => t.startsWith("network.field."));
     expect(labels).toEqual(["network.field.general.enabled", "network.field.general.enabledHint", "network.field.general.interfaces", "network.field.general.valid_lifetime",
@@ -497,7 +498,7 @@ describe("the Kea settings (an object without a uuid)", () => {
 
   it("does not ask for an object that another kind would need a uuid for", async () => {
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host" action="set" onClose={() => {}} onDone={() => {}} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     expect(item.asked).toEqual([]);
   });
 });
@@ -508,7 +509,7 @@ describe("the result of a blocklist policy", () => {
     preview.result = result;
     template.current = {};
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_dnsbl" action="add" onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
     await screen.findByText(result.status === "applied_loading" ? "network.change.appliedLoading" : "network.change.verified");
   }
@@ -537,7 +538,7 @@ describe("the result of a blocklist policy", () => {
   it("offers the blocklist form with the fields of the table and no field the table does not know", async () => {
     template.current = offering(["enabled", "description", "type", "lists", "allowlists", "blocklists", "wildcards", "source_nets", "address", "nxdomain", "cache_ttl", "unknown_extra"]);
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_dnsbl" action="add" onClose={() => {}} onDone={() => {}} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     const labels = Array.from(document.querySelectorAll("label")).map((l) => l.textContent ?? "");
     for (const name of ["lists", "allowlists", "blocklists", "wildcards", "source_nets", "cache_ttl"]) expect(labels.some((l) => l.includes(`network.field.${name}`))).toBe(true);
     expect(labels.some((l) => l.includes("unknown_extra"))).toBe(false);
@@ -550,7 +551,7 @@ describe("result of a tunable change", () => {
     preview.result = result;
     template.current = {};
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="tunable" action="add" onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
     await screen.findByText("network.change.verified");
   }
@@ -599,7 +600,7 @@ describe("the preview of a virtual IP shows the words of the form", () => {
       { field: "interface", before: null, after: "wan" }, { field: "mode", before: "carp", after: "ipalias" }, { field: "network", before: null, after: "192.0.2.5" }, { field: "descr", before: null, after: "other" },
     ] };
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="vip" action="add" onClose={() => {}} onDone={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     const wan = await screen.findByText("WAN", { selector: "td" });
     expect(wan).toHaveAttribute("title", "wan");
     expect(screen.getByText("IP Alias", { selector: "td" })).toHaveAttribute("title", "ipalias");

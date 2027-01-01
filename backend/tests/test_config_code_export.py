@@ -126,6 +126,10 @@ async def test_exporter_field_lists_match_the_schema():
                       ("aliases", schema.AliasDoc), ("categories", schema.CategoryDoc), ("device_groups", schema.DeviceGroupDoc),
                       ("policy_hierarchy_groups", schema.HierarchyGroupDoc)):
         assert all(list(item) == list(doc.model_fields) for item in content[kind]), kind
+    for alias in content["aliases"]:       # 1.48: the file leaves out the two fields an alias of this type does not have
+        for name in ("proto", "update_hours"):
+            if alias[name] is None:
+                del alias[name]
     assert dump_yaml(content) == await _export()
 
 

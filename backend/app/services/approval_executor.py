@@ -42,6 +42,7 @@ RETRYABLE: frozenset[str] = frozenset({
     ErrorCode.OPEN_RESTORE_BLOCKS_DEPLOY.value,
     ErrorCode.OPEN_CLEANUP_BLOCKS_DEPLOY.value,
     ErrorCode.OPEN_ORDER_CHANGE_BLOCKS_DEPLOY.value,
+    ErrorCode.FIREWALL_HOLDS_UNAPPLIED_CHANGE.value,
     ErrorCode.OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN.value,
 })
 # Refusals with 429 that come before anything is written and say "not now": the batch's read gate is busy, or the last call for the firewall
@@ -118,9 +119,43 @@ def build_call(route: registry.Route, row, *, acknowledge_management: bool, ackn
                 body[name] = True
             elif name in route.query:
                 query[name] = "true"
-    if secrets and isinstance(body, dict):
-        body["fields"] = {**(body.get("fields") or {}), **(secrets.get("fields") or {})}
+    merge_secrets(body, secrets)
     return Call(row.call_method, row.call_path, query, body)
+
+
+def _vip_parts(body: dict) -> list[tuple[str, dict]]:
+    """The VIP objects of a Guarded Change call body: ("", vip) for a single change, (str(i), vip) for the parts of a set."""
+    change = body.get("change") if isinstance(body, dict) else None
+    if not isinstance(change, dict):
+        return []
+    if change.get("type") == "changeset":
+        return [(str(i), p["vip"]) for i, p in enumerate(change.get("parts") or []) if isinstance(p, dict) and isinstance(p.get("vip"), dict)]
+    return [("", change["vip"])] if isinstance(change.get("vip"), dict) else []
+
+
+def split_guarded_change_secrets(body: dict | None) -> tuple[dict | None, dict]:
+    """Review B6R-09: the CARP password of a Guarded Change VIP change stays out of the stored request (it lives in the secret
+    store like the secrets of a network change) - (body without it, {"vip_passwords": {part: password}})."""
+    if not isinstance(body, dict):
+        return body, {}
+    body = copy.deepcopy(body)
+    found = {}
+    for key, vip in _vip_parts(body):
+        if "password" in vip:
+            found[key] = vip.pop("password")
+    return body, ({"vip_passwords": found} if found else {})
+
+
+def merge_secrets(body: dict | None, secrets: dict | None) -> None:
+    """Put the secrets of a stored request back into its call body (network fields, Guarded Change VIP passwords)."""
+    if not secrets or not isinstance(body, dict):
+        return
+    if secrets.get("fields"):
+        body["fields"] = {**(body.get("fields") or {}), **secrets["fields"]}
+    pw = secrets.get("vip_passwords") or {}
+    for key, vip in _vip_parts(body):
+        if key in pw:
+            vip["password"] = pw[key]
 
 
 async def run(app, call: Call, *, cookie: str, claim: str) -> httpx.Response:

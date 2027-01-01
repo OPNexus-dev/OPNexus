@@ -10,10 +10,11 @@ from app.database import Base
 
 
 class AdminUser(Base):
-    """A user account. Two roles, no orgs: "admin" (full read/write, incl.
-    managing other users) and "read_only" (every GET works, every write is
-    rejected by AuthMiddleware before it reaches a router — see there for
-    the exact allowlist). See auth_service.bootstrap_admin for how the
+    """A user account, no orgs. It has one role: a built-in one ("admin",
+    "operator", "read_only") or a custom one stored in the database. What a
+    role permits is defined in app.permissions; which permission a route
+    needs is listed in app.route_permissions and enforced by AuthMiddleware
+    before a router is reached. See auth_service.bootstrap_admin for how the
     first account is created."""
 
     __tablename__ = "admin_users"

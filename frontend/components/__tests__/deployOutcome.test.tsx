@@ -1,5 +1,5 @@
 import { configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { failedHosts } from "@/lib/deployOutcome";
 
 configure({ asyncUtilTimeout: 5000 });
@@ -47,8 +47,8 @@ import { OpenVpnInstanceReview } from "@/components/OpenVpnInstanceReview";
 import { PolicyHierarchyRuleReview } from "@/components/PolicyHierarchyRuleReview";
 
 const dep = (host_name: string, status: string) => ({ host_id: host_name, host_name, status, message: null, revert_deadline: null });
-let onDeployed: ReturnType<typeof vi.fn>;
-let onChanged: ReturnType<typeof vi.fn>;
+let onDeployed: Mock<() => void>;
+let onChanged: Mock<() => void>;
 const common = () => ({ mode: "preview" as const, onClose: () => {}, onDeployed, onChanged, onRestore: () => {} });
 type Case = { name: string; vpn: boolean; render: () => ReturnType<typeof render> };
 const cases: Case[] = [

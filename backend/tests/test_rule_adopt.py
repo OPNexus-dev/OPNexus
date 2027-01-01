@@ -125,7 +125,8 @@ async def test_a_rule_with_categories_says_they_stay_as_they_are_in_the_list_and
     """Live finding 10 (changed by B-1b): the categories of a hand-made rule that can be matched by name are taken over (central category, nothing is written to the firewall), so
     nothing "stays"; only categories that cannot be matched stay as they are and are named as `kept` (test_category_assignment_adopt.py)."""
     host_id = await _host(client, respx_mock)
-    _live(respx_mock, [_row("u-cat", description="Tagged", categories="cat-uuid-1", **{"%categories": "Office"}), _row("u-plain", description="Plain")])
+    tagged_row = _row("u-cat", description="Tagged", categories="cat-uuid-1", category_colors=[{"uuid": "cat-uuid-1", "name": "Office", "color": "#3366cc"}], **{"%categories": "Office"})
+    _live(respx_mock, [tagged_row, _row("u-plain", description="Plain")])
     listed = {r["uuid"]: r for r in (await client.get(f"/api/rules/unmanaged?host_id={host_id}")).json()}
     assert listed["u-cat"]["kept"] == [] and listed["u-cat"]["categories"] == ["Office"] and listed["u-plain"]["kept"] == []
     tagged = await client.post("/api/rules/adopt", json={"host_id": host_id, "rule_uuid": "u-cat"})

@@ -30,12 +30,13 @@ vi.mock("@/lib/api", async () => {
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }));
 
 import { NetworkChangeModal } from "@/components/NetworkChangeModal";
+import { networkFormReady } from "@/test/networkDialog";
 
 beforeEach(() => { document.body.replaceChildren(); mock.marker = []; mock.fail = null; mock.next = 0; });
 
 async function addAndApply() {
   render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_host" action="add" onClose={() => {}} onDone={() => {}} />);
-  fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+  fireEvent.click(await networkFormReady());
   fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
   await screen.findByText("network.change.verified");
 }
@@ -51,7 +52,7 @@ describe("Undo from the result dialog", () => {
     await screen.findByText("network.change.verified");
     fireEvent.click(screen.getByRole("button", { name: "network.change.undo" }));
     await screen.findByTestId("network-undo-banner");
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
     await waitFor(() => expect(mock.marker).toHaveLength(3));
     expect(mock.marker[2]).toBe("ev2");                            // the redo takes back the undo (the history knows how to count that)

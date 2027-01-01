@@ -113,11 +113,11 @@ export default function AboutPage() {
             { key: "cluster", header: t("hosts.cluster"), priority: "medium", className: "text-slate-500", cell: (host) => host.cluster_name ?? <span className="text-slate-300">—</span> },
             {
               key: "version", header: t("about.colVersion"), priority: "high", className: "text-slate-600",
-              cell: (host) => { const d = details[host.id]; return d?.firmware.loading ? <Spinner size={13} /> : d?.firmware.version ? d.firmware.version : <span className="text-red-500" title={d?.firmware.error ?? undefined}>{t("about.unavailable")}</span>; },
+              cell: (host) => { const d = details[host.id]; return d?.firmware.loading ? <Spinner size={13} /> : d?.firmware.version ? d.firmware.version : <span className="text-red-700" title={d?.firmware.error ?? undefined}>{t("about.unavailable")}</span>; },
             },
             {
               key: "rules", header: t("about.colLiveRules"), priority: "high", tabular: true, className: "text-slate-600",
-              cell: (host) => { const d = details[host.id]; return d?.ruleCount.loading ? <Spinner size={13} /> : d?.ruleCount.count !== null && d?.ruleCount.count !== undefined ? d.ruleCount.count : <span className="text-red-500" title={d?.ruleCount.error ?? undefined}>{t("about.unavailable")}</span>; },
+              cell: (host) => { const d = details[host.id]; return d?.ruleCount.loading ? <Spinner size={13} /> : d?.ruleCount.count !== null && d?.ruleCount.count !== undefined ? d.ruleCount.count : <span className="text-red-700" title={d?.ruleCount.error ?? undefined}>{t("about.unavailable")}</span>; },
             },
           ]}
         />

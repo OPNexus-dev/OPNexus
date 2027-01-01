@@ -23,6 +23,7 @@ def _row_to_live_rule(row: dict) -> LiveRule:
         action_label=row.get("%action") or row.get("action", ""),
         direction=row.get("direction", ""),
         direction_label=row.get("%direction") or row.get("direction", ""),
+        ipprotocol=row.get("ipprotocol") or None,
         interface=row.get("interface") or None,
         interface_label=row.get("%interface") or row.get("interface") or None,
         protocol=row.get("protocol") or None,

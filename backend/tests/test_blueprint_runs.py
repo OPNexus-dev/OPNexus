@@ -136,6 +136,12 @@ class World:
             return httpx.Response(200, json={"result": "deleted"})
         if path.endswith(("/apply", "/reconfigure")):
             return httpx.Response(200, json={"status": "ok"})
+        if "/moveRuleBefore/" in path:              # as OPNsense answers it ({"status": "ok"}), and the rule does move
+            selected, target = path.rsplit("/", 2)[1:]
+            anchor = next(r for r in [*FIXTURE["rules"]["rows"], *self.rules] if r["uuid"] == target)
+            moved = next(r for r in self.rules if r["uuid"] == selected)
+            moved.update(prio_group=anchor.get("prio_group"), sort_order=str(float(anchor["sort_order"]) - 0.0001))
+            return httpx.Response(200, json={"status": "ok"})
         return httpx.Response(200, json={"result": "saved"})
 
     def _store(self, path, new, body):
@@ -507,12 +513,38 @@ async def test_a_new_sure_finding_during_the_run_is_not_covered_by_the_start_ack
     await _start(client, ctx, acknowledge_management_risk=True, confirm_name="fresh")
     async with SessionLocal() as db:
         run = await db.get(BlueprintRun, uuid.UUID(ctx["run"]))
-        run.management_ack = {"findings": [{"host": "fresh", "who": "somebody-else", "port": 9, "interface": "lan"}]}      # not what the push finds
+        run.management_ack = {"findings": [], "paths": [["fresh", "somebody-else", 9, "lan", None, None]]}      # not what the push finds
         await db.commit()
     view = await _to_the_rule(client, ctx)
     assert view["status"] == "running" and view["detail"]["code"] == "MANAGEMENT_PATH_AT_RISK"
     assert _states(view)["block admins"] == "failed"
     assert not any(p.endswith("filter/addRule") for p in ctx["firewall"].paths())              # nothing of the rule reached the firewall
+
+
+@pytest.mark.asyncio
+async def test_the_start_acknowledgement_does_not_cover_another_source(client, respx_mock):
+    """1.48 review: same who, port and interface, but another management network is locked out than the one the person saw."""
+    async def sources(value):
+        assert (await client.put("/api/settings/governance", json={"cleanup_management_sources": [value]})).status_code == 200
+
+    ctx = await _setup(client, respx_mock, rule=False, alias=False)
+    await _post(client, "/api/aliases", _alias_payload([], name="ADMINS", type="host", content=f"{ADMIN_PC}\n10.20.30.51\n10.20.30.52",
+                                                       target_group_ids=[ctx["blue"]]))
+    await _post(client, "/api/rules", _rule_payload([], description="block admins", action="block", protocol="any", source_net="ADMINS",
+                                                    destination_net="any", destination_port="", placement="top", target_group_ids=[ctx["blue"]]))
+    await _create(client, ctx)
+    await sources("10.20.30.51")
+    await _preview(client, ctx)
+    await _start(client, ctx, acknowledge_management_risk=True, confirm_name="fresh")
+    stored = (await _db_run(ctx)).management_ack
+    assert any("10.20.30.51" in key for key in stored["paths"]) and "10.20.30" not in str(stored["findings"])
+    async with SessionLocal() as db:
+        audit = (await db.scalars(select(AuditEvent).where(AuditEvent.entity_id == ctx["run"], AuditEvent.action == "start"))).all()
+        assert "10.20.30" not in str([a.details for a in audit])          # management addresses stay out of the audit log
+    await sources("10.20.30.52")
+    view = await _to_the_rule(client, ctx)
+    assert view["detail"]["code"] == "MANAGEMENT_PATH_AT_RISK", view
+    assert not any(p.endswith("filter/addRule") for p in ctx["firewall"].paths())
 
 
 @pytest.mark.asyncio

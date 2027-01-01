@@ -52,7 +52,17 @@ function lookupServerText(text: string, depth: number): string | null {
 }
 
 function translatePart(text: string, depth: number): string {
-  return lookupServerText(text, depth) ?? serverWordsEn[text] ?? text;
+  // Several reasons joined into one value, every one known on its own: take them one by one - a pattern with a "{}" at its
+  // ends would otherwise read them as one and leave all but the first and last in German.
+  if (text.includes("; ")) {
+    const each = text.split("; ").map((part) => lookupServerText(part, depth) ?? serverWordsEn[part]);
+    if (each.every((part) => part !== undefined)) return each.join("; ");
+  }
+  const whole = lookupServerText(text, depth) ?? serverWordsEn[text];
+  if (whole !== undefined) return whole;
+  // Several reasons joined into one value ("a; b", e.g. every problem of a firewall check): each on its own.
+  if (text.includes("; ")) return text.split("; ").map((part) => lookupServerText(part, depth) ?? serverWordsEn[part] ?? part).join("; ");
+  return text;
 }
 
 // The backend still emits some German prose inside successful responses (deploy
@@ -127,6 +137,12 @@ export function translateReasonParams(language: Language, code: string, params?:
   if (code === "IDS_PROFILE_INVALID" && params && typeof params.field === "string") {
     const text = profileInvalidText((key, p) => translate(language, key, p), params.field, String(params.reason ?? ""));
     return { ...params, field: text.field, reason: text.reason };
+  }
+  // Which field of the object names the alias: the server sends its own word ("Source", "Externes Netz").
+  if (code.startsWith("ALIAS_") && params && typeof params.field_label === "string") {
+    const key = `aliasField.${params.field_label}`;
+    const label = translate(language, key);
+    return label === key ? params : { ...params, field_label: label };
   }
   const spec = CODE_LIST_PARAMS[code];
   if (!spec || !params || typeof params[spec.param] !== "string") return params;

@@ -7,6 +7,7 @@ What it does, in this order
    for secrets (``‹0123456789ab›``) are salted hashes; with a random salt per run the mark of an unchanged secret would be different every night, and
    so would the fingerprint below. With the fixed key the same change has the same fingerprint every night (and neither value nor mark is ever stored).
 2. ``config_noise.filter_diff``: the stamps OPNsense rewrites by itself are counted (``suppressed``), not reported.
+   So are a mere renumbering of a list and an alias content that holds the same entries in another order (``alias_content``): neither changes anything.
 3. **Re-created objects:** a removed and an added item of the same list with equal content (the identifier ``uuid`` is not part of the content) are one
    ``rekeyed`` entry (level low, shown, never alarming). Without this a rule that was deleted and created again would stay "removed plus added" for good.
 4. Level per entry (``baseline_severity``), level per area, an optional marker ``expected(area, kind, entry)`` for what OPNexus rolled out itself (such an
@@ -24,6 +25,7 @@ import hmac
 import json
 import re
 
+from app.services import alias_content
 from app.services import baseline_severity as sev
 from app.services import config_noise, config_sections as cs
 from app.services.backup_diff_service import parse_redacted
@@ -101,6 +103,16 @@ def _renumbered(filtered: dict, baseline_xml, newest_xml, salt: bytes) -> set[tu
 _BOOKKEEPING_PATH = re.compile(r"(?:\]|/rule)/(?:audit|created|updated)(?:\[[^\]]*\])?(?:/|$)")
 
 
+_ALIAS_CONTENT = re.compile(r"OPNsense/Firewall/Alias/aliases/alias(\[[^\]]*\])?/content")
+
+
+def _resorted(filtered: dict) -> set[tuple[str, str]]:
+    """The changed entries that are an alias content with the same entries in another order. The order has no meaning (``alias_content``), so such a change
+    is counted as suppressed like a stamp, never reported."""
+    return {("aliases", e["path"]) for e in filtered["sections"].get("aliases", {}).get("changed", [])
+            if _ALIAS_CONTENT.fullmatch(e["path"]) and alias_content.same(e.get("before"), e.get("after"))}
+
+
 def _is_bookkeeping(area: str, path: str) -> bool:
     """RV3-V8: the change stamp OPNsense writes into a rule / port forward / 1:1 NAT when someone saves it (``updated`` / ``created`` with user, time and the text of the
     change; ``audit`` in the model based lists) is bookkeeping of the item, never a deviation of its own. Only the nodes directly below an item of the rules and the NAT areas."""
@@ -143,12 +155,12 @@ def compare(baseline_xml, newest_xml, key: bytes, expected=None, salt: bytes | N
     salt = salt if salt is not None else salt_for(key)
     raw = cs.diff_sections(baseline_xml, newest_xml, salt)
     filtered = config_noise.filter_diff(raw)
-    renumbered = _renumbered(filtered, baseline_xml, newest_xml, salt)
+    meaningless = _renumbered(filtered, baseline_xml, newest_xml, salt) | _resorted(filtered)
     sections: dict[str, dict] = {}
     bookkeeping: dict[str, int] = {}
     for area, source in filtered["sections"].items():
         sec = {kind: [dict(e) for e in source[kind]] for kind in ("changed", "added", "removed")}
-        sec["changed"] = [e for e in sec["changed"] if (area, e["path"]) not in renumbered]
+        sec["changed"] = [e for e in sec["changed"] if (area, e["path"]) not in meaningless]
         stamps = 0
         for kind in ("changed", "added", "removed"):
             kept = [e for e in sec[kind] if not _is_bookkeeping(area, e["path"])]
@@ -158,7 +170,7 @@ def compare(baseline_xml, newest_xml, key: bytes, expected=None, salt: bytes | N
             bookkeeping[area] = stamps
         sec["reordered"] = [{"path": p} for p in source["reordered"]]
         sec["truncated"] = bool(source.get("truncated"))
-        sec["suppressed"] = int(source.get("suppressed", 0)) + sum(1 for hit in renumbered if hit[0] == area) + stamps
+        sec["suppressed"] = int(source.get("suppressed", 0)) + sum(1 for hit in meaningless if hit[0] == area) + stamps
         sec["rekeyed"] = _merge_rekeyed(sec)
         for entry in [e for e in sec["changed"] if e["path"].endswith("/@uuid")]:      # the only item of a list, created again: paired directly, the identifier changed
             sec["changed"].remove(entry)
@@ -200,7 +212,7 @@ def compare(baseline_xml, newest_xml, key: bytes, expected=None, salt: bytes | N
         sec["fp"] = _fp(key, [area, sorted(payload, key=lambda row: json.dumps(row, sort_keys=True, ensure_ascii=False))])
     clean = all(sec["fp"] is None for sec in sections.values())
     suppressed = dict(filtered.get("suppressed", {}))
-    for area, _path in renumbered:
+    for area, _path in meaningless:
         suppressed[area] = suppressed.get(area, 0) + 1
     for area in bookkeeping:
         suppressed[area] = suppressed.get(area, 0) + bookkeeping[area]

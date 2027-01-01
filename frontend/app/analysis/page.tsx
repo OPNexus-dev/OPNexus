@@ -9,11 +9,12 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { FieldGroup, Input, Label, Select } from "@/components/ui/Field";
 import { RuleCleanup } from "@/components/RuleCleanup";
 import { Loading } from "@/components/ui/Loading";
-import { Tabs } from "@/components/ui/Tabs";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { AnalysisResult, api, DeviceGroup, Host, InterfaceOption } from "@/lib/api";
 import { Network, Search } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { AreaNav } from "@/components/AreaNav";
+import { areaViewOf } from "@/lib/subpages";
 import { FormEvent, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { streamHostLookups } from "@/lib/hostLookups";
 
@@ -60,26 +61,18 @@ export default function AnalysisPage() {
   return <Suspense fallback={<Loading>{t("common.loading")}</Loading>}><AnalysisShell /></Suspense>;
 }
 
-/** Title and tabs (?tab=query|cleanup); each tab keeps its own state in the address bar. */
+/** Title and the two pages (/analysis, /analysis/cleanup); each keeps its own state in the address bar. */
 function AnalysisShell() {
   const { t } = useLanguage();
-  const router = useRouter();
-  const params = useSearchParams();
-  const tab = params.get("tab") === "cleanup" ? "cleanup" : "query";
+  const tab = areaViewOf("analysis", usePathname());
   return (
     <div>
       <PageHeader
         title={t("analysis.title")}
         info={t("analysis.intro")}
-        tabs={
-          <Tabs
-            items={[{ key: "query", label: t("analysis.tabs.query") }, { key: "cleanup", label: t("analysis.tabs.cleanup") }]}
-            active={tab}
-            onChange={(key) => router.push(key === "cleanup" ? "/analysis?tab=cleanup" : "/analysis")}
-          />
-        }
+        tabs={<AreaNav area="analysis" active={tab} />}
       />
-      <div role="tabpanel">{tab === "cleanup" ? <RuleCleanup /> : <AnalysisContent />}</div>
+      {tab === "cleanup" ? <RuleCleanup /> : <AnalysisContent />}
     </div>
   );
 }

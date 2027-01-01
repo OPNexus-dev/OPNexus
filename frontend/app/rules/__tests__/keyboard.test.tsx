@@ -15,7 +15,7 @@ let listGate: Promise<void> | null = null;   // holds the next reading of the li
 const shown: [string, string?][] = [];
 const calls = { updateRule: vi.fn(), createRule: vi.fn() };
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/rules", useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/lib/useReadOnly", () => ({ useReadOnly: () => readOnly, useReadOnlyFor: () => readOnly }));
 vi.mock("@/lib/usePermissions", () => ({ useCan: () => true, useHolds: () => true, usePermissions: () => ({ loaded: true, permissions: new Set<string>(), readOnly: false }), forgetPermissions: () => {} }));
 vi.mock("@/components/ui/Confirm", () => ({ useConfirm: () => () => Promise.resolve(confirmAnswer) }));

@@ -39,6 +39,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
+import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -84,6 +85,68 @@ def _run_alembic(connection, action: str, revision: str) -> None:
     cfg = _config()
     cfg.attributes["connection"] = connection
     getattr(command, action)(cfg, revision)
+
+
+def _skipped_tables() -> sa.MetaData:
+    """Die beiden Tabellen aus _BACKUP_SKIP_DATA, so wie 0001_baseline sie angelegt hat (bewusst eine Kopie und nicht die
+    Modelle: sie werden VOR `upgrade head` erzeugt, spätere Migrationen laufen danach darüber). Ändert eine Migration
+    diese Tabellen, schlägt tests/test_migrations.py fehl, bis die Änderung hier nachgezogen ist."""
+    meta = sa.MetaData()
+    sa.Table("opnsense_hosts", meta, sa.Column("id", sa.UUID(), primary_key=True))  # nur als Ziel der Fremdschlüssel
+    sa.Table(
+        "firewall_log_entries", meta,
+        sa.Column("id", sa.UUID(), nullable=False),
+        sa.Column("host_id", sa.UUID(), nullable=False),
+        sa.Column("timestamp", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("action", sa.String(32)),
+        sa.Column("interface", sa.String(64)),
+        sa.Column("direction", sa.String(16)),
+        sa.Column("protocol", sa.String(32)),
+        sa.Column("source_net", sa.String(255)),
+        sa.Column("source_port", sa.String(16)),
+        sa.Column("destination_net", sa.String(255)),
+        sa.Column("destination_port", sa.String(16)),
+        sa.Column("label", sa.String(500)),
+        sa.Column("raw", sa.JSON(), nullable=False),
+        sa.Column("digest", sa.String(64), nullable=False),
+        sa.ForeignKeyConstraint(["host_id"], ["opnsense_hosts.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("host_id", "digest", name="uq_firewall_log_entry_host_digest"),
+        sa.Index("ix_firewall_log_entries_action", "action"),
+        sa.Index("ix_firewall_log_entries_host_id", "host_id"),
+        sa.Index("ix_firewall_log_entries_host_timestamp", "host_id", "timestamp"),
+        sa.Index("ix_firewall_log_entries_interface", "interface"),
+        sa.Index("ix_firewall_log_entries_timestamp", "timestamp"),
+    )
+    sa.Table(
+        "host_resource_samples", meta,
+        sa.Column("id", sa.UUID(), nullable=False),
+        sa.Column("host_id", sa.UUID(), nullable=False),
+        sa.Column("sampled_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("mem_used_pct", sa.Float()),
+        sa.Column("load_avg_1m", sa.Float()),
+        sa.Column("disk_used_pct", sa.Float()),
+        sa.Column("raw", sa.JSON(), nullable=False),
+        sa.ForeignKeyConstraint(["host_id"], ["opnsense_hosts.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.Index("ix_host_resource_samples_host_id", "host_id"),
+        sa.Index("ix_host_resource_samples_host_sampled_at", "host_id", "sampled_at"),
+        sa.Index("ix_host_resource_samples_sampled_at", "sampled_at"),
+    )
+    return meta
+
+
+def _create_missing_skipped_tables(connection) -> list[str]:
+    """Die nächtliche Sicherung (postgres-backup) liess bis 1.47 firewall_log_entries und host_resource_samples samt
+    Definition weg. Nach dem Zurückspielen fehlen sie, und keine Migration legt sie neu an (die Revision ist ja schon
+    weiter). Hier werden genau diese zwei leer angelegt, und nur wenn sie fehlen."""
+    inspector = sa.inspect(connection)
+    missing = [name for name in _BACKUP_SKIP_DATA if not inspector.has_table(name)]
+    if not missing or not inspector.has_table("opnsense_hosts"):
+        return []
+    meta = _skipped_tables()
+    meta.create_all(connection, tables=[meta.tables[name] for name in missing])
+    return missing
 
 
 async def _database_state(conn: AsyncConnection) -> tuple[bool, str | None]:
@@ -204,6 +267,13 @@ async def _migrate() -> None:
                 "it was migrated by a newer version. Start the newer version again or restore the "
                 "pre-upgrade backup.",
             )) from exc
+
+    if current is not None:
+        async with engine.begin() as conn:
+            created = await conn.run_sync(_create_missing_skipped_tables)
+        if created:
+            logger.warning("Missing table(s) created empty: %s (a database dump restored without them)",
+                           ", ".join(created))
 
     if current is None and not has_tables:
         logger.info("Empty database: creating the schema (revision %s)", head)

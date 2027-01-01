@@ -23,7 +23,8 @@ async def usage_for_rules(db: AsyncSession, rules: list[FirewallRule], now: date
     host_ids = {d.host_id for r in rules for d in r.deployments if d.opnsense_rule_uuid}
     hits: dict[tuple, RuleHit] = {}
     if host_ids:
-        for row in (await db.scalars(select(RuleHit).where(RuleHit.host_id.in_(host_ids)))).all():
+        # plain rows, not objects: one per rule and firewall, and building the objects was most of the time of this list
+        for row in (await db.execute(select(*RuleHit.__table__.columns).where(RuleHit.host_id.in_(host_ids)))).all():
             hits[(row.host_id, row.rule_uuid.lower())] = row
     result = []
     for rule in rules:

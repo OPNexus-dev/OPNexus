@@ -89,3 +89,21 @@ export function areaOfNetworkKind(kind: string | null | undefined): ApprovalArea
 export function areasOfNetworkBatch(rows: readonly { kind: string }[]): (ApprovalArea | undefined)[] {
   return rows.length === 0 ? [undefined] : rows.map((row) => areaOfNetworkKind(row.kind));
 }
+
+/** Guarded Change: the area follows the type of the change (server: `approval_registry.GUARDED_CHANGE_TYPE_AREA`); a change without a type is a rule. */
+const GUARDED_CHANGE_TYPE_AREA: Record<string, ApprovalArea> = {
+  rule: "policy",
+  alias: "policy",
+  route: "network",
+  gateway: "network",
+  interface_ip: "network",
+  vip: "network",
+  vlan_interface: "network",
+  wireguard_peer: "vpn",
+};
+
+/** The area of one Guarded Change change, or undefined = unknown = strict. A change set: ask with the areas of all its parts. */
+export function areaOfGuardedChange(type: string | null | undefined): ApprovalArea | undefined {
+  const named = type || "rule";
+  return Object.prototype.hasOwnProperty.call(GUARDED_CHANGE_TYPE_AREA, named) ? GUARDED_CHANGE_TYPE_AREA[named] : undefined;
+}

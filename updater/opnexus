@@ -2,6 +2,10 @@
 # opnexus — Update, Rollback und Backup für eine OPNexus-Installation aus
 # fertigen Release-Images (siehe README, "Release-Images & CI").
 #
+#   opnexus init [ADRESSE] [--yes] [--no-start]
+#                             Erste Einrichtung: .env (nur wenn keine da ist), Datenbank-Passwort, Adresse, Start
+#   opnexus address [ADRESSE…] [--yes]
+#                             Adresse(n), unter denen OPNexus erreichbar ist, anzeigen oder setzen
 #   opnexus status            Version, Container, Datenbank-Revision
 #   opnexus update [VERSION]  Neue Images ziehen, wechseln, auf "gesund" warten;
 #                             bei Fehler automatisch zurückrollen
@@ -43,6 +47,15 @@
 #                             starten; liefert der Proxy es nicht aus, wird alles zurückgenommen
 #   opnexus cert remove [--yes]
 #                             Eigenes Zertifikat entfernen (zurück zur internen CA)
+#   opnexus proxy status [--json]  Adressen, Ports und Zertifikatsmodus des Proxys; offener Auftrag
+#   opnexus proxy plan OPTIONEN [--json]   nur prüfen (Exit 0 keine Änderung, 2 möglich, 4 abgelehnt)
+#   opnexus proxy set OPTIONEN [--yes] [--confirm-window SEK]
+#                             Anwenden, prüfen, bei Aussperrgefahr bestätigen lassen, sonst zurücknehmen.
+#                             OPTIONEN: --sites LISTE --add-site A --remove-site A --default-sni A
+#                             --cert-mode auto|internal --https-port N --http-port N --bind IP
+#                             --http-redirect on|off
+#   opnexus proxy confirm     offene Änderung behalten
+#   opnexus proxy revert [--yes]  offene Änderung zurücknehmen; ohne offene: die letzte rückgängig machen
 #   opnexus password [NAME]   Neues Zufallspasswort für den Admin setzen und
 #                             anzeigen (--yes: ohne Rückfrage)
 #   opnexus export [--out VERZEICHNIS] [--kinds a,b]
@@ -207,6 +220,16 @@ up_targets() {
   return 0
 }
 
+# Die nächtliche Datenbanksicherung mit der Compose-Datei von JETZT neu erstellen, falls sich ihr Dienst geändert hat
+# (1.48: anderer pg_dump-Befehl). Nötig beim Update per Klick, weil `up` dort nur SERVICES anfasst. Erst nach einem
+# gesunden Backend: ihre Sicherung beim Start liefe sonst neben der Migration. Läuft sie nicht (Standby, angehalten),
+# wird sie nicht gestartet; ein Fehler hier bricht nichts ab.
+refresh_backup_service() {
+  c ps --status running --services 2>/dev/null | grep -qx postgres-backup || return 0
+  c up -d --no-build --no-deps postgres-backup >/dev/null \
+    || say "(Die nächtliche Datenbanksicherung ließ sich nicht neu erstellen: 'docker compose up -d postgres-backup'.)" "(The nightly database backup service could not be recreated: 'docker compose up -d postgres-backup'.)"
+}
+
 psql_db() { c exec -T postgres psql -U "$DB_USER" -d "$DB_NAME" -Atq "$@"; }
 
 db_revision() {
@@ -364,7 +387,7 @@ cmd_backup_full() {
 # Schlüssel der .env, die beim Zurückspielen NIE aus der Sicherung übernommen werden: die Datenbank dieses Servers
 # (ihr Passwort wurde bei seiner Installation gesetzt, die Sicherung ändert es nicht), die installierte Version und
 # die Adressen, unter denen DIESER Server erreichbar ist.
-ENV_KEEP_KEYS="POSTGRES_PASSWORD POSTGRES_USER POSTGRES_DB OPNEXUS_VERSION OPNEXUS_IMAGE_REPO OPNEXUS_SITES OPNEXUS_DEFAULT_SNI OPNEXUS_WEB_CERT FRONTEND_ORIGIN BIND_ADDRESS PROXY_BIND_ADDRESS GUI_BIND_ADDRESS OPNEXUS_GUI_SITES"
+ENV_KEEP_KEYS="POSTGRES_PASSWORD POSTGRES_USER POSTGRES_DB OPNEXUS_VERSION OPNEXUS_IMAGE_REPO OPNEXUS_SITES OPNEXUS_DEFAULT_SNI OPNEXUS_WEB_CERT FRONTEND_ORIGIN BIND_ADDRESS PROXY_BIND_ADDRESS PROXY_HTTP_BIND_ADDRESS GUI_BIND_ADDRESS OPNEXUS_GUI_SITES PROXY_HTTPS_PORT PROXY_HTTP_PORT GUI_PORTS"
 
 # Übernimmt die übrigen Schlüssel aus der gesicherten .env ($1). Schreibt die gesicherte Datei vollständig als
 # .env.from-backup daneben (zum Nachsehen) und die bisherige als .env.before-restore.
@@ -396,15 +419,31 @@ merge_env_from_backup() {
 }
 
 # Wie env_set, aber für beliebige Werte (Passwörter, URLs mit | oder &): ohne sed-Ersetzung.
+# Jeder Schritt wird einzeln geprüft: links von `||` gilt `set -e` hier drin nicht, und eine volle Platte darf keine
+# abgeschnittene Datei über die .env schieben.
 env_set_literal() {
   local key="$1" value="$2" tmp
-  tmp=$(mktemp "$ENV_FILE.XXXXXX") && chmod 600 "$tmp"
+  tmp=$(mktemp "$ENV_FILE.XXXXXX") || return 1
+  chmod 600 "$tmp" || { rm -f "$tmp"; return 1; }
   if grep -q "^$key=" "$ENV_FILE"; then
-    ENV_NEW_VALUE="$value" awk -v k="$key" 'BEGIN{FS=OFS="="} index($0, k"=")==1 {print k"="ENVIRON["ENV_NEW_VALUE"]; next} {print}' "$ENV_FILE" > "$tmp"
+    ENV_NEW_VALUE="$value" awk -v k="$key" 'BEGIN{FS=OFS="="} index($0, k"=")==1 {print k"="ENVIRON["ENV_NEW_VALUE"]; next} {print}' "$ENV_FILE" > "$tmp" || { rm -f "$tmp"; return 1; }
   else
-    cat "$ENV_FILE" > "$tmp"; printf '%s=%s\n' "$key" "$value" >> "$tmp"
+    cat "$ENV_FILE" > "$tmp" || { rm -f "$tmp"; return 1; }
+    if [ -n "$(tail -c1 "$tmp")" ]; then echo >> "$tmp" || { rm -f "$tmp"; return 1; }; fi   # ohne Zeilenende hinge der neue Schlüssel an der letzten Zeile
+    printf '%s=%s\n' "$key" "$value" >> "$tmp" || { rm -f "$tmp"; return 1; }
   fi
-  mv "$tmp" "$ENV_FILE"
+  env_replace "$tmp" 0
+}
+
+# Die neue Fassung an die Stelle der .env schieben, aber nur, wenn ihr außer den WEG absichtlich entfernten Zeilen keine fehlt.
+env_replace() {  # NEUE_DATEI WEG
+  local have want
+  have=$(grep -c '' "$1") || true
+  want=$(grep -c '' "$ENV_FILE") || true
+  if [[ "$have" =~ ^[0-9]+$ && "$want" =~ ^[0-9]+$ ]] && [ "$have" -ge $(( want - $2 )) ] && mv -f "$1" "$ENV_FILE"; then return 0; fi
+  rm -f "$1"
+  printf '%s\n' "$(T "$ENV_FILE ließ sich nicht vollständig schreiben (Platte voll?): die Datei bleibt unverändert." "$ENV_FILE could not be written completely (disk full?): the file stays unchanged.")" >&2
+  return 1
 }
 
 # Die gesicherte CA in das Volume des Proxys legen; die ausgestellten Zertifikate werden verworfen, damit Caddy sie
@@ -626,6 +665,8 @@ refresh_cli() {
   say "Die CLI des Zielreleases (Signatur geprüft) ist neuer — starte sie." "The target release's CLI (signature verified) is newer — starting it."
   chmod 0700 "$tmp"
   export OPNEXUS_DIR="$PWD"
+  # Die Sperre geht mit: sonst wartete die neue CLI auf diesen Befehl bzw. (in der Subshell von `ha update`) auf den aufrufenden.
+  [ "$PROXY_LOCK_HELD" != 1 ] || export OPNEXUS_LOCK_INHERITED=$$
   if [ "${#REFRESH_ARGS[@]}" = 0 ]; then REFRESH_ARGS=(update "$target"); fi
   exec bash "$tmp" __refreshed "${REFRESH_ARGS[@]}"
 }
@@ -754,6 +795,7 @@ STATE
   # `up` selbst scheitert, sobald das Backend nicht gesund wird (depends_on) —
   # das ist der Fehlerfall, nicht das Ende des Skripts.
   if c up -d --no-build "${targets[@]}" && { phase waiting; wait_healthy; }; then
+    refresh_backup_service
     say "Fertig: läuft jetzt auf $(running_version) (DB-Revision $(db_revision))." "Done: now running on $(running_version) (DB revision $(db_revision))."
     phase done
     return 0
@@ -839,6 +881,7 @@ cmd_rollback() {
   c up -d --no-build "${rb_targets[@]}" || true
   phase waiting
   wait_healthy || die "Nach dem Rollback sind nicht alle Dienste gesund — 'docker compose logs' prüfen." "After the rollback not all services are healthy — check 'docker compose logs'."
+  refresh_backup_service
   say "Fertig: läuft wieder auf $(running_version) (DB-Revision $(db_revision)). OPNEXUS_VERSION in $ENV_FILE ist jetzt fest auf $prev_version gesetzt." "Done: running on $(running_version) again (DB revision $(db_revision)). OPNEXUS_VERSION in $ENV_FILE is now pinned to $prev_version."
   rm -f "$STATE_FILE"
   phase done
@@ -1578,13 +1621,20 @@ ha_sync_ca() {
 ha_webcert_sum() {
   c run --rm --no-deps -T --entrypoint sh proxy -c 'cd /data/opnexus-web 2>/dev/null && [ -s custom.crt ] && [ -s custom.key ] && cat custom.crt custom.key | sha256sum | cut -d" " -f1' </dev/null 2>/dev/null || true
 }
+ha_webcert_snapshot() {  # Zeile 1: Prüfsumme (leer: kein eigenes Zertifikat), danach das Tar in Base64
+  local mine; mine=$(ha_webcert_sum | tail -n1); [[ "$mine" =~ ^[0-9a-f]{64}$ ]] || mine=""
+  printf '%s\n' "$mine"
+  [ -z "$mine" ] || c run --rm --no-deps -T --entrypoint tar proxy -C /data/opnexus-web -cf - custom.crt custom.key </dev/null 2>/dev/null | base64
+}
 ha_sync_webcert() {
-  local mine have
-  mine=$(ha_webcert_sum | tail -n1); [[ "$mine" =~ ^[0-9a-f]{64}$ ]] || mine=""
+  local snap mine blob="" have
+  snap=$(ha_env_locked ha_webcert_snapshot) || return 1
+  mine=${snap%%$'\n'*}
+  [ "$snap" = "$mine" ] || blob=${snap#*$'\n'}
   have=$(ha_peer ha receive web-cert-sum 2>/dev/null | tail -n1 || true); [[ "$have" =~ ^[0-9a-f]{64}$ ]] || have=""
   if [ -n "$mine" ]; then
     [ "$mine" != "$have" ] || return 0
-    c run --rm --no-deps -T --entrypoint tar proxy -C /data/opnexus-web -cf - custom.crt custom.key 2>/dev/null | ha_peer ha receive web-cert "$mine"
+    printf '%s\n' "$blob" | base64 -d | ha_peer ha receive web-cert "$mine"
   elif [ -n "$have" ]; then
     ha_peer ha receive web-cert-clear >/dev/null   # am Primär gibt es kein eigenes Zertifikat (mehr): der Standby soll auch keins behalten
   fi
@@ -1603,7 +1653,11 @@ ha_sync_lines() {
   for p in overlay gui; do [[ ",$(env_get COMPOSE_PROFILES)," == *",$p,"* ]] && keep+=("$p"); done
   local IFS=,; printf 'HA_SYNC_PROFILES=%s\n' "${keep[*]:-}"
 }
-ha_sync_env() { ha_sync_lines | ha_peer ha receive env; }
+ha_sync_env() {
+  local lines
+  lines=$(ha_env_locked ha_sync_lines) || return 1   # gelesen unter der Sperre, gesendet ohne: ein langer Abgleich hält niemanden auf
+  printf '%s\n' "$lines" | ha_peer ha receive env
+}
 
 ha_env_init_check() {  # KEY VALUE — nur für den Agentenweg: strenge Formen, bevor etwas in .env oder die Compose-Datei geht
   local key="$1" value="$2" re=""
@@ -1661,35 +1715,19 @@ cmd_ha_receive() {
            a=$(openssl x509 -in "$tmp/w/custom.crt" -noout -pubkey 2>/dev/null | openssl sha256 2>/dev/null) || a=""
            b=$(openssl pkey -in "$tmp/w/custom.key" -pubout -passin pass: 2>/dev/null | openssl sha256 2>/dev/null) || b=""
            [ -n "$a" ] && [ "$a" = "$b" ] || { rm -rf "$tmp"; die "Zertifikat und Schlüssel passen nicht zusammen." "The certificate and the key do not match."; }
-           tar -C "$tmp/w" -cf - custom.crt custom.key | c run --rm --no-deps -T --entrypoint sh proxy -c \
-             "mkdir -p $CERT_DIR && tar -x -C $CERT_DIR -f - && chmod 600 $CERT_DIR/custom.key && chmod 644 $CERT_DIR/custom.crt" \
-             || { rm -rf "$tmp"; die "Das Zertifikat ließ sich nicht in das Volume des Proxys schreiben." "The certificate could not be written to the proxy's volume."; }
+           ha_env_locked ha_receive_webcert "$tmp"
            rm -rf "$tmp"
-           env_set_literal OPNEXUS_WEB_CERT custom
            # Der Standby betreibt den Proxy: die Einstellung kommt erst nach dem Neuerstellen an.
            if [ -n "$(c ps -q proxy 2>/dev/null)" ]; then c up -d --no-deps proxy >/dev/null 2>&1 || true; fi ;;
     web-cert-clear)
-           c run --rm --no-deps -T --entrypoint sh proxy -c "rm -f $CERT_DIR/custom.crt $CERT_DIR/custom.key" </dev/null >/dev/null 2>&1 || true
-           env_set_literal OPNEXUS_WEB_CERT auto
+           ha_env_locked ha_receive_webcert_clear
            if [ -n "$(c ps -q proxy 2>/dev/null)" ]; then c up -d --no-deps proxy >/dev/null 2>&1 || true; fi ;;
     web-cert-sum) ha_webcert_sum ;;
     ca-sum) cat "$HA_DIR/ca-sum" 2>/dev/null || true ;;
     stamp) [[ "${1:-}" =~ ^[0-9]+$ ]] || die "Zeitstempel ungültig." "Timestamp invalid."; echo "$1" > "$HA_SYNC_FILE" ;;
-    env)   local line key value
-           while IFS= read -r line; do
-             [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
-             key="${BASH_REMATCH[1]}"; value="${BASH_REMATCH[2]}"
-             [[ " $HA_SYNC_KEYS " == *" $key "* ]] || continue   # Knotenspezifisches schreibt nur `ha init`
-             if [ "$key" = HA_SYNC_PROFILES ]; then
-               [[ "$value" =~ ^(|overlay|gui|overlay,gui|gui,overlay)$ ]] || continue
-               local cur kept=() t; cur=$(env_get COMPOSE_PROFILES)
-               for t in ${cur//,/ }; do case "$t" in overlay|gui) ;; *) kept+=("$t") ;; esac; done
-               [ -z "$value" ] || kept+=(${value//,/ })
-               local IFS=,; env_set_literal COMPOSE_PROFILES "${kept[*]:-}"
-               continue
-             fi
-             env_set_literal "$key" "$value"
-           done ;;
+    env)   local line lines=()
+           while IFS= read -r line; do lines+=("$line"); done   # erst alles lesen, dann kurz sperren: eine hängende Übertragung sperrt nichts
+           ha_env_locked ha_receive_env ${lines[@]+"${lines[@]}"} ;;
     ha-ca)  # Zertifikatsdatei der Replikation (PEM, nur Zertifikatszeilen)
            local pem; pem=$(cat)
            [ -n "$pem" ] && ! grep -qvE '^(-----BEGIN CERTIFICATE-----|-----END CERTIFICATE-----|[A-Za-z0-9+/=]+)$' <<<"$pem" \
@@ -1703,24 +1741,68 @@ cmd_ha_receive() {
              if [ "$agent" = 1 ]; then ha_env_init_check "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; fi   # alles prüfen, bevor etwas geschrieben wird
              lines+=("$line")
            done
-           for line in "${lines[@]}"; do
-             [[ "$line" =~ ^([A-Z_]+)=(.*)$ ]]; key="${BASH_REMATCH[1]}"; value="${BASH_REMATCH[2]}"
-             if [ "$agent" = 1 ]; then   # Compose-Dateien bestimmt jeder Knoten selbst; SSH-Angaben gibt es im Agentenweg nicht
-               case "$key" in COMPOSE_FILE|HA_PEER|HA_PEER_DIR|HA_PEER_CLI) continue ;; esac
-             fi
-             if [[ " $HA_STATE_KEYS " == *" $key "* ]]; then ha_state_set "$key" "$value"
-             elif [[ "$key" != HA_* ]]; then env_set_literal "$key" "$value"; fi
-           done
-           if [ "$agent" = 1 ]; then
-             if [ -z "$(ha_state_get HA_VIP_DEV)" ]; then   # die Schnittstelle zum Partner kennt nur dieser Knoten selbst
-               local dev; dev=$(ha_host_exec ip -o -4 route get "$(ha_state_get HA_PEER_IP)" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1)
-               [[ "$dev" =~ $RE_DEV ]] && ha_state_set HA_VIP_DEV "$dev"
-             fi
-             env_set_literal COMPOSE_FILE "$(ha_compose_file_var)"
-             ha_compose_text "$(ha_state_get HA_NODE_IP)" "$(ha_state_get HA_NODE)" "$(ha_state_get HA_PEER_IP)" "$(ha_state_get HA_PEER_PORT)" "$(ha_state_get HA_VIP)" > docker-compose.ha.yml
-           fi ;;
+           ha_env_locked ha_receive_env_init "$agent" ${lines[@]+"${lines[@]}"} ;;
     *) die "Interner Befehl: ha receive data|ca|ca-sum|web-cert|web-cert-sum|web-cert-clear|stamp|env|env-init|ha-ca" "Internal command: ha receive data|ca|ca-sum|web-cert|web-cert-sum|web-cert-clear|stamp|env|env-init|ha-ca" ;;
   esac
+}
+
+# Die schreibenden Teile von `ha receive`, jeweils unter der kurzen Sperre. Die Rolle wird dort noch einmal geprüft: während einer langsamen
+# Übertragung kann dieser Knoten Primär geworden sein.
+ha_receive_guard() { [ "$(ha_role_get)" != primary ] || die "Dieser Knoten ist Primär: er nimmt nichts vom Partner an." "This node is primary: it accepts nothing from the partner."; }
+
+ha_receive_webcert() {  # VERZEICHNIS — darin w/custom.crt und w/custom.key, geprüft
+  ha_receive_guard
+  tar -C "$1/w" -cf - custom.crt custom.key | c run --rm --no-deps -T --entrypoint sh proxy -c \
+    "mkdir -p $CERT_DIR && tar -x -C $CERT_DIR -f - && chmod 600 $CERT_DIR/custom.key && chmod 644 $CERT_DIR/custom.crt" \
+    || { rm -rf "$1"; die "Das Zertifikat ließ sich nicht in das Volume des Proxys schreiben." "The certificate could not be written to the proxy's volume."; }
+  env_set_literal OPNEXUS_WEB_CERT custom
+}
+
+ha_receive_webcert_clear() {
+  ha_receive_guard
+  c run --rm --no-deps -T --entrypoint sh proxy -c "rm -f $CERT_DIR/custom.crt $CERT_DIR/custom.key" </dev/null >/dev/null 2>&1 || true
+  env_set_literal OPNEXUS_WEB_CERT auto
+}
+
+ha_receive_env() {  # ZEILEN…
+  ha_receive_guard
+  local line key value
+  for line in "$@"; do
+    [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
+    key="${BASH_REMATCH[1]}"; value="${BASH_REMATCH[2]}"
+    [[ " $HA_SYNC_KEYS " == *" $key "* ]] || continue   # Knotenspezifisches schreibt nur `ha init`
+    if [ "$key" = HA_SYNC_PROFILES ]; then
+      [[ "$value" =~ ^(|overlay|gui|overlay,gui|gui,overlay)$ ]] || continue
+      local cur kept=() t; cur=$(env_get COMPOSE_PROFILES)
+      for t in ${cur//,/ }; do case "$t" in overlay|gui) ;; *) kept+=("$t") ;; esac; done
+      [ -z "$value" ] || kept+=(${value//,/ })
+      local IFS=,; env_set_literal COMPOSE_PROFILES "${kept[*]:-}"
+      unset IFS
+      continue
+    fi
+    env_set_literal "$key" "$value"
+  done
+}
+
+ha_receive_env_init() {  # AGENT ZEILEN… — schon geprüft
+  local agent="$1" line key value; shift
+  ha_receive_guard
+  for line in "$@"; do
+    [[ "$line" =~ ^([A-Z_]+)=(.*)$ ]]; key="${BASH_REMATCH[1]}"; value="${BASH_REMATCH[2]}"
+    if [ "$agent" = 1 ]; then   # Compose-Dateien bestimmt jeder Knoten selbst; SSH-Angaben gibt es im Agentenweg nicht
+      case "$key" in COMPOSE_FILE|HA_PEER|HA_PEER_DIR|HA_PEER_CLI) continue ;; esac
+    fi
+    if [[ " $HA_STATE_KEYS " == *" $key "* ]]; then ha_state_set "$key" "$value"
+    elif [[ "$key" != HA_* ]]; then env_set_literal "$key" "$value"; fi
+  done
+  if [ "$agent" = 1 ]; then
+    if [ -z "$(ha_state_get HA_VIP_DEV)" ]; then   # die Schnittstelle zum Partner kennt nur dieser Knoten selbst
+      local dev; dev=$(ha_host_exec ip -o -4 route get "$(ha_state_get HA_PEER_IP)" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1)
+      [[ "$dev" =~ $RE_DEV ]] && ha_state_set HA_VIP_DEV "$dev"
+    fi
+    env_set_literal COMPOSE_FILE "$(ha_compose_file_var)"
+    ha_compose_text "$(ha_state_get HA_NODE_IP)" "$(ha_state_get HA_NODE)" "$(ha_state_get HA_PEER_IP)" "$(ha_state_get HA_PEER_PORT)" "$(ha_state_get HA_VIP)" > docker-compose.ha.yml
+  fi
 }
 
 # ── Fencing: am alten Primär alles anhalten und die VIP abgeben (läuft dort, per SSH vom Standby) ──
@@ -2167,7 +2249,7 @@ cmd_ha_prepare() {
   echo
   echo "  $code"
   echo
-  echo "$(T "Auf dem künftigen Primär: ./opnexus ha init --code '<Code>' --vip IP/LÄNGE   (oder in der Oberfläche unter Einstellungen › System)." "On the future primary: ./opnexus ha init --code '<code>' --vip IP/LEN   (or in the UI under Settings › System).")"
+  echo "$(T "Auf dem künftigen Primär: ./opnexus ha init --code '<Code>' --vip IP/LÄNGE   (oder in der Oberfläche unter Einstellungen › Hochverfügbarkeit)." "On the future primary: ./opnexus ha init --code '<code>' --vip IP/LEN   (or in the UI under Settings › High availability).")"
   echo "$(T "Der Port $port dieses Knotens muss vom Primär erreichbar sein (Zugriffslisten)." "Port $port of this node must be reachable from the primary (access lists).")"
 }
 
@@ -2737,6 +2819,1528 @@ cmd_cert() {
   esac
 }
 
+# ── Adressen, Ports und Zertifikatsmodus des Proxys (1.48) ────────────────────
+# `opnexus proxy status|plan|set|confirm|revert`. Speicher bleibt die .env (an der Konsole immer reparierbar). Ablauf: Vorschau, Anwenden,
+# Prüfung von innen und vom Host, bei Aussperrgefahr (Klasse B) Bestätigung von der neuen Adresse, sonst automatische Rücknahme.
+# Der Zustand eines offenen Auftrags ist eine Textdatei (.opnexus-proxy/pending): `revert` braucht weder python noch die Weboberfläche.
+# Werte aus einer Webanfrage landen in .env, Compose und Caddyfile: geprüft wird mit einer Erlaubnisliste im Plan-Kern (unten) UND im
+# Updater; geschrieben wird nur das normalisierte Ergebnis (env_set_literal).
+PROXY_DIR=".opnexus-proxy"
+PROXY_PENDING="$PROXY_DIR/pending"
+PROXY_LAST="$PROXY_DIR/last"
+PROXY_KEYS="OPNEXUS_SITES OPNEXUS_DEFAULT_SNI OPNEXUS_WEB_CERT PROXY_HTTPS_PORT PROXY_HTTP_PORT PROXY_BIND_ADDRESS PROXY_HTTP_BIND_ADDRESS"
+PROXY_WINDOW_DEFAULT=300
+
+# Der Plan-Kern: Prüfen, Normalisieren, Unterschiede, Klasse, Warnungen. Ein Stück Python in dieser Datei, damit Konsole, Updater und
+# Tests mit demselben Code prüfen (python3 des Hosts, sonst im Backend-Container).
+IFS= read -r -d '' PROXY_PY <<'PYCORE' || true
+import hashlib, ipaddress, json, re, sys
+
+KEYS = ["OPNEXUS_SITES", "OPNEXUS_DEFAULT_SNI", "OPNEXUS_WEB_CERT", "PROXY_HTTPS_PORT", "PROXY_HTTP_PORT", "PROXY_BIND_ADDRESS",
+        "PROXY_HTTP_BIND_ADDRESS"]
+NODE_KEYS = [k for k in KEYS if k != "OPNEXUS_WEB_CERT"]
+LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+HOSTNAME = re.compile(r"%s(?:\.%s)*\Z" % (LABEL, LABEL))
+IPV4 = re.compile(r"(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\Z")
+MAX_SITES = 20
+
+
+class Bad(Exception):
+    def __init__(self, code, value=""):
+        Exception.__init__(self, code)
+        self.code, self.value = code, value
+
+
+def shown(value):
+    """A value for a message: no control characters, not endless."""
+    return "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in value)[:80]
+
+
+def ascii_only(value):
+    return all(32 <= ord(ch) < 127 for ch in value)
+
+
+def site(entry):
+    """One address of OPNEXUS_SITES in its normal form: IPv4, [IPv6] or a host name. No scheme, port, path or wildcard."""
+    if not entry or not ascii_only(entry):
+        raise Bad("invalid_address", shown(entry))
+    low = entry.lower()
+    if low.startswith("[") and low.endswith("]") and "%" not in low:
+        try:
+            return "[%s]" % ipaddress.IPv6Address(low[1:-1]).compressed
+        except ValueError:
+            raise Bad("invalid_address", shown(entry))
+    if IPV4.match(low):
+        addr = ipaddress.IPv4Address(low)
+        if addr.is_unspecified or addr.is_multicast or low == "255.255.255.255":
+            raise Bad("invalid_address", shown(entry))
+        return low
+    if len(low) > 253 or not HOSTNAME.match(low) or low.rsplit(".", 1)[-1].isdigit():
+        raise Bad("invalid_address", shown(entry))
+    return low
+
+
+def bare(entry):
+    return entry[1:-1] if entry.startswith("[") and entry.endswith("]") else entry
+
+
+def unquote(value):
+    if value is not None and len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
+
+
+def split_sites(value):
+    return [p.strip() for p in (value or "").split(",") if p.strip()]
+
+
+def port(value):
+    if not re.match(r"[1-9][0-9]{0,4}\Z", value) or int(value) > 65535:
+        raise Bad("invalid_port", shown(value))
+    return int(value)
+
+
+def gui_range(value):
+    m = re.match(r"\s*([0-9]{1,5})(?:-([0-9]{1,5}))?\s*\Z", value or "")
+    if not m:
+        return range(0)
+    lo = int(m.group(1))
+    return range(lo, int(m.group(2) or lo) + 1)
+
+
+def effective(config):
+    """What `docker compose config` gives the proxy, as the same keys as the .env."""
+    proxy = (config.get("services") or {}).get("proxy") or {}
+    env = proxy.get("environment") or {}
+    if isinstance(env, list):
+        env = dict(item.split("=", 1) for item in env if "=" in item)
+    out = {k: str(env[k]) for k in ("OPNEXUS_SITES", "OPNEXUS_DEFAULT_SNI", "OPNEXUS_WEB_CERT") if env.get(k) is not None}
+    for p in proxy.get("ports") or []:
+        if not isinstance(p, dict) or p.get("protocol", "tcp") != "tcp":
+            continue
+        target, published, host_ip = str(p.get("target")), str(p.get("published") or ""), p.get("host_ip") or "0.0.0.0"
+        if target == "443":
+            out["PROXY_HTTPS_PORT"], out["PROXY_BIND_ADDRESS"] = published, host_ip
+        elif target == "80":
+            out["PROXY_HTTP_PORT"], out["PROXY_HTTP_BIND_ADDRESS"] = published, host_ip
+    return out, proxy
+
+
+def with_defaults(env):
+    """The values compose uses for these .env lines (unset or empty: the default of the compose file)."""
+    get = lambda k: unquote(env.get(k)) or ""
+    bind = get("PROXY_BIND_ADDRESS") or "0.0.0.0"
+    return {"OPNEXUS_SITES": get("OPNEXUS_SITES") or "localhost", "OPNEXUS_DEFAULT_SNI": get("OPNEXUS_DEFAULT_SNI") or "localhost",
+            "OPNEXUS_WEB_CERT": get("OPNEXUS_WEB_CERT") or "auto", "PROXY_HTTPS_PORT": get("PROXY_HTTPS_PORT") or "443",
+            "PROXY_HTTP_PORT": get("PROXY_HTTP_PORT") or "80", "PROXY_BIND_ADDRESS": bind,
+            "PROXY_HTTP_BIND_ADDRESS": get("PROXY_HTTP_BIND_ADDRESS") or bind}
+
+
+def same(key, a, b):
+    if key == "OPNEXUS_SITES":
+        return split_sites(a) == split_sites(b)
+    return a == b
+
+
+def fixed_keys(env, config):
+    """Keys whose value the server sets itself (stack variables of Portainer/Synology, a changed compose file): read only."""
+    want, (have, _) = with_defaults(env), effective(config)
+    return [k for k in KEYS if k in have and not same(k, have[k], want[k])]
+
+
+def parse(argv):
+    env, opts, facts = {}, {"add": [], "remove": []}, {}
+    i = 0
+    names = {"--sites": "sites", "--default-sni": "sni", "--cert-mode": "mode", "--https-port": "https", "--http-port": "http",
+             "--bind": "bind", "--http-redirect": "redirect"}
+    while i < len(argv):
+        flag, value = argv[i], argv[i + 1] if i + 1 < len(argv) else None
+        if value is None:
+            raise Bad("missing_value", shown(flag))
+        if flag == "--env":
+            k, _, v = value.partition("=")
+            env[k] = v
+        elif flag == "--fact":
+            k, _, v = value.partition("=")
+            facts[k] = v
+        elif flag == "--add-site":
+            opts["add"].append(value)
+        elif flag == "--remove-site":
+            opts["remove"].append(value)
+        elif flag in names:
+            opts[names[flag]] = value
+        else:
+            raise Bad("unknown_option", shown(flag))
+        i += 2
+    return env, opts, facts
+
+
+def plan(env, opts, facts, config):
+    errors, warnings = [], []
+
+    def fail(code, value=""):
+        errors.append({"code": code, "value": value})
+
+    cur = with_defaults(env)
+    old_sites = split_sites(cur["OPNEXUS_SITES"])
+    target = dict(cur)
+    for name, value in opts.items():   # no control characters anywhere: a trailing newline must not slip through any check
+        for v in (value if isinstance(value, list) else [value]):
+            if not ascii_only(v):
+                raise Bad("invalid_value", shown(v))
+
+    # --- addresses ------------------------------------------------------------------------------------------------------
+    sites = list(old_sites)
+    if "sites" in opts or opts["add"] or opts["remove"]:
+        def accept(raw):
+            raw = raw.strip()
+            if raw in old_sites:   # an entry that is already there stays as it is, even in an older spelling
+                return raw
+            try:
+                return site(raw)
+            except Bad as bad:
+                fail(bad.code, bad.value)
+                return None
+        if "sites" in opts:
+            sites = [s for s in (accept(p) for p in split_sites(opts["sites"])) if s]
+        for raw in opts["add"]:
+            value = accept(raw)
+            if value:
+                sites.append(value)
+        for raw in opts["remove"]:
+            low = raw.strip().lower()
+            hits = [s for s in sites if s.lower() == low or bare(s).lower() == low]
+            if not hits:
+                fail("address_not_listed", shown(raw))
+            sites = [s for s in sites if s not in hits]
+        unique = []
+        for s in sites:
+            if s.lower() not in [u.lower() for u in unique]:
+                unique.append(s)
+        sites = unique
+        if not sites:
+            fail("no_address")
+        if len(sites) > MAX_SITES:
+            fail("too_many_addresses", str(len(sites)))
+        if sites != old_sites:
+            target["OPNEXUS_SITES"] = ", ".join(sites)
+    removed = [s for s in old_sites if s.lower() not in [n.lower() for n in sites]]
+    added = [s for s in sites if s.lower() not in [o.lower() for o in old_sites]]
+
+    # --- default address ------------------------------------------------------------------------------------------------
+    listed = [bare(s).lower() for s in sites]
+    if "sni" in opts:
+        raw = bare(opts["sni"].strip()).lower()
+        if raw in listed:
+            value = bare(sites[listed.index(raw)]).lower()
+            if value != cur["OPNEXUS_DEFAULT_SNI"].lower():
+                target["OPNEXUS_DEFAULT_SNI"] = value
+        else:
+            fail("default_not_listed", shown(opts["sni"]))
+    elif removed and bare(cur["OPNEXUS_DEFAULT_SNI"]).lower() in [bare(s).lower() for s in removed]:
+        fail("default_not_listed", shown(cur["OPNEXUS_DEFAULT_SNI"]))
+
+    # --- certificate mode -----------------------------------------------------------------------------------------------
+    if "mode" in opts:
+        if opts["mode"] not in ("auto", "internal"):
+            fail("invalid_cert_mode", shown(opts["mode"]))
+        elif opts["mode"] != cur["OPNEXUS_WEB_CERT"]:
+            if cur["OPNEXUS_WEB_CERT"] == "custom":
+                fail("custom_certificate_active")
+            else:
+                target["OPNEXUS_WEB_CERT"] = opts["mode"]
+
+    # --- ports, binding, redirect ---------------------------------------------------------------------------------------
+    for name, key in (("https", "PROXY_HTTPS_PORT"), ("http", "PROXY_HTTP_PORT")):
+        if name in opts:
+            try:
+                target[key] = str(port(opts[name]))
+            except Bad as bad:
+                fail(bad.code, bad.value)
+    if "bind" in opts:
+        if IPV4.match(opts["bind"]) and not ipaddress.IPv4Address(opts["bind"]).is_multicast and opts["bind"] != "255.255.255.255":
+            target["PROXY_BIND_ADDRESS"] = opts["bind"]
+        else:
+            fail("invalid_bind", shown(opts["bind"]))
+    redirect_off = cur["PROXY_HTTP_BIND_ADDRESS"] == "127.0.0.1" and cur["PROXY_BIND_ADDRESS"] != "127.0.0.1"
+    if "redirect" in opts:
+        if opts["redirect"] not in ("on", "off"):
+            fail("invalid_redirect", shown(opts["redirect"]))
+        else:
+            redirect_off = opts["redirect"] == "off"
+    own_http = unquote(env.get("PROXY_HTTP_BIND_ADDRESS")) or ""
+    if "redirect" in opts:
+        target["PROXY_HTTP_BIND_ADDRESS"] = "127.0.0.1" if redirect_off else target["PROXY_BIND_ADDRESS"]
+    elif not own_http:
+        target["PROXY_HTTP_BIND_ADDRESS"] = target["PROXY_BIND_ADDRESS"]
+
+    changed = [k for k in KEYS if not same(k, cur[k], target[k])]
+    https_port, http_port = int(target["PROXY_HTTPS_PORT"] or 443), int(target["PROXY_HTTP_PORT"] or 80)
+    ports_changed = [k for k in ("PROXY_HTTPS_PORT", "PROXY_HTTP_PORT") if k in changed]
+    profiles = facts.get("profiles", "").split(",")
+    if ports_changed:
+        if https_port == http_port:
+            fail("ports_equal", str(https_port))
+        slots = gui_range(unquote(env.get("GUI_PORTS")))
+        for key, number in (("PROXY_HTTPS_PORT", https_port), ("PROXY_HTTP_PORT", http_port)):
+            if key in changed and number in slots:
+                fail("port_is_gui_slot", str(number))
+            if key in changed and number == 8445 and "ha" in profiles:
+                fail("port_is_ha_gate", str(number))
+
+    # --- who may change what --------------------------------------------------------------------------------------------
+    role = facts.get("ha_role", "")
+    if changed and role:
+        if role != "primary":
+            fail("ha_standby")
+        elif [k for k in changed if k in NODE_KEYS]:
+            fail("ha_active")
+    fixed = fixed_keys(env, config)
+    for key in changed:
+        if key in fixed or (key == "PROXY_HTTP_BIND_ADDRESS" and "PROXY_BIND_ADDRESS" in fixed):
+            fail("set_by_server", key)
+
+    klass = "A"
+    mode = target["OPNEXUS_WEB_CERT"]
+    if removed or any(k in changed for k in ("PROXY_HTTPS_PORT", "PROXY_HTTP_PORT", "PROXY_BIND_ADDRESS", "PROXY_HTTP_BIND_ADDRESS")) \
+            or ("OPNEXUS_DEFAULT_SNI" in changed and mode == "internal"):
+        klass = "B"
+
+    suffix = "" if https_port == 443 else ":%d" % https_port
+    urls = ["https://%s%s" % (s, suffix) for s in sites if re.match(r"(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)\Z", s)]
+    hosts = ["%s:%d" % (s.lower(), https_port) for s in sites]
+    if changed:
+        if added or removed or "PROXY_HTTPS_PORT" in changed:
+            warnings.append({"code": "new_url", "value": ""})
+        if added or removed:
+            warnings.append({"code": "new_login", "value": ""})
+        if "PROXY_HTTPS_PORT" in changed or "PROXY_BIND_ADDRESS" in changed or "PROXY_HTTP_PORT" in changed:
+            warnings.append({"code": "network_rules", "value": str(https_port)})
+        if target["PROXY_BIND_ADDRESS"] == "127.0.0.1" and "PROXY_BIND_ADDRESS" in changed:
+            warnings.append({"code": "local_only", "value": ""})
+        if "gui" in profiles and ("OPNEXUS_DEFAULT_SNI" in changed or removed):
+            warnings.append({"code": "gui_slots", "value": ""})
+        names = facts.get("cert_names", "")
+        if cur["OPNEXUS_WEB_CERT"] == "custom" and names:
+            covered = [n.strip().split(":", 1) for n in names.split(",") if ":" in n]
+
+            def covers(s):
+                b = bare(s).lower()
+                for kind, value in covered:
+                    v = value.strip().lower()
+                    if v == b or (kind.strip() == "DNS" and v.startswith("*.") and "." in b and b.split(".", 1)[1] == v[2:]):
+                        return True
+                return False
+            missing = [s for s in sites if not covers(s)]
+            if missing:
+                warnings.append({"code": "certificate_not_covering", "value": ", ".join(missing)})
+
+    # --- what gets written --------------------------------------------------------------------------------------------
+    write = {}
+    for key in changed:
+        write[key] = target[key]
+    if "PROXY_HTTP_BIND_ADDRESS" in write:
+        write["PROXY_HTTP_BIND_ADDRESS"] = "127.0.0.1" if redirect_off else ""   # empty: the line goes, compose follows the bind address
+        if write["PROXY_HTTP_BIND_ADDRESS"] == "" and not own_http:
+            del write["PROXY_HTTP_BIND_ADDRESS"]
+    final_sites = None
+    if removed and "OPNEXUS_SITES" in write:   # make before break: old and new addresses until the confirmation
+        final_sites = write["OPNEXUS_SITES"]
+        write["OPNEXUS_SITES"] = ", ".join(sites + removed)
+
+    base = json.dumps([[env.get(k) for k in KEYS], env.get("GUI_PORTS"), profiles, role, {k: target[k] for k in changed}], sort_keys=True)
+    new_binds = []
+    for port_key, bind_key in (("PROXY_HTTPS_PORT", "PROXY_BIND_ADDRESS"), ("PROXY_HTTP_PORT", "PROXY_HTTP_BIND_ADDRESS")):
+        if port_key in changed or bind_key in changed:
+            new_binds.append([target[bind_key], int(target[port_key]), port_key in changed])
+    return {
+        "ok": not errors, "errors": errors, "warnings": warnings, "class": klass, "changed": changed,
+        "diff": [{"key": k, "old": cur[k], "new": target[k]} for k in changed],
+        "target": target, "urls": urls, "hosts": hosts, "write": write, "final_sites": final_sites, "new_binds": new_binds,
+        "plan_id": hashlib.sha256(base.encode()).hexdigest(), "fixed": fixed,
+    }
+
+
+TEXT = {
+    "invalid_address": ("Ungültige Adresse: {v} (erlaubt: IPv4, [IPv6] oder ein Name aus a-z, 0-9, - und .; ohne https://, Port oder Pfad)",
+                        "Invalid address: {v} (allowed: IPv4, [IPv6] or a name of a-z, 0-9, - and .; without https://, port or path)"),
+    "invalid_value": ("Ungültiger Wert: {v}", "Invalid value: {v}"),
+    "no_address": ("Mindestens eine Adresse muss bleiben.", "At least one address has to remain."),
+    "too_many_addresses": ("Höchstens 20 Adressen ({v}).", "At most 20 addresses ({v})."),
+    "address_not_listed": ("{v} steht nicht in der Adressliste.", "{v} is not in the address list."),
+    "default_not_listed": ("Die Standard-Adresse {v} steht nicht in der Adressliste (--default-sni setzen).",
+                           "The default address {v} is not in the address list (set --default-sni)."),
+    "invalid_cert_mode": ("Zertifikatsmodus: auto oder internal ({v}). Ein eigenes Zertifikat: 'opnexus cert install'.",
+                          "Certificate mode: auto or internal ({v}). An own certificate: 'opnexus cert install'."),
+    "custom_certificate_active": ("Ein eigenes Zertifikat ist aktiv: zuerst 'opnexus cert remove'.",
+                                  "An own certificate is active: run 'opnexus cert remove' first."),
+    "invalid_port": ("Ungültiger Port: {v} (1 bis 65535)", "Invalid port: {v} (1 to 65535)"),
+    "invalid_bind": ("Ungültige Bindungsadresse: {v} (eine IPv4-Adresse)", "Invalid bind address: {v} (an IPv4 address)"),
+    "invalid_redirect": ("--http-redirect: on oder off", "--http-redirect: on or off"),
+    "ports_equal": ("HTTPS- und HTTP-Port müssen verschieden sein ({v}).", "HTTPS and HTTP port must differ ({v})."),
+    "port_is_gui_slot": ("Port {v} gehört dem Firewall-Fernzugriff (GUI_PORTS).", "Port {v} belongs to the firewall remote access (GUI_PORTS)."),
+    "port_is_ha_gate": ("Port {v} gehört dem HA-Gate.", "Port {v} belongs to the HA gate."),
+    "ha_standby": ("Dieser Knoten ist nicht der Primär eines HA-Paars: hier wird nichts geändert.",
+                   "This node is not the primary of an HA pair: nothing is changed here."),
+    "ha_active": ("In einem HA-Paar lassen sich Adressen, Ports und Bindung in dieser Version nicht so ändern (nur der Zertifikatsmodus).",
+                  "In an HA pair addresses, ports and binding cannot be changed this way in this version (only the certificate mode)."),
+    "set_by_server": ("{v} wird vom Server festgelegt (Stack-Variable oder angepasste docker-compose.yml) und ist hier nicht änderbar.",
+                      "{v} is set by the server (stack variable or a customised docker-compose.yml) and cannot be changed here."),
+    "missing_value": ("{v} braucht einen Wert.", "{v} needs a value."),
+    "unknown_option": ("Unbekannte Option: {v}", "Unknown option: {v}"),
+    "new_url": ("Neue Adresse: Lesezeichen, Überwachung, API-Skripte und ggf. die Redirect-URI beim IdP anpassen.",
+                "New address: update bookmarks, monitoring, API scripts and, if used, the redirect URI at the IdP."),
+    "new_login": ("Unter einem neuen Namen ist eine neue Anmeldung nötig.", "A new name needs a new sign-in."),
+    "network_rules": ("Firewall-Regeln und Port-Weiterleitungen VOR diesem Rechner für Port {v} prüfen.",
+                      "Check firewall rules and port forwards IN FRONT of this server for port {v}."),
+    "local_only": ("Danach ist OPNexus nur noch von diesem Rechner aus erreichbar.", "Afterwards OPNexus is reachable only from this server."),
+    "gui_slots": ("Die Adressen des Firewall-Fernzugriffs (OPNEXUS_GUI_SITES) werden nicht mit geändert.",
+                  "The addresses of the firewall remote access (OPNEXUS_GUI_SITES) are not changed with it."),
+    "certificate_not_covering": ("Das eigene Zertifikat gilt nicht für: {v}", "The own certificate is not valid for: {v}"),
+}
+
+
+def message(item, lang):
+    text = TEXT.get(item["code"], (item["code"], item["code"]))
+    return text[1 if lang == "en" else 0].replace("{v}", item["value"])
+
+
+def lines(*fields):
+    print("\t".join(str(f).replace("\t", " ").replace("\n", " ") for f in fields))
+
+
+def cmd_plan(lang, argv):
+    config = json.loads(sys.stdin.read() or "{}")
+    try:
+        env, opts, facts = parse(argv)
+        result = plan(env, opts, facts, config)
+    except Bad as bad:
+        result = {"ok": False, "errors": [{"code": bad.code, "value": bad.value}], "warnings": [], "class": "A", "changed": [], "diff": [],
+                  "urls": [], "hosts": [], "write": {}, "final_sites": None, "new_binds": [], "plan_id": "", "target": {}, "fixed": []}
+    status = "refused" if not result["ok"] else ("ok" if result["changed"] else "nochange")
+    lines("status", status)
+    for item in result["errors"]:
+        lines("error", item["code"], message(item, lang))
+    for item in result["warnings"]:
+        lines("warn", item["code"], message(item, lang))
+    for d in result["diff"]:
+        lines("diff", d["key"], "%s -> %s" % (d["old"], d["new"]))
+    lines("class", result["class"])
+    lines("plan_id", result["plan_id"])
+    for key, value in result["write"].items():
+        lines("set", key, value)
+    if result["final_sites"] is not None:
+        lines("final_sites", result["final_sites"])
+    lines("hosts", " ".join(result["hosts"]))
+    for url in result["urls"]:
+        lines("url", url)
+    for ip, number, is_new in result["new_binds"]:
+        lines("bind", ip, number, "new" if is_new else "same")
+    public = {k: v for k, v in result.items() if k not in ("write", "new_binds")}
+    for field in ("errors", "warnings"):
+        public[field] = [dict(item, message=message(item, lang)) for item in result[field]]
+    lines("json", json.dumps(public))
+
+
+def cmd_state(lang, argv):
+    """`proxy status`: the current values, which of them the server sets, and the host's addresses."""
+    config = json.loads(sys.stdin.read() or "{}")
+    env, _, facts = parse(argv)
+    cur = with_defaults(env)
+    addresses = []
+    for part in facts.get("addresses", "").split():
+        if IPV4.match(part) and not part.startswith("127.") and part not in addresses:
+            addresses.append(part)
+    print(json.dumps({
+        "sites": split_sites(cur["OPNEXUS_SITES"]), "default_sni": cur["OPNEXUS_DEFAULT_SNI"], "cert_mode": cur["OPNEXUS_WEB_CERT"],
+        "https_port": int(cur["PROXY_HTTPS_PORT"]) if cur["PROXY_HTTPS_PORT"].isdigit() else None,
+        "http_port": int(cur["PROXY_HTTP_PORT"]) if cur["PROXY_HTTP_PORT"].isdigit() else None,
+        "bind": cur["PROXY_BIND_ADDRESS"],
+        "http_redirect": not (cur["PROXY_HTTP_BIND_ADDRESS"] == "127.0.0.1" and cur["PROXY_BIND_ADDRESS"] != "127.0.0.1"),
+        "fixed_by_server": fixed_keys(env, config), "host_addresses": addresses, "ha_role": facts.get("ha_role") or None,
+        "rootless": facts.get("rootless") == "1",
+    }))
+
+
+def cmd_published(lang, argv):
+    """H2: does `docker inspect` show exactly the wanted port mappings? argv: https-bind https-port http-bind http-port"""
+    ports = json.loads(sys.stdin.read() or "{}") or {}
+
+    def ok(container_port, ip, number):
+        found = ports.get(container_port) or []
+        hits = [f for f in found if str(f.get("HostPort")) == number]
+        if ip == "0.0.0.0":
+            return bool(hits) and any(f.get("HostIp") in ("0.0.0.0", "", "::") for f in hits)
+        return len(hits) == len(found) and bool(hits) and all(f.get("HostIp") == ip for f in hits)
+    sys.exit(0 if ok("443/tcp", argv[0], argv[1]) and ok("80/tcp", argv[2], argv[3]) else 1)
+
+
+def cmd_taken(lang, argv):
+    """Ports other containers publish. argv: id of the own proxy, then `ip port` pairs; stdin: `docker ps` as `ID|Ports`."""
+    own, pairs = argv[0], list(zip(argv[1::2], argv[2::2]))
+    for line in sys.stdin.read().splitlines():
+        ident, _, published = line.partition("|")
+        if own and (own.startswith(ident) or ident.startswith(own)):
+            continue
+        for part in published.split(","):
+            m = re.match(r"\s*(\[?[0-9a-fA-F:.]*?\]?):([0-9]+)(?:-([0-9]+))?->[^/]*/tcp\s*\Z", part)
+            if not m:
+                continue
+            host_ip, lo, hi = m.group(1).strip("[]"), int(m.group(2)), int(m.group(3) or m.group(2))
+            for ip, number in pairs:
+                if lo <= int(number) <= hi and (host_ip in ("0.0.0.0", "::", "") or ip == "0.0.0.0" or ip == host_ip):
+                    print(number)
+
+
+def cmd_refuse(lang, argv):
+    """A plan that passed the core but failed a check on the system: the same JSON with `ok: false`."""
+    result = json.loads(sys.stdin.read())
+    result["ok"] = False
+    result["errors"] = [{"code": argv[0], "value": "", "message": argv[1]}]
+    print(json.dumps(result))
+
+
+def cmd_compose(lang, argv):
+    """From `docker compose config --format json`: proxy image and its environment (for `caddy validate`)."""
+    config = json.loads(sys.stdin.read() or "{}")
+    have, proxy = effective(config)
+    env = proxy.get("environment") or {}
+    lines("image", proxy.get("image", ""))
+    for key, value in env.items():
+        lines("env", "%s=%s" % (key, value))
+    for key, value in have.items():
+        lines("have", key, value)
+
+
+if __name__ == "__main__":
+    mode, language = sys.argv[1], sys.argv[2]
+    {"plan": cmd_plan, "state": cmd_state, "published": cmd_published, "taken": cmd_taken, "compose": cmd_compose,
+     "refuse": cmd_refuse}[mode](language, sys.argv[3:])
+PYCORE
+
+# Ein TCP-Test im Netz des Hosts: ist der Port an dieser Adresse frei, liegt die Adresse an? Argumente: ip port ...
+PROXY_PY_BIND='
+import errno, socket, sys
+for ip, port in zip(sys.argv[1::2], sys.argv[2::2]):
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind((ip, int(port)))
+    except OSError as e:
+        if e.errno == errno.EADDRINUSE: print("busy", ip, port)
+        elif e.errno == errno.EADDRNOTAVAIL: print("noaddr", ip, port)
+    finally:
+        s.close()
+'
+# H4: Erreichbarkeit vom Host aus. Argumente: https-ip https-port sni host-kopf http-ip http-port. Es zählt nur die Antwort, nicht das Zertifikat
+# (das prüft H3 im Container).
+PROXY_PY_HOST='
+import http.client, socket, ssl, sys
+ip, port, sni, host, hip, hport = sys.argv[1:7]
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+def ask(sock, path):
+    sock.sendall(("GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n" % (path, host)).encode())
+    r = http.client.HTTPResponse(sock); r.begin(); return r
+with socket.create_connection((ip, int(port)), 8) as raw, ctx.wrap_socket(raw, server_hostname=sni) as tls:
+    r = ask(tls, "/api/health")
+    if r.status != 200: sys.exit("https %d" % r.status)
+with socket.create_connection((hip, int(hport)), 8) as plain:
+    host = host.rsplit(":", 1)[0] if host.rsplit(":", 1)[-1].isdigit() else host
+    r = ask(plain, "/")
+    want = "https://" + host + ("" if port == "443" else ":" + port) + "/"
+    if r.status not in (301, 308) or r.getheader("Location", "").lower() != want.lower(): sys.exit("http %d %s" % (r.status, r.getheader("Location")))
+'
+
+# H3 im Proxy-Container: Argumente Zertifikatsmodus und Adressen. Jede muss über SNI/Host /api/health mit 200 beantworten und (auto) vom
+# Zertifikat gedeckt sein. Nur Argumente, keine Adresse wird in den Befehlstext eingesetzt.
+PROXY_SH_PROBE='mode=$1; shift
+for n in "$@"; do
+  b=${n#\[}; b=${b%\]}
+  case "$b" in *:*) sni=-noservername; chk=-checkip ;; *[!0-9.]*) sni="-servername $b"; chk=-checkhost ;; *) sni=-noservername; chk=-checkip ;; esac
+  line=$(printf "GET /api/health HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n" "$n" | timeout 8 openssl s_client -quiet -ign_eof -connect 127.0.0.1:443 $sni 2>/dev/null | head -n1)
+  case "$line" in *" 200"*) ;; *) echo "http $n"; exit 1 ;; esac
+  if [ "$mode" = auto ]; then
+    v=$(echo | timeout 8 openssl s_client -connect 127.0.0.1:443 $sni 2>/dev/null | openssl x509 -noout $chk "$b" 2>/dev/null)
+    case "$v" in *"does match"*) ;; *) echo "cert $n"; exit 1 ;; esac
+  fi
+done'
+
+proxy_python() { command -v python3 >/dev/null 2>&1; }
+# Den Plan-Kern ausführen: proxy_py MODUS ARGUMENTE… (stdin geht durch).
+proxy_py() {
+  if proxy_python; then python3 -I -c "$PROXY_PY" "$1" "$CLI_LANG" "${@:2}"
+  else c run --rm --no-deps -T --entrypoint python backend -I -c "$PROXY_PY" "$1" "$CLI_LANG" "${@:2}"; fi
+}
+
+# Python im Netz des Hosts (im Updater-Container: Hilfscontainer mit dessen Image). proxy_host_py SKRIPT ARGUMENTE…
+proxy_host_py() {
+  local script="$1"; shift
+  if [ -z "${OPNEXUS_UPDATER:-}" ]; then
+    local py="${OPNEXUS_PROXY_HOST_PYTHON:-python3}"   # Variable nur für die Tests
+    command -v "$py" >/dev/null 2>&1 || return 100; "$py" -I -c "$script" "$@"; return
+  fi
+  local image; image=$(docker inspect "${HOSTNAME:-$(hostname)}" --format '{{.Config.Image}}' 2>/dev/null) || return 100
+  [ -n "$image" ] || return 100
+  docker run --rm --network host --cap-drop ALL --cap-add NET_BIND_SERVICE --entrypoint python3 "$image" -I -c "$script" "$@"
+}
+
+proxy_rootless() { docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; }
+
+proxy_host_addresses() {  # IPv4-Adressen des Hosts, ohne Docker-Brücken
+  ha_host_exec ip -o -4 addr show 2>/dev/null | awk '$2 !~ /^(docker|br-|veth)/ {sub(/\/.*/, "", $4); print $4}' | tr '\n' ' ' || true
+}
+
+# Dateien, die der Updater-Container (root) schreibt, gehören weiter dem Besitzer des Verzeichnisses: sonst käme der Betreiber an der Konsole
+# nicht mehr an sie heran.
+proxy_keep_owner() {  # DATEI [VORBILD]
+  local owner; owner=$(stat -c %u:%g "${2:-.}" 2>/dev/null) || return 0
+  [ "$(id -u)" != 0 ] || chown "$owner" "$1" 2>/dev/null || true
+}
+
+env_unset() {
+  local owner tmp gone rc=0
+  owner=$(stat -c %u:%g "$ENV_FILE" 2>/dev/null || true)
+  gone=$(grep -c "^$1=" "$ENV_FILE") || rc=$?
+  [ "$rc" != 1 ] || return 0   # die Zeile gibt es nicht
+  [ "$rc" = 0 ] || return 1
+  tmp=$(mktemp "$ENV_FILE.XXXXXX") || return 1
+  chmod 600 "$tmp" || { rm -f "$tmp"; return 1; }
+  rc=0; grep -v "^$1=" "$ENV_FILE" > "$tmp" || rc=$?   # 1: es bleibt keine Zeile übrig
+  [ "$rc" -le 1 ] || { rm -f "$tmp"; return 1; }
+  env_replace "$tmp" "$gone" || return 1
+  [ "$(id -u)" != 0 ] || [ -z "$owner" ] || chown "$owner" "$ENV_FILE" 2>/dev/null || true
+}
+
+# Schreibt einen Wert in die .env (leer: Zeile entfernen) und behält den Besitzer der Datei.
+proxy_env_write() {  # KEY WERT UNSET(1)
+  if [ "${3:-0}" = 1 ]; then env_unset "$1"; return; fi
+  local owner; owner=$(stat -c %u:%g "$ENV_FILE" 2>/dev/null || true)
+  env_set_literal "$1" "$2" || return 1
+  [ "$(id -u)" != 0 ] || [ -z "$owner" ] || chown "$owner" "$ENV_FILE" 2>/dev/null || true
+}
+
+proxy_dir_ready() {
+  if [ ! -d "$PROXY_DIR" ]; then mkdir -p "$PROXY_DIR" 2>/dev/null || return 1; chmod 700 "$PROXY_DIR"; proxy_keep_owner "$PROXY_DIR"; fi
+  [ -w "$PROXY_DIR" ]
+}
+
+# Eine Sperre für alles, was .env oder Proxy umbaut (Proxy-Änderung, Update, Zertifikat, HA). flock wirkt auch zwischen Host und
+# Updater-Container (dieselbe Datei). Ohne flock: ein Verzeichnis mit der PID des Besitzers, nach 30 Minuten gilt es als verwaist.
+PROXY_LOCK_HELD=0
+# Von refresh_cli: die PID, unter der die Sperre schon gehalten wird (gilt nur für diesen Prozess, nicht für seine Kinder).
+LOCK_INHERITED="${OPNEXUS_LOCK_INHERITED:-}"; unset OPNEXUS_LOCK_INHERITED
+LOCK_DIRS=()
+LOCK_GUARDS=()   # je Deskriptor: Wächterprozess
+LOCK_OWNERS=()   # je Deskriptor: wer gesperrt hat
+lock_dirs_drop() { local d; for d in ${LOCK_DIRS[@]+"${LOCK_DIRS[@]}"}; do rm -f "$d/pid"; rmdir "$d" 2>/dev/null || true; done; LOCK_DIRS=(); }
+# Eine flock-Sperre hängt am offenen Deskriptor, und den erben auch Kindprozesse und Subshells: wird dieser Befehl hart beendet, hielte
+# ein hängendes `docker` oder `ssh` sie weiter. Darum gibt ein kleiner Wächter sie frei, sobald dieser Prozess weg ist.
+lock_guard() {  # FD
+  local me=$BASHPID
+  ( while kill -0 "$me" 2>/dev/null; do sleep 0.5; done; flock -u "$1" ) </dev/null >/dev/null 2>&1 &
+  LOCK_GUARDS[$1]=$!
+  LOCK_OWNERS[$1]=$me
+  trap lock_release_all EXIT
+}
+lock_fd_release() {  # FD — nur, was dieser Prozess selbst gesperrt hat
+  [ "${LOCK_OWNERS[$1]:-}" = "$BASHPID" ] || return 0
+  flock -u "$1" 2>/dev/null || true
+  kill "${LOCK_GUARDS[$1]}" 2>/dev/null || true
+  wait "${LOCK_GUARDS[$1]}" 2>/dev/null || true
+  unset "LOCK_GUARDS[$1]" "LOCK_OWNERS[$1]"
+}
+lock_release_all() { lock_fd_release 8; lock_fd_release 7; lock_dirs_drop; }
+lock_dir_stale() {  # VERZEICHNIS — älter als 30 Minuten (stat von GNU/busybox, sonst BSD/macOS)
+  local m; m=$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || true)
+  [[ "$m" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - m )) -gt 1800 ]
+}
+lock_dir_take() {  # VERZEICHNIS FRIST(SECONDS)
+  local d="$1" holder
+  until mkdir "$d" 2>/dev/null; do
+    holder=$(cat "$d/pid" 2>/dev/null || true)
+    [ "$holder" != "$$" ] || break   # die eigene von vor dem exec (refresh_cli): die PID bleibt
+    [ -z "$holder" ] || [ "$holder" != "$LOCK_INHERITED" ] || return 0   # die des aufrufenden Befehls (`ha update`): er gibt sie frei
+    if lock_dir_stale "$d"; then rm -f "$d/pid"; rmdir "$d" 2>/dev/null && continue; fi
+    [ "$SECONDS" -lt "$2" ] || return 1
+    sleep 1
+  done
+  echo "$$" > "$d/pid" || { rmdir "$d" 2>/dev/null || true; return 1; }
+  LOCK_DIRS+=("$d")
+  trap lock_release_all EXIT
+}
+
+# Die Sperre selbst. Hält dieser Befehl sie schon (auch in einer Subshell), ist nichts zu tun.
+proxy_lock_take() {  # SEKUNDEN
+  [ "$PROXY_LOCK_HELD" != 1 ] || return 0
+  proxy_dir_ready || return 1
+  local deadline=$((SECONDS + ${1:-0}))
+  if command -v flock >/dev/null 2>&1; then
+    # Geerbter Deskriptor (refresh_cli): dieselbe offene Datei, die Sperre gilt schon und wird vom Halter freigegeben.
+    if [ -n "$LOCK_INHERITED" ] && flock -n 8 2>/dev/null; then PROXY_LOCK_HELD=1; return 0; fi
+    exec 8>>"$PROXY_DIR/lock"
+    proxy_keep_owner "$PROXY_DIR/lock"
+    until flock -n 8 2>/dev/null; do [ "$SECONDS" -lt "$deadline" ] || { exec 8>&-; return 1; }; sleep 1; done
+    lock_guard 8
+  else
+    lock_dir_take "$PROXY_DIR/lock.d" "$deadline" || return 1
+  fi
+  PROXY_LOCK_HELD=1
+}
+proxy_unlock() {
+  [ "$PROXY_LOCK_HELD" = 1 ] || return 0
+  if command -v flock >/dev/null 2>&1; then lock_fd_release 8; exec 8>&-
+  else
+    rm -f "$PROXY_DIR/lock.d/pid"; rmdir "$PROXY_DIR/lock.d" 2>/dev/null || true
+    local d keep=()
+    for d in ${LOCK_DIRS[@]+"${LOCK_DIRS[@]}"}; do [ "$d" = "$PROXY_DIR/lock.d" ] || keep+=("$d"); done
+    LOCK_DIRS=(${keep[@]+"${keep[@]}"})
+  fi
+  PROXY_LOCK_HELD=0
+}
+
+# `ha switch` kann die Sperre nicht halten: der neue Primär schreibt beim ersten Abgleich hierher zurück (`ha receive env`). Stattdessen
+# hält er eine zweite, die alle anderen Änderungen abweist, den Abgleich aber durchlässt.
+switch_lock() {
+  if command -v flock >/dev/null 2>&1; then
+    exec 7>>"$PROXY_DIR/switch.lock"
+    proxy_keep_owner "$PROXY_DIR/switch.lock"
+    flock -n 7 2>/dev/null || return 1
+    lock_guard 7
+  else
+    lock_dir_take "$PROXY_DIR/switch.d" "$SECONDS"
+  fi
+}
+switch_running() {
+  if command -v flock >/dev/null 2>&1; then
+    [ -r "$PROXY_DIR/switch.lock" ] || return 1
+    ! ( exec 7<"$PROXY_DIR/switch.lock"; flock -n 7 ) 2>/dev/null
+  else
+    [ -d "$PROXY_DIR/switch.d" ] && ! lock_dir_stale "$PROXY_DIR/switch.d"
+  fi
+}
+# Für alles, was ändert: die Sperre, und kein laufender Wechsel.
+proxy_lock() {  # SEKUNDEN
+  proxy_lock_take "${1:-0}" || return 1
+  if switch_running; then proxy_unlock; return 1; fi
+}
+
+# Nichts Vorläufiges offen: eine überfällige Änderung wird zuerst zurückgenommen (Konsole ohne Updater: nach einem Neustart läuft
+# kein Wächter mehr, sonst bliebe alles gesperrt).
+proxy_no_pending() {
+  local had=$PROXY_LOCK_HELD
+  if ! proxy_expire; then die "Die überfällige Änderung ließ sich nicht sauber zurücknehmen (Meldung oben). Prüfen, dann den Befehl wiederholen." "The overdue change could not be reverted cleanly (message above). Check, then run the command again."; fi
+  [ "$had" = 1 ] || proxy_unlock
+  [ ! -f "$PROXY_PENDING" ] || die "Eine Änderung an Adressen oder Ports wartet auf Bestätigung oder läuft gerade ('opnexus proxy status'). Erst 'opnexus proxy confirm' oder 'opnexus proxy revert'." "A change of addresses or ports is waiting for confirmation or running ('opnexus proxy status'). Run 'opnexus proxy confirm' or 'opnexus proxy revert' first."
+}
+
+# Vor allem, was .env oder Proxy umbaut: abgelehnt, solange eine Proxy-Änderung offen ist, sonst würde es die Rücknahme überschreiben oder
+# vorläufige Werte weitertragen. Die Sperre bleibt bis zum Ende des Befehls.
+proxy_guard() {
+  proxy_no_pending
+  if proxy_dir_ready; then proxy_lock "${OPNEXUS_PROXY_LOCK_WAIT:-30}" || die "Eine andere Änderung an dieser Installation läuft noch." "Another change to this installation is still running."; fi
+  [ ! -f "$PROXY_PENDING" ] || die "Eine Änderung an Adressen oder Ports wartet auf Bestätigung oder läuft gerade ('opnexus proxy status')." "A change of addresses or ports is waiting for confirmation or running ('opnexus proxy status')."
+}
+
+# `ha promote` ist die Notfall-Übernahme: ein hängender Befehl auf diesem Knoten darf sie nicht aufhalten.
+proxy_guard_promote() {
+  if proxy_dir_ready && ! proxy_lock "${OPNEXUS_PROXY_LOCK_WAIT:-10}"; then
+    say "ACHTUNG: eine andere Änderung an dieser Installation läuft noch (oder hängt). Die Übernahme geht trotzdem weiter." "WARNING: another change to this installation is still running (or hanging). The takeover continues anyway."
+  fi
+  [ ! -f "$PROXY_PENDING" ] || say "ACHTUNG: eine Änderung an Adressen oder Ports ist offen ('opnexus proxy status')." "WARNING: a change of addresses or ports is still open ('opnexus proxy status')."
+}
+
+proxy_guard_switch() {
+  proxy_guard
+  proxy_dir_ready || return 0
+  switch_lock || die "Ein anderer Wechsel läuft noch." "Another switch is still running."
+  proxy_unlock
+}
+
+# Kurz sperren, BEFEHL ausführen, freigeben: für `ha sync` (liest, was zum Partner geht) und `ha receive` (schreibt die .env).
+ha_env_locked() {  # BEFEHL ARGUMENTE…
+  local had=$PROXY_LOCK_HELD rc
+  if proxy_dir_ready; then proxy_lock_take "${OPNEXUS_PROXY_LOCK_WAIT:-30}" || die "Eine andere Änderung an dieser Installation läuft noch." "Another change to this installation is still running."; fi
+  [ ! -f "$PROXY_PENDING" ] || die "Eine Änderung an Adressen oder Ports wartet auf Bestätigung oder läuft gerade ('opnexus proxy status')." "A change of addresses or ports is waiting for confirmation or running ('opnexus proxy status')."
+  "$@"   # ohne `||`: sonst gälte set -e darin nicht
+  rc=$?
+  [ "$had" = 1 ] || proxy_unlock
+  return "$rc"
+}
+
+# Zustandsdateien sind Text (key=value), werden gelesen, nie ausgeführt.
+proxy_state_get() { { sed -n "s/^$2=//p" "$1" 2>/dev/null || true; } | head -n1; }   # DATEI SCHLÜSSEL
+proxy_state_put() {  # DATEI SCHLÜSSEL WERT — ersetzt die Datei in einem Zug
+  local tmp; tmp=$(mktemp "$PROXY_DIR/state.XXXXXX") && chmod 600 "$tmp"
+  local rc=0
+  if [ -f "$1" ]; then grep -v "^$2=" "$1" > "$tmp" || rc=$?; fi
+  [ "$rc" -le 1 ] && printf '%s=%s\n' "$2" "$3" >> "$tmp" || { rm -f "$tmp"; return 1; }
+  proxy_keep_owner "$tmp"; mv -f "$tmp" "$1"
+}
+
+proxy_env_args() {  # füllt PROXY_ARGS mit den aktuellen .env-Zeilen für den Plan-Kern
+  local key
+  PROXY_ARGS=()
+  for key in $PROXY_KEYS GUI_PORTS; do
+    if grep -q "^$key=" "$ENV_FILE"; then PROXY_ARGS+=(--env "$key=$(env_get "$key")"); fi
+  done
+}
+
+proxy_compose_json() { c config --format json 2>/dev/null </dev/null || true; }
+
+proxy_profiles() { printf '%s' "${COMPOSE_PROFILES:-$(env_get COMPOSE_PROFILES)}"; }
+
+# Plan berechnen: Ergebnis in PROXY_PLAN (Tab-Zeilen). Argumente: die Optionen der Kommandozeile.
+proxy_compute() {
+  proxy_env_args
+  PROXY_ARGS+=(--fact "ha_role=$(ha_role_get)" --fact "profiles=$(proxy_profiles)")
+  if [ "$(env_get OPNEXUS_WEB_CERT)" = custom ] && command -v openssl >/dev/null 2>&1; then
+    local info; info=$(cert_served_info)
+    if [ -n "$info" ]; then cert_parse_info "$info"; PROXY_ARGS+=(--fact "cert_names=$(IFS=,; echo "${CERT_NAMES[*]:-}")"); fi
+  fi
+  PROXY_PLAN=$(proxy_compose_json | proxy_py plan "${PROXY_ARGS[@]}" "$@") || die "Der Plan ließ sich nicht berechnen (weder python3 noch der Backend-Container)." "The plan could not be computed (neither python3 nor the backend container)."
+}
+proxy_plan_get() { sed -n "s/^$1\t//p" <<<"$PROXY_PLAN" | head -n1; }
+
+# Prüfungen am System, bevor etwas geschrieben wird (Ports frei, Adresse vorhanden, Rootless-Grenze, Caddy akzeptiert die Werte).
+# Ausgabe einer Ablehnung: "CODE|Text" in PROXY_REFUSAL, Rückgabe 1.
+proxy_preflight() {
+  PROXY_REFUSAL=""
+  local ip number kind own cur_ports="" pairs=() new_pairs=() line out
+  own=$(c ps -q proxy 2>/dev/null | head -n1 || true)
+  if [ -n "$own" ]; then cur_ports=" $(env_get PROXY_HTTPS_PORT) $(env_get PROXY_HTTP_PORT) "; [ -n "$(env_get PROXY_HTTPS_PORT)" ] || cur_ports+="443 "; [ -n "$(env_get PROXY_HTTP_PORT)" ] || cur_ports+="80 "; fi
+  while IFS=$'\t' read -r _ ip number kind; do
+    [ -n "$ip" ] || continue
+    pairs+=("$ip" "$number")
+    [[ "$cur_ports" == *" $number "* ]] || new_pairs+=("$ip" "$number")
+    if [ "$number" -lt 1024 ] && proxy_rootless; then
+      local start; start=$(cat "${OPNEXUS_UNPRIV_PORT_FILE:-/proc/sys/net/ipv4/ip_unprivileged_port_start}" 2>/dev/null || echo 1024)
+      [ "$number" -ge "$start" ] || { PROXY_REFUSAL="rootless_port|$(T "Rootless Docker darf Port $number nicht belegen (unterste erlaubte Nummer: $start; sysctl net.ipv4.ip_unprivileged_port_start)." "Rootless Docker cannot use port $number (lowest allowed: $start; sysctl net.ipv4.ip_unprivileged_port_start).")"; return 1; }
+    fi
+  done < <(grep '^bind' <<<"$PROXY_PLAN" || true)
+  if [ "${#pairs[@]}" -gt 0 ]; then
+    out=$(docker ps --format '{{.ID}}|{{.Ports}}' 2>/dev/null | proxy_py taken "$own" "${pairs[@]}" | head -n1 || true)
+    [ -z "$out" ] || { PROXY_REFUSAL="port_in_use|$(T "Port $out ist schon von einem anderen Container belegt." "Port $out is already used by another container.")"; return 1; }
+    local ips=() i
+    # Adressen ohne neuen Port: nur prüfen, ob es sie gibt (Port 0 belegt nichts).
+    for ((i = 0; i < ${#pairs[@]}; i += 2)); do ips+=("${pairs[$i]}" 0); done
+    out=$(proxy_host_py "$PROXY_PY_BIND" "${ips[@]}" ${new_pairs[@]+"${new_pairs[@]}"} 2>/dev/null) || true
+    while read -r kind ip number; do
+      case "$kind" in
+        busy) PROXY_REFUSAL="port_in_use|$(T "Port $number ist an $ip schon belegt." "Port $number is already in use on $ip.")"; return 1 ;;
+        noaddr) PROXY_REFUSAL="bind_not_present|$(T "Die Adresse $ip liegt an diesem Server nicht an." "The address $ip is not configured on this server.")"; return 1 ;;
+      esac
+    done <<<"$out"
+  fi
+  # Die Zielwerte so, wie Compose sie dem Proxy gibt; dann müssen sie auch ankommen und Caddy muss sie annehmen.
+  local cfg key value
+  cfg=$(
+    while IFS=$'\t' read -r _ key value; do export "$key=$value"; done < <(grep '^set' <<<"$PROXY_PLAN" || true)
+    proxy_compose_json
+  )
+  out=$(printf '%s' "$cfg" | proxy_py compose) || return 0
+  while IFS=$'\t' read -r _ key value; do
+    local have; have=$(sed -n "s/^have\t$key\t//p" <<<"$out" | head -n1)
+    [ -n "$value" ] || continue
+    if [ -n "$have" ] && [ "$have" != "$value" ]; then
+      PROXY_REFUSAL="compose_ignores|$(T "Die docker-compose.yml dieser Installation reicht $key nicht weiter (angepasste oder alte Datei)." "This installation's docker-compose.yml does not pass $key on (customised or old file).")"; return 1
+    fi
+    if [ -z "$have" ] && [ "$key" = PROXY_HTTP_BIND_ADDRESS ]; then
+      PROXY_REFUSAL="compose_ignores|$(T "Die docker-compose.yml dieser Installation kennt PROXY_HTTP_BIND_ADDRESS nicht." "This installation's docker-compose.yml does not know PROXY_HTTP_BIND_ADDRESS.")"; return 1
+    fi
+  done < <(grep '^set' <<<"$PROXY_PLAN" || true)
+  local image args=()
+  image=$(sed -n 's/^image\t//p' <<<"$out" | head -n1)
+  while IFS= read -r line; do args+=(-e "$line"); done < <(sed -n 's/^env\t//p' <<<"$out")
+  if [ -n "$image" ] && ! docker run --rm "${args[@]}" "$image" caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 </dev/null; then
+    PROXY_REFUSAL="proxy_config_invalid|$(T "Caddy lehnt die neuen Werte ab, nichts wurde verändert." "Caddy rejects the new values, nothing was changed.")"; return 1
+  fi
+  return 0
+}
+
+# ── Gesundheit (H1–H4) ─────────────────────────────────────────────────────
+proxy_probe_names() {  # die Adressen der .env, die ohne Schema und Port geschrieben sind (sonst lauscht Caddy anders)
+  local sites p; sites=$(env_get OPNEXUS_SITES); sites="${sites%\"}"; sites="${sites#\"}"; sites="${sites:-localhost}"
+  local parts=(); IFS=',' read -ra parts <<<"$sites"
+  for p in "${parts[@]}"; do
+    p="${p#"${p%%[![:space:]]*}"}"; p="${p%"${p##*[![:space:]]}"}"
+    [[ "$p" =~ ^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)$ ]] && printf '%s\n' "$p"
+  done
+  return 0
+}
+
+proxy_value() {  # KEY STANDARD — der Wert, den Compose aus der .env nimmt
+  local v; v=$(env_get "$1"); v="${v%\"}"; v="${v#\"}"; printf '%s' "${v:-$2}"
+}
+
+# Einmal prüfen. Setzt PROXY_PROBE_FAIL (H1..H4) und Rückgabe 1.
+proxy_probe_once() {
+  local id state restarts started now stable="${OPNEXUS_PROXY_STABLE:-10}"
+  id=$(c ps -a -q proxy 2>/dev/null | head -n1 || true)
+  [ -n "$id" ] || { PROXY_PROBE_FAIL="H1 $(T "kein Proxy-Container" "no proxy container")"; return 1; }
+  read -r state restarts started <<<"$(docker inspect -f '{{.State.Status}} {{.RestartCount}} {{.State.StartedAt}}' "$id" 2>/dev/null || true)"
+  [ "$state" = running ] || { PROXY_PROBE_FAIL="H1 $(T "Proxy läuft nicht ($state)" "proxy is not running ($state)")"; return 1; }
+  [ "$restarts" = 0 ] || { PROXY_PROBE_FAIL="H1 $(T "Proxy startet wiederholt neu" "proxy keeps restarting")"; return 1; }
+  now=$(date +%s)
+  if [ $(( now - $(date -d "$started" +%s 2>/dev/null || date -D '%Y-%m-%dT%H:%M:%S' -u -d "${started%.*}" +%s 2>/dev/null || echo 0) )) -lt "$stable" ]; then PROXY_PROBE_FAIL="H1 $(T "noch zu frisch gestartet" "started too recently")"; return 1; fi
+  local bind hbind https http
+  bind=$(proxy_value PROXY_BIND_ADDRESS 0.0.0.0); hbind=$(proxy_value PROXY_HTTP_BIND_ADDRESS "$bind")
+  https=$(proxy_value PROXY_HTTPS_PORT 443); http=$(proxy_value PROXY_HTTP_PORT 80)
+  docker inspect -f '{{json .NetworkSettings.Ports}}' "$id" 2>/dev/null | proxy_py published "$bind" "$https" "$hbind" "$http" \
+    || { PROXY_PROBE_FAIL="H2 $(T "die veröffentlichten Ports entsprechen nicht dem Ziel" "the published ports are not the wanted ones")"; return 1; }
+  local names=() out mode; mapfile -t names < <(proxy_probe_names)
+  mode=$(proxy_value OPNEXUS_WEB_CERT auto)
+  if [ "${#names[@]}" -gt 0 ]; then
+    out=$(c exec -T proxy sh -c "$PROXY_SH_PROBE" sh "$mode" "${names[@]}" </dev/null 2>/dev/null) \
+      || { PROXY_PROBE_FAIL="H3 $(T "eine Adresse antwortet im Proxy nicht richtig" "an address does not answer correctly inside the proxy")${out:+ ($out)}"; return 1; }
+  fi
+  PROXY_H4_SKIPPED=""
+  if proxy_rootless; then PROXY_H4_SKIPPED=rootless; return 0; fi
+  local sni host tip="$bind" hip="$hbind" rc=0
+  [ "$tip" != 0.0.0.0 ] || tip=127.0.0.1
+  [ "$hip" != 0.0.0.0 ] || hip=127.0.0.1
+  sni=$(proxy_value OPNEXUS_DEFAULT_SNI localhost)
+  host="$sni"; [[ "$host" != *:* ]] || host="[$host]"
+  out=$(proxy_host_py "$PROXY_PY_HOST" "$tip" "$https" "$sni" "$host" "$hip" "$http" 2>&1) || rc=$?
+  if [ "$rc" = 100 ]; then PROXY_H4_SKIPPED=no_python; return 0; fi
+  [ "$rc" = 0 ] || { PROXY_PROBE_FAIL="H4 $(T "vom Host aus nicht erreichbar" "not reachable from the host"): $(tail -n1 <<<"$out" | cut -c1-200)"; return 1; }
+  return 0
+}
+
+proxy_probe() {  # SEKUNDEN
+  local deadline=$((SECONDS + ${1:-90}))
+  while :; do
+    proxy_probe_once && break
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep "${OPNEXUS_PROXY_POLL:-3}"
+  done
+  case "$PROXY_H4_SKIPPED" in
+    rootless) say "Rootless Docker: die Prüfung vom Host aus entfällt (nur innen geprüft)." "Rootless Docker: the check from the host is skipped (checked from inside only)." ;;
+    no_python) say "python3 fehlt: die Prüfung vom Host aus entfällt." "python3 is missing: the check from the host is skipped." ;;
+  esac
+  return 0
+}
+
+proxy_recreate() {
+  local services=(proxy)
+  if ha_gate_enabled; then services+=(ha-gate); fi
+  c up -d --no-build --no-deps --force-recreate "${services[@]}" </dev/null >/dev/null
+}
+
+# ── Zustandswechsel ────────────────────────────────────────────────────────
+proxy_record() {  # ERGEBNIS GRUND — aus pending wird last (mit den gesicherten Werten, für 'revert' nach einer Bestätigung)
+  local tmp rc=0; tmp=$(mktemp "$PROXY_DIR/state.XXXXXX") && chmod 600 "$tmp" || return 1
+  grep -Ev '^(phase|deadline|outcome|reason|at)=' "$PROXY_PENDING" > "$tmp" || rc=$?
+  # Ohne vollständige Datei bleibt der Auftrag offen: sonst gingen die gesicherten Werte verloren.
+  [ "$rc" -le 1 ] && printf 'outcome=%s\nreason=%s\nat=%s\n' "$1" "$2" "$(date +%s)" >> "$tmp" || { rm -f "$tmp"; return 1; }
+  proxy_keep_owner "$tmp"; mv -f "$tmp" "$PROXY_LAST" || return 1
+  rm -f "$PROXY_PENDING"
+}
+
+# Die gesicherten Zeilen einer Zustandsdatei zurück in die .env (nur die geänderten Schlüssel).
+proxy_restore_backup() {  # DATEI
+  local key rc=0
+  for key in $PROXY_KEYS; do
+    if grep -q "^unset\.$key=" "$1"; then proxy_env_write "$key" "" 1 || rc=1
+    elif grep -q "^backup\.$key=" "$1"; then proxy_env_write "$key" "$(proxy_state_get "$1" "backup\.$key")" 0 || rc=1; fi
+  done
+  return "$rc"
+}
+
+# Rücknahme des offenen Auftrags. GRUND: manual|timeout|probe_failed|updater_restart. Die Sperre hält der Aufrufer.
+proxy_do_revert() {
+  [ -f "$PROXY_PENDING" ] || return 0   # schon bestätigt oder zurückgenommen: nichts Neues anlegen
+  proxy_state_put "$PROXY_PENDING" phase reverting || true
+  say "Stelle die vorherigen Werte wieder her …" "Restoring the previous values …"
+  if ! proxy_restore_backup "$PROXY_PENDING"; then
+    # Den Proxy nicht mit halb zurückgeschriebenen Werten neu erstellen.
+    proxy_record revert_failed "$1" || true
+    printf '\033[31m%s:\033[0m %s\n' "$(T Fehler Error)" "$(T "Die vorherigen Werte ließen sich nicht in die .env schreiben (Platte voll?). Platz schaffen, dann 'opnexus proxy revert'." "The previous values could not be written to .env (disk full?). Free space, then run 'opnexus proxy revert'.")" >&2
+    return 1
+  fi
+  if proxy_recreate && proxy_probe "${OPNEXUS_PROXY_PROBE_WAIT:-90}"; then
+    proxy_record reverted "$1" || return 1
+    say "Zurückgenommen: die vorherigen Werte gelten wieder." "Reverted: the previous values are active again."
+    return 0
+  fi
+  proxy_record revert_failed "$1"
+  printf '\033[31m%s:\033[0m %s\n' "$(T Fehler Error)" "$(T "Die vorherigen Werte stehen wieder in der .env, aber der Proxy wird nicht gesund (${PROXY_PROBE_FAIL:-})." "The previous values are back in .env but the proxy does not become healthy (${PROXY_PROBE_FAIL:-}).")" >&2
+  printf '%s\n' "$(T "Prüfen: docker compose logs proxy ; docker compose up -d --force-recreate --no-deps proxy ; .env und $PROXY_LAST ansehen." "Check: docker compose logs proxy ; docker compose up -d --force-recreate --no-deps proxy ; look at .env and $PROXY_LAST.")" >&2
+  return 1
+}
+
+# Frist abgelaufen (Aufrufer: Zeitgeber des Updaters, Wächterprozess, jeder andere proxy-Befehl). Kein Auftrag oder noch Zeit: nichts.
+proxy_expire() {
+  [ -f "$PROXY_PENDING" ] || return 0
+  local deadline; deadline=$(proxy_state_get "$PROXY_PENDING" deadline)
+  [[ "$deadline" =~ ^[0-9]+$ ]] && [ "$(date +%s)" -lt "$deadline" ] && return 0
+  proxy_lock "${OPNEXUS_PROXY_LOCK_WAIT:-5}" || return 0   # jemand arbeitet gerade daran: der nächste Durchlauf
+  [ -f "$PROXY_PENDING" ] || return 0
+  deadline=$(proxy_state_get "$PROXY_PENDING" deadline)
+  [[ "$deadline" =~ ^[0-9]+$ ]] && [ "$(date +%s)" -lt "$deadline" ] && return 0
+  say "Die Frist zur Bestätigung ist abgelaufen." "The time to confirm has run out."
+  proxy_do_revert timeout
+}
+
+# Wächter für die Konsole: überlebt eine abgebrochene SSH-Sitzung und nimmt nach Ablauf der Frist zurück.
+proxy_watch() {  # ID
+  while [ -f "$PROXY_PENDING" ] && [ "$(proxy_state_get "$PROXY_PENDING" id)" = "$1" ]; do
+    sleep "${OPNEXUS_PROXY_POLL:-3}"
+    ( proxy_expire ) >>"$PROXY_DIR/watch.log" 2>&1 || true
+  done
+}
+
+proxy_start_watch() {
+  [ -z "${OPNEXUS_UPDATER:-}" ] || return 0   # im Updater führt dessen Zeitgeber die Frist
+  local self; self=$(readlink -f "$0")
+  if command -v setsid >/dev/null 2>&1; then OPNEXUS_DIR="$PWD" setsid bash "$self" proxy __watch "$1" </dev/null >/dev/null 2>&1 8>&- &
+  else OPNEXUS_DIR="$PWD" nohup bash "$self" proxy __watch "$1" </dev/null >/dev/null 2>&1 8>&- &
+  fi
+}
+
+# ── Befehle ────────────────────────────────────────────────────────────────
+# Optionen, die an den Plan-Kern gehen, von denen für den Ablauf trennen.
+proxy_split_args() {
+  PROXY_OPTS=() PROXY_YES=0 PROXY_DETACH=0 PROXY_JSON=0 PROXY_PLAN_ID="" PROXY_CHANGE_ID="" PROXY_WINDOW="$PROXY_WINDOW_DEFAULT"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --sites|--add-site|--remove-site|--default-sni|--cert-mode|--https-port|--http-port|--bind|--http-redirect)
+        [ $# -ge 2 ] || die "$1 braucht einen Wert." "$1 needs a value."; PROXY_OPTS+=("$1" "$2"); shift 2 ;;
+      --yes|-y) PROXY_YES=1; shift ;;
+      --detach) PROXY_DETACH=1; shift ;;
+      --json) PROXY_JSON=1; shift ;;
+      --plan-id) PROXY_PLAN_ID="${2:-}"; [[ "$PROXY_PLAN_ID" =~ ^[0-9a-f]{64}$ ]] || die "Ungültige plan-id." "Invalid plan id."; shift 2 ;;
+      --change-id) PROXY_CHANGE_ID="${2:-}"; [[ "$PROXY_CHANGE_ID" =~ ^[0-9a-f]{16}$ ]] || die "Ungültige change-id." "Invalid change id."; shift 2 ;;
+      --confirm-window)
+        PROXY_WINDOW="${2:-}"
+        [[ "$PROXY_WINDOW" =~ ^[0-9]{1,4}$ ]] && [ "$PROXY_WINDOW" -ge "${OPNEXUS_PROXY_MIN_WINDOW:-120}" ] && [ "$PROXY_WINDOW" -le 900 ] \
+          || die "--confirm-window: 120 bis 900 Sekunden." "--confirm-window: 120 to 900 seconds."
+        shift 2 ;;
+      *) die "Unbekannte Option: $1" "Unknown option: $1" ;;
+    esac
+  done
+}
+
+proxy_show_plan() {
+  local key code text
+  while IFS=$'\t' read -r _ key text; do printf '  %-26s %s\n' "$key" "$text"; done < <(grep '^diff' <<<"$PROXY_PLAN" || true)
+  while IFS=$'\t' read -r _ code text; do printf '  ! %s\n' "$text"; done < <(grep '^warn' <<<"$PROXY_PLAN" || true)
+  while IFS=$'\t' read -r _ text; do printf '  %s %s\n' "$(T "Adresse:" "Address:")" "$text"; done < <(grep '^url' <<<"$PROXY_PLAN" || true)
+  if [ "$(proxy_plan_get class)" = B ]; then
+    say "Diese Änderung kann aussperren: sie muss bestätigt werden, sonst wird sie zurückgenommen." "This change can lock you out: it has to be confirmed, otherwise it is reverted."
+  fi
+}
+
+proxy_refused() {  # CODE TEXT — Ablehnung: Exit 4, mit --json maschinenlesbar
+  if [ "$PROXY_JSON" = 1 ]; then printf '{"ok":false,"errors":[{"code":%s,"message":%s}]}\n' "$(cert_json_str "$1")" "$(cert_json_str "$2")"
+  else printf '\033[31m%s:\033[0m %s\n' "$(T Fehler Error)" "$2" >&2; fi
+  exit 4
+}
+
+cmd_proxy_plan() {
+  proxy_split_args "$@"
+  require_release_mode
+  proxy_compute ${PROXY_OPTS[@]+"${PROXY_OPTS[@]}"}
+  local status json; status=$(proxy_plan_get status); json=$(proxy_plan_get json)
+  if [ "$status" = ok ] && ! proxy_preflight; then
+    if [ "$PROXY_JSON" = 1 ]; then
+      printf '%s' "$json" | proxy_py refuse "${PROXY_REFUSAL%%|*}" "${PROXY_REFUSAL#*|}"
+      exit 4
+    fi
+    proxy_show_plan; proxy_refused "${PROXY_REFUSAL%%|*}" "${PROXY_REFUSAL#*|}"
+  fi
+  if [ "$PROXY_JSON" = 1 ]; then printf '%s\n' "$json"
+  elif [ "$status" = refused ]; then sed -n 's/^error\t[^\t]*\t/  /p' <<<"$PROXY_PLAN" >&2
+  elif [ "$status" = nochange ]; then say "Keine Änderung." "No change."
+  else proxy_show_plan; fi
+  case "$status" in ok) exit 2 ;; refused) exit 4 ;; *) exit 0 ;; esac
+}
+
+proxy_write_pending() {  # ID ZEITFRIST
+  local tmp key value line
+  tmp=$(mktemp "$PROXY_DIR/state.XXXXXX") && chmod 600 "$tmp"
+  {
+    printf 'id=%s\nphase=applying\nclass=%s\nsource=%s\nwindow=%s\ncreated=%s\ndeadline=%s\nhosts=%s\n' \
+      "$1" "$(proxy_plan_get class)" "$([ -n "${OPNEXUS_UPDATER:-}" ] && echo web || echo cli)" "$PROXY_WINDOW" "$(date +%s)" "$2" "$(proxy_plan_get hosts)"
+    if grep -q '^final_sites' <<<"$PROXY_PLAN"; then printf 'final_sites=%s\n' "$(proxy_plan_get final_sites)"; fi
+    while IFS=$'\t' read -r _ key value; do
+      if grep -q "^$key=" "$ENV_FILE"; then printf 'backup.%s=%s\n' "$key" "$(env_get "$key")"; else printf 'unset.%s=1\n' "$key"; fi
+      if [ "$key" = OPNEXUS_SITES ] && grep -q '^final_sites' <<<"$PROXY_PLAN"; then value=$(proxy_plan_get final_sites); fi
+      printf 'target.%s=%s\n' "$key" "$value"
+    done < <(grep '^set' <<<"$PROXY_PLAN")
+  } > "$tmp"
+  proxy_keep_owner "$tmp"; mv -f "$tmp" "$PROXY_PENDING"
+}
+
+cmd_proxy_set() {
+  proxy_split_args "$@"
+  require_release_mode
+  protect_env
+  proxy_lock "${OPNEXUS_PROXY_LOCK_WAIT:-30}" || proxy_refused busy "$(T "Eine andere Änderung läuft gerade." "Another change is running.")"
+  [ ! -f "$PROXY_PENDING" ] || proxy_refused proxy_pending "$(T "Eine Änderung wartet noch auf Bestätigung ('opnexus proxy confirm' oder 'revert')." "A change is still waiting for confirmation ('opnexus proxy confirm' or 'revert').")"
+  proxy_compute ${PROXY_OPTS[@]+"${PROXY_OPTS[@]}"}
+  local status; status=$(proxy_plan_get status)
+  if [ "$status" = refused ]; then
+    sed -n 's/^error\t[^\t]*\t/  /p' <<<"$PROXY_PLAN" >&2
+    exit 4
+  fi
+  [ "$status" != nochange ] || { say "Keine Änderung." "No change."; return 0; }
+  if [ -n "$PROXY_PLAN_ID" ] && [ "$PROXY_PLAN_ID" != "$(proxy_plan_get plan_id)" ]; then
+    proxy_refused stale_plan "$(T "Die Einstellungen haben sich seit der Vorschau geändert: bitte erneut prüfen." "The settings changed since the preview: please check again.")"
+  fi
+  proxy_preflight || proxy_refused "${PROXY_REFUSAL%%|*}" "${PROXY_REFUSAL#*|}"
+  proxy_show_plan
+  local class id probe_wait="${OPNEXUS_PROXY_PROBE_WAIT:-90}"
+  class=$(proxy_plan_get class)
+  id="${PROXY_CHANGE_ID:-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')}"
+  proxy_write_pending "$id" $(( $(date +%s) + probe_wait + 60 + PROXY_WINDOW ))
+  # Ein Abbruch ab hier (Strg-C, getrennte Sitzung) nimmt zurück; wird der Prozess hart beendet, tut es der Wächter.
+  trap 'trap "" INT TERM HUP PIPE; set +e; [ -f "$PROXY_PENDING" ] || { say "Abgebrochen: die Änderung ist schon abgeschlossen (\"opnexus proxy status\")." "Interrupted: the change is already finished (\"opnexus proxy status\")."; exit 130; }; say "Abgebrochen: nehme zurück." "Interrupted: reverting."; proxy_do_revert manual || true; exit 1' INT TERM HUP
+  proxy_start_watch "$id"
+  local key value
+  while IFS=$'\t' read -r _ key value; do
+    if [ -z "$value" ]; then proxy_env_write "$key" "" 1; else proxy_env_write "$key" "$value" 0; fi \
+      || { proxy_do_revert probe_failed || true; die "$ENV_FILE ließ sich nicht schreiben." "$ENV_FILE could not be written."; }
+  done < <(grep '^set' <<<"$PROXY_PLAN")
+  say "Erstelle den Proxy neu (die Oberfläche ist wenige Sekunden weg) …" "Recreating the proxy (the web interface is gone for a few seconds) …"
+  proxy_state_put "$PROXY_PENDING" phase probing
+  if ! { proxy_recreate && proxy_probe "$probe_wait"; }; then
+    say "Die neuen Werte funktionieren nicht (${PROXY_PROBE_FAIL:-docker compose up}): nehme zurück." "The new values do not work (${PROXY_PROBE_FAIL:-docker compose up}): reverting."
+    proxy_do_revert probe_failed || exit 1
+    trap - INT TERM HUP
+    exit 3
+  fi
+  if [ "$class" != B ]; then
+    proxy_record done ""
+    trap - INT TERM HUP
+    say "Geändert und geprüft." "Changed and verified."
+    return 0
+  fi
+  proxy_state_put "$PROXY_PENDING" deadline $(( $(date +%s) + PROXY_WINDOW ))
+  proxy_state_put "$PROXY_PENDING" phase pending_confirm
+  if [ "$PROXY_DETACH" = 1 ]; then
+    trap - INT TERM HUP
+    say "Wartet auf Bestätigung (${PROXY_WINDOW} s), sonst wird zurückgenommen." "Waiting for confirmation (${PROXY_WINDOW} s), otherwise it is reverted."
+    return 0
+  fi
+  if [ "$PROXY_YES" = 1 ]; then proxy_do_confirm || exit 3; trap - INT TERM HUP; return 0; fi
+  local reply=""
+  read -r -t "$PROXY_WINDOW" -p "$(T "Neue Adresse im Browser geprüft? Behalten [j/N] " "Checked the new address in the browser? Keep it [y/N] ")" reply || { echo; reply=""; }
+  [ -f "$PROXY_PENDING" ] || { say "Die Änderung ist nicht mehr offen ('opnexus proxy status')." "The change is no longer open ('opnexus proxy status')."; exit 3; }
+  if [[ "$reply" =~ ^[jJyY]$ ]]; then proxy_do_confirm || exit 3; trap - INT TERM HUP; return 0; fi
+  proxy_do_revert manual || exit 1
+  trap - INT TERM HUP
+  exit 3
+}
+
+# Bestätigen (Sperre hält der Aufrufer). Sind Adressen entfallen, gilt jetzt die Endliste; sie wird noch einmal geprüft.
+proxy_do_confirm() {
+  if grep -q '^final_sites=' "$PROXY_PENDING"; then
+    proxy_state_put "$PROXY_PENDING" phase finalizing
+    proxy_state_put "$PROXY_PENDING" deadline $(( $(date +%s) + ${OPNEXUS_PROXY_PROBE_WAIT:-90} + 120 ))
+    proxy_env_write OPNEXUS_SITES "$(proxy_state_get "$PROXY_PENDING" final_sites)" 0 || { proxy_do_revert probe_failed || true; return 1; }
+    say "Entferne die alten Adressen …" "Removing the old addresses …"
+    if ! { proxy_recreate && proxy_probe "${OPNEXUS_PROXY_PROBE_WAIT:-90}"; }; then
+      say "Ohne die alten Adressen läuft der Proxy nicht richtig: nehme alles zurück." "Without the old addresses the proxy does not work properly: reverting everything."
+      proxy_do_revert probe_failed || true
+      return 1
+    fi
+  fi
+  proxy_record confirmed "" || return 1
+  say "Bestätigt: die neuen Werte bleiben." "Confirmed: the new values stay."
+}
+
+cmd_proxy_confirm() {
+  local host="" check=0 have_host=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --host) host="${2:-}"; have_host=1; shift 2 || true ;;
+      --check) check=1; shift ;;
+      *) die "Unbekannte Option: $1" "Unknown option: $1" ;;
+    esac
+  done
+  # --check liest nur (der Updater wartet höchstens 60 s darauf): eine überfällige Änderung nimmt sein Zeitgeber zurück, nicht diese Prüfung.
+  if [ "$check" != 1 ]; then
+    proxy_expire
+    proxy_lock "${OPNEXUS_PROXY_LOCK_WAIT:-30}" || die "Eine andere Änderung läuft gerade." "Another change is running."
+  fi
+  [ -f "$PROXY_PENDING" ] || { printf '%s\n' "$(T "Es wartet nichts auf Bestätigung." "Nothing is waiting for confirmation.")" >&2; exit 4; }
+  [ "$(proxy_state_get "$PROXY_PENDING" phase)" = pending_confirm ] || { printf '%s\n' "$(T "Die Änderung wird noch angewendet." "The change is still being applied.")" >&2; exit 4; }
+  if [ "$have_host" = 1 ]; then   # aus der Weboberfläche: nur wer die NEUE Adresse erreicht, bestätigt
+    host="${host,,}"
+    local host_re='^[]a-z0-9.:[-]+$'   # Länge getrennt: musl kennt keine Wiederholung über 255
+    [[ "$host" =~ $host_re ]] && [ "${#host}" -le 260 ] || { echo "wrong_address" >&2; exit 5; }
+    [[ "$host" =~ :[0-9]+$ ]] || host="$host:443"
+    [[ " $(proxy_state_get "$PROXY_PENDING" hosts) " == *" $host "* ]] || { printf '%s\n' "$(T "Bestätigen geht nur über die neue Adresse." "Confirming works only through the new address.")" >&2; exit 5; }
+  fi
+  if [ "$check" = 1 ]; then
+    local deadline; deadline=$(proxy_state_get "$PROXY_PENDING" deadline)
+    [[ "$deadline" =~ ^[0-9]+$ ]] && [ "$(date +%s)" -lt "$deadline" ] || { printf '%s\n' "$(T "Die Frist zur Bestätigung ist abgelaufen." "The time to confirm has run out.")" >&2; exit 4; }
+    return 0
+  fi
+  proxy_do_confirm || exit 3
+}
+
+cmd_proxy_revert() {
+  local yes=0 reason=manual
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --yes|-y) yes=1; shift ;;
+      --reason) reason="${2:-}"; [[ "$reason" =~ ^(manual|updater_restart)$ ]] || die "Unbekannter Grund." "Unknown reason."; shift 2 ;;
+      --pending-only) PROXY_PENDING_ONLY=1; shift ;;
+      *) die "Unbekannte Option: $1" "Unknown option: $1" ;;
+    esac
+  done
+  proxy_lock "${OPNEXUS_PROXY_LOCK_WAIT:-150}" || die "Eine andere Änderung läuft gerade." "Another change is running."
+  if [ -f "$PROXY_PENDING" ]; then proxy_do_revert "$reason"; return; fi
+  [ "${PROXY_PENDING_ONLY:-0}" != 1 ] || { printf '%s\n' "$(T "Es ist nichts offen." "Nothing is open.")" >&2; exit 4; }
+  # Nichts offen: die letzte Änderung rückgängig machen (z. B. ausgesperrt, obwohl schon bestätigt).
+  { [ -f "$PROXY_LAST" ] && grep -Eq '^(backup|unset)\.' "$PROXY_LAST" && [ "$(proxy_state_get "$PROXY_LAST" outcome)" != reverted ]; } \
+    || { say "Es gibt nichts zurückzunehmen." "There is nothing to revert."; return 0; }
+  local key
+  say "Letzte Änderung zurücknehmen:" "Revert the last change:"
+  for key in $PROXY_KEYS; do
+    if grep -q "^unset\.$key=" "$PROXY_LAST"; then printf '  %s: %s\n' "$key" "$(T "Zeile entfernen" "remove the line")"
+    elif grep -q "^backup\.$key=" "$PROXY_LAST"; then printf '  %s=%s\n' "$key" "$(proxy_state_get "$PROXY_LAST" "backup\.$key")"; fi
+  done
+  if [ "$yes" != 1 ]; then
+    local reply; read -r -p "$(T "Zurücksetzen? [j/N] " "Restore these? [y/N] ")" reply || reply=""
+    [[ "$reply" =~ ^[jJyY]$ ]] || die "Abgebrochen." "Aborted."
+  fi
+  require_release_mode
+  cp "$PROXY_LAST" "$PROXY_PENDING"; proxy_state_put "$PROXY_PENDING" deadline $(( $(date +%s) + 600 ))
+  proxy_do_revert "$reason"
+}
+
+cmd_proxy_status() {
+  local as_json=0
+  case "${1:-}" in --json) as_json=1 ;; "") ;; *) die "Unbekannte Option: $1" "Unknown option: $1" ;; esac
+  require_release_mode
+  proxy_env_args
+  local rootless=0; if proxy_rootless; then rootless=1; fi
+  PROXY_ARGS+=(--fact "ha_role=$(ha_role_get)" --fact "rootless=$rootless" --fact "addresses=$(proxy_host_addresses)")
+  local state; state=$(proxy_compose_json | proxy_py state "${PROXY_ARGS[@]}") || die "Der Zustand ließ sich nicht lesen." "The state could not be read."
+  if [ "$as_json" = 1 ]; then printf '%s\n' "$state"; return 0; fi
+  local key v
+  for key in $PROXY_KEYS; do
+    v=$(env_get "$key"); printf '  %-26s %s\n' "$key" "${v:-$(T "(Vorgabe)" "(default)")}"
+  done
+  local fixed; fixed=$(sed -n 's/.*"fixed_by_server": \[\([^]]*\)\].*/\1/p' <<<"$state" | tr -d '"')
+  [ -z "$fixed" ] || printf '  %s %s\n' "$(T "Vom Server festgelegt:" "Set by the server:")" "$fixed"
+  if [ -f "$PROXY_PENDING" ]; then
+    local left=$(( $(proxy_state_get "$PROXY_PENDING" deadline) - $(date +%s) )); [ "$left" -ge 0 ] || left=0
+    printf '  %s\n' "$(T "OFFEN: $(proxy_state_get "$PROXY_PENDING" phase), noch $left s ('opnexus proxy confirm' oder 'revert')." "OPEN: $(proxy_state_get "$PROXY_PENDING" phase), $left s left ('opnexus proxy confirm' or 'revert').")"
+  elif [ -f "$PROXY_LAST" ]; then
+    printf '  %s %s\n' "$(T "Letzter Auftrag:" "Last change:")" "$(proxy_state_get "$PROXY_LAST" outcome) $(proxy_state_get "$PROXY_LAST" reason)"
+  fi
+}
+
+cmd_proxy() {
+  local sub="${1:-}"; shift || true
+  case "$sub" in
+    status) proxy_expire; cmd_proxy_status "$@" ;;
+    plan) proxy_expire; cmd_proxy_plan "$@" ;;
+    set) proxy_expire; cmd_proxy_set "$@" ;;
+    confirm) cmd_proxy_confirm "$@" ;;
+    revert) cmd_proxy_revert "$@" ;;
+    expire) proxy_expire ;;
+    __watch) proxy_watch "${1:-}" ;;
+    *) die "Aufruf: opnexus proxy status [--json] | plan OPTIONEN | set OPTIONEN [--yes] [--confirm-window SEK] | confirm | revert" "Usage: opnexus proxy status [--json] | plan OPTIONS | set OPTIONS [--yes] [--confirm-window SEC] | confirm | revert" ;;
+  esac
+}
+
+# ── Erste Einrichtung und Adresse (1.48) ───────────────────────────────────
+# `init` macht aus dem entpackten Bundle eine laufende, von außen erreichbare Installation, `address` setzt später die Adresse(n).
+# Beide ändern nur die .env. TRUST_PROXY_HEADERS wird nur eingeschaltet, wenn der mitgelieferte Proxy der einzige Weg zum Backend ist.
+
+# Eine Adresse in die Schreibweise von OPNEXUS_SITES bringen (dieselben Regeln wie der Plan-Kern von `proxy`: IPv4, [IPv6] oder Hostname).
+address_normalize() {  # ROH — Adresse auf stdout; Rückgabe 1: ungültig, 2: mit Port
+  local a o part
+  a=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  a="${a#http://}"; a="${a#https://}"; a="${a%/}"
+  if [[ "$a" =~ ^\[([0-9a-f:.]+)\]$ ]]; then a="${BASH_REMATCH[1]}"; [[ "$a" == *:*:* ]] || return 1; fi
+  if [[ "$a" == *:*:* ]]; then [[ "$a" =~ ^[0-9a-f:.]+$ ]] || return 1; printf '[%s]' "$a"; return 0; fi
+  [[ "$a" != *:* ]] || return 2
+  if [[ "$a" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    IFS=. read -r -a o <<<"$a"
+    for part in "${o[@]}"; do [[ "$part" =~ ^(0|[1-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-5])$ ]] || return 1; done
+    [ "$a" != 0.0.0.0 ] && [ "${o[0]}" -lt 224 ] || return 1
+    printf '%s' "$a"; return 0
+  fi
+  [ "${#a}" -le 253 ] && [[ "$a" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$ ]] || return 1
+  [[ ! "${a##*.}" =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$a"
+}
+
+ADDRESSES=()
+address_collect() {  # ARGUMENT (auch kommagetrennt) — geprüft an ADDRESSES anhängen
+  local parts=() p n rc
+  IFS=', ' read -r -a parts <<<"$1"
+  for p in ${parts[@]+"${parts[@]}"}; do
+    rc=0; n=$(address_normalize "$p") || rc=$?
+    [ "$rc" != 2 ] || die "\"$p\" enthält einen Port. Nur IP oder Name angeben; der Port ist PROXY_HTTPS_PORT ('opnexus proxy set --https-port')." "\"$p\" contains a port. Give only the IP or name; the port is PROXY_HTTPS_PORT ('opnexus proxy set --https-port')."
+    [ "$rc" = 0 ] || die "\"$p\" ist keine gültige IP-Adresse und kein gültiger Name." "\"$p\" is not a valid IP address or host name."
+    [[ " ${ADDRESSES[*]:-} " == *" $n "* ]] || ADDRESSES+=("$n")
+  done
+}
+
+# Der Wert, mit dem Compose arbeitet: Umgebung der Shell vor .env vor Vorgabe.
+effective_value() {  # SCHLÜSSEL VORGABE
+  local v
+  if [ -n "${!1+x}" ]; then v="${!1}"; else v=$(env_get "$1"); v="${v%\"}"; v="${v#\"}"; fi
+  printf '%s' "${v:-${2:-}}"
+}
+
+current_sites() {  # eine Adresse je Zeile
+  effective_value OPNEXUS_SITES localhost | tr ',' '\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | grep -v '^$' || true
+}
+
+address_urls() {  # ADRESSE… — je Zeile die Adresse, unter der man OPNexus öffnet
+  local a port suffix=""
+  port=$(effective_value PROXY_HTTPS_PORT 443); [ "$port" = 443 ] || suffix=":$port"
+  for a in "$@"; do printf 'https://%s%s\n' "$a" "$suffix"; done
+}
+
+# 0 = der mitgelieferte Proxy ist da und Backend und Frontend sind nur von diesem Host aus (Loopback) erreichbar. Nur dann darf das
+# Backend X-Forwarded-For glauben: der Proxy setzt den Kopf selbst, ein direkter Zugriff könnte ihn fälschen. Gelesen wird die Konfiguration,
+# die Compose tatsächlich anwendet (mit Override-Dateien); was sich nicht sicher lesen lässt, gilt als offen.
+proxy_is_only_front() {
+  local cfg
+  cfg=$(c config 2>/dev/null </dev/null) || return 1
+  awk '
+    function item_done() { if (item && ip != "127.0.0.1" && ip != "::1") open = 1; item = 0; ip = "" }
+    /^[^ ]/ { item_done(); inports = 0; in_services = ($0 == "services:"); svc = ""; next }
+    !in_services { next }
+    /^  [^ ]/ { item_done(); inports = 0; svc = $1; sub(/:$/, "", svc); if (svc == "backend") seen = 1; next }
+    svc == "proxy" && /^    image:.*opnexus-proxy/ { front = 1 }
+    svc != "backend" && svc != "frontend" { next }
+    /^    network_mode:.*host/ { open = 1 }
+    /^    ports:/ { item_done(); inports = 1; next }
+    /^    [^ -]/ { item_done(); inports = 0; next }
+    inports && /^      - / { item_done(); item = 1 }
+    inports && /host_ip:/ { ip = $NF; gsub(/"/, "", ip) }
+    END { item_done(); exit (open || !seen || !front) ? 1 : 0 }
+  ' <<<"$cfg"
+}
+
+# Die Adressen in die .env schreiben. Nur `localhost` heißt zurück auf die Vorgaben (nur dieser Rechner).
+address_apply() {  # ADRESSE…
+  local a h o sites=() origins=() old=() parts=() remote=()
+  mapfile_lines old < <(current_sites)
+  for a in "$@"; do sites+=("$a"); [ "$a" = localhost ] || remote+=("$a"); done
+  [[ " ${sites[*]} " == *" localhost "* ]] || sites+=(localhost)
+  for a in ${remote[@]+"${remote[@]}"}; do origins+=("$(address_urls "$a")"); done
+  # Fremde Ursprünge (API-Aufrufer von anderen Seiten), die zu keiner bisherigen Adresse gehören, bleiben stehen.
+  IFS=',' read -r -a parts <<<"$(env_get FRONTEND_ORIGIN)"
+  for o in ${parts[@]+"${parts[@]}"}; do
+    o="${o//[[:space:]\"]/}"; [ -n "$o" ] || continue
+    h="${o#*://}"; h="${h%%/*}"
+    if [[ "$h" == \[* ]]; then h="${h%%]*}]"; else h="${h%%:*}"; fi
+    h=$(printf '%s' "$h" | tr '[:upper:]' '[:lower:]')
+    case " ${old[*]:-} ${sites[*]} " in *" $h "*) continue ;; esac
+    origins+=("$o")
+  done
+  local joined="" list=""
+  for a in "${sites[@]}"; do joined="$joined${joined:+, }$a"; done
+  for o in ${origins[@]+"${origins[@]}"}; do list="$list${list:+,}$o"; done
+  a="${sites[0]#[}"; a="${a%]}"
+  proxy_env_write OPNEXUS_SITES "$joined" || return 1
+  proxy_env_write OPNEXUS_DEFAULT_SNI "$a" || return 1
+  proxy_env_write FRONTEND_ORIGIN "$list" || return 1
+  if [ "${#remote[@]}" = 0 ]; then
+    proxy_env_write COOKIE_SECURE false && proxy_env_write TRUST_PROXY_HEADERS false || return 1
+  else
+    proxy_env_write COOKIE_SECURE true || return 1
+    if proxy_is_only_front; then
+      proxy_env_write TRUST_PROXY_HEADERS true || return 1
+    else
+      proxy_env_write TRUST_PROXY_HEADERS false || return 1
+      say "TRUST_PROXY_HEADERS bleibt aus: Backend oder Frontend sind nicht nur über den mitgelieferten Proxy erreichbar (BIND_ADDRESS?). Anmeldefehler werden dann der Adresse des Proxys zugerechnet." "TRUST_PROXY_HEADERS stays off: backend or frontend can be reached without the bundled proxy (BIND_ADDRESS?). Failed sign-ins are then counted against the proxy's address."
+    fi
+  fi
+  local key
+  for key in OPNEXUS_SITES OPNEXUS_DEFAULT_SNI FRONTEND_ORIGIN COOKIE_SECURE TRUST_PROXY_HEADERS; do
+    [ -z "${!key+x}" ] || say "ACHTUNG: $key ist in dieser Shell gesetzt und gilt vor der .env. 'unset $key' ausführen." "WARNING: $key is set in this shell and takes precedence over the .env. Run 'unset $key'."
+  done
+  [ -z "$(env_get OPNEXUS_GUI_SITES)" ] || say "Hinweis: OPNEXUS_GUI_SITES (Fernzugriff auf die Firewall-Oberfläche) enthält eigene Adressen; bei Bedarf in der .env anpassen." "Note: OPNEXUS_GUI_SITES (remote access to the firewall interface) has its own addresses; adjust them in the .env if needed."
+}
+
+mapfile_lines() {  # FELDNAME — stdin zeilenweise in das Feld lesen (auch mit bash 3.2, macOS)
+  local line
+  eval "$1=()"
+  while IFS= read -r line; do eval "$1+=(\"\$line\")"; done
+}
+
+address_suggest() {  # die IPv4-Adresse, mit der dieser Rechner nach außen spricht (es wird nichts gesendet)
+  local a
+  a=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1 || true)
+  [ -n "$a" ] || a=$( (hostname -I 2>/dev/null || true) | awk '{print $1}')
+  address_normalize "$a" 2>/dev/null || true
+}
+
+ca_fingerprint() {  # SHA-256-Fingerabdruck der CA des Proxys (wie `openssl x509 -fingerprint -sha256`)
+  local pem hex i
+  for ((i = 0; i < 10; i++)); do
+    pem=$(c exec -T proxy cat /data/caddy/pki/authorities/local/root.crt 2>/dev/null </dev/null || true)
+    [[ "$pem" != *"END CERTIFICATE"* ]] || break
+    sleep 2
+  done
+  [[ "$pem" == *"END CERTIFICATE"* ]] || return 1
+  hex=$(printf '%s\n' "$pem" | sed -n '/BEGIN CERT/,/END CERT/{/-----/!p;}' | base64 -d 2>/dev/null \
+    | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -c1-64) || return 1
+  printf '%s' "$hex" | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//'
+}
+
+address_report() {
+  local sites=() remote=() a url fp
+  mapfile_lines sites < <(current_sites)
+  for a in ${sites[@]+"${sites[@]}"}; do [ "$a" = localhost ] || remote+=("$a"); done
+  [ "${#remote[@]}" -gt 0 ] || remote=(localhost)
+  while IFS= read -r url; do printf '    %s  %s\n' "$(T "Öffnen:" "Open:  ")" "$url"; done < <(address_urls "${remote[@]}")
+  if [ "$(effective_value OPNEXUS_WEB_CERT auto)" != custom ] && fp=$(ca_fingerprint); then
+    url=$(address_urls "${remote[0]}")
+    say "Der Browser warnt einmal: OPNexus hat eine eigene Zertifizierungsstelle. Zum Vertrauen $url/opnexus-ca.crt importieren, vorher den Fingerabdruck vergleichen (SHA-256):" "The browser warns once: OPNexus has its own certificate authority. To trust it import $url/opnexus-ca.crt, after comparing the fingerprint (SHA-256):"
+    printf '    %s\n' "$fp"
+  fi
+}
+
+# Die Adresse(n) anzeigen oder setzen. Läuft OPNexus schon, wird übernommen und geprüft; klappt es nicht, gilt wieder der Stand von vorher.
+cmd_address() {
+  local yes=0 arg a old=() dropped=() backup
+  ADDRESSES=()
+  for arg in "$@"; do
+    case "$arg" in
+      --yes|-y) yes=1 ;;
+      -*) die "Unbekannte Option: $arg" "Unknown option: $arg" ;;
+      *) address_collect "$arg" ;;
+    esac
+  done
+  [ -f docker-compose.yml ] || die "docker-compose.yml nicht gefunden (OPNEXUS_DIR setzen?)" "docker-compose.yml not found (set OPNEXUS_DIR?)"
+  [ -f "$ENV_FILE" ] || die "$ENV_FILE nicht gefunden. Erste Einrichtung: opnexus init" "$ENV_FILE not found. First setup: opnexus init"
+  if [ "${#ADDRESSES[@]}" = 0 ]; then
+    say "Adressen: $(current_sites | paste -sd' ' -)" "Addresses: $(current_sites | paste -sd' ' -)"
+    say "Ändern: opnexus address <IP-oder-Name> [weitere]; nur dieser Rechner: opnexus address localhost" "Change: opnexus address <ip-or-name> [more]; this machine only: opnexus address localhost"
+    return 0
+  fi
+  [ -z "$(ha_role_get)" ] || die "Dieser Knoten gehört zu einem HA-Paar: Adressen mit 'opnexus proxy set' ändern." "This node is part of an HA pair: change addresses with 'opnexus proxy set'."
+  c config -q >/dev/null 2>&1 </dev/null || die "Die Compose-Konfiguration ist nicht lesbar: docker compose config" "The compose configuration cannot be read: docker compose config"
+  mapfile_lines old < <(current_sites)
+  for a in ${old[@]+"${old[@]}"}; do
+    [ "$a" = localhost ] || [[ " ${ADDRESSES[*]} " == *" $a "* ]] || dropped+=("$a")
+  done
+  if [ "${#dropped[@]}" -gt 0 ] && [ "$yes" != 1 ]; then
+    [ -t 0 ] || die "Diese Adressen entfielen: ${dropped[*]}. Ohne Terminal nur mit --yes." "These addresses would be removed: ${dropped[*]}. Without a terminal only with --yes."
+    local answer=""
+    read -r -p "$(T "Unter ${dropped[*]} ist OPNexus danach nicht mehr erreichbar. Fortfahren? [j/N] " "OPNexus will no longer answer at ${dropped[*]}. Continue? [y/N] ")" answer || true
+    case "$answer" in j|J|y|Y) ;; *) die "Abgebrochen." "Aborted." ;; esac
+  fi
+  proxy_guard
+  backup=$(mktemp "$ENV_FILE.XXXXXX") || die "Keine Sicherung der .env möglich." "Cannot back up the .env."
+  cat "$ENV_FILE" > "$backup"
+  address_apply "${ADDRESSES[@]}" || { rm -f "$backup"; die "$ENV_FILE ließ sich nicht schreiben." "$ENV_FILE could not be written."; }
+  if [ -z "$(c ps -a -q proxy 2>/dev/null </dev/null || true)" ]; then
+    rm -f "$backup"
+    say "Gespeichert. OPNexus läuft noch nicht: opnexus init" "Saved. OPNexus is not running yet: opnexus init"
+    return 0
+  fi
+  say "Übernehme die Adresse (OPNexus ist kurz weg) …" "Applying the address (OPNexus is briefly unavailable) …"
+  # Die Prüfung des Proxys braucht bash 4 (macOS hat 3.2): dort genügt "alles gesund".
+  if ! { c up -d --no-build </dev/null && wait_healthy && { [ "${BASH_VERSINFO[0]}" -lt 4 ] || proxy_probe "${OPNEXUS_PROXY_PROBE_WAIT:-90}"; }; }; then
+    say "Das hat nicht funktioniert (${PROXY_PROBE_FAIL:-docker compose up}): stelle die vorherige .env wieder her." "That did not work (${PROXY_PROBE_FAIL:-docker compose up}): restoring the previous .env."
+    proxy_keep_owner "$backup" "$ENV_FILE"
+    mv -f "$backup" "$ENV_FILE"
+    c up -d --no-build </dev/null || true
+    die "Die Adresse wurde nicht geändert. Ursache: docker compose logs proxy backend" "The address was not changed. Cause: docker compose logs proxy backend"
+  fi
+  rm -f "$backup"
+  say "Fertig." "Done."
+  address_report
+}
+
+# Gibt es schon ein Datenbank-Volume dieses Compose-Projekts? Dessen Passwort steht in der .env von damals.
+database_volume_exists() {
+  local project
+  project="${COMPOSE_PROJECT_NAME:-$(env_get COMPOSE_PROJECT_NAME)}"
+  [ -n "$project" ] || project=$(sed -n 's/^name:[[:space:]]*//p' docker-compose.yml | head -n1)
+  [ -n "$(docker volume ls -q --filter "label=com.docker.compose.project=${project:-opnexus}" --filter label=com.docker.compose.volume=postgres_data 2>/dev/null || true)" ]
+}
+
+# Erste Einrichtung in einem Schritt: .env anlegen (nur wenn es keine gibt), Datenbank-Passwort erzeugen, Adresse eintragen, starten,
+# warten, Adresse, Fingerabdruck und Admin-Passwort zeigen. Ein zweiter Lauf ändert nichts Vorhandenes.
+cmd_init() {
+  local yes=0 start=1 arg password suggestion reply logins
+  ADDRESSES=()
+  for arg in "$@"; do
+    case "$arg" in
+      --yes|-y) yes=1 ;;
+      --no-start) start=0 ;;
+      -*) die "Unbekannte Option: $arg" "Unknown option: $arg" ;;
+      *) address_collect "$arg" ;;
+    esac
+  done
+  [ -f docker-compose.yml ] || die "docker-compose.yml nicht gefunden (OPNEXUS_DIR setzen?)" "docker-compose.yml not found (set OPNEXUS_DIR?)"
+  docker compose version >/dev/null 2>&1 || die "Docker mit dem Compose-Plugin fehlt (Debian: apt install docker.io docker-compose)." "Docker with the Compose plugin is missing (Debian: apt install docker.io docker-compose)."
+  docker info >/dev/null 2>&1 || die "Der Docker-Daemon ist nicht erreichbar (läuft er? sonst sudo oder Gruppe 'docker')." "The Docker daemon cannot be reached (is it running? otherwise use sudo or the 'docker' group)."
+  if [ ! -f "$ENV_FILE" ]; then
+    [ -f .env.example ] || die ".env.example nicht gefunden." ".env.example not found."
+    ! database_volume_exists || die "Es gibt schon eine Datenbank aus einer früheren Installation, aber hier keine .env. Die alte .env hierher kopieren (oder im alten Ordner weiterarbeiten). Ohne Daten: docker compose down -v (löscht Datenbank und Zugangsdaten)." "A database from an earlier installation exists, but there is no .env here. Copy the old .env here (or keep working in the old folder). Without data: docker compose down -v (deletes database and credentials)."
+    ( umask 077; cp .env.example "$ENV_FILE" ) || die "$ENV_FILE ließ sich nicht anlegen." "$ENV_FILE could not be created."
+    chmod 600 "$ENV_FILE"
+    say "$ENV_FILE angelegt (nur für dich lesbar)." "$ENV_FILE created (readable only by you)."
+  fi
+  protect_env
+  password=$(env_get POSTGRES_PASSWORD)
+  if [ -z "$password" ] || [ "$password" = change-me ]; then
+    if database_volume_exists; then
+      say "ACHTUNG: POSTGRES_PASSWORD ist noch der Platzhalter; die vorhandene Datenbank behält ihr Passwort, die .env bleibt." "WARNING: POSTGRES_PASSWORD is still the placeholder; the existing database keeps its password, the .env stays."
+    else
+      password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+      [[ "$password" =~ ^[0-9a-f]{48}$ ]] || die "Kein Zufallspasswort erzeugbar." "Cannot generate a random password."
+      proxy_env_write POSTGRES_PASSWORD "$password" || die "$ENV_FILE ließ sich nicht schreiben." "$ENV_FILE could not be written."
+      say "Datenbank-Passwort erzeugt." "Database password generated."
+    fi
+  fi
+  if [ "${#ADDRESSES[@]}" = 0 ] && [ -z "$(current_sites | grep -vx localhost || true)" ]; then
+    suggestion=$(address_suggest)
+    if [ "$yes" = 1 ]; then
+      [ -z "$suggestion" ] || ADDRESSES=("$suggestion")
+    elif [ -t 0 ]; then
+      reply=""
+      read -r -p "$(T "Unter welcher IP oder welchem Namen öffnest du OPNexus? ('localhost' = nur dieser Rechner) [$suggestion]: " "Which IP or name will you open OPNexus with? ('localhost' = this machine only) [$suggestion]: ")" reply || echo
+      [ -n "$reply" ] || reply="$suggestion"
+      [ -z "$reply" ] || address_collect "$reply"
+    else
+      say "Ohne Terminal bleibt OPNexus auf diesem Rechner (localhost). Für den Zugriff aus dem Netz: opnexus address <IP-oder-Name>" "Without a terminal OPNexus stays on this machine (localhost). For access from the network: opnexus address <ip-or-name>"
+    fi
+  fi
+  proxy_guard
+  if [ "${#ADDRESSES[@]}" -gt 0 ]; then
+    [ -z "$(ha_role_get)" ] || die "Dieser Knoten gehört zu einem HA-Paar: Adressen mit 'opnexus proxy set' ändern." "This node is part of an HA pair: change addresses with 'opnexus proxy set'."
+    c config -q >/dev/null 2>&1 </dev/null || die "Die Compose-Konfiguration ist nicht lesbar: docker compose config" "The compose configuration cannot be read: docker compose config"
+    address_apply "${ADDRESSES[@]}" || die "$ENV_FILE ließ sich nicht schreiben." "$ENV_FILE could not be written."
+  fi
+  if [ "$start" = 0 ]; then say "Fertig vorbereitet. Starten: opnexus init (oder docker compose up -d)" "Prepared. Start with: opnexus init (or docker compose up -d)"; return 0; fi
+  say "Starte OPNexus (beim ersten Mal werden die Images geladen) …" "Starting OPNexus (the first time the images are downloaded) …"
+  c up -d </dev/null || die "Der Start ist fehlgeschlagen (Meldung oben). Steht dort, dass ein Port belegt ist: Ports 80 und 443 freimachen oder PROXY_HTTPS_PORT und PROXY_HTTP_PORT in der .env setzen." "The start failed (message above). If it says a port is already in use: free ports 80 and 443, or set PROXY_HTTPS_PORT and PROXY_HTTP_PORT in the .env."
+  say "Warte, bis alles bereit ist (beim ersten Start einige Minuten) …" "Waiting until everything is ready (the first start can take a few minutes) …"
+  TIMEOUT="${OPNEXUS_INIT_TIMEOUT:-900}"
+  wait_healthy || die "Nach $TIMEOUT s ist nicht alles bereit. Prüfen: docker compose ps; docker compose logs backend" "Not everything is ready after $TIMEOUT s. Check: docker compose ps; docker compose logs backend"
+  say "OPNexus läuft." "OPNexus is running."
+  address_report
+  local user_line
+  user_line=$(printf '    %s  %s' "$(T "Benutzer:" "User:    ")" "$(effective_value ADMIN_USERNAME admin)")
+  logins=$(psql_db -c 'SELECT count(*) FROM admin_users WHERE last_login_at IS NOT NULL' 2>/dev/null || true)
+  if [ -z "$(env_get ADMIN_PASSWORD)" ] && [ "$logins" = 0 ]; then
+    cmd_password --yes   # nennt Benutzer und neues Passwort
+    return 0
+  fi
+  printf '%s\n' "$user_line"
+  if [ -n "$(env_get ADMIN_PASSWORD)" ]; then
+    say "Passwort: ADMIN_PASSWORD aus der .env." "Password: ADMIN_PASSWORD from the .env."
+  else
+    say "Passwort unverändert (es wurde schon angemeldet). Vergessen: opnexus password" "Password unchanged (someone has signed in before). Forgotten: opnexus password"
+  fi
+}
+
 # Interner Neustart durch refresh_cli: Marker setzen und die eigene Temp-Datei aufräumen (bash hat sie offen).
 if [ "${1:-}" = __refreshed ]; then
   CLI_REFRESHED=1; shift
@@ -2757,6 +4361,12 @@ usage() {
 opnexus — Update, Rollback und Backup für eine OPNexus-Installation aus
 fertigen Release-Images (siehe README, "Release-Images & CI").
 
+  opnexus init [ADRESSE]    Erste Einrichtung: .env mit Datenbank-Passwort und Adresse, starten,
+                            Adresse, Zertifikats-Fingerabdruck und Admin-Passwort zeigen
+                            (--yes: vorgeschlagene Adresse ohne Rückfrage, --no-start: nur .env)
+  opnexus address [ADRESSE…] [--yes]
+                            IP oder Name, unter dem OPNexus erreichbar ist, anzeigen oder setzen
+                            (mit sicheren Cookies; "localhost" = nur dieser Rechner)
   opnexus status            Version, Container, Datenbank-Revision
   opnexus update [VERSION]  Neue Images ziehen, wechseln, auf "gesund" warten;
                             bei Fehler automatisch zurückrollen
@@ -2798,6 +4408,15 @@ fertigen Release-Images (siehe README, "Release-Images & CI").
                             starten; liefert der Proxy es nicht aus, wird alles zurückgenommen
   opnexus cert remove [--yes]
                             Eigenes Zertifikat entfernen (zurück zur internen CA)
+  opnexus proxy status [--json]  Adressen, Ports und Zertifikatsmodus des Proxys; offener Auftrag
+  opnexus proxy plan OPTIONEN [--json]   nur prüfen (Exit 0 keine Änderung, 2 möglich, 4 abgelehnt)
+  opnexus proxy set OPTIONEN [--yes] [--confirm-window SEK]
+                            Anwenden, prüfen, bei Aussperrgefahr bestätigen lassen, sonst zurücknehmen.
+                            OPTIONEN: --sites LISTE --add-site A --remove-site A --default-sni A
+                            --cert-mode auto|internal --https-port N --http-port N --bind IP
+                            --http-redirect on|off
+  opnexus proxy confirm     offene Änderung behalten
+  opnexus proxy revert [--yes]  offene Änderung zurücknehmen; ohne offene: die letzte rückgängig machen
   opnexus password [NAME]   Neues Zufallspasswort für den Admin setzen und
                             anzeigen (--yes: ohne Rückfrage)
   opnexus export [--out VERZEICHNIS] [--kinds a,b]
@@ -2807,6 +4426,12 @@ EOF_USAGE_DE
 opnexus — update, rollback and backup for an OPNexus installation from
 ready-made release images (see README, "Release images & CI").
 
+  opnexus init [ADDRESS]    First setup: .env with database password and address, start, show
+                            the address, certificate fingerprint and admin password
+                            (--yes: take the suggested address without asking, --no-start: .env only)
+  opnexus address [ADDRESS...] [--yes]
+                            Show or set the IP or name OPNexus is reached by
+                            (with secure cookies; "localhost" = this machine only)
   opnexus status            Version, containers, database revision
   opnexus update [VERSION]  Pull new images, switch, wait until "healthy";
                             rolls back automatically on failure
@@ -2847,6 +4472,15 @@ ready-made release images (see README, "Release images & CI").
                             the proxy; if the proxy does not serve it, everything is rolled back
   opnexus cert remove [--yes]
                             Remove the own certificate (back to the internal CA)
+  opnexus proxy status [--json]  Addresses, ports and certificate mode of the proxy; open change
+  opnexus proxy plan OPTIONS [--json]   check only (exit 0 no change, 2 possible, 4 refused)
+  opnexus proxy set OPTIONS [--yes] [--confirm-window SEC]
+                            Apply, verify, have it confirmed where it can lock you out, otherwise revert.
+                            OPTIONS: --sites LIST --add-site A --remove-site A --default-sni A
+                            --cert-mode auto|internal --https-port N --http-port N --bind IP
+                            --http-redirect on|off
+  opnexus proxy confirm     keep the open change
+  opnexus proxy revert [--yes]  revert the open change; without one: undo the last change
   opnexus password [NAME]   Set a new random password for the admin and
                             show it (--yes: without confirmation)
   opnexus export [--out DIRECTORY] [--kinds a,b]
@@ -2864,17 +4498,31 @@ EOF_USAGE_EN
 }
 
 case "${1:-}" in
+  init)     shift; cmd_init "$@" ;;
+  address)  shift; cmd_address "$@" ;;
   password) shift; cmd_password "$@" ;;
   export)   shift; cmd_export "$@" ;;
   apply)    shift; cmd_apply "$@" ;;
   status)   if [ "${2:-}" = "--porcelain" ]; then cmd_status_porcelain; else cmd_status; fi ;;
-  update)   shift; cmd_update "${1:-}" ;;
-  rollback) cmd_rollback ;;
-  updater)  shift; cmd_updater "$@" ;;
+  update)   shift; proxy_guard; cmd_update "${1:-}" ;;
+  rollback) proxy_guard; cmd_rollback ;;
+  updater)  shift; [ "${1:-}" != disable ] || proxy_guard; cmd_updater "$@" ;;
   backup)   if [ "${2:-}" = "--full" ]; then shift 2; cmd_backup_full "$@"; else cmd_backup; fi ;;
-  restore)  shift; cmd_restore "$@" ;;
-  migrate-host) shift; cmd_migrate_host "$@" ;;
-  ha)       shift; cmd_ha "$@" ;;
-  cert)     shift; cmd_cert "$@" ;;
+  restore)  shift; proxy_guard; cmd_restore "$@" ;;
+  migrate-host) shift; proxy_guard; cmd_migrate_host "$@" ;;
+  ha)       shift
+            # `receive` sperrt selbst und nur beim Schreiben, `sync` nur beim Lesen der zu sendenden Werte.
+            case "${1:-}" in
+              status|suggest|vip|cron|fence|receive|"") ;;
+              sync) proxy_no_pending ;;
+              promote) proxy_guard_promote ;;
+              switch) proxy_guard_switch ;;
+              *) proxy_guard ;;
+            esac
+            cmd_ha "$@" ;;
+  cert)     shift
+            case "${1:-}" in install|remove) proxy_guard ;; esac
+            cmd_cert "$@" ;;
+  proxy)    shift; cmd_proxy "$@" ;;
   *) usage; exit 1 ;;
 esac

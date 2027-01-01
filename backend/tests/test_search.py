@@ -133,7 +133,7 @@ async def test_search_matches_port_forward_as_nat_category(client, respx_mock):
     result = await client.get("/api/search", params={"q": "internal server"})
     nat_hits = [h for h in result.json() if h["category"] == "nat"]
     assert [h["id"] for h in nat_hits] == [pf_id]
-    assert nat_hits[0]["href"] == f"/nat?type=port-forward&rule={pf_id}"
+    assert nat_hits[0]["href"] == f"/nat?rule={pf_id}"
 
 
 @pytest.mark.asyncio
@@ -283,7 +283,7 @@ async def test_search_matches_managed_certificate_with_deep_link(client, respx_m
     result = await client.get("/api/search", params={"q": "PLAYWRIGHT web cert"})
     hits = [h for h in result.json() if h["category"] == "certificates"]
     assert [h["id"] for h in hits] == [cert_id]
-    assert hits[0]["href"] == f"/certificates?cert={cert_id}"
+    assert hits[0]["href"] == f"/certificates/trust?cert={cert_id}"
 
 
 @pytest.mark.asyncio

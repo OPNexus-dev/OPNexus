@@ -157,6 +157,8 @@ class RevalidateRequest(BaseModel):
     session_hash: str = Field(pattern=_HEX64)
     # Fingerprint of the target as handed out at redeem time (optional: an older gateway image omits it).
     target_fp: str | None = Field(default=None, pattern=_HEX64)
+    # The person did something in the firewall's interface since the last re-check (idle timeout of the OPNexus session).
+    active: bool = False
 
 
 class EndRequest(BaseModel):
@@ -177,7 +179,91 @@ async def internal_redeem(payload: RedeemRequest, db: AsyncSession = Depends(get
 @internal_router.post("/revalidate", dependencies=[Depends(_gateway_auth)])
 async def internal_revalidate(payload: RevalidateRequest, db: AsyncSession = Depends(get_db)):
     return await svc.revalidate(db, gui_session_id=payload.gui_session_id, session_hash=payload.session_hash,
-                                 target_fp=payload.target_fp)
+                                 target_fp=payload.target_fp, active=payload.active)
+
+
+class WriteCheckRequest(BaseModel):
+    gui_session_id: uuid.UUID
+    session_hash: str = Field(pattern=_HEX64)
+    method: str = Field(max_length=10)
+    path: str = Field(max_length=2048)
+
+
+def _read_endpoint(path: str) -> bool:
+    """A POST to an OPNsense search/get endpoint only reads. Matched on a path that must already be in normal form:
+    any percent-encoding, dot segment, empty segment, ';' or backslash disqualifies the exemption (r5, review F5:
+    `/api/firewall/filter/get/../setRule/<uuid>` used to match the raw-path regex while upstream saw setRule)."""
+    import re
+    from urllib.parse import unquote
+    if "%" in path or "//" in path or ";" in path or "\\" in path or unquote(path) != path:
+        return False
+    if any(seg in (".", "..") for seg in path.split("/")):
+        return False
+    return re.fullmatch(r"/api/[a-z0-9_]+/[a-z0-9_]+/(search|get)[A-Za-z_]*(/[A-Za-z0-9_:-]+)*/?", path) is not None
+
+
+@internal_router.post("/write-check", dependencies=[Depends(_gateway_auth)])
+async def internal_write_check(payload: WriteCheckRequest, db: AsyncSession = Depends(get_db)):
+    """Guarded Change write lock for the firewall GUI reached through OPNexus: a changing request of a GUI session is refused
+    while a Guarded Change operation holds the firewall (services/guarded_change/gate.py). Fails closed in the gateway."""
+    import re
+    import secrets as _secrets
+    from app.models.gui_access import GuiSession
+    from app.services.guarded_change import gate
+    gs = await db.get(GuiSession, payload.gui_session_id)
+    if gs is None or not _secrets.compare_digest(gs.session_hash, payload.session_hash):
+        return {"allowed": False, "reason": "unknown_session"}
+    method = payload.method.upper()
+    if method in gate.SAFE_METHODS or _read_endpoint(payload.path):
+        return {"allowed": True}
+    # r6: under the SHARED slot (a Guarded Change start holds it exclusively): check the lock and register the write as in
+    # flight in one transaction - a start that comes later waits until the gateway reports it done (write-done)
+    from datetime import datetime, timedelta, timezone
+    from app.models.guarded_change import GuardedChangeGuiWrite
+    await gate.take_shared_xact(db, gs.host_id)
+    holding = await gate.holder(db, gs.host_id)
+    if holding is not None:
+        await db.rollback()
+        return {"allowed": False, "reason": "guarded_change_locked", **gate.lock_params(holding)}
+    # Beta 1.5: an operation of ANOTHER OPNexus installation on this firewall (services/guarded_change/remote_lock.py)
+    from app.models.host import OpnsenseHost
+    from app.services.guarded_change import remote_lock
+    host = await db.get(OpnsenseHost, gs.host_id)
+    foreign = await remote_lock.foreign_operation(host) if host is not None else None
+    if foreign is not None:
+        await db.rollback()
+        return {"allowed": False, "reason": "guarded_change_locked_other_installation",
+                "message": remote_lock.message(host.name, foreign)}
+    w = GuardedChangeGuiWrite(id=uuid.uuid4(), host_id=gs.host_id, gui_session_id=gs.id, method=method[:10],
+                           path=payload.path[:300], expires_at=datetime.now(timezone.utc) + timedelta(seconds=GUI_WRITE_TTL))
+    db.add(w)
+    await db.commit()
+    return {"allowed": True, "write_id": str(w.id)}
+
+
+GUI_WRITE_TTL = 180       # > the gateway's upstream timeout (60 s per phase); normally released by write-done
+
+
+class WriteDoneRequest(BaseModel):
+    gui_session_id: uuid.UUID
+    session_hash: str = Field(pattern=_HEX64)
+    write_id: uuid.UUID
+
+
+@internal_router.post("/write-done", dependencies=[Depends(_gateway_auth)])
+async def internal_write_done(payload: WriteDoneRequest, db: AsyncSession = Depends(get_db)):
+    """The gateway finished forwarding an allowed write (answer delivered or failed)."""
+    import secrets as _secrets
+    from sqlalchemy import delete
+    from app.models.gui_access import GuiSession
+    from app.models.guarded_change import GuardedChangeGuiWrite
+    gs = await db.get(GuiSession, payload.gui_session_id)
+    if gs is None or not _secrets.compare_digest(gs.session_hash, payload.session_hash):
+        return {"ok": False}
+    await db.execute(delete(GuardedChangeGuiWrite).where(GuardedChangeGuiWrite.id == payload.write_id,
+                                                      GuardedChangeGuiWrite.gui_session_id == gs.id))
+    await db.commit()
+    return {"ok": True}
 
 
 @internal_router.post("/end", dependencies=[Depends(_gateway_auth)])

@@ -66,11 +66,15 @@ ERRORS_DE = {
     "unknown_category": "Unbekannte Kategorie",
     "hierarchy_cycle": "Zyklus im Hierarchiebaum",
     "host_in_two_hierarchy_groups": "Host in zwei Hierarchiegruppen",
-    "placeholder_not_supported": "Platzhalter {{…}} sind in Hierarchie-Regeln nicht möglich",
+    "hybrid_literal": "IPv4+IPv6: feste Adressen und Netze sind nicht möglich (any, Alias oder Schnittstelle nutzen oder eine IP-Version wählen)",
+    "icmp6_family": "IPV6-ICMP geht nur mit der IP-Version IPv6",
+    "refused": "Abgelehnt",
 }
 REASONS_DE = {
     "busy_deployment": "offener Rollout (erst bestätigen oder zurückrollen)",
     "prune_deployed": "war ausgerollt (zuerst in der Oberfläche entfernen)",
+    "masked_address": "maskierte Adresse ohne gespeicherten Wert (Adresse vollständig eintragen)",
+    "blocklist_managed": "Alias der Sperrliste (Einträge auf der Seite Sperrliste ändern)",
     "prune_referenced": "wird noch verwendet",
 }
 WARNINGS_DE = {
@@ -79,6 +83,7 @@ WARNINGS_DE = {
     "unknown_alias_reference": "{value}: kein zentraler Alias in OPNexus (auf der Firewall von Hand angelegt? dann in Ordnung)",
     "variable_removed_in_use": "Variable {name} von {host} wird entfernt, ein Objekt nutzt sie noch",
     "target_host_disabled": "Ziel-Host {host} ist deaktiviert",
+    "alias_entry_refused": "Alias {name} bleibt unverändert, ein Eintrag wird aber nicht mehr angenommen: {message}",
 }
 ERRORS_EN = {
     "yaml_alias_forbidden": "Aliases (*name) are not allowed",
@@ -121,11 +126,15 @@ ERRORS_EN = {
     "unknown_category": "Unknown category",
     "hierarchy_cycle": "Cycle in the hierarchy tree",
     "host_in_two_hierarchy_groups": "Host in two hierarchy groups",
-    "placeholder_not_supported": "Placeholders {{…}} are not possible in hierarchy rules",
+    "hybrid_literal": "IPv4+IPv6: fixed addresses and networks are not possible (use any, an alias or an interface, or choose one IP version)",
+    "icmp6_family": "IPV6-ICMP only works with the IP version IPv6",
+    "refused": "Refused",
 }
 REASONS_EN = {
     "busy_deployment": "open deployment (confirm or roll back first)",
     "prune_deployed": "was deployed (remove it in the interface first)",
+    "masked_address": "masked address without a stored value (enter the full address)",
+    "blocklist_managed": "alias of the block list (change its entries on the block list page)",
     "prune_referenced": "is still in use",
 }
 WARNINGS_EN = {
@@ -134,7 +143,50 @@ WARNINGS_EN = {
     "unknown_alias_reference": "{value}: not a central alias in OPNexus (created by hand on the firewall? then this is fine)",
     "variable_removed_in_use": "Variable {name} of {host} will be removed, an object still uses it",
     "target_host_disabled": "Target host {host} is disabled",
+    "alias_entry_refused": "Alias {name} stays as it is, but an entry is not accepted any more: {message}",
 }
+# The sentences of the form checks (German source text of the server) for an English console; the web interface has them in serverMessages.ts.
+REFUSED_EN_BY_DE = {
+    "Feld darf nicht nur Leerzeichen enthalten": "Field must not consist of whitespace only",
+    "Name darf nicht leer sein": "Name must not be empty",
+    "Interface: entweder ein Bezeichner (z. B. lan, opt3) oder genau eine Rolle {{IF_NAME}}": "Interface: either an identifier (e.g. lan, opt3) or exactly one role {{IF_NAME}}",
+    "Quelle: Erlaubt sind any, ein Alias- oder Schnittstellenname, eine IP-Adresse oder ein Netz wie 192.0.2.0/24": "Source: Allowed are any, an alias or interface name, an IP address or a network like 192.0.2.0/24",
+    "Ziel: Erlaubt sind any, ein Alias- oder Schnittstellenname, eine IP-Adresse oder ein Netz wie 192.0.2.0/24": "Destination: Allowed are any, an alias or interface name, an IP address or a network like 192.0.2.0/24",
+    "Quellport: Bitte eine Portnummer (1-65535), einen Bereich wie 8000-8100 oder einen Alias-Namen eintragen": "Source port: Please enter a port number (1-65535), a range like 8000-8100 or an alias name",
+    "Zielport: Bitte eine Portnummer (1-65535), einen Bereich wie 8000-8100 oder einen Alias-Namen eintragen": "Destination port: Please enter a port number (1-65535), a range like 8000-8100 or an alias name",
+    "Inhalt: Mindestens eine Zeile ist nötig": "Content: At least one line is required",
+    "The name must not be blank": "The name must not be blank",
+    "A category name must not contain a comma (OPNsense joins the categories of a rule with commas)": "A category name must not contain a comma (OPNsense joins the categories of a rule with commas)",
+    "A category name must not contain control characters": "A category name must not contain control characters",
+    "a colour is six hex digits, with or without a leading '#' (example: 3b82f6), or empty": "A colour is six hex digits, with or without a leading '#' (example: 3b82f6), or empty",
+}
+_LINE_DE = r"^Inhalt, Zeile (\d+) \(([\s\S]*)\): "
+REFUSED_LINES_BY_DE = (      # sentences with a part that varies: most alias sentences name a line (and repeat it), a rule names a bad placeholder
+    (r"^Ungültiger Platzhalter (\{\{[^{}]*\}\}): Variablennamen bestehen aus [\s\S]*$",
+     r"Invalid placeholder \1: variable names consist of upper case letters, digits and underscores and start with a letter (example: {{LAN_NET}})."),
+    (_LINE_DE + r"Kein gültiger Port-Eintrag \(.*\)$", r"Content, line \1 (\2): Not a valid port entry (port number 1-65535, range like 8000-8100 or alias name)"),
+    (_LINE_DE + r"Kein gültiger Eintrag \(.*\)$", r"Content, line \1 (\2): Not a valid entry (IP address, network like 192.0.2.0/24 or host name)"),
+    (_LINE_DE + r"Ein Host-Alias nimmt keine Präfixlänge\. Die Adresse ohne /(\d+) eintragen oder den Typ Netzwerk verwenden$",
+     r"Content, line \1 (\2): A host alias takes no prefix length. Enter the address without /\3, or use type Network"),
+    (_LINE_DE + r"Ein Host-Alias nimmt keine Netze\. Den Typ Netzwerk verwenden$", r"Content, line \1 (\2): A host alias takes no networks. Use type Network"),
+    (_LINE_DE + r"Kein Ländercode aus zwei Buchstaben$", r"Content, line \1 (\2): Not a two-letter country code"),
+    (r"^Inhalt, Zeile (\d+): Keine gültige Adresse \(.*\)$", r"Content, line \1: Not a valid address (http:// or https://, without spaces)"),
+)
+
+
+def refusal_text(message: str) -> str:
+    """The sentence of a validator in the console's language; "" when there is no English one (never German prose in an English console)."""
+    if language() == "de":
+        return message
+    if message in REFUSED_EN_BY_DE:
+        return REFUSED_EN_BY_DE[message]
+    for pattern, english in REFUSED_LINES_BY_DE:
+        match = re.match(pattern, message)
+        if match:
+            return match.expand(english)
+    return ""
+
+
 SYMBOL = {"create": "+", "update": "~", "delete": "-", "blocked": "!"}
 LABEL_DE = {"create": "(neu)", "delete": "(entfernen)"}
 LABEL_EN = {"create": "(new)", "delete": "(remove)"}
@@ -159,10 +211,11 @@ def format_errors(errors: list[dict]) -> str:
         where = t(f"Zeile {e['line']}: ", f"Line {e['line']}: ") if e.get("line") else ""
         path = f"{safe(e['path'])}: " if e.get("path") else ""
         detail = ""
-        params = {k: v for k, v in (e.get("params") or {}).items() if k in ("value", "field", "key", "host", "group", "max", "probes")}
+        params = {k: v for k, v in (e.get("params") or {}).items() if k in ("value", "field", "key", "host", "group", "max", "probes", "message")}
         if params:
             detail = " (" + ", ".join(f"{k}={safe(v)}" for k, v in params.items()) + ")"
-        lines.append(f"  {where}{path}{_pick(ERRORS_DE, ERRORS_EN).get(e['code'], e['code'])}{detail}")
+        reason = refusal_text(str((e.get("params") or {}).get("message") or ""))
+        lines.append(f"  {where}{path}{_pick(ERRORS_DE, ERRORS_EN).get(e['code'], e['code'])}{': ' + safe(reason) if reason else ''}{detail}")
     return "\n".join(lines)
 
 
@@ -190,6 +243,8 @@ def format_plan(public: dict) -> str:
     for warning in public["warnings"]:
         template = _pick(WARNINGS_DE, WARNINGS_EN).get(warning["code"])
         params = {k: safe(v) for k, v in (warning.get("params") or {}).items()}
+        if "message" in params:          # a sentence of the server: in the console's language, or left out
+            params["message"] = safe(refusal_text(str(warning["params"]["message"])))
         text = template.format(**params) if template else warning["code"]
         where = f"{safe(warning['path'])}: " if warning.get("path") else ""
         lines.append(f"? {where}{text}")

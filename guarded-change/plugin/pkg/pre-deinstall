@@ -1,0 +1,18 @@
+#!/bin/sh
+# os-guarded-change-alpha PRE_DEINSTALL. pkg 2.8.4 removes the files even if this script fails (proven in the lab), so the
+# rollback of open operations happens here, while the scripts still exist, and a failure is made loud.
+LOG=/var/log/guardedchange/pkg.log
+mkdir -p /var/log/guardedchange
+echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') pre-deinstall $1" >> "$LOG"
+D=/usr/local/opnsense/scripts/guardedchange
+if ! /usr/local/bin/python3 "$D/gc_guard.py" recover --pkg-pre-remove >> "$LOG" 2>&1; then
+	echo "WARNING: an open Guarded Change operation could not be rolled back yet. The package is removed anyway (pkg ignores this script's result), but the operation keeps its runtime guard (/conf/guardedchange/runtime, cron guardedchange-open-op, boot hooks *-guardedchange-open-op), which keeps retrying. See /conf/guardedchange/ALERTS.jsonl." | tee -a "$LOG"
+	logger -t guardedchange -p user.crit "package removal: rollback of an open operation not done yet; runtime guard keeps the operation guarded"
+fi
+# remove test clients of probe runs that might still exist (only resources recorded in their own state files)
+for f in /var/run/guardedchange/shim/*.json; do
+	[ -f "$f" ] || continue
+	r=$(basename "$f" .json)
+	/usr/local/bin/python3 "$D/gc_shim.py" cleanup --run "$r" >> "$LOG" 2>&1
+done
+exit 0

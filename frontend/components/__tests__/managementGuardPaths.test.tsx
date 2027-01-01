@@ -1,5 +1,5 @@
 import { configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { RuleManagementCheck } from "@/lib/api";
 
 // Several dialogs mount here; a loaded machine (the build host runs other work) must not turn a slow render into a failure.
@@ -9,9 +9,9 @@ const host = (name: string, risk: string) => ({ host_id: `id-${name}`, host_name
 const check = (risk: string, names = ["fw-a"]) => ({ risk, hosts: names.map((n) => host(n, risk)) }) as unknown as RuleManagementCheck;
 const plan = (token = "t".repeat(64)) => ({ token, basis: "", warnings: [], can_deploy: true, hosts: [{ host_id: "h1", host_name: "fw-a", action: "update", changes: [], message: null, can_remove: false, can_retry_rollback: false }] });
 
-let answer: ReturnType<typeof vi.fn>;
-let deploy: ReturnType<typeof vi.fn>;
-let nextPlan: ReturnType<typeof vi.fn>;
+let answer: Mock<(...args: unknown[]) => unknown>;
+let deploy: Mock<(...args: unknown[]) => unknown>;
+let nextPlan: Mock<(...args: unknown[]) => unknown>;
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   return { ...actual, api: {

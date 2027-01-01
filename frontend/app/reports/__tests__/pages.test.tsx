@@ -84,10 +84,10 @@ describe("the schedules page", () => {
   it("points to the e-mail settings when no mail is set up and disables sending", async () => {
     m.listReportSchedules.mockResolvedValue(options({ smtp_configured: false }));
     render(<SchedulesPage />);
-    expect(await screen.findByText("reports.noSmtpLink")).toHaveAttribute("href", "/settings");
+    expect(await screen.findByText("reports.noSmtpLink")).toHaveAttribute("href", "/settings/notifications");
     // The row action says why it cannot send and leads to the settings instead of being a greyed icon without a reason.
     const send = await screen.findByRole("link", { name: /reports.action.sendNoSmtp/ });
-    expect(send).toHaveAttribute("href", "/settings");
+    expect(send).toHaveAttribute("href", "/settings/notifications");
     expect(screen.queryByRole("button", { name: /reports.action.send$/ })).toBeNull();
   });
 

@@ -10,7 +10,7 @@ from app.models.notification import DEFAULT_SERVICE_WATCHLIST
 
 SmtpSecurity = Literal["none", "starttls", "ssl"]
 ProblemType = Literal[
-    "host_offline", "cert_expiry", "rule_drift", "revert_failed", "maintenance_unknown",
+    "host_offline", "cert_expiry", "rule_drift", "revert_failed", "blocklist_expiry", "maintenance_unknown",
     "fleet_job_attention",
     "carp_split_brain", "nat_drift", "carp_auto_revert_failed", "network_drift",
     "scheduled_maintenance_failed",
@@ -20,6 +20,7 @@ ProblemType = Literal[
     "gateway_down", "resource_threshold", "service_down", "api_rights_missing", "server_disk",
     "rollout_paused", "rollout_start_failed",
     "ha_standby_down", "ha_replication_lag", "ha_slot_retention", "ha_sync_stale", "ha_split_brain", "ha_agent_down",
+    "proxy_change_reverted", "proxy_change_failed",
     "approval_pending", "approvals_disabled", "alarm_muted",
     "rule_review_due", "rule_expiring", "rule_expiry_problem",
     "network_batch_partial",
@@ -29,6 +30,7 @@ ProblemType = Literal[
     "git_export_failed",
     "report_not_sent",
     "setting_api_damaged",
+    "guarded_change_attention",
 ]
 ChannelType = Literal["ntfy", "gotify", "telegram", "teams", "matrix", "slack", "pushover"]
 

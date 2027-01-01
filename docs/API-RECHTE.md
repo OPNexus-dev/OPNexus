@@ -35,6 +35,10 @@ Ein Recht in der Tabelle genügt für alle genannten Aktionen der Funktion. Steh
 
 Das sind die Rechte, mit denen die Überwachung und die Alarme laufen.
 
+Der Verbindungstest beim Anlegen einer Firewall (1.48) liest nur und prüft sechs dieser Rechte, jeweils als „vorhanden“, „fehlt“
+oder „unklar“: Interfaces: Virtual IPs: Status, Firewall: Rules [new], Firewall: Aliases, Lobby: Dashboard, System: Gateways und
+Status: Services. Alle übrigen Rechte prüft er nicht.
+
 ### Regeln, Aliase, NAT
 
 | Wofür | Recht | ID |
@@ -45,6 +49,11 @@ Das sind die Rechte, mit denen die Überwachung und die Alarme laufen.
 | Aliase **lesen** | Firewall: Aliases **oder** Firewall: Alias: Edit | `page-firewall-aliases` / `page-firewall-alias-edit` |
 | Aliase anlegen, ändern, löschen, anwenden | Firewall: Alias: Edit | `page-firewall-alias-edit` |
 | Verwendung eines Alias suchen | Diagnostics: PF Table IP addresses | `page-diagnostics-tables` |
+| GeoIP-Datenbank prüfen (1.48; `GET /firewall/alias/getGeoIP`) | Firewall: Aliases **oder** Firewall: Alias: Edit | `page-firewall-aliases` / `page-firewall-alias-edit` |
+| Geladene Tabelle eines URL-/GeoIP-Alias prüfen (1.48; `findReferences`); ohne das Recht steht die eigene Adresse auf „nicht geprüft“ | Diagnostics: PF Table IP addresses | `page-diagnostics-tables` |
+| Sperrliste: *Verbindungen beenden* (1.48; `POST /diagnostics/firewall/kill_states`) | Diagnostics: Show States | `page-diagnostics-showstates` |
+| Sperrliste: einrichten, ausrollen und abgelaufene Sperren selbst aufheben (1.48; ein Alias und zwei Block-Regeln) | Firewall: Alias: Edit **und** Firewall: Rules [new] | `page-firewall-alias-edit`, `page-filter-api` |
+| Sperrliste: beim Sperren prüfen, unter welcher Adresse die Firewall OPNexus sieht (1.48; `pf_states`, `query_states`); ohne das Recht muss man die Warnung dazu bestätigen | Diagnostics: Show States | `page-diagnostics-showstates` |
 | Kapazitätsprüfung beim Alias-Ausrollen und Karte „Kapazität“ (seit 1.43): Tabellengrenze und belegte Einträge | Firewall: Aliases **oder** Firewall: Alias: Edit | `page-firewall-aliases` / `page-firewall-alias-edit` |
 | Kapazitätsprüfung: Zustände aktuell und Grenze | Lobby: Dashboard | `page-system-login-logout` |
 | Schnittstellen-Gruppen lesen | Firewall: Groups | `page-interfaces-groups-edit` |
@@ -226,6 +235,28 @@ ob sie da sind. Das Recht gilt auf OPNsense **ab 25.1** (dort gibt es die Benutz
 **Aus dem Quelltext von opnsense/core abgeleitet, nicht live bestätigt:** welche Felder `auth/user/searchApiKey` liefert,
 wie `auth/user/delApiKey` die Kennung des Schlüssels erwartet (Base64) und ob die Einschränkung „nur aus diesen Netzen“
 einer Gruppe auch für die API gilt (`UNCHECKED`).
+
+### Guarded Change (Beta, Plugin `os-guarded-change-alpha`)
+
+Nur auf Firewalls mit dem Guarded-Change-Plugin. Die Rechte bringt das Plugin selbst mit; die geschützte Änderung schreibt
+die Firewall lokal. Guarded Change braucht deshalb keine OPNsense-Seitenrechte für Regeln, Routen oder Schnittstellen.
+
+**Achtung:** `page-guardedchange-operate` ist selbst ein Schreibzugriff. Damit lassen sich Regeln, Alias-Inhalte, statische
+Routen, Gateways, virtuelle IPs, VLANs, Schnittstellen-Adressen und WireGuard-Peers ändern, auch wenn der Benutzer die
+entsprechenden OPNsense-Rechte nicht hat. Behandle den API-Schlüssel wie einen Administrator-Zugang.
+
+| Wofür | Recht | ID |
+| --- | --- | --- |
+| Geschützte Änderungen, Tests, Vorschau, Bestätigen, Abbrechen; Listen für die Formulare (Schnittstellen, WireGuard) | Guarded Change: write access to firewall rules and network settings | `page-guardedchange-operate` |
+| Nur ansehen (Zustand, Vorgänge, Alarme) | Guarded Change: status (read only) | `page-guardedchange-status` |
+
+Anwenden, Bestätigen und Abbrechen verlangen zusätzlich das Token des jeweiligen Vorgangs, das nur die OPNexus-Instanz kennt,
+die ihn gestartet hat.
+
+**Auch bei ausgeschaltetem Guarded Change (1.48):** Vor einem Schreibzugriff fragt OPNexus eine Firewall mit Plugin, ob dort ein
+Vorgang einer *anderen* OPNexus-Installation offen ist (`GET /api/guardedchange/service/info`). Ohne
+`page-guardedchange-status` (oder `page-guardedchange-operate`) sieht diese Installation die fremde Sperre nicht und schreibt wie
+ohne Plugin. Wer dieselbe Firewall mit zwei Installationen verwaltet, gibt das Lese-Recht deshalb in beiden.
 
 ## Wie das geprüft wurde
 

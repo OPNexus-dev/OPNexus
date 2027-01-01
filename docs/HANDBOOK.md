@@ -9,7 +9,7 @@ This handbook is for everyone who installs and operates OPNexus.
 A short version is in the [README](../README.md), the changes per version in the
 [changelog](../CHANGELOG.md). A German edition is available as [HANDBUCH.md](HANDBUCH.md); the English handbook is the reference.
 
-**What runs where.** Nothing is installed on the firewalls: OPNexus uses the OPNsense API that every firewall already has, with no agent and no plugin (only issuing ACME certificates needs the plugin `os-acme-client` on the firewall). Firewalls without a public address (behind NAT, CGNAT, a mobile router) dial in to OPNexus through a WireGuard tunnel, the [management tunnel](#firewalls-behind-nat-management-tunnel). No inbound port is needed at the firewall, it dials out over WireGuard. One UDP port at the OPNexus server has to be reachable. You set the tunnel up on each firewall yourself, in five steps.
+**What runs where.** OPNexus puts no agent on the firewalls: it uses the OPNsense API that every firewall already has. Two functions need a plugin on the firewall: issuing ACME certificates (`os-acme-client`) and [Guarded Change](#guarded-change-beta), an optional beta that is off until you switch it on (`os-guarded-change-alpha`). Firewalls without a public address (behind NAT, CGNAT, a mobile router) dial in to OPNexus through a WireGuard tunnel, the [management tunnel](#firewalls-behind-nat-management-tunnel). No inbound port is needed at the firewall, it dials out over WireGuard. One UDP port at the OPNexus server has to be reachable. You set the tunnel up on each firewall yourself, in five steps.
 
 ## Contents
 
@@ -25,15 +25,16 @@ A short version is in the [README](../README.md), the changes per version in the
 10. [VPN: IPsec, OpenVPN, WireGuard](#vpn-ipsec-openvpn-wireguard)
 11. [Certificates and ACME](#certificates-and-acme)
 12. [HA clusters and CARP](#ha-clusters-and-carp)
-13. [Maintenance and firewall updates](#maintenance-and-firewall-updates)
-14. [Monitoring: dashboard, logs, audit, notifications](#monitoring-dashboard-logs-audit-notifications)
-15. [Automation: API tokens, Prometheus, AI assistants](#automation-api-tokens-prometheus-ai-assistants)
-16. [Operating OPNexus](#operating-opnexus)
-17. [Security](#security)
-18. [Troubleshooting](#troubleshooting)
-19. [Limits](#limits)
-20. [Usage, language, accessibility](#usage-language-accessibility)
-21. [License and privacy](#license-and-privacy)
+13. [Guarded Change (beta)](#guarded-change-beta)
+14. [Maintenance and firewall updates](#maintenance-and-firewall-updates)
+15. [Monitoring: dashboard, logs, audit, notifications](#monitoring-dashboard-logs-audit-notifications)
+16. [Automation: API tokens, Prometheus, AI assistants](#automation-api-tokens-prometheus-ai-assistants)
+17. [Operating OPNexus](#operating-opnexus)
+18. [Security](#security)
+19. [Troubleshooting](#troubleshooting)
+20. [Limits](#limits)
+21. [Usage, language, accessibility](#usage-language-accessibility)
+22. [License and privacy](#license-and-privacy)
 
 ---
 
@@ -57,7 +58,7 @@ What you need before installing: a server with Docker, network access from it to
 **On the firewalls**
 
 - **OPNsense** with the web interface reachable over HTTPS from the OPNexus server. OPNexus uses the REST API of the OPNsense core; nothing needs to be installed on
-  the firewalls. Only ACME issuance needs the `os-acme-client` plugin there. OPNexus is developed and tested against the OPNsense 26.x series. Some features need a newer version and say so on their page; for example, changing interface IP addresses through the API needs OPNsense 26.7.6.
+  the firewalls. Only ACME issuance needs the `os-acme-client` plugin there, and the optional [Guarded Change](#guarded-change-beta) (beta) the plugin `os-guarded-change-alpha`. OPNexus is developed and tested against the OPNsense 26.x series. Some features need a newer version and say so on their page; for example, changing interface IP addresses through the API needs OPNsense 26.7.6.
 - One **API key** per firewall (see [Connecting firewalls](#connecting-firewalls)).
 
 Ready to start? Continue with the [Quick start](#quick-start-from-zero-to-the-first-rule).
@@ -66,11 +67,11 @@ Ready to start? Continue with the [Quick start](#quick-start-from-zero-to-the-fi
 
 This path takes you from an empty server to a rule that is live on a firewall, in about half an hour. Each step names what you should see.
 
-1. **Install.** Follow [Installation from the release bundle](#installation-from-the-release-bundle). When `docker compose up -d` has finished, `docker compose ps` lists all services as *healthy* (the first start can take a few minutes while the database is created).
-2. **Get the admin password.** Run `./opnexus password`. It prints a new random password **once**; note it down.
-3. **Sign in.** Open `https://localhost` (or the server's address, once you have set it, see [Network access and TLS](#network-access-and-tls)). The browser warns about the certificate until you have imported the internal CA; that is expected. After signing in, the **setup assistant** opens (see [The setup assistant](#the-setup-assistant)).
+1. **Install.** Follow [Installation from the release bundle](#installation-from-the-release-bundle): `./opnexus init` asks for the address, starts OPNexus and waits until everything is ready (the first start can take a few minutes).
+2. **Note the address and the admin password.** `init` shows both at the end. The password appears **once**; `./opnexus password` sets a new one.
+3. **Sign in.** Open the address shown. The browser warns about the certificate until you have imported the internal CA; that is expected. After signing in, the **setup assistant** opens (see [The setup assistant](#the-setup-assistant)).
 4. **Create an API key on the firewall.** In OPNsense under **System › Access › Users**, create a dedicated user and click the plus under **API keys**; the browser downloads a file with the key and the secret. Give the user the privileges it needs (simplest: the group `admin`). [Creating an API key in OPNsense](#creating-an-api-key-in-opnsense) shows the steps and which privileges the user needs.
-5. **Connect the firewall.** In the assistant (or under **Overview › Hosts**), enter name, address, key and secret, click **Fetch certificate** and confirm the fingerprint. You should see the firewall **online** right after saving. If it says offline, the message names the reason (see [Adding a host](#adding-a-host)).
+5. **Connect the firewall.** In the assistant (or under **Fleet › Firewalls**), enter name, address, key and secret, click **Fetch certificate** and confirm the fingerprint. You should see the firewall **online** right after saving. If it says offline, the message names the reason (see [Adding a host](#adding-a-host)).
 6. **Create a rule.** Under **Policy › Rules**, click **New rule**, fill in interface, action, source, destination and port, and choose the firewall as target. Save as draft; no firewall is touched yet.
 7. **Review and roll out.** Click **Review & roll out**. The preview shows the new rule per firewall as a field comparison. Click roll out. The rule is now active on the firewall, **on probation**.
 8. **Confirm.** Within 180 seconds, click **Confirm**. The rule shows the state *Rolled out*. If you do nothing, OPNexus removes the rule again by itself: this is the safety net that keeps a wrong rule from locking you out.
@@ -133,21 +134,35 @@ signed release images (default registry: `ghcr.io/opnexus-dev`), a template for 
 ```bash
 curl -LO https://github.com/OPNexus-dev/OPNexus/releases/latest/download/opnexus.tar.gz
 tar xzf opnexus.tar.gz && cd opnexus-*
-install -m 600 .env.example .env     # readable only by you
-sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|" .env   # your own database password
-docker compose up -d
-./opnexus password                   # shows the admin password if ADMIN_PASSWORD was empty
+./opnexus init
 ```
 
-Then open `https://localhost` on the same machine; the setup assistant guides you through the first steps.
-**From another machine** the proxy needs to know the server's address first (by default it only answers for `localhost`; a request
-by IP gets an empty page). Set `OPNEXUS_SITES`, `OPNEXUS_DEFAULT_SNI`, `FRONTEND_ORIGIN` and `COOKIE_SECURE=true` in the `.env` (details under
-[Network access and TLS](#network-access-and-tls)) and run `docker compose up -d` again:
+`opnexus init` (since 1.48) does the rest:
+
+- creates the `.env` (readable only by you) and generates your own database password,
+- asks for the IP address or name you will open OPNexus with and suggests the server's IP address,
+- starts OPNexus and waits until everything is ready,
+- shows the address, the fingerprint of the certificate authority and the admin password.
+
+Open the address shown; the setup assistant guides you through the first steps. The browser warns about the certificate once, see
+[Network access and TLS](#network-access-and-tls).
+
+You can give the address directly, for example `./opnexus init 192.168.1.50` or `./opnexus init opnexus.lan 192.168.1.50`. With `--yes` the
+suggested address is used without asking, `--no-start` only writes the `.env`. Running `init` again keeps the password and the address you have.
+
+**Changing the address later:**
 
 ```bash
-sed -i 's|^OPNEXUS_SITES=.*|OPNEXUS_SITES=192.168.1.50|; s|^OPNEXUS_DEFAULT_SNI=.*|OPNEXUS_DEFAULT_SNI=192.168.1.50|; s|^FRONTEND_ORIGIN=.*|FRONTEND_ORIGIN=https://192.168.1.50|; s|^COOKIE_SECURE=.*|COOKIE_SECURE=true|' .env && docker compose up -d
+./opnexus address                  # show
+./opnexus address 192.168.1.50     # set (more than one is possible; "localhost" = this machine only)
 ```
-You do not have to remember the database password, it is in the `.env`. More settings (addresses, TLS) are described under
+
+It sets `OPNEXUS_SITES`, `OPNEXUS_DEFAULT_SNI`, `FRONTEND_ORIGIN` and `COOKIE_SECURE`, and `TRUST_PROXY_HEADERS` only if backend and frontend can be
+reached through the bundled proxy alone. If OPNexus does not answer at the new address inside the server, the previous settings are restored.
+
+**By hand** (for example on Windows without WSL): copy `.env.example` to `.env`, enter your own `POSTGRES_PASSWORD`, set the values under
+[Network access and TLS](#network-access-and-tls) for access from other machines (by default the proxy only answers for `localhost`; a request
+by IP gets an empty page) and run `docker compose up -d`. The admin password is shown by `./opnexus password`. All settings are described under
 [Configuration (`.env`)](#configuration-env).
 
 > [!NOTE]
@@ -288,6 +303,21 @@ ships `cosign` and therefore also verifies, as long as `cosign.pub` is in the pr
 update aborts and nothing was changed. If `cosign` is missing, `opnexus update` says so and
 continues without verification.
 
+**The release bundle** (since 1.48) is signed with the same key. Each release carries `SHA256SUMS` and its signature `SHA256SUMS.sigstore.json`.
+The key is also published at <https://opnexus.dev/cosign.pub>, so that it does not have to come from the same place as the download:
+
+```bash
+base=https://github.com/OPNexus-dev/OPNexus/releases/latest/download
+curl -LO $base/opnexus.tar.gz
+curl -LO $base/SHA256SUMS
+curl -LO $base/SHA256SUMS.sigstore.json
+curl -LO https://opnexus.dev/cosign.pub
+cosign verify-blob --key cosign.pub --bundle SHA256SUMS.sigstore.json --insecure-ignore-tlog=true SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+`cosign` must report `Verified OK` and `sha256sum` must report `opnexus.tar.gz: OK`. Only then unpack the archive.
+
 ### First start and password
 
 Without `ADMIN_PASSWORD` in the `.env`, OPNexus generates a
@@ -325,7 +355,7 @@ steps:
    nodes of an HA pair, one after another in the same step.
 4. **Done:** summary and hints on what makes sense next.
 
-"Skip assistant" is remembered for your user. You can reopen it at any time via **System › Setup**, the settings or the
+"Skip assistant" is remembered for your user. You can reopen it at any time via **Administration › Settings › Setup assistant**, the settings or the
 quick search. Read-only users are not offered it.
 
 ---
@@ -360,8 +390,37 @@ openssl x509 -in opnexus-root-ca.crt -noout -fingerprint -sha256
 Import only if the SHA-256 fingerprints are identical, or distribute the CA through
 your company/MDM tooling.
 
-**Setting addresses.** In the `.env` you enter all addresses under which
-OPNexus should be reachable:
+**Setting addresses (since 1.48).** Addresses, default address, certificate mode (automatic or one certificate per address), HTTPS and HTTP port,
+listen address and the HTTP redirect are set in the web interface under **Settings › Address & proxy** (needs the updater service,
+see "One-click updates (optional)") or on the server with `./opnexus proxy`. Both check the values first (address syntax, port already in use,
+listen address present on the server, Caddy accepts the configuration) and write them to the `.env`:
+
+To make OPNexus answer at an address at all, `./opnexus address <ip-or-name>` is enough (see [Installation from the release bundle](#installation-from-the-release-bundle)); it also sets the
+cookie and proxy settings that belong to it. For single values there is `./opnexus proxy`:
+
+```bash
+./opnexus proxy status
+./opnexus proxy plan --add-site opnexus.lan --default-sni 10.0.0.5     # check only
+./opnexus proxy set  --add-site opnexus.lan --https-port 8443          # apply
+```
+
+**Changing addresses and ports (with confirmation).** A change that could lock you out (removing an address, another default address, HTTPS port or
+listen address) is applied on probation. Open OPNexus at the **new** address, sign in and press **Keep** in the notice at the top (on the console:
+`./opnexus proxy confirm`). Without a confirmation within 5 minutes (console: `--confirm-window 120` to `900` seconds) the previous values come back.
+They also come back at once if the proxy does not start, a port is not published or an address does not answer. Removing an address keeps the old one
+working until the change is confirmed. A new port or address may need firewall rules in your network, and a new address means a new sign-in; with single
+sign-on adjust the redirect address at the provider. On an HA pair only the certificate mode can be changed, on the primary. A value set in a compose
+file of your own cannot be changed here.
+
+**Locked out? `./opnexus proxy revert`** on the server takes back the open change, or, if none is open, undoes the last one. It needs no web
+interface. Without the updater service a change made on the console is watched by the command itself; after a reboot of the server during the
+confirmation window nothing runs until you call a command: the next `./opnexus proxy` command reverts the overdue change, and so does `update`,
+`rollback`, `restore`, `cert install`/`remove` or an `ha` command that needs a settled configuration, before it does its own work.
+
+While one of these commands changes the installation, another one is refused. The exception is the emergency takeover `./opnexus ha promote`: it
+warns and continues, so that a hanging command on the standby cannot block it.
+
+The values can still be edited by hand in the `.env`:
 
 ```bash
 OPNEXUS_SITES=10.0.0.5, opnexus.lan     # all addresses (IP and/or names)
@@ -385,7 +444,7 @@ certificate for the VIP and its own address, from the CA that the sync keeps ide
 `OPNEXUS_WEB_CERT=internal` in the `.env` brings back one certificate per address.
 
 **Your own certificate.** For a certificate from your company CA, or one issued elsewhere (for example by Let's Encrypt on a
-different machine): in the web interface open **Settings › Sign-in & access › Web certificate** (needs the updater service, see "One-click updates (optional)"),
+different machine): in the web interface open **Settings › Web certificate** (needs the updater service, see "One-click updates (optional)"),
 choose **Install own certificate**, paste or pick the certificate chain (PEM, leaf first) and the private key (PEM, **without** a passphrase) and press
 **Check**. The dialog shows what it found (subject, expiry, addresses, and which of your addresses the certificate does not cover); **Install** only becomes
 available for exactly what was checked. The proxy restarts for up to a minute; the page tells you when the certificate is active. A browser that does not trust the
@@ -423,7 +482,13 @@ opnexus.example.com {
 ```
 
 In the `.env`: `FRONTEND_ORIGIN=https://opnexus.example.com`, `COOKIE_SECURE=true`,
-`TRUST_PROXY_HEADERS=true`.
+`TRUST_PROXY_HEADERS=true`. OPNexus takes the **last** entry of `X-Forwarded-For`, the one your proxy adds (nginx:
+`$proxy_add_x_forwarded_for`); with several proxies in a row, the one next to OPNexus has to pass on the address of the client.
+
+**The hint about `X-Forwarded-For`.** If requests arrive through a proxy that OPNexus does not trust, **Settings › Sign-in** says so: all failed
+sign-ins then count on one address, the proxy's. With the bundled proxy set the address with `./opnexus address <ip-or-name>`; the command
+trusts the proxy only if the bundled proxy is the only way to the backend. With a proxy of your own set `TRUST_PROXY_HEADERS=true`, but only if
+OPNexus can be reached through this proxy alone.
 
 **Without TLS (only for trusted test networks).** `BIND_ADDRESS=0.0.0.0` in the
 `.env` publishes frontend (3100) and backend (8100) on the network,
@@ -435,41 +500,45 @@ internet.
 
 ## Operating settings in the web interface
 
-**Settings** (menu *System › Settings*) has six areas, listed on the left. Everybody can change their own account; the other areas are for
-admins. Much of what used to require the server's `.env` is set here.
+**Settings** (menu *Administration › Settings*) is an overview with a search; every task has a page of its own with its own address (since 1.48). Everybody
+can change their own account; the other pages are for admins. Much of what used to require the server's `.env` is set here.
 
-| Area | What it contains |
+| Group | Pages |
 | --- | --- |
-| My account | **Appearance** (light, dark, system), **Language** (German, English), **change password**, **two-factor sign-in**: see [Two-factor login](#two-factor-login). The choices are saved for your account. |
-| Notifications | Channels (webhook, email, more channels), the events to report, check interval, language of the messages, thresholds and debouncing, watched services, and *External monitoring and mail*. See [Notifications](#notifications). |
-| Sign-in & access | *Sign-in and sessions*, *Single sign-on (OIDC)*, *Separation of duties*, *Roles*, *Rule lifecycle*, *Web certificate*, *Firewall interface through OPNexus*. |
-| Operation | *Rollouts and firewall access*, *Sampling and retention*, *Log collection*, *Rule cleanup*. |
-| Backup & export | *Backups* of the firewall configurations (schedule, offsite) and *Audit export* (syslog, webhook). |
-| System | *Update OPNexus* (version check, one-click update), *High availability*, *Setup assistant*, *About OPNexus*. |
+| My account | **Password & 2FA** (see [Two-factor login](#two-factor-login)), **Appearance** (light, dark, system; language German or English). The choices are saved for your account. |
+| Notifications | **Channels** (webhook, email, more channels, folded below them *External monitoring and mail*), **Events** (what is reported, check interval, language of the messages), **Thresholds** (limits, debouncing, watched services, *Alarm timing*). See [Notifications](#notifications). |
+| Way of working | **Separation of duties**, **Approvals**, **Rule lifecycle** (with *Rule cleanup*), **Features** (blueprints), **Guarded Change**. |
+| Server | **Sign-in** (sessions, protection against guessing), **Single sign-on**, **Address & proxy**, **Web certificate**, **Firewall web interfaces**, **Operation** (*Rollouts and firewall access*, *Sampling and retention*), **Log intake**, **Backups**, **Git export**, **Audit export**, **OPNexus update**, **High availability**. |
+
+Roles are under *Administration › Users & roles* since 1.48. Old links to `/settings#…` lead to the new page. The *setup assistant* and *About OPNexus*
+are linked at the foot of the overview.
 
 **The numeric settings** with their default and allowed range (the field shows both):
 
-| Setting | Area › block | Default | Allowed |
+| Setting | Page › block | Default | Allowed |
 | --- | --- | --- | --- |
-| Session lifetime | Sign-in & access › Sign-in and sessions | 30 days | 1–365 |
+| Session lifetime | Sign-in | 30 days | 1–365 |
+| Sign out when idle (since 1.48, see [Login](#login)) | same | 0 = off | 0 or 5–1440 min |
 | Failed attempts per account | same | 5 | 3–50 |
 | Failed attempts per sender | same | 20 | 5–500 |
 | Window for failed attempts | same | 300 s | 60–3600 |
 | Lockout duration | same | 300 s | 60–86400 |
 | Confirmation window when rolling out | Operation › Rollouts and firewall access | 180 s | 60–1800 |
+| Firewalls written at the same time (since 1.48) | same | 8 | 1–8 |
 | Timeout for firewall requests | same | 10 s | 5–120 |
 | Backups kept before updates | same | 5 | 1–50 |
 | Warn when alias tables fill up (see [Capacity check](#capacity-check-before-rolling-out-an-alias-since-143)) | same | 80 % | 50–99 |
 | Resource sampling interval | Operation › Sampling and retention | 60 s | 30–3600 |
 | Keep resource samples | same | 30 days | 1–365 |
+| Keep every sample (since 1.48) | same | 7 days | 1–365 |
 | Rule history interval | same | 900 s | 60–86400 |
 | Alarm: DHCP pool full from | same | 90 % | 50–99 |
 | Version check interval | same | 12 h | 1–168 |
-| Grace period for a pending HA sync (see [Comparing cluster nodes](#comparing-cluster-nodes)) | Notifications › Alarm timing | 24 h | 1–168 |
-| Mail timeout | Notifications › External monitoring and mail | 10 s | 5–120 |
+| Grace period for a pending HA sync (see [Comparing cluster nodes](#comparing-cluster-nodes)) | Thresholds › Alarm timing | 24 h | 1–168 |
+| Mail timeout | Channels › External monitoring and mail | 10 s | 5–120 |
 
 The other settings of these blocks: *Heartbeat URL* and *Mail server CA* (paste PEM) under *External monitoring and mail*; log collection, rule
-cleanup, backups, audit export, SSO, roles, the web certificate and the firewall interface are described on the pages named in the table above
+cleanup, backups, audit export, SSO, roles, the web certificate and the firewall interface are described on the pages named above
 and in the chapters on the respective topic ([Logs](#logs), [Cleaning up targets](#cleaning-up-targets), [Configuration backups of the firewalls](#configuration-backups-of-the-firewalls),
 [Audit export](#audit-export), [Single sign-on](#single-sign-on-oidc), [Roles](#roles), [Approvals](#approvals-four-eyes-since-143), [Rule lifecycle](#rule-lifecycle-owner-ticket-review-and-expiry-since-143), [Pinning the certificate](#pinning-the-certificate) for firewalls and
 [Network access and TLS](#network-access-and-tls) for OPNexus's own certificate, [Firewall interface through OPNexus](#firewall-interface-through-opnexus)).
@@ -485,8 +554,8 @@ held back, and an older revision you restore can be saved right away.
 **Two people editing at once.** An edit dialog or settings form remembers the version it was filled from. If somebody else saved the same object in the meantime, your save is **refused** instead of overwriting theirs, with the notice *Changed in the meantime* that names who saved and when ("*X* saved this at *T*, after you opened it"). Your input stays on screen; **Reload** fetches the current values (they replace what you typed). Since 1.42 this holds for rules, aliases, NAT, VPN, certificates, firewalls, hierarchy groups, maintenance windows, host variables, notification channels and rollout plans; **since 1.43 also** for device groups, the role of an account, custom roles and the settings forms (separation of duties, notifications, single sign-on, system settings, firewall interface access, backups, audit export, log collection, the overlay network and its peers, the update check, approvals). Who and when come from the object itself or from the audit log; where neither knows (log collection, the overlay settings, hierarchy groups) the notice only says that somebody else saved. Secrets count towards the version as hashes only. A script that sends no version is not checked (see [REST API: errors and conflicts](#rest-api-errors-and-conflicts)).
 
 If a value is **in the `.env`**, that value still applies; the field is then locked and shows "from the server". This keeps
-automatically provisioned servers controllable. Deliberately **only** in the `.env`: the addresses and TLS of OPNexus
-itself (a wrong value would lock you out of exactly this interface), database access, the first admin account,
+automatically provisioned servers controllable. Addresses and ports of OPNexus have their own page with a confirmation step (see
+[Network access and TLS](#network-access-and-tls)). Deliberately **only** in the `.env`: the other TLS and proxy settings, database access, the first admin account,
 the additional services (`COMPOSE_PROFILES`) and the escape hatches (`ALLOW_INSECURE_*`, `OPNEXUS_RUN_AS_ROOT`).
 
 ## Configuration (`.env`)
@@ -500,7 +569,8 @@ change run `docker compose up -d`.
 | `POSTGRES_DB`, `POSTGRES_USER` | Database and user name (default `opnexus`). Only effective on the very first start of an empty volume, see [Database names](#database-names). |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | First account. Without a password one is generated. Only applies when the first account is created. |
 | `OPNEXUS_SITES`, `OPNEXUS_DEFAULT_SNI` | Addresses for the TLS proxy, see above. |
-| `PROXY_BIND_ADDRESS`, `PROXY_HTTPS_PORT`, `PROXY_HTTP_PORT` | Interface and ports of the proxy (default `0.0.0.0`, 443, 80). |
+| `PROXY_BIND_ADDRESS`, `PROXY_HTTPS_PORT`, `PROXY_HTTP_PORT` | Interface and ports of the proxy (default `0.0.0.0`, 443, 80). Settable in the web interface and with `./opnexus proxy`. |
+| `PROXY_HTTP_BIND_ADDRESS` | Interface of the HTTP port only; empty = like `PROXY_BIND_ADDRESS`, `127.0.0.1` switches the redirect off for the network. |
 | `FRONTEND_ORIGIN` | Exact origins (`https://…`, comma-separated) from which API requests may come. Without a value the backend accepts only `localhost`. |
 | `COOKIE_SECURE` | `true` as soon as OPNexus is used only over HTTPS. |
 | `TRUST_PROXY_HEADERS` | `true` only behind a proxy that sets `X-Forwarded-For`. |
@@ -537,19 +607,19 @@ audit log. Only your own password as well as colour scheme and language remain c
 
 ### Your own roles (since 1.42)
 
-Settings › Sign-in & access › Roles lists the three built-in roles and lets you make more. A role is a set of
+Administration › Users & roles › Roles lists the three built-in roles and lets you make more. A role is a set of
 permissions; an account has exactly one role. Typical examples: an *auditor* who only reads the audit trail and the change report, a *drafter*
 who prepares rules but may not roll them out, a *network team* that manages VPN and certificates but never touches rules.
 
 - **Make one:** *New role* (or *Copy as new role* from a built-in or another custom role), name it, tick the permissions, save. The
   permissions are grouped by area and marked *look*, *prepare*, *roll out* or *administer*; *prepare* changes only drafts inside OPNexus,
   *roll out* puts changes onto firewalls, *administer* decides who may do what and where OPNexus sends data.
-- **A change applies from the next request.** Everybody with that role is affected at once, no new sign-in needed. Give an account a custom role under System › Users, or map an SSO group to it.
+- **A change applies from the next request.** Everybody with that role is affected at once, no new sign-in needed. Give an account a custom role under Administration › Users & roles, or map an SSO group to it.
 - **Nobody hands out more than they hold.** You can only tick permissions you hold yourself; you cannot give an account a role that holds more than you do. What a role already has stays and can be taken away, but only by someone who holds everything that role holds. The same goes for accounts: whoever may manage users can only reset the password or second factor of, change the role of, or delete an account whose role holds no more than their own (so a "helpdesk" role cannot take over an administrator), and nobody changes their own role. Changing the single sign-on settings counts as handing out every role in the group list, so it needs the same.
 - **Built-in roles cannot be changed or deleted** (copy one instead). A role in use by an account or an SSO group cannot be deleted; the message says how many.
 - **API tokens never do more than their account.** A token holds the permissions of its scope (*read*, *roll out*, *admin*) that the account also holds. A role without the roll-out permissions gives tokens without them too, whatever the scope says. Permissions that expose secrets (raw backups, notification settings) are never part of a token below the scope *admin*, and a few actions (managing tokens, changing your own password, confirming a cleanup) work only in a browser session.
 - **Deny by default.** A request to an endpoint that has no permission assigned is refused.
-- **What a role sees follows what it may read (since 1.43).** The catalogue has 61 permissions. The **search** returns a hit only from the areas whose read permission the role holds (firewalls and their DNS names `hosts.read`; rules, aliases, NAT, groups and hierarchy `policy.read`; VPN `vpn.read`; certificates `certificates.read`), and it does not even query the others, so neither hits nor their number tell what the role may not read; the MCP search tool and tokens follow (the MCP tool does not return DNS names). On the **dashboard** the activity from the audit trail needs `audit.read`, and each kind of open action needs the read permission of its own page (`policy.read`, `vpn.read`, `maintenance.read`); a card the role may not read is not empty but locked: it shows a lock and says which right is missing (since 1.47, see [Dashboard](#dashboard)). A **scheduled maintenance** is checked again when it is due: if the account that planned it no longer holds `maintenance.execute`, nothing is sent to the firewall, the run is marked *skipped*, the audit log records the refusal and the notification *Scheduled maintenance did not run* goes out. The built-in roles are not affected by any of this.
+- **What a role sees follows what it may read (since 1.43).** The catalogue has 64 permissions (since 1.48 also `guarded_change.read`, `guarded_change.write`, `guarded_change.operate`; custom roles receive them at the update in line with their `policy.*` permissions). The **search** returns a hit only from the areas whose read permission the role holds (firewalls and their DNS names `hosts.read`; rules, aliases, NAT, groups and hierarchy `policy.read`; VPN `vpn.read`; certificates `certificates.read`), and it does not even query the others, so neither hits nor their number tell what the role may not read; the MCP search tool and tokens follow (the MCP tool does not return DNS names). On the **dashboard** the activity from the audit trail needs `audit.read`, and each kind of open action needs the read permission of its own page (`policy.read`, `vpn.read`, `maintenance.read`); a card the role may not read is not empty but locked: it shows a lock and says which right is missing (since 1.47, see [Dashboard](#dashboard)). A **scheduled maintenance** is checked again when it is due: if the account that planned it no longer holds `maintenance.execute`, nothing is sent to the firewall, the run is marked *skipped*, the audit log records the refusal and the notification *Scheduled maintenance did not run* goes out. The built-in roles are not affected by any of this.
 - **Audited.** Creating, changing and deleting a role is recorded with the permissions before and after.
 
 The permissions and who holds them by default (¹ = the operator holds it only while *Operators may roll out changes themselves* is on):
@@ -617,6 +687,9 @@ The permissions and who holds them by default (¹ = the operator holds it only w
 | `approvals.read` | look | See approval requests (only those of areas whose read right you hold) | ✔ | ✔ | ✔ |
 | `approvals.request` | prepare | File and withdraw approval requests (with the write right of the area) | ✔ | ✔ | – |
 | `approvals.decide` | administer | Approve and reject approval requests (with the permission of the call itself; browser session only) | ✔ | – | – |
+| `guarded_change.read` | look | Guarded Change: see guarded changes, test profiles, alarms and locks | ✔ | ✔ | ✔ |
+| `guarded_change.write` | prepare | Guarded Change: create and change test profiles, preview and pre-check (changes nothing on the firewall) | ✔ | ✔ | – |
+| `guarded_change.operate` | roll out | Guarded Change: run and abort guarded changes, acknowledge or resolve alarms and conflicts. **Guarded Change never grants more:** running a change also needs the deploy right of its area | ✔ | ✔ ¹ | – |
 
 
 #### Dialogs, locks and texts (since 1.47)
@@ -633,7 +706,7 @@ The permissions and who holds them by default (¹ = the operator holds it only w
 
 ### Single sign-on (OIDC)
 
-Under Settings › Sign-in & access › Single sign-on (OIDC) you connect an
+Under Settings › Single sign-on you connect an
 identity provider (Authentik, Keycloak, Entra ID, Google, …). The login page then shows an
 additional button ("Sign in with …"). At the provider you need a client with the
 *Authorization Code* flow (OPNexus additionally uses PKCE) and enter the displayed
@@ -641,7 +714,7 @@ redirect URI there (`https://<your-opnexus>/api/auth/oidc/callback`). In OPNexus
 issuer URL, client ID, client secret and the **group names** that map to the roles Admin, Operator
 and Read-only. "Test provider" checks discovery and signing keys.
 
-- **Role from groups, at every login:** the list of groups under Settings › Sign-in & access › Single sign-on (group → role, any built-in or own role) is read from top to bottom and the first row that matches applies; whoever is in none of the groups
+- **Role from groups, at every login:** the list of groups under Settings › Single sign-on (group → role, any built-in or own role) is read from top to bottom and the first row that matches applies; whoever is in none of the groups
   does not get in (and no account is created). If someone is removed from the group, access ends
   at the next login (running SSO sessions end after 12 hours at the latest; people blocked at the provider
   should therefore also be deleted in the user list).
@@ -661,7 +734,7 @@ and Read-only. "Test provider" checks discovery and signing keys.
 
 ### Separation of duties
 
-Settings › Sign-in & access › Separation of duties: if you switch off "Operators may roll out changes
+Settings › Separation of duties: if you switch off "Operators may roll out changes
 themselves", operators only prepare changes (create, edit, preview), and **only an admin
 roll-outs**: rolling out, removing or rolling back a roll-out, running or scheduling maintenance,
 applying network changes. The rejection ("administrator only") appears in the audit log. This is a two-person step
@@ -720,14 +793,14 @@ A change needs approval only **when at least one firewall it touches is under th
 - **Drafts** (creating and editing rules, aliases and so on inside OPNexus), device groups, site variables, adopting objects, configuration as code: nothing is written to a firewall.
 - **The ways back:** *Confirm*, *Revert*, *Retry rollback*, restoring a cleanup, cancelling a maintenance. Stopping a change must never wait for a second person. The confirmation of an approved change may be given by anybody who may prepare changes of that area (for rules `policy.write`), so by the requester as well as the approver, and an unconfirmed change is still reverted automatically.
 - **Operations:** updates, reboots, CARP switches, scheduled maintenance and maintenance windows, update rollouts in waves, restarting services, snapshots. They have their own narrow flows. (The fleet jobs of 1.47, the plugin jobs, the settings roll-outs and the IDS/IPS roll-outs in waves, are different: their start is a change of the configuration and is under the duty, see above.) Whoever should not do these takes the roles `maintenance.execute` and `hosts.operate` away (see [Your own roles](#your-own-roles-since-142)).
-- **The rule cleanup** (Policy › Rule analysis › Cleanup): it has its own five-minute preview bound to the person, needs the typed firewall name and is for admins only (`policy.cleanup`). It is the one deliberate exception, and only for a person: with the duty on for the firewall, a **token is refused** (`API_TOKEN_SCOPE_FORBIDDEN`), and the audit entries of a person's cleanup roll-out carry `details.approval_exempt = "cleanup"`.
+- **The rule cleanup** (Policy › Analysis › Cleanup): it has its own five-minute preview bound to the person, needs the typed firewall name and is for admins only (`policy.cleanup`). It is the one deliberate exception, and only for a person: with the duty on for the firewall, a **token is refused** (`API_TOKEN_SCOPE_FORBIDDEN`), and the audit entries of a person's cleanup roll-out carry `details.approval_exempt = "cleanup"`.
 - **OPNexus's own settings** (users, roles, notifications, hosts and the like).
 - **Changes made outside OPNexus**, for example in the firewall's own web interface or on the console. OPNexus cannot stop them; [drift detection](#live-view-and-drift) shows them afterwards.
 
 #### The flow
 
 1. **File the request.** Roll out as usual. If the change needs approval, OPNexus does not write anything and opens the dialog **Request approval**: it names the firewalls, takes a comment for the approver (required if *Comment on roll out* is on) and files the request. The *Roll out* button of a firewall under the duty is already labelled *Request approval*. A badge *Request open* marks objects with an open request.
-2. **Decide.** The page **Approvals** (menu *Overview*, shown only while the duty is on; the counter shows what waits for *you*) lists the requests with the views *Waiting for me*, *Mine* and *All* and counters for open, waiting for me, outdated and expired. **Review** opens the request: who asked, when, the comment, the firewalls and a table of what would change (field, before, after). The table shows **the state right now**, not a copy from the time of the request: you approve exactly what you see. The actions: **Approve and roll out**, **Reject** (a reason is required, the requester sees it) and, for the requester, **Withdraw**. Approving exists only on this page, never as a row button or a single key; the list keys (`j`/`k`, `/`, Enter, `?`) never change anything.
+2. **Decide.** The page **Approvals** (menu *Fleet*, shown only while the duty is on; the counter shows what waits for *you*) lists the requests with the views *Waiting for me*, *Mine* and *All* and counters for open, waiting for me, outdated and expired. **Review** opens the request: who asked, when, the comment, the firewalls and a table of what would change (field, before, after). The table shows **the state right now**, not a copy from the time of the request: you approve exactly what you see. The actions: **Approve and roll out**, **Reject** (a reason is required, the requester sees it) and, for the requester, **Withdraw**. Approving exists only on this page, never as a row button or a single key; the list keys (`j`/`k`, `/`, Enter, `?`) never change anything.
 3. **Approve = roll out, in the same step.** OPNexus rolls the change out at once, **with the approver's session**, through the same endpoint a direct roll-out uses. There is no state "approved, to be rolled out later": nothing can be redeemed afterwards. All the usual protection applies unchanged: the maintenance lock, the [management path check](#management-path-check) (the finding is shown to the approver, who ticks the confirmation; the requester's confirmation is deliberately not stored), the confirmation window (it starts now, the approver is at the screen and gets **Confirm now**) and the automatic rollback. If the approver wants a change window, they approve at the agreed time.
 4. **The outcome.** *Rolled out* (per-firewall results as always), or: if a **temporary block** refuses (maintenance or restore open on that firewall, a rule cleanup or order change open, an earlier roll-out still unconfirmed, the management path check or the network confirmation not yet given), **nothing is written and the request goes back to *Open***; the attempt is in the audit log and the approver can try again after the cause is gone. Any other error ends the request as *Failed* (look at the firewall, then file a new request). If the OPNexus process dies during the call, the request stays *Approved* and after 60 minutes becomes *Failed* with "outcome unclear, check the state on the firewall". If a firewall refused the change, the result is a warning with the firewall's own message, not a success; and the page of an executed request follows the confirmation window live, so it shows per firewall whether the change is still waiting, was confirmed or was reverted (since 1.43.1).
 
@@ -760,7 +833,7 @@ Tokens meet the same duty. A roll-out call of a covered route answers `409` with
 
 #### Audit and notifications
 
-Every step is in the audit log under the kind *approval* (request, withdraw, approve with started/refused/executed/failed, reject, expire, outdated, and a roll-out attempted without approval as *required*). The roll-out entries a roll-out writes carry `details.approval` (who asked, who approved, whether self-approved). **Notifications** (Settings › Notifications, event *New approval requests and their outcome*, on by default): one message when a request is filed, one when it ends (rolled out, rejected, withdrawn, expired, outdated, with who decided and their comment, shortened to 200 characters), and the events *Approval duty switched off* and *Approval duty weakened* (see *Switching it on*; these two do not depend on the switch). They go to the shared channels; there is no personal message to the requester.
+Every step is in the audit log under the kind *approval* (request, withdraw, approve with started/refused/executed/failed, reject, expire, outdated, and a roll-out attempted without approval as *required*). The roll-out entries a roll-out writes carry `details.approval` (who asked, who approved, whether self-approved). **Notifications** (Settings › Events, event *New approval requests and their outcome*, on by default): one message when a request is filed, one when it ends (rolled out, rejected, withdrawn, expired, outdated, with who decided and their comment, shortened to 200 characters), and the events *Approval duty switched off* and *Approval duty weakened* (see *Switching it on*; these two do not depend on the switch). They go to the shared channels; there is no personal message to the requester.
 
 #### Limits
 
@@ -773,7 +846,7 @@ Every step is in the audit log under the kind *approval* (request, withdraw, app
 
 ### User management
 
-In System › Users (admins only) you can create users, change the role,
+In Administration › Users & roles (admins only) you can create users, change the role,
 reset the password, reset another user's two-factor login,
 delete. **New user** asks for the username, a password and the role (Admin, Operator, Read-only or one of your own roles). The list shows
 username, role, creation date and last sign-in; your own account is marked *(you)*, an account with two-factor login carries a *2FA* badge and an account
@@ -788,14 +861,15 @@ including a token, sees only its own account.
 
 - Several failed attempts (default: 5 in 5 minutes, per user and IP) lock the
   login for five minutes.
-- A session lasts 30 days (changeable, see [Operating settings](#operating-settings-in-the-web-interface)). **Change your own password** under Settings › My account: current password, new password, repeat. Changing the password ends all sessions of the account.
+- **Sign out when idle (since 1.48, off by default).** Under **Settings › Sign-in** you set after how many minutes without input a browser session ends (0 = off, otherwise 5 to 1440). The sign-out can happen up to two minutes later. Pages that reload by themselves do not count as input, so an untouched wallboard is signed out too. If the page was open, the sign-in page then says that you were signed out due to inactivity. API tokens are not affected.
+- A session lasts 30 days (changeable, see [Operating settings](#operating-settings-in-the-web-interface)). **Change your own password** under Settings › Password & 2FA: current password, new password, repeat. Changing the password ends all sessions of the account.
 - After login a notice shows time and IP of the **previous**
   login, failed attempts since then and the end of the current session.
   If something looks wrong, change the password.
 
 ### Two-factor login
 
-Optional, per user: Settings › My account › Two-factor
+Optional, per user (since 1.48 an administrator can require it, see below): Settings › Password & 2FA › Two-factor
 sign-in. With it, signing in asks for a 6-digit code from an authenticator app (for example Aegis, Google Authenticator or 1Password)
 in addition to the password, so a leaked password alone is not enough.
 
@@ -816,6 +890,12 @@ The settings page shows how many recovery codes are left.
 
 **Switching it off.** Choose **Disable** and enter the password and a code (from the app or a recovery code). This also ends your other sessions.
 
+**Required for all local accounts (since 1.48, off by default).** An administrator can require a second factor for all local accounts under
+**Settings › Sign-in**, provided they sign in with one themselves. Best set it up for all accounts before you switch this on: an account without one
+is led to the set-up page at its next sign-in, where its password is enough to register one, and until then it can only set up the second factor,
+change its password or sign out. While the duty is on, the second factor cannot be switched off. Existing API tokens keep working. Accounts from
+single sign-on are not affected (their provider handles it), and the sign-in on an HA standby works as before.
+
 **Device lost?** See [Lost access?](#lost-access).
 
 ### Lost access?
@@ -823,9 +903,10 @@ The settings page shows how many recovery codes are left.
 | Situation | What to do |
 |---|---|
 | Password forgotten | On the server: `./opnexus password [user]`, see [First start](#first-start-and-password). |
-| Authenticator device lost, recovery codes at hand | Sign in with one recovery code instead of the app code, then set up two-factor again under Settings › My account. |
+| Authenticator device lost, recovery codes at hand | Sign in with one recovery code instead of the app code, then set up two-factor again under Settings › Password & 2FA. |
 | Authenticator device **and** recovery codes lost | Another admin resets it: **Users**, row of the person, **Reset 2FA**. The person can then sign in with the password and set it up again. |
 | The last admin lost both | On the server: `docker compose exec backend python -m app.reset_2fa <username>`. |
+| The second-factor duty cannot be met (wrong server clock, the two-factor secrets cannot be written) | On the server (with HA, on the primary): `docker compose exec backend python -m app.reset_2fa <username> --lift-requirement`. This switches the duty off for the whole installation, resets the second factor of this account and is recorded in the audit log. |
 
 ---
 
@@ -844,9 +925,11 @@ The settings page shows how many recovery codes are left.
 
 ### Adding a host
 
-Under **Overview › Hosts** (or in the setup assistant) you create a
+Under **Fleet › Firewalls** (or in the setup assistant) you create a
 firewall: name, address (`https://…`, with the port if it differs), API key,
-API secret, optionally cluster name and policy group.
+API secret, optionally cluster name and policy group. Since 1.48 adding a firewall
+is a page of its own with three steps: **Firewall** (name, address, certificate), **API key**
+(type it, or **Import apikey.txt**, the file OPNsense offers for download) and **Check and save**.
 
 - **HA pairs:** enter both nodes with their **own management addresses**,
   not with the shared CARP address. Rules have to reach each node individually, and through the CARP address only the currently active
@@ -859,13 +942,16 @@ API secret, optionally cluster name and policy group.
 - **One address, one host:** OPNexus rejects entering the same address twice
   (upper/lower case and a trailing `/` do not count); it would double every rollout,
   alert and backup.
-- **Connection check:** the hosts page and the setup assistant query the
-  firewall once with the entered credentials when creating it. If that fails,
-  **nothing is saved**, and the message names the reason (key rejected,
-  insufficient privileges, certificate mismatch, no connection). **Create anyway** saves
-  the host without the check, for example for a firewall behind NAT whose tunnel is not
-  up yet. Through the API the check can be enabled with `"verify_connection": true`
-  (off by default so that scripts can also register unreachable firewalls).
+- **Connection check:** the third step tries the firewall before anything is saved: is it
+  reachable, is the certificate accepted, is the key accepted, and which of the rights for
+  the core functions the API user has (virtual IP status, rules, aliases, dashboard,
+  gateways, services). It only reads. If the connection fails, **nothing is saved**, and the
+  message names the reason (key rejected, insufficient privileges, certificate mismatch,
+  no connection). **Create anyway** saves the host without the check, for example for a
+  firewall behind NAT whose tunnel is not up yet. The setup assistant has its own short form
+  with the same check when saving. Through the API the check can be enabled with
+  `"verify_connection": true` (off by default so that scripts can also register
+  unreachable firewalls).
 
 ### New firewall from a blueprint (since 1.43)
 
@@ -879,7 +965,7 @@ When a branch office or a new site gets its firewall, the same objects have to r
 
 The list of variables and roles is **read from the objects**, not typed in: every `{{PLACEHOLDER}}` of an object that the groups reach is listed, interface roles (`IF_…`, see [Interface roles](#interface-roles)) separately. The notes you add are a label, a help text, the kind of value (network, address, port, text, interface), an **example** and, for roles, *required*. **An example is only grey placeholder text in the field. It is never filled in and never rolled out as a value.** The values themselves are stored per firewall as [site variables](#site-variables), as always. A role that is not marked required may be left out: the objects that use it are skipped. A missing ordinary variable or required role stops the set-up before anything is written, and the message names the variable and the objects that need it.
 
-**Switching it on.** *Settings › Sign-in & access › Separation of duties* has the checkbox *Blueprints: set up a new firewall from a blueprint*. It is **off by default**: the menu entry (*Policy › Blueprints*), the command-palette entry and the action *From blueprint* on the hosts page appear only when it is on, so the interface for a homelab with one firewall stays unchanged. The API answers either way.
+**Switching it on.** *Settings › Features* has the checkbox *Blueprints: set up a new firewall from a blueprint*. It is **off by default**: the menu entry (*Fleet › Blueprints*), the command-palette entry and the action *From blueprint* on the hosts page appear only when it is on, so the interface for a homelab with one firewall stays unchanged. The API answers either way.
 
 **Who may do what.**
 
@@ -897,7 +983,7 @@ Starting, continuing, confirming, verifying and cancelling need a **browser sess
 
 #### The wizard, step by step
 
-Start it from *Hosts › From blueprint*, from the blueprint list (*Set up a firewall*) or from the command palette. The state of the run lives on the server: you can leave and **continue later** (the hosts list marks the firewall *Set-up open*; a draft older than 30 days is marked in the list, never deleted by itself). You can go back up to the preview at any time; once the roll-out has started, only *Cancel set-up* is left.
+Start it from *Firewalls › From blueprint*, from the blueprint list (*Set up a firewall*) or from the command palette. The state of the run lives on the server: you can leave and **continue later** (the hosts list marks the firewall *Set-up open*; a draft older than 30 days is marked in the list, never deleted by itself). You can go back up to the preview at any time; once the roll-out has started, only *Cancel set-up* is left.
 
 **Before you start, by hand, on the firewall** (the page shows this as a checklist, and OPNexus does none of it): install OPNsense and set the WAN or LAN address at the console; create an API user with key and secret; add a rule that lets OPNexus reach the web interface; if OPNexus comes in over the WAN, switch off *Block private networks* there; create VLANs, assign interfaces and set their addresses (the Network pages), because the set-up has no network stage.
 
@@ -1012,7 +1098,7 @@ Every step is in the audit log under the kinds *Blueprint* (create, change, dele
 Firewalls usually have a self-signed certificate whose name does not match the
 address. Instead of switching off verification, OPNexus pins the certificate:
 
-1. When creating, or under Hosts › Edit, click **Fetch certificate**.
+1. When creating, or under Firewalls › Edit, click **Fetch certificate**.
 2. Compare the displayed SHA-256 fingerprint with the one in OPNsense
    (System › Trust › Certificates).
 3. If it matches, confirm.
@@ -1022,6 +1108,12 @@ sent, regardless of whether the firewall is reached by IP or name.
 If the firewall renews its certificate, the host reports "Certificate does not match the
 pinned one". Then fetch and confirm again. The fingerprint comparison
 is the step that secures pinning.
+
+**A new address for a firewall.** The saved API key and secret belong to the address they were saved for. If you change the
+address (scheme, host, port or path) under Firewalls › Edit, enter both again, also when the certificate is pinned. The same
+applies to the API (`PATCH /api/hosts/{id}` with `api_key` and `api_secret`). Addresses are saved in one spelling: lower-case
+host, without the default port and a trailing slash, an international name in its ASCII form. Old and new address,
+certificate check and pin are recorded in the audit log.
 
 The shield next to a host in the list shows which of the three states applies:
 
@@ -1033,11 +1125,11 @@ The shield next to a host in the list shows which of the three states applies:
 
 ### Managing
 
-- **Host list:** status (online/offline/disabled), CARP role, cluster,
+- **Firewall list** (*Fleet › Firewalls*): status (online/offline/disabled), CARP role, cluster,
   policy group. **Open in OPNsense** jumps to the firewall's web interface.
-- **Host detail page** (click the name): status, centrally managed and
-  **live-read from the firewall** rules (including hand-made ones),
-  configuration backups, services, system load and maintenance.
+- **The pages of a firewall** (click the name): overview, rules & aliases (also the ones
+  **read live from the firewall**, including hand-made ones), configuration backups,
+  services, maintenance, alarms & capacity and settings.
 - **Deleting** requires the **host name**: in the interface in the confirmation dialog, through
   the API as `DELETE /api/hosts/{id}?confirm_name=<name>` (otherwise `409`). When deleting,
   the stored credentials are lost immediately.
@@ -1046,29 +1138,26 @@ The shield next to a host in the list shows which of the three states applies:
   deleted: otherwise OPNexus would lose track of what is there. Remove
   the roll-outs first (delete the rule or clean up the former target under "Review & roll out").
 
-### The host page
+### The pages of a firewall
 
-Click a firewall's name in the host list to open its page. From top to bottom:
+Clicking the name of a firewall in the list opens it. Its head keeps name, CARP role (when the firewall belongs to a cluster) and cluster name, address, status,
+**Open in OPNsense**, **Open interface** (see [GUI access](#firewall-interface-through-opnexus)) and **Adopt what exists**. Below it are seven pages since 1.48,
+each with its own address (`/hosts/<id>/…`) that you can bookmark:
 
-| Block | What it shows |
+| Page | What it shows |
 | --- | --- |
-| Header | Name, CARP role (when the firewall is part of a cluster) and cluster name, the address, the status, **Open in OPNsense** and **Open interface** (see [GUI access](#firewall-interface-through-opnexus)). *Refresh* reads the page again. |
-| System usage (24h) | CPU, memory and disk over the last 24 hours, measured by OPNexus. |
-| Gateways | Status, loss and latency of the firewall's gateways; *Update* reads them again. |
-| Host maintenance | Opens the maintenance for this firewall (reboot, updates, CARP handover); see [Host maintenance](#host-maintenance). |
-| Rules managed by OPNexus | The centrally managed rules that reach this firewall, with their status on it (or *not rolled out*). |
-| Actually configured rules | Collapsed by default: the rules as they exist on the firewall right now, with their origin (*automatic* for rules OPNsense generates, *user-defined* for the others). |
-| Aliases managed by OPNexus, Actually configured aliases | The same two views for aliases. |
-| Capacity | How full the firewall's alias tables and state table are, read from the firewall when you open the page (see [Capacity check](#capacity-check-before-rolling-out-an-alias-since-143)). |
-| Backups | **Back up now**, and the stored backups with time and size. For each backup *Changes* (compared with the previous one), *Download* (not for the read-only role) and *Restore*. See [Configuration backups](#configuration-backups-of-the-firewalls). |
-| Services | The firewall's services, start and stop; see [Services and system load](#services-and-system-load). |
-| Site variables, Interface roles | The values this firewall has for `{{NAME}}` placeholders and for [interface roles](#interface-roles). |
-| Restore history | Shown once a restore was started: time, backup and result. **Confirmed** means you confirmed the import, **Handed over — open** means the operation is still open, **Cancelled** means you cancelled it. |
+| Overview | Resource usage over the last 24 hours (CPU, memory and disk, measured by OPNexus), gateways with status, loss and latency (*Refresh* reads them again), the Guarded Change line and, where it applies, the note about a blueprint run. |
+| Rules & aliases (`/policy`) | The centrally managed rules that reach this firewall, with their state on it (or *not deployed*); folded, the rules as they are on the firewall now, with their origin (*automatic* for rules OPNsense creates itself, *user-defined* for the others); the same two views for aliases. |
+| Backups (`/backups`) | **Back up now** and the stored backups with time and size. Each backup has *Changes* (against the previous one), *Download* (not for the read-only role) and *Restore*; see [Configuration backups](#configuration-backups-of-the-firewalls). The *restore history* appears once a restore was started: **Confirmed** means you confirmed the import, **Handed over — open** means the operation is still open, **Cancelled** means you cancelled it. |
+| Services (`/services`) | The firewall's services, start and stop; see [Services and system load](#services-and-system-load). |
+| Maintenance (`/maintenance`) | Reboot, updates and CARP handover of this firewall; see [Host maintenance](#host-maintenance). |
+| Alarms & capacity (`/alarms`) | Open alarms and mutes of this firewall; how full its alias tables and state table are, read from the firewall when you open the page (see [Capacity check](#capacity-check-before-rolling-out-an-alias-since-143)). |
+| Settings (`/settings`) | The connection (address, **replace the API key**), the site variables for `{{NAME}}` placeholders and the [interface roles](#interface-roles) of this firewall. |
 
 ### Firewalls behind NAT (management tunnel)
 
 OPNexus must be able to reach a firewall's API. If the firewall has no public address (behind NAT,
-CGNAT, mobile router), you build a WireGuard hub on the OPNexus server with the **management tunnel** (System › Management tunnel):
+CGNAT, mobile router), you build a WireGuard hub on the OPNexus server with the **management tunnel** (Administration › Management tunnel):
 the firewall dials in **outwards** there, and OPNexus reaches
 its API through the tunnel. No inbound port is needed at the firewall, it dials out over WireGuard. One UDP port at the OPNexus
 server has to be reachable (see the prerequisites). The tunnel is
@@ -1122,7 +1211,7 @@ alternatively distribute a tunnel with the same values under VPN › WireGuard.
 
 ### Firewall interface through OPNexus
 
-With **Open interface** on the host page you open a firewall's web interface in a new
+With **Open interface** on the page of a firewall you open a firewall's web interface in a new
 browser tab, **through OPNexus**. This is mainly worthwhile for firewalls behind NAT that are reachable only through the
 [management tunnel](#firewalls-behind-nat-management-tunnel): your browser needs no access of its own
 to the tunnel network. You log in to the firewall as usual with its user and password; OPNexus
@@ -1146,7 +1235,7 @@ a switch in the settings.
    that are already taken (e.g. Portainer on 9443). `GUI_BIND_ADDRESS` determines where
    they listen; the default is `127.0.0.1` (local only). For access from the network, enter the address of the
    OPNexus machine and open the ports in the machine's firewall only for administrators.
-6. `docker compose up -d`, then switch it on under **Settings › Sign-in & access › Firewall interface through OPNexus**.
+6. `docker compose up -d`, then switch it on under **Settings › Firewall web interfaces**.
    If something is missing, the settings page names exactly what.
 
 In the settings you also define: **inactivity** (default 15 minutes, 1 to 240), **total duration**
@@ -1156,12 +1245,14 @@ ends all open sessions (the gateway notices at the latest after 20 seconds).
 **How it is secured:**
 
 - **Own origin:** every firewall interface runs on its own port (a "slot") and thus in its
-  own browser origin, separate from OPNexus. Scripts of the firewall interface cannot
-  address OPNexus; OPNexus also rejects requests carrying the login cookie from foreign origins.
-- **Cookies stay on the server:** the gateway never passes the OPNexus session on to the firewall and
-  never the firewall's cookies to your browser. The firewall session exists only in the gateway's memory.
+  own browser origin, separate from OPNexus. Scripts of the firewall interface cannot read OPNexus pages or
+  answers, and OPNexus rejects API requests that carry the login cookie from another origin.
+- **What the gateway passes on:** it does not forward your browser's cookies (including the OPNexus session) to
+  the firewall, and it does not hand the cookies the firewall sends to your browser. The firewall session exists
+  only in the gateway's memory. This is about what the gateway forwards; browsers do not separate cookies by port.
 - **Admins only**, only with a logged-in browser session (never with an API token). The gateway re-checks every 20
-  seconds: logging out, losing the admin role or switching the function off ends the session.
+  seconds: logging out, losing the admin role or switching the function off ends the session. With
+  [Sign out when idle](#login) it also ends with the OPNexus session; opening pages by a click and sending changes in the firewall interface count as input.
 - **One-time ticket:** the click creates a ticket that is valid for only **30 seconds** and **exactly once** and is bound to your
   session and the slot. Afterwards it disappears from the address bar.
 - **Secure firewalls only:** https address and verified or pinned certificate (see pinning); otherwise
@@ -1220,9 +1311,12 @@ Centrally maintained rules (**Policy › Rules**) always follow the same path:
 
 1. **Save draft.** This changes no firewall.
 2. **Preview:** per target host the preview shows new, changed and unchanged
-   rules with a field comparison. The basis is the state last saved by OPNexus,
-   **no live comparison**. The comparison with the firewall is shown by the
-   live view.
+   rules with a field comparison. The basis is the state last saved by OPNexus.
+   For rules, hierarchy rules and aliases OPNexus also reads the firewalls they are
+   rolled out to (since 1.48) and shows what was changed by hand or is missing there,
+   whether the roll-out writes there, and what the automatic revert restores. The revert
+   restores the state OPNexus rolled out last, not the change made by hand (exception:
+   aliases with site variables).
 3. **Roll out:** OPNexus writes the rule and applies it. It takes effect
    immediately, but only **on probation**.
 4. **Confirm:** within the window (default 180 seconds) you click
@@ -1234,6 +1328,16 @@ Centrally maintained rules (**Policy › Rules**) always follow the same path:
 
 Further rules:
 
+- **Waiting for confirmation (since 1.48):** a bar on every page lists the changes
+  that wait, with the remaining time (also in the title of the browser tab), **Confirm** and
+  **Roll back**. It shows only what your account may see and offers the buttons only for what
+  it may decide.
+- **Several firewalls at once (since 1.48):** OPNexus writes to up to eight firewalls at the
+  same time and starts their confirmation windows together when the last one is done. Every
+  firewall is checked before the first one is written. The number is the setting *Firewalls
+  written at the same time* (see [Operating settings](#operating-settings-in-the-web-interface));
+  1 writes them one after the other as before. This covers rules, aliases, NAT, hierarchy
+  rules and categories; VPN is unchanged.
 - Rolling out a confirmed rule again with **unchanged** content makes
   no firewall calls. While a roll-out is open, rolling out again and
   editing are blocked.
@@ -1265,7 +1369,7 @@ The form **Policy › Rules › New rule** (and the edit form) has these fields.
 | IP version | **IPv4** (preset) or **IPv6**. |
 | Protocol | Preset `TCP`. The list offers the protocols of the target firewalls (`any`, `UDP`, `ICMP` and others). |
 | Action | **Allow** (preset), **Block** (drops silently) or **Reject** (answers the sender with an error). |
-| Source, Destination | `any` (preset), an address or network in CIDR notation, or the name of an alias. |
+| Source, Destination | `any`, an address or network in CIDR notation, or the name of an alias. Since 1.48 a new rule presets neither: both have to be chosen, and a rule that allows everything from anywhere to anywhere says so. |
 | Source port, Destination port | Optional. A port number, a range (`1024:65535`) or the name of a port alias. The field suggests well-known services by name and always inserts the number. Without an entry every port matches. |
 | Rule active | Off writes the rule to the firewall switched off. |
 | Log matching packets | Off by default. On writes every match to the firewall's log. |
@@ -1293,22 +1397,25 @@ the **Usage** filter limits the list to rules in use, unused, still collecting d
 
 ### Rolling out several rules at once
 
-Tick the rules in the list (or **Select all shown**) and click **Review and roll out (N)**, at most 50 at a time. The dialog loads
-the preview of every rule; rules with nothing to roll out or with an open confirmation are listed as not rollable. **Roll out N rules** then
-rolls them out **one after the other, each exactly like a single roll-out**: with the approval shown in the dialog (a changed rule is refused),
-with the same checks, its own confirmation window and its own automatic rollback.
+The list shows 50 rules at a time; search, filters and sorting cover all of them. Tick rules (the checkbox **Select all shown rules** takes the page on screen, **Select all N rules** in the selection bar the whole filtered list) and click **Review and roll out (N)**, at most 50 per run. The dialog loads
+the preview of every rule; rules with nothing to roll out or with an open confirmation are listed as not rollable.
 
-A refused rule does not stop the others; the result lists
+**One operation (since 1.48).** Each rule is checked on its own with the approval shown in the dialog (a changed rule is refused); a refused rule does not stop the others. The check of the management path looks at the changes of a firewall together, because they become active together. Then each firewall gets its rules one after another and applies **once**; the firewalls are written at the same time. Each rule keeps its own confirmation window and its own automatic rollback. If the joint apply fails, every rule written to that firewall is marked as failed and reverts. With the setting *Firewalls written at the same time* at 1, the rules are rolled out one after the other, each exactly like a single roll-out.
+
+The result lists
 every rule as rolled out, needs attention (written, but a target reported an error), not rolled out or skipped.
 Afterwards **Confirm all rolled out** (or **Confirm all pending** in the bar above the list) confirms every open roll-out at once.
 
-Rolling out in bulk is a roll-out in the sense of the separation of duties: operators may only do it if they may roll out at all. Every rule is
-applied on its own, so a firewall reloads its filter once per rule.
+Rolling out in bulk is a roll-out in the sense of the separation of duties: operators may only do it if they may roll out at all.
+
+### Deleting several rules at once
+
+**Delete (N)** in the selection bar (at most 50) asks the same question as deleting one rule: keep the rules on the firewalls and only stop managing them, or delete them everywhere. Deleting everywhere removes them with one apply per firewall and **has no automatic rollback**. A rule disappears from OPNexus only after every one of its firewalls has confirmed; what could not be deleted stays and is named with the reason.
 
 ### Keyboard and bulk changes on the rules page
 
 With the table or the cards shown, the list can be used without the mouse. **j** / **k** (or the arrow keys once a row is marked) move a cursor
-through the rules that are shown; **x** selects or unselects the marked rule; **/** jumps to the search field; **e** edits, **c** clones and **d**
+through the rules that are shown (and turns the page with them); **x** selects or unselects the marked rule; **/** jumps to the search field; **e** edits, **c** clones and **d**
 disables (or enables again) the marked rule; **?** shows the list (also the *Keyboard shortcuts* button above the list).
 
 The shortcuts are off while
@@ -1358,13 +1465,13 @@ still checks every rule on its own when it is written; acknowledging the combine
 
 Every roll out (single and bulk) takes an optional **comment** (why does this go out now? ticket number). It is kept in
 the audit entries of the roll-out and shown in the audit list. An administrator can make the comment mandatory
-under *Settings › Sign-in & access* ("Require a comment when rolling out", off by default); a roll-out without one is then
+under *Settings › Separation of duties* ("Require a comment when rolling out", off by default); a roll-out without one is then
 refused.
 
 ### Position in the rule list
 
 Firewalls evaluate rules from top to bottom; the first match wins. OPNsense puts new rules **at the end**; a block rule behind a matching allow rule therefore never takes effect.
-In the rule form you choose the **position** for a **new** (not yet rolled out) rule; for an already rolled out rule the field does not appear, you change its position in the "Live across all hosts" view (see below):
+In the rule form you choose the **position** for a **new** (not yet rolled out) rule; for an already rolled out rule the field does not appear, you change its position in the "Live across all firewalls" view (see below):
 
 - **At the end** (default, the previous behaviour): behind all existing rules.
 - **Very top**: on roll-out OPNexus moves the rule before the first rule of its priority group (OPNsense only knows "before rule X" for this). Rules from the
@@ -1378,7 +1485,7 @@ In configuration as code the field is called `placement` (`end` or `top`).
 
 ### Viewing the order, moving and editing rules
 
-The **Live across all hosts** tab shows per firewall (an HA pair together, single firewalls on their own) all rules **in the order in which the firewall evaluates them**. A badge says where the rule comes from:
+The **Live across all firewalls** page shows per firewall (an HA pair together, single firewalls on their own) all rules **in the order in which the firewall evaluates them**. A badge says where the rule comes from:
 **Central** (managed by OPNexus), **Local only** (created by hand on the firewall), **Hierarchy** (set by the policy hierarchy) or **System** (built in, visible only on request). For a pair, checkmarks show on which firewall the rule exists.
 
 - **Moving:** with the arrows (to the very top, one place up/down, to the end) or by dragging onto another rule (it lands before it; the "Drop here" area at the end of the table puts it at the end). Moving happens within a priority group
@@ -1389,7 +1496,7 @@ The **Live across all hosts** tab shows per firewall (an HA pair together, singl
 - **Editing:** a central rule opens the normal editor (preview, confirm, automatic rollback). A **local-only** rule is first adopted centrally for this (only an entry in OPNexus, nothing is written; for a pair it is linked on the second firewall)
   and then edited in the same way.
 - Identical rules on the firewalls of a pair are recognised by their content (description, interface, direction, protocol, source, destination, action), not by their ID.
-- **Deleting a rule that is rolled out:** the dialog asks what should happen. *Stop managing, keep on the firewalls* (the default) removes the rule from OPNexus only; nothing is sent to a firewall and the rule stays there as a local rule. *Delete everywhere* also deletes it on every firewall that has it (with the usual check and, under the approval duty, a request). The dialog lists what happens per firewall, and the approval request names the choice.
+- **Deleting a rule that is rolled out:** the dialog asks what should happen. *Stop managing, keep on the firewalls* removes the rule from OPNexus only (neither answer is preselected); nothing is sent to a firewall and the rule stays there as a local rule. *Delete everywhere* also deletes it on every firewall that has it (with the usual check and, under the approval duty, a request). The dialog lists what happens per firewall, and the approval request names the choice.
 - **Tags:** the column **Managed by** shows who owns a rule: **Central** (OPNexus), **Local only** (created by hand, nothing wrong with that; adopt it to manage it centrally), **Hierarchy** or **System**. A small warning icon next to **Central** means that on a firewall of the pair OPNexus does not recognise the rule as its own: the rule ID it stored there is outdated. This typically happens when the primary pushes its rules to the secondary with OPNsense's own config sync (System › High Availability, item "Firewall rules"). The rule is in place; only the record is stale. A notice above the table offers **Check and repair**: the dialog lists what would change and whether it is certain (same rule ID as on the partner) or by content (same description and values); repairing changes OPNexus's own records only and never writes to a firewall. Certain cases are repaired automatically by the regular observation, each as an audit entry "Link repaired". A rule that carries the partner's rule ID but differs from the central rule (changed by hand on the primary and copied by the sync) is offered in the dialog as "content differs" with the differing fields; it is only repaired on request, and deploying the central rule later overwrites the changes on the firewall.
 
 ### Rules that exist only on individual firewalls
@@ -1444,7 +1551,7 @@ Rules that nobody owns stay for years. The rule lifecycle puts four pieces of in
 | **Review by** | The date by which somebody has to confirm that the rule is still needed. |
 | **Expires** | Date and time at which the rule is meant to end, for example a temporary access. Without the switch below it is only a reminder in the report. |
 
-**Off by default.** Settings › Sign-in & access › **Rule lifecycle** (admins) has the switch *Switch on the rule lifecycle* and three numbers: **Review interval** (default 365 days, 30 to 1095), **Warn before review** (14 days, 0 to 90) and **Warn before expiry** (7 days, 0 to 30). While it is off, nothing of it is visible: no tab, no badges, no fields in the rule editor, no column in the API answers (`lifecycle` on a rule is empty), and every lifecycle route answers `409` with `RULE_LIFECYCLE_DISABLED`.
+**Off by default.** Settings › **Rule lifecycle** (admins) has the switch *Switch on the rule lifecycle* and three numbers: **Review interval** (default 365 days, 30 to 1095), **Warn before review** (14 days, 0 to 90) and **Warn before expiry** (7 days, 0 to 30). While it is off, nothing of it is visible: no tab, no badges, no fields in the rule editor, no column in the API answers (`lifecycle` on a rule is empty), and every lifecycle route answers `409` with `RULE_LIFECYCLE_DISABLED`.
 
 **Where you find it, once on.** On the rules page:
 
@@ -1454,7 +1561,7 @@ Rules that nobody owns stay for years. The rule lifecycle puts four pieces of in
 
 **Recertification.** *Mark as reviewed* means "I looked at this rule, it is still needed". It records who and when, optionally with a comment, and moves *Review by* forward by the review interval. It is available per rule and as a bulk action on the selection, and it needs the right `policy.recertify` (held by admins and operators, also while operators may not roll out; read-only users do not have it). Setting a *new* review date in the past is refused.
 
-**The report** (tab *Lifecycle*) lists every central rule with owner, ticket, review date, last review, expiry and the state of the expiry, sorted by review date. Filters: *All rules*, *Review due* (within the warning days), *Review overdue*, *Expires soon*, *Expired*, *Expiry problem*, *Without owner*. **CSV** downloads the shown filter (`opnexus-rule-lifecycle.csv`: UTF-8 with a byte-order mark so Excel reads umlauts, comma separated, cells protected against spreadsheet formulas); the same data is in the API as `GET /api/rules/lifecycle` (`filter`, `format=csv`).
+**The report** (page *Lifecycle*) lists every central rule with owner, ticket, review date, last review, expiry and the state of the expiry, sorted by review date. Filters: *All rules*, *Review due* (within the warning days), *Review overdue*, *Expires soon*, *Expired*, *Expiry problem*, *Without owner*. **CSV** downloads the shown filter (`opnexus-rule-lifecycle.csv`: UTF-8 with a byte-order mark so Excel reads umlauts, comma separated, cells protected against spreadsheet formulas); the same data is in the API as `GET /api/rules/lifecycle` (`filter`, `format=csv`).
 
 **What may be set by whom.**
 
@@ -1483,7 +1590,7 @@ The roll-out is logged under the actor **`system:rule-lifecycle`**, with the com
 
 **What the job never does.** It writes the switch of this one rule and nothing else: it does **not** re-establish the order of hierarchy rules after the roll-out (an order change that nobody released would otherwise go out with it). The confirmation is **all or nothing across the firewalls**: the confirmation windows are looked at again under lock after the reads, and only if every one is still open and every firewall reports the rule off are they all confirmed; otherwise none is, and the revert takes the change back. **A firewall that is switched off in OPNexus** cannot be written to: if the rule stays active there, the expiry is *Done* with the warning *Still active on a firewall that is disabled in OPNexus* (`disabled_host`), it is listed under the expiry problems and the alarm *Rule expiry not carried out* stays until somebody deals with that firewall.
 
-**States of the expiry.** The *Lifecycle* tab and the rule's dialog show *Automatic expiry:* with one of these:
+**States of the expiry.** The *Lifecycle* page and the rule's dialog show *Automatic expiry:* with one of these:
 
 | State | Meaning |
 | --- | --- |
@@ -1512,7 +1619,7 @@ Failures that end in *Failed* are: the write on a firewall failed, the check aft
 
 **Who may do what with it.** With the [approval duty](#approvals-four-eyes-since-143) on, only somebody who may roll out without approval may set, move or remove an *automatic* expiry (`RULE_EXPIRY_NEEDS_APPROVER`; this includes removing all lifecycle data of such a rule). **Try again** needs the same freedom as setting the expiry: `policy.deploy`, and with the duty on for a firewall of the rule only somebody who may roll out without approval (`RULE_EXPIRY_NEEDS_APPROVER`), because it puts the same write on the timetable again. It is offered for *Skipped* and *Failed*; a retry starts a new 24 hours of trying and an old date is no longer judged as *Missed*. In a [high-availability pair](#high-availability-warm-standby) the job runs only on the active node.
 
-**Notifications.** Settings › Notifications has the switch *Rule reviews due and rule expiry problems* (on by default; shown only while the lifecycle is on). It covers three messages to the shared channels, each with a "resolved" message when the cause is gone:
+**Notifications.** Settings › Events has the switch *Rule reviews due and rule expiry problems* (on by default; shown only while the lifecycle is on). It covers three messages to the shared channels, each with a "resolved" message when the cause is gone:
 
 - *Rule review due*: **one** summary for all rules whose review date has come (the count and the first ten with owner and date); it closes when no rule is due.
 - *Rule expiring*: one per rule whose expiry is within the warning days or past and not dealt with; it says whether the rule is switched off automatically or the expiry is only a reminder. It closes when the expiry is done, moved or removed.
@@ -1527,7 +1634,7 @@ The audit log (kind *Rule lifecycle*) records every outcome (done, skipped, fail
 ### Live view and drift
 
 The live views read what the firewalls hold **right now**, not what OPNexus last wrote, and compare the nodes of a cluster. They exist for rules
-(**Policy › Rules › Live across all hosts**), aliases (**Policy › Aliases › Live across all hosts**) and NAT (**Policy › NAT › Live drift**).
+(**Policy › Rules › Live across all firewalls**), aliases (**Policy › Aliases › Live across all firewalls**) and NAT (**Policy › NAT › Live drift**).
 
 - **One block per cluster**, and one for every firewall that is not in a cluster (*No cluster*). The header says how many rules there are and whether they
   are "all identical on all hosts" or how many differ. Without a second node there is nothing to compare ("No drift detection without a comparison host"),
@@ -1551,8 +1658,21 @@ know (gateway, state options, schedules) remain unchanged.
 
 Rules that the model would distort are not adopted: inverted
 interface, source or destination, several or no interface, "received on",
-non-quick rule, direction neither in nor out, IPv4+IPv6 in one rule, missing
-description and system rules. The interface names the reason per rule.
+non-quick rule, direction neither in nor out, IPv4+IPv6 with a fixed address in source
+or destination, the protocol `IPV6-ICMP` in a rule that is not IPv6 only, missing description and system rules. The interface
+names the reason per rule.
+
+> **IPv4+IPv6.** A filter rule (also a hierarchy rule) can cover both IP versions: one rule with one UUID, loaded by the
+> firewall as one line per version, with common hit counters. Source and destination must then be `any`, an alias or an
+> interface. Fixed addresses and networks are refused, also when a site variable turns into one on a firewall. For ICMP
+> choose `ICMP`, which is ICMPv6 on IPv6. A gateway set
+> by hand on the firewall limits the rule to the gateway's IP version. NAT rules stay IPv4 or IPv6, and Guarded Change
+> cannot test such a rule yet (see [Deploy guarded](#deploy-guarded-from-the-rules-page)).
+
+> **ICMPv6.** The protocol `IPV6-ICMP` is only possible with the IP version IPv6, for every rule (also port forwards and
+> outbound NAT): in a filter rule with IPv4 the firewall could no longer load its ruleset. A filter rule that was saved that
+> way by an older version is not rolled out; change it, or switch it off or remove it.
+> If a rollback would restore such a rule, OPNexus writes it switched off and says so.
 
 > **Order:** OPNexus sets every rule with `quick`, so the firewall evaluates
 > strictly "first match wins". The order is therefore
@@ -1574,7 +1694,7 @@ What would distort the model is not adopted. The interface names the reason per 
 
 | Object | Not adoptable because … |
 |---|---|
-| Aliases | OPNsense-internal (`bogons`, `sshlockout`, `__lan_network` …); type unknown to OPNexus (URL, URL table, GeoIP, dynamic IPv6 hosts, OpenVPN group, "External"); the name already exists in OPNexus; name with special characters; BGP ASN with IPv4/IPv6 restriction; reference to an alias that has not been adopted |
+| Aliases | OPNsense-internal (`bogons`, `sshlockout`, `__lan_network` …); type unknown to OPNexus (dynamic IPv6 hosts, OpenVPN group, "External"); a URL or URL table alias that needs a login; the name already exists in OPNexus; name with special characters; reference to an alias that has not been adopted |
 | Port forward | several or no interface; IP version neither IPv4 nor IPv6; protocol "any"; "No redirect"; no target; linked filter rule; inverted source or destination; unknown NAT reflection value; description missing |
 | 1:1 NAT | several or no interface; unknown type or NAT reflection value; mandatory fields or description missing |
 | Outbound NAT | several or no interface; "No NAT" rule (`nonat`); IP version neither IPv4 nor IPv6; description missing |
@@ -1582,7 +1702,7 @@ What would distort the model is not adopted. The interface names the reason per 
 Automatically generated NAT rules (anti-lockout, "Auto created rule") never appear in the list. **Nested aliases:**
 an alias that contains another, not yet adopted alias waits for it; "Adopt all adoptable"
 adopts both in the right order, individually the contained alias first. If it refers to an alias that can never be
-adopted (e.g. of type URL), it stays behind with that reason. **Outbound NAT** can only be adopted
+adopted (e.g. of type "External"), it stays behind with that reason. **Outbound NAT** can only be adopted
 if the firewall's outbound mode is hybrid or manual; in automatic mode OPNsense does not show manual rules at all,
 OPNexus then points this out and does not change the mode.
 
@@ -1607,9 +1727,15 @@ the values of **this** firewall (so an alias `{{LAN_NET}}` matches `192.168.2.0/
 of this firewall). For aliases, name, type, content including references to other aliases, description and
 active status must match. If a variable value is missing for the firewall, the object does not match; the dialog names the variable.
 
+**An alias that exists on a firewall already (since 1.48).** The *New alias* form says so and offers to adopt the existing one. If only the description or the categories differ, the alias can be linked and you choose which side counts; the order of the entries never counts as a difference. An alias that was never rolled out can be deleted although rules use it, when every firewall concerned already holds an alias of that name; only the entry in OPNexus goes, the firewalls stay as they are.
+
+**Rules with other categories (since 1.48):** if a hand-made filter rule differs from the central rule only in its categories, you can link it
+and choose whether the categories of the firewall or of OPNexus apply. Nothing is written to the firewall at that moment. A category may then
+have to be rolled out to a firewall before the next roll-out of the rule succeeds.
+
 **Deviations:** if there is an object with the same name (alias) or the same description (rules, NAT) whose content
-differs, the dialog shows "Similar" with the differing fields (central versus firewall). It is then **never** linked,
-not even automatically. Either align the firewall or the central object, or adopt the object separately (for aliases
+differs, the dialog shows "Similar" with the differing fields (central versus firewall). Apart from the choices above (description, categories) it is then
+**never** linked, not even automatically. Either align the firewall or the central object, or adopt the object separately (for aliases
 this works only after a rename, because the name is unique centrally).
 
 **Adopt all adoptable:** the dialog shows beforehand what will happen ("3 link, 2 adopt as new, 1 not adoptable"), and you
@@ -1623,6 +1749,38 @@ audit log and in the object's revisions ("Linked with <firewall>"). Roles as for
 may not. If the central object has an open confirmation or an open rollback, linking happens only after it is resolved.
 "Adopt all adoptable" then skips such entries (note in the result). **Important:** a linked object is treated like any managed object: if the central object is deleted or the firewall is removed from its targets, the next rollout deletes the object on this firewall as well.
 
+#### The assistant "Take over existing objects"
+
+Instead of going page by page you can take over everything that is already set up on a firewall in one pass: **Take over
+existing objects** on the page of the firewall. The hosts page offers the same button after you added a firewall (with a successful
+connection check). It needs the right to change the policy (`policy.write`).
+
+The assistant reads the firewall and lists every object that is not managed yet, in the order in which it is taken over:
+categories, aliases, port forwards, 1:1 NAT, outbound NAT, NPTv6, rules. For each object you choose **Adopt as new** (with a
+matching interface variable also as a role), **Link** to an existing central object, or **Leave out**. Preselected is:
+
+- **Link** when exactly one central object matches. If several are equal, the one that has the same UUID on the cluster
+  partner wins; if that does not decide it, nothing is preselected.
+- **Adopt as new** when there is nothing equal or similar.
+- **Leave out** for similar but different objects (the difference is shown below), when only the description differs, when
+  the matching object waits for a confirmation, when a needed alias is not selected, and for everything that cannot be
+  taken over.
+
+**Many aliases, only the description different:** from two such aliases on, a choice for all of them sits above the
+list: link and keep the descriptions from OPNexus, link and take those of the firewall, or leave all out. Single rows can
+still be changed afterwards. Nothing is written to a firewall by this.
+
+**Second node of a CARP pair:** give both nodes the same cluster name and take over one first, then the other. The equal
+objects of the second are preselected for linking, so no duplicates are created.
+
+After **Take over selection** and the confirmation OPNexus works through the selection in the right order. If one object
+fails (for example because it changed in the meantime), the others are still taken over. The summary names what did not work
+and why, what cannot be taken over at all and what you left out. If one kind of object cannot be read (for example outbound
+NAT in automatic mode), the reason is shown and the other kinds stay usable.
+
+The assistant **writes only to the OPNexus database, never to the firewall**. The same rules apply as for the single
+take-over. Firewall accounts, IDS profiles and VPN are not part of it; they have their own pages.
+
 ---
 
 ## Device groups and hierarchical policies
@@ -1635,7 +1793,7 @@ Two ways to say **which firewalls a central object applies to**, so that you do 
 | A host can be in | Several groups | At most one hierarchy group |
 | Used by | Rules, aliases, NAT, VPN objects and rollout waves choose groups (and single hosts) as targets | Rules with a **pre** or **post** position inside the tree; aliases and NAT can target a subtree |
 | Order | Does not matter | Matters: top group first for pre rules, most specific first for post rules |
-| Where | **Policy › Groups** | **Policy › Policy hierarchy** |
+| Where | **Policy › Groups** | **Policy › Groups › Policy hierarchy** |
 
 Use groups when you simply want to address a set of firewalls (and to build rollout waves). Use the hierarchy when rules should be inherited down an organisation and the order between levels
 matters. Both are independent of [HA clusters](#ha-clusters-and-carp): a cluster is two nodes of one firewall, a group is a set of firewalls.
@@ -1658,7 +1816,7 @@ skipped. New members receive a rule only at the next roll-out.
 
 ### Hierarchical policies
 
-**Policy › Policy hierarchy** is a group tree with **pre** and
+**Policy › Groups › Policy hierarchy** is a group tree with **pre** and
 **post rulebases**. A rule attached to a parent group is
 automatically rolled out to all hosts of the group and its subgroups, in
 the correct order:
@@ -1682,7 +1840,7 @@ and OPNexus does not touch them.
 
 ## Aliases and NAT
 
-**Aliases** (host, network, port, group, MAC, ASN) are maintained centrally and
+**Aliases** (host, network, port, group, MAC, ASN, GeoIP, URL, URL table) are maintained centrally and
 follow the same flow with preview, confirmation and rollback as rules.
 
 **Used by.** The button *Used by …* on an alias lists the centrally managed rules, port forwards, 1:1 and outbound NAT entries,
@@ -1712,12 +1870,80 @@ The form **Policy › Aliases › New alias**:
 | Field | What it means |
 | --- | --- |
 | Name | Letters, digits and underscores only, up to 64 characters. Rules, NAT entries and other aliases refer to the alias by this name. Required. |
-| Type | **Host(s)**, **Network(s)**, **Port(s)**, **Network group**, **MAC address(es)** or **BGP ASN(s)**. The type decides what the content may contain. |
-| Content | One entry per line (empty lines are dropped): hosts as IP address or host name, networks as CIDR (`10.10.120.0/24`), ports as number or range (`8080`, `8000:8100`), a network group as alias names that it combines, MAC addresses (`00:11:22:33:44:55`), ASNs as number (`64512`). |
+| Type | **Host(s)**, **Network(s)**, **Port(s)**, **Network group**, **MAC address(es)**, **BGP ASN(s)**, **GeoIP (countries)**, **URL (address list)** or **URL table**. The type decides which fields the form shows and what the content may contain. |
+| Content | One entry per line (empty lines are dropped): hosts as IP address, address range or host name (without `/32` or `/128`; use the type **Network(s)** for networks), networks as CIDR (`10.10.120.0/24`), ports as number or range (`8080`, `8000:8100`), a network group as alias names that it combines, MAC addresses (`00:11:22:33:44:55`), ASNs as number (`64512`). |
 | Description | Optional text. |
 | Alias active | Off writes the alias disabled. |
 | Policy hierarchy | Optional. Rolls the alias out additionally to all current and future firewalls in this subtree of the hierarchy (see *Hierarchical policies*). |
 | Device groups, Additional target hosts | The firewalls the alias is rolled out to. |
+
+**BGP ASN and IP version (since 1.48).** For a BGP ASN alias you can choose IPv4 only or IPv6 only. Without a choice OPNexus sets no restriction;
+what the firewall loads then depends on its own setting.
+
+### GeoIP, URL and URL table aliases (since 1.48)
+
+| Type | Content | Extra fields |
+| --- | --- | --- |
+| GeoIP (countries) | Countries, picked by search or as a whole region | IPv4, IPv6 |
+| URL (address list) | One `http(s)` address per line; the firewall loads the list on roll-out | – |
+| URL table | As URL | *Reload*: hourly to weekly |
+
+**GeoIP needs a database on every target firewall** (Firewall › Aliases › GeoIP settings, enter a download address there, e.g. from MaxMind). Without it the firewall
+loads the alias empty and reports no error. OPNexus shows the state per target in the form and in the preview and **does not roll out** while a target lacks the database
+(`409 GEOIP_NOT_CONFIGURED`). If the state cannot be read (missing privilege), a note is shown and the roll-out stays possible.
+
+**Check after the roll-out.** Only the firewall knows what is in the table: a list that cannot be reached gives an **empty table without an error**, and a list can
+contain addresses you need yourself. While the change waits for its confirmation, OPNexus reads the number of entries per firewall and asks whether the address of
+OPNexus, your own address or a single configured management address is in the table. If it is: **do not confirm**, and the change is taken back. Later the check can be
+repeated with *Check the loaded table*. Whole management networks are not checked here.
+
+**Addresses with access tokens are secret.** OPNexus stores them in full (the firewall needs them) but shows them only masked (`?token=***`) everywhere: interface,
+API, preview, history, search, audit, error texts, configuration export and backup comparison. A masked line that is saved or imported unchanged keeps the stored
+address; if it is changed, the full address has to be entered again. An alias with a masked address therefore cannot be duplicated without typing the address again.
+**Outside OPNexus:** OPNsense writes the address it fetches, token included, into its own firewall log.
+
+A URL list that needs its own login (Basic/Bearer) is not adopted from a firewall. In *configuration as code* the fields are `proto` (GeoIP) and `update_hours` (URL
+table, whole hours).
+
+### Block list: block an address on all firewalls (since 1.48)
+
+**Set up once** (Policy › Block list › *Set up the block list*): pick firewalls or device groups and the interface (usually `wan`; a role such as `{{WAN}}` works too).
+OPNexus creates the alias `OPNexus_Blocklist` and two block rules (IPv4, IPv6) that stand **at the top** of their interface and log. Rolling out works as always: first
+the list, then the two rules under *Firewalls*, each with preview and confirmation.
+
+**Blocking.** *Block an address* (or the block symbol on a log line and under *Top blocked sources*): IP address or network, reason, duration (24 hours by default,
+also permanent). The entry changes only the draft; it takes effect when the list is rolled out on the *Block list* page, with approval duty, capacity and access checks
+like every alias roll-out.
+
+Removing an entry by hand changes only the draft as well: the block is gone once the list has been rolled out again. The list holds
+up to 500 entries (and at most 8000 characters).
+
+**Refused** are addresses that hit your own address, OPNexus (as the firewall sees it), an address of a firewall, the standby server, the management overlay or the
+management sources, as well as local and special addresses and networks wider than `/8` (IPv4) or `/16` (IPv6). **To be confirmed** are private addresses, directly
+connected networks and firewalls that could not be checked.
+
+**Open connections carry on.** A block stops new connections. *End connections* removes, on request, the open states from and to the address on the firewalls that hold
+the block (permission `policy.deploy`, API privilege *Diagnostics: Show States*).
+
+**Rules evaluated before.** OPNsense evaluates *floating* and interface group rules before interface rules. If one of them allows the traffic, the blocked address gets
+through anyway. The *Firewalls* page names such rules per firewall.
+
+**Expiry.** OPNexus removes expired entries itself, lifts the block on the firewalls without an approval, reads the result back and confirms. Each firewall gets only
+what was rolled out there last, minus the expired addresses: changes of the list nobody has rolled out do not go with it. An address that somebody has taken off the
+alias on the firewall itself is not written back (the audit log names it); one that was added there by hand is replaced. An address counts as lifted only when the
+firewall bears that out: if you confirm a rollout of the list while an entry has expired, OPNexus writes that state once more and reads it back, because *Confirm*
+alone does not prove that the write arrived. Every firewall is handled on its own. If
+one cannot be reached, the block stays lifted on the others, and OPNexus tries that one again every 15 minutes. After three tries a notification is sent (*Expired
+block not lifted*). A failed rollback of the block list on a firewall has to be settled by a person (*retry rollback* at the alias); then OPNexus lifts the expired
+block there too.
+
+The job looks for expired entries every minute (in a high-availability pair only on the active node) and records what it does in
+the audit log under `system:blocklist-expiry`. A firewall in maintenance or locked by Guarded Change is tried again like an
+unreachable one. While a roll-out of the list still waits for its confirmation on a firewall, that firewall is handled after it.
+Disabled firewalls are not written.
+
+While the block list is set up, the content of the alias belongs to it: it cannot be changed by hand, by import or by deleting (targets and description can).
+*Dissolve the block list* forgets the entries; alias and rules stay as ordinary objects.
 
 ### Capacity check before rolling out an alias (since 1.43)
 
@@ -1737,7 +1963,7 @@ The hint stands at the top of the preview, above the list of changes. A long ali
 
 **Setting.** Settings › Operation › Rollouts and firewall access › **Warn when tables fill up**: the warning share, default **80 %**, 50 to 99. It is a hint threshold only; the refusal on a certain overflow does not depend on it, and there is no switch to turn the check off (below the threshold it is invisible).
 
-**The Capacity card on the host page.** Table entries used and limit (with percent), firewall states current and limit, and the five largest tables. It is read from the firewall when you open the page, nothing is stored. Rules and memory are not shown because the firewall gives no limit that can be read for them.
+**The Capacity card on the page *Alarms & capacity* of the firewall.** Table entries used and limit (with percent), firewall states current and limit, and the five largest tables. It is read from the firewall when you open the page, nothing is stored. Rules and memory are not shown because the firewall gives no limit that can be read for them.
 
 **What it needs from OPNsense.** No new right: reading the table limit uses the right OPNexus already needs for aliases (*Firewall: Aliases* or *Firewall: Alias: Edit*), the number of states the dashboard right (*Lobby: Dashboard*). See [OPNsense privileges for the API user](API-RECHTE.md).
 
@@ -1776,7 +2002,7 @@ A port forward does not create a filter rule. A matching rule has to exist separ
 | NAT reflection | **System default**, **Enabled** or **Disabled**. |
 | Log | Writes matches to the firewall's log. |
 
-**NPTv6** (fifth tab *NPTv6*; IPv6-to-IPv6 prefix translation, RFC 6296; OPNsense 24.1 or newer): translates an **internal prefix** (for example a private range such as `fd00:1234:5678::/48`) one to one into an **external prefix of the same length** (`2001:db8:abcd::/48`), without keeping state. The firewall does not change the lower bits, so the translation can be undone without a table.
+**NPTv6** (page of its own *NPTv6* under *Policy › NAT*; IPv6-to-IPv6 prefix translation, RFC 6296; OPNsense 24.1 or newer): translates an **internal prefix** (for example a private range such as `fd00:1234:5678::/48`) one to one into an **external prefix of the same length** (`2001:db8:abcd::/48`), without keeping state. The firewall does not change the lower bits, so the translation can be undone without a table.
 
 | Field | What it means |
 | --- | --- |
@@ -1786,7 +2012,7 @@ A port forward does not create a filter rule. A matching rule has to exist separ
 | Track interface | Optional: takes the external prefix from this interface (DHCPv6 prefix delegation). **Not together with an external prefix**: OPNexus refuses that already when you save (error `NPT_TRACKIF_AND_DESTINATION`), as the firewall would. The interface needs a prefix ID (it must get its prefix by DHCPv6 prefix delegation): without one the firewall refuses the rule when it is rolled out ("The rule interface requires a prefix ID for association"), which the preview announces with the warning *A track interface only works if …* (`trackif_needs_pd`). |
 | Log, enabled | As with 1:1 NAT. |
 
-Leaving **both** empty is allowed: OPNexus does not refuse it, the firewall decides. It then uses the address of the rule's interface; newer OPNsense versions accept that only for an interface with an automatic (SLAAC) or static IPv6 address, so the preview says so. What the firewall refuses at the roll-out appears on the firewall's line as one readable sentence (field and the firewall's own message), not as raw data. The flow is the same as for 1:1 NAT (draft, preview, roll-out with automatic revert, confirm; adopt, live view and live drift; configuration as code section `npt`; approvals `npt.deploy`, `npt.delete`, `npt.remove`). Before the roll-out the preview also reads each target: does it have NPTv6, may the API user use it, does it only **receive** the HA sync item *NAT* from its partner (then a rule written there would be overwritten by the next sync: the roll-out is refused, roll it out to the partner or to both) and does the rule overlap another one on the same interface. If the HA sync replaced the rule by its copy from the partner, OPNexus finds it again under the partner's identifier before it writes and records that as *Link repaired* in the audit trail (for NPTv6 only; the other NAT kinds do not do this yet). The order of NPTv6 rules and their categories stay as they are on the firewall. Required OPNsense right: *Firewall: NAT: NPTv6* (`page-firewall-nat-npt`). **U2 fixes:** the open tab is in the address (`/nat?type=npt`), so a link or a reload lands on the same tab. The review names the fields in words (*Track interface*), shows the switches as Yes/No and says what happens on that firewall (*Will be created on this firewall*). A roll-out that was not confirmed in time is taken back, and the card of the rule keeps saying so (*taken back automatically*) until the next roll-out, also when nothing is left on the firewall; the history of the rule lists the roll-outs, confirmations and roll-backs with time and firewall (`GET /api/npt/{id}/events`, right `policy.read`).
+Leaving **both** empty is allowed: OPNexus does not refuse it, the firewall decides. It then uses the address of the rule's interface; newer OPNsense versions accept that only for an interface with an automatic (SLAAC) or static IPv6 address, so the preview says so. What the firewall refuses at the roll-out appears on the firewall's line as one readable sentence (field and the firewall's own message), not as raw data. The flow is the same as for 1:1 NAT (draft, preview, roll-out with automatic revert, confirm; adopt, live view and live drift; configuration as code section `npt`; approvals `npt.deploy`, `npt.delete`, `npt.remove`). Before the roll-out the preview also reads each target: does it have NPTv6, may the API user use it, does it only **receive** the HA sync item *NAT* from its partner (then a rule written there would be overwritten by the next sync: the roll-out is refused, roll it out to the partner or to both) and does the rule overlap another one on the same interface. If the HA sync replaced the rule by its copy from the partner, OPNexus finds it again under the partner's identifier before it writes and records that as *Link repaired* in the audit trail (since 1.48 also for 1:1 NAT, outbound NAT, port forwards and aliases; for these the two firewalls need the same cluster name). The order of NPTv6 rules and their categories stay as they are on the firewall. Required OPNsense right: *Firewall: NAT: NPTv6* (`page-firewall-nat-npt`). **U2 fixes:** the open tab is in the address (`/nat?type=npt`), so a link or a reload lands on the same tab. The review names the fields in words (*Track interface*), shows the switches as Yes/No and says what happens on that firewall (*Will be created on this firewall*). A roll-out that was not confirmed in time is taken back, and the card of the rule keeps saying so (*taken back automatically*) until the next roll-out, also when nothing is left on the firewall; the history of the rule lists the roll-outs, confirmations and roll-backs with time and firewall (`GET /api/npt/{id}/events`, right `policy.read`).
 
 **Outbound NAT** (rewrites the source address of traffic that leaves a network):
 
@@ -1802,7 +2028,7 @@ Manual outbound entries only work while the firewall's global outbound mode is `
 
 ### Categories (since 1.47)
 
-**Categories** (Policy › Categories) are the labels OPNsense lets you put on firewall rules. OPNexus keeps their **name** and **colour** once and rolls them out to your firewalls, so the same category exists everywhere with the same name and colour.
+**Categories** (Policy › Groups › Categories) are the labels OPNsense lets you put on firewall rules. OPNexus keeps their **name** and **colour** once and rolls them out to your firewalls, so the same category exists everywhere with the same name and colour.
 
 | Field | What it means |
 | --- | --- |
@@ -1812,7 +2038,7 @@ Manual outbound entries only work while the firewall's global outbound mode is `
 
 The flow is the one of an alias: draft, preview, roll-out with automatic revert and confirmation, history, delete (also off the firewalls), adopt (take over categories a firewall has already), configuration as code (section `categories`) and approvals (`categories.deploy`, `categories.delete`, `categories.remove`; they belong to the area *policy*). A category needs no *apply* on the firewall and changes no traffic.
 
-**Taken over, not overwritten.** If a firewall already has a category of that name, the roll-out takes it over: no second category is created, only its colour is set; the preview says so beforehand. A rollback puts the old colour back and **never deletes** a category OPNexus did not create. Taking a category off a firewall (remove, delete) deletes it there only if OPNexus created it; a category that was there before is only let go of. OPNsense also refuses to delete a category a rule still uses; the message is shown. A category OPNsense made by itself from a rule (marked *automatic*, it deletes it again when no rule uses it) is not offered for adopting; rolling out a central category of the same name takes it over and removes the mark.
+**Taken over, not overwritten.** If a firewall already has a category of that name, the roll-out takes it over: no second category is created, only its colour is set; the preview says so beforehand. If OPNexus has no colour for the category and never set one there, the colour on the firewall stays. A rollback puts the old colour back and **never deletes** a category OPNexus did not create. Taking a category off a firewall (remove, delete) deletes it there only if OPNexus created it; a category that was there before is only let go of. OPNsense also refuses to delete a category a rule still uses; the message is shown. A category OPNsense made by itself from a rule (marked *automatic*, it deletes it again when no rule uses it) is not offered for adopting; rolling out a central category of the same name takes it over and removes the mark.
 
 **HA pairs.** The sync item *Firewall Categories* is separate from *Firewall Rules*. A firewall that only **receives** that item from its partner is refused (a category written there would be overwritten by the next sync): roll out to the partner or to both. If a pair syncs rules, aliases or NAT but **not** the categories, the preview warns that copied rules then point at a category the partner does not have. If the sync replaced the categories, OPNexus finds the category again by its name before it writes and records *Link repaired* in the audit trail. Required OPNsense right: *Firewall: Categories* (`page-firewall-categories`).
 
@@ -1820,14 +2046,14 @@ The flow is the one of an alias: draft, preview, roll-out with automatic revert 
 
 **Deleting is checked first.** Before a category is deleted, OPNexus reads on every firewall where it would delete it whether a rule still uses it. If one does, **nothing is deleted anywhere** and the message names the firewall and the number of rules: take the category off those rules first. If the check cannot be read, nothing is deleted either (try again when the firewall is reachable). A category that a rule or alias in OPNexus still carries cannot be deleted either.
 
-**Putting categories on rules and aliases.** The editor of a central rule or alias has the field **Categories**, with the colour of each category, and a switch **Manage categories with OPNexus**. Switched off (the default for everything that exists), OPNexus never sends categories: what the firewall has stays as it is. Switched on, exactly the selection is written with the rule or alias, and an **empty selection removes all categories** there. A category can only be put on an object where the category itself has been rolled out: the preview says so for every firewall that lacks it, and nothing is written until you roll the category out there first. Each firewall has its own internal identifier for a category, so OPNexus writes the one of that firewall; after an HA sync replaced the categories it finds the category again by its name. The rule list and the alias list show the categories as small coloured tags and can be **filtered by category**. Configuration as code has the field `categories` (names) on rules and aliases. *Adopting* a hand-made rule or alias takes its categories over by name and creates a missing category centrally (nothing is written to the firewall); categories that cannot be matched (for example the same name in another spelling) stay as they are on the firewall, and the object is then taken over without managing its categories. You need `policy.write` to change the field. Several categories on one rule are written as a comma-separated list of the firewall's identifiers; one category as a single identifier has been verified on a firewall (OPNsense 26.7); the list for several categories follows the way OPNsense writes every multi-select field but has not been tried on a firewall yet.
+**Putting categories on rules and aliases.** The editor of a central rule or alias has the field **Categories**, with the colour of each category, and a switch **Manage categories with OPNexus**. Switched off (the default for everything that exists), OPNexus never sends categories: what the firewall has stays as it is. Switched on, exactly the selection is written with the rule or alias, and an **empty selection removes all categories** there. A category can only be put on an object where the category itself has been rolled out: the preview says so for every firewall that lacks it, and nothing is written until you roll the category out there first. Each firewall has its own internal identifier for a category, so OPNexus writes the one of that firewall; after an HA sync replaced the categories it finds the category again by its name. The rule list and the alias list show the categories as small coloured tags and can be **filtered by category**. Configuration as code has the field `categories` (names) on rules and aliases. *Adopting* a hand-made rule or alias takes its categories over by name and creates a missing category centrally (nothing is written to the firewall); categories that cannot be matched (for example the same name in another spelling) stay as they are on the firewall, and the object is then taken over without managing its categories. The same applies if the colour of a category cannot be read from the category list of the firewall (a link is then refused). You need `policy.write` to change the field. Several categories on one rule are written as a comma-separated list of the firewall's identifiers; one category as a single identifier has been verified on a firewall (OPNsense 26.7); the list for several categories follows the way OPNsense writes every multi-select field but has not been tried on a firewall yet.
 
 ### Site variables
 
 With **variables** you maintain an object once and roll it out to firewalls with different networks.
 Write `{{NAME}}` (capital letters, digits and `_`, starting with a letter) in a field of a
-**rule**, an **alias**, a **port forward**, a **1:1 NAT** or **outbound NAT rule**, for example as
-source `{{LAN_NET}}` or as description `Access {{SITE}}`. You set the value per firewall on the host page
+**rule** (also a hierarchy rule, since 1.48), an **alias**, a **port forward**, a **1:1 NAT** or **outbound NAT rule**, for example as
+source `{{LAN_NET}}` or as description `Access {{SITE}}`. You set the value per firewall on its *Settings* page
 under **Site variables** (`192.168.7.0/24`, `Branch North`, …). The page automatically lists all
 placeholders used by the objects destined for this host and shows which ones still have no value.
 
@@ -1837,9 +2063,32 @@ placeholders used by the objects destined for this host and shows which ones sti
 - **If a value is missing, nothing is sent:** the preview marks the host with "Variable missing", the roll-out
   is rejected before any host has been touched, and as a last safeguard OPNexus sends no request
   to a firewall that still contains a placeholder.
+- **Names** in `{{…}}` consist of capital letters, digits and `_`. OPNexus refuses anything else in a filter or hierarchy rule when you save.
 - **Values** may contain letters, digits and `. : / , @ + - _` as well as spaces (at most 255 characters);
   they are inserted literally, never evaluated as a pattern or as a further placeholder.
-- **Not** supported: placeholders in VPN tunnels and in the policy hierarchy (there the values go directly into the
+- **Lists in aliases:** if a variable in the **content of an alias** has a comma separated list as its value, each item becomes
+  an entry of its own. `{{CHROMECAST_STREAMERS}}` with the value `192.0.2.110, 192.0.2.111` becomes two entries,
+  `!{{CHROMECAST_STREAMERS}}` two exclusions: what stands around the placeholder in that line applies to every item. Spaces around
+  items and empty items are dropped. If **one line** holds two variables with a list value, nothing is guessed: the preview marks
+  the firewall and the roll-out is refused before anything is written. This does not apply to the alias types **URL** and
+  **URL table** (a comma can be part of an address), and only to values from variables: lines you write into the alias yourself
+  are never split. The limit of 255 characters per value stays.
+- **One rule for several sites:** if a rule or NAT entry has more than one target firewall and names an alias, that
+  alias has to have the same content on all targets. The exception is an alias managed in OPNexus with a site variable in
+  its content: it may differ per site. Such an alias is compared with its definition on every target that can be read, also
+  when all targets show the same entries, and so are the aliases nested in it (an alias made by hand in there has to be the
+  same everywhere). A rule or NAT entry that is switched off matches no traffic: rolling it out does not compare aliases,
+  so an expired rule is switched off even while an alias is not rolled out. For that, **roll it out to all targets first and confirm the roll-out**, then roll
+  out the rule. Every firewall has to hold exactly what the current definition gives for it (type, enabled, entries). The
+  rule is still refused when the alias was changed by hand on a firewall, when a changed value or content has not been
+  rolled out yet, when a variable is missing or when a firewall cannot be read. Aliases without a variable and aliases made
+  by hand have to be the same everywhere.
+  Rolling such an alias out again **writes the definition back** (since 1.48): the preview and the roll-out compare a
+  centrally managed alias with site variables with what the firewall holds, show the difference and, unconfirmed, put the
+  hand change back like any other roll-out. A firewall that cannot be read is named and not written. An alias **without**
+  variables is different: rolling it out again does not overwrite a change made by hand while nothing has changed in
+  OPNexus. The preview shows the change (undo it on the firewall, or with [Baselines](#baselines), if you have set one).
+- **Not** supported: placeholders in VPN tunnels (there the values go directly into the
   object); variables for device groups (default values) do not exist, every host has its own. Operators may
   maintain variables; whether they may also roll out is governed by [separation of duties](#users-roles-and-login).
 
@@ -1850,7 +2099,7 @@ is called `opt5` there. Because the OPNsense identifier (`opt3`) is only a numbe
 `opt3` could hit the wrong network on the second firewall. OPNexus rejects this ("Interface … does not mean the same
 network on all targets"). With **roles** you do not need dummy VLANs for this.
 
-1. On the host page under **Interface roles** create a role (name e.g. `GUEST`) and choose the interface of **this** firewall.
+1. On the *Settings* page of the firewall under **Interface roles** create a role (name e.g. `GUEST`) and choose the interface of **this** firewall.
    Each firewall does this for itself: `fw-1` assigns `opt3`, `fw-2` assigns `vlan0.20`, `fw-3` assigns nothing.
 2. In the rule (or port forward, 1:1, outbound NAT) choose the role in the **Interface** field. `{{IF_GUEST}}` is stored.
 3. The preview shows the real interface per firewall. `fw-3` appears as **"Role not assigned · skipped"** and is not
@@ -1873,7 +2122,8 @@ network on all targets"). With **roles** you do not need dummy VLANs for this.
   interface of the objects.
 - **Policy hierarchy:** hierarchy rules can also carry a role as interface. The order of inherited rules (pre/post) is established per
   firewall on the actual interface; a host without the role does not get this rule and does not carry it in
-  its order. Other fields of a hierarchy rule remain without placeholders.
+  its order. The other fields of a hierarchy rule can hold placeholders too (since 1.48); if a target firewall lacks a value, nothing is
+  rolled out.
 - **Not** supported: roles for device groups (each firewall assigns for itself).
 
 ---
@@ -1913,7 +2163,7 @@ existing objects if the connection path cannot be determined.
 > that cuts its own connection. The way back is the
 > backup taken before the change. If the firewall is then not reachable at the old address
 > ("applied, cannot be verified"), enter the
-> new address under Hosts › Edit.
+> new address under Firewalls › Edit.
 
 Further notes:
 
@@ -1941,7 +2191,7 @@ Further notes:
 **Network › Interfaces** lists every interface of the firewall as OPNsense reports it: device and identifier (`wan`, `lan`, `opt1` …),
 description, status, MAC address, MTU, media, VLAN tag and parent, IPv4/IPv6 type and addresses, and whether the interface is
 assigned. The interface OPNexus uses to reach the firewall is marked **Management**. An interface with a change waiting to be applied
-on the firewall shows its pending action.
+on the firewall shows its pending action. A click on a column header sorts the table, and *Hide unassigned interfaces* (remembered in the browser) hides devices without an assignment and says how many; the interface OPNexus uses is never hidden.
 
 What you can do (all through [preview and apply](#network-per-firewall)):
 
@@ -1962,7 +2212,7 @@ Good to know:
 
 ### VLANs
 
-**Network › VLANs** manages 802.1Q VLAN devices: **parent interface**, **VLAN tag** (1–4094), **priority (PCP)** (0–7) and description. The
+**Network › Interfaces › VLANs** manages 802.1Q VLAN devices: **parent interface**, **VLAN tag** (1–4094), **priority (PCP)** (0–7) and description. The
 resulting device (e.g. `igb0_vlan10`) appears under Interfaces, where you assign it and give it an address.
 
 - A wrong number is refused with the field name before anything is sent to the firewall.
@@ -1983,14 +2233,14 @@ resulting device (e.g. `igb0_vlan10`) appears under Interfaces, where you assign
 
 - Changes to a CARP VIP carry the warning "CARP changes can trigger a switch between master and backup".
 - After applying a CARP VIP OPNexus checks that it is active on the firewall (state MASTER or BACKUP). If not, the result says so; look at
-  **Hosts › Status** immediately and apply the VIP again.
+  **Firewalls › Status** immediately and apply the VIP again.
 - **VIPs are not synchronised automatically between cluster nodes.** After creating one, OPNexus offers to apply it to the partner with
   its own preview; do the backup node first, then the master.
 - A VIP whose address is the one OPNexus uses to reach the firewall needs the extra confirmation.
 
 ### Gateways and gateway groups
 
-**Network › Gateways** lists gateways with their live status and manages them, and the **Gateway groups** section manages groups.
+**Network › Routing › Gateways** lists gateways with their live status and manages them, and the **Gateway groups** section manages groups.
 
 - **Gateway fields:** name, interface, IP version, address, description, *Default gateway*, *Far gateway*, *Disable gateway monitoring*, **monitor IP**,
   **priority**, **weight** and *Disabled*. The status is read live from the firewall.
@@ -2002,7 +2252,7 @@ resulting device (e.g. `igb0_vlan10`) appears under Interfaces, where you assign
 
 ### Static routes
 
-**Network › Routes** manages static routes: **network** (CIDR), **gateway**, description and *enabled*.
+**Network › Routing › Routes** manages static routes: **network** (CIDR), **gateway**, description and *enabled*.
 
 - A **default route** (`0.0.0.0/0` or `::/0`) changes the path of almost all traffic and needs the extra confirmation.
 - A route that **covers the firewall's own address** needs it too, because replies to OPNexus might then take another path.
@@ -2131,7 +2381,7 @@ What the card shows:
 - **Copy configuration to partner now (since 1.45):** The card *Kea high availability* has the button *Copy configuration to partner now*. It is offered only on the firewall that is the **source** of the OPNsense config sync (you pick the target) and starts OPNsense's own sync from there: the whole Kea section **and every other item that is ticked in the sync (Unbound included)** is copied, and Kea (`kea-dhcp`) is restarted on the partner. That takes about 10 seconds (time limit 60). The dialog says that the partner's configuration is overwritten and Kea restarted there, and asks for the confirmation; a configuration backup of the partner is taken first. On a firewall that is not the source (it does not sync Kea to a partner, or it receives it) the dialog only says so and offers no confirmation. Afterwards OPNexus reads whether Kea runs on the partner (*Kea runs on the partner* or *Copied, but Kea is not running on the partner*). A result that stays unclear is **never repeated** by OPNexus; it is written to the audit log (kind *Network*, action *Config sync triggered*, `ha_sync.restart`). The route is under the approval duty (the register entry `ha_sync.restart`; with the duty on, the button files a request) and needs `hosts.operate` (an administrator, or an operator while *Operators may roll out changes themselves* is on); the preview needs `hosts.prepare`. OPNsense rights of the API user: `page-status-habackup` on the source (broad: with it the user can restart any service of the partner) and `page-xmlrpclibrary` on the partner. The partner lists `kea-dhcp` only once Kea is switched on there; until then OPNexus makes a harmless first call (it restarts the time service `ntpd` there, which also syncs).
 - **Sync with the partner now (since 1.46; Unbound and Dnsmasq):** Saving on the sync source starts no sync, and OPNsense copies the Unbound section only when somebody syncs: a DNS entry that you create on the source is missing on the partner until that happens (on a production pair, for days). OPNexus makes it visible in four places. **After applying** a DNS, Kea or DHCP change on a source that has a receiver, the result shows the note *The partner does not have this change yet* with the button *Sync with the partner now*. **On the DNS page** and under *Network › Compare* a line with the same button stays while rows wait for the sync (red when one is overdue). **The alert** "Network deviation in the cluster" names the way in its hint when it says *Sync overdue*. The button opens the same dialog as for Kea (same route and approval duty, `ha_sync.restart`, no new permission): it calls `restart/unbound` (or `restart/dnsmasq`) on the source, which syncs first and then **restarts only that service on the partner**; name resolution there is interrupted for a few seconds. **Important:** the sync copies **every ticked item**, not only DNS (rules, NAT, Kea reservations and so on); so the preview lists, per area, what is waiting (keys and counts only, never values, for reservations only the address) and names ticked areas that OPNexus does not compare. A configuration backup of the receiver is taken first. **Then OPNexus checks the effect:** it reads the comparison again, and for host overrides it asks the partner's own Unbound for the new names (for Dnsmasq, the partner's own Dnsmasq when it listens on port 53; if it listens on another port or DNS is off there, the result says "not checked" and "arrived" then rests on the comparison of the nodes alone). The result reads *The partner has the change* or *The change did not arrive on the partner* (with the rows that still differ, or the names that are not answered); it is also in the audit entry (counters only, no values). The check can turn "applied" into "not verified", but never stops the sync. **Automatically after every change (since 1.46, off by default):** under *Settings › Operation* the setting *Sync with the partner automatically after changes* has one tick per cluster. When it is on, OPNexus starts the sync itself as soon as a DNS, Kea or DHCP change is applied **and verified** on the source (an unverified change, a batch that was only saved and a change on the receiver start nothing). The way is the button's: backup of the partner, sync, effect check; the risks count as acknowledged because the setting is the consent, and the audit trail says *Automatically after a change*. The result is in the dialog of the change, green when it arrived. It does **not** start while a maintenance, restore or cleanup of the pair is open or a rule order change still waits for confirmation, while another change or sync of this firewall is running, when the preview shows a block, when the sync needs an approval (the approval duty is never bypassed), and when the sync would remove or overwrite something that nobody has looked at (reason *needs review*: a relay that keeps running on the partner because it was switched off or deleted here, or rows that exist only on the partner or differ there). Then the dialog shows the reason, the same warnings and the same list *What the sync carries along* as the button, the change stays applied, and the note with the button and the line on the DNS page stay. If the sync runs and goes wrong, that is shown there too (a timeout with the backup of the partner); a closed browser tab does not cut it short, it runs to the end like the change itself; a timeout counts as unclear and is never repeated by itself. **Mind this:** the sync copies every ticked area of the source, including changes that somebody made directly in OPNsense on the source and that nobody has checked; for Kea the Kea service restarts on the partner, for Unbound the resolver. Two changes in quick succession start two syncs; the second can be stopped by the "running" lock and then stays with you. Two limits: OPNsense does not remove the **last** dnsmasq entries of a kind (hosts, DHCP ranges) from the partner when the source has none left; OPNexus warns about it, reports the result as not verified and says what to do (delete the entry on the partner explicitly). And the automatic sync does not start ("needs review") when you delete an entry that had been the same on both nodes for only about two minutes: OPNexus knows an entry as deleted on the source only after it has seen it on both nodes. The button then syncs it. **IDs of the DHCP ranges:** the sync of Dnsmasq replaces the IDs (UUIDs) of the DHCP ranges on the partner with those of the source; the IDs of the DHCP ranges on the partner change, the content does not. OPNexus compares ranges by interface, start and end, not by ID; if you noted the IDs on the partner somewhere, read them again afterwards.
 - **State of the Kea pair (since 1.45):** The card *State of the Kea pair* (on *Network › DHCP › High availability* under the HA card, and for each HA node in the line *Kea high availability across the nodes* under *Network › Compare*) shows the state of this node (*waiting*, *syncing*, *ready*, *hot standby* or *partner down*), the partner **at the last change of this node**, the time of the last change, *Partner cut off since*, whether the node **answers DHCP** and the last changes. The times are the clock of the firewall. Kea writes the partner state only when its own state changes; the partner can change afterwards without the node logging it, so the value is labelled and can be out of date, and the row under *Network › Compare* shows the state of the other node from its own log next to it (*Partner now, by the log of …*). When the log says the HA configuration failed (for example because no peer is configured for the name of this node) and no later line says it succeeded, the state stays *unknown* and the card says: *The HA configuration failed*. **The only source is the Kea log** (right `page-diagnostics-logs-kea`, "Services: DHCP: Kea Log File"; without it the state is *unknown* and the card says why). Kea writes a line only when something changes, so a pair that has run quietly for a long time can have no line left: then the state is *unknown*, **never "in order"**. No log line, MAC address or client ID is stored, logged or shown: the log also holds lines per client, and OPNexus throws them away; only the normalised state stays (30 seconds in memory). Limits: the roughly 10 seconds of silence of the primary when the standby returns, outages that write no HA line (a peer port that cannot be bound, a taken socket) and the leases per server are not visible. The check *Only this node serves DHCP* (`dhcp.kea_single_node`) says when HA is on and the partner is cut off or has not come up. The route is `GET /api/hosts/{id}/dhcp/ha/state` (`hosts.read`).
-- **Alarm "Kea HA: partner not reachable" (since 1.45):** raised when a node of a Kea HA pair has been cut off from its partner for the set time (*Settings › Notifications*; default 5 minutes; the switch *Alarm: Kea HA partner not reachable* turns it off, and the state on the DHCP page stays). The takeover itself takes about a minute (measured on test firewalls: 58 to 59 seconds until "communication interrupted"; then the partner takes over once at least three devices have waited 15 seconds or more with *Unanswered clients before the takeover* at 2; a device that sends a waiting time of 0 never triggers it). Only firewalls of a cluster with Kea HA switched on and Kea running are looked at; the time is measured with the times in the firewall's own Kea log. It needs the same right as the card: without it an open alarm stays as it is and no new one opens.
+- **Alarm "Kea HA: partner not reachable" (since 1.45):** raised when a node of a Kea HA pair has been cut off from its partner for the set time (*Settings › Thresholds*; default 5 minutes; the switch *Alarm: Kea HA partner not reachable* turns it off, and the state on the DHCP page stays). The takeover itself takes about a minute (measured on test firewalls: 58 to 59 seconds until "communication interrupted"; then the partner takes over once at least three devices have waited 15 seconds or more with *Unanswered clients before the takeover* at 2; a device that sends a waiting time of 0 never triggers it). Only firewalls of a cluster with Kea HA switched on and Kea running are looked at; the time is measured with the times in the firewall's own Kea log. It needs the same right as the card: without it an open alarm stays as it is and no new one opens.
 - **Failover test by hand (since 1.45):** to see a takeover, stop Kea on the primary (the service list in OPNsense or the service control of OPNexus) and watch the card *State of the Kea pair* on the standby: about a minute later it shows *Partner cut off*, and the standby answers DHCP after the takeover (only for devices that really ask: a single test device is not enough, see above). DHCP is interrupted meanwhile, so announce it and do not test on a busy network. Start Kea on the primary again afterwards: it waits for its partner, syncs, and both nodes return to *hot standby*; expect another pause of some ten seconds before the primary answers again (about 14 seconds in the lab).
 - **More Kea settings and subnet fields (since 1.46):** The card *Kea settings* now also holds the socket and timing fields of the group `general` (*Socket retries*, *Wait between retries* in milliseconds, *Decline probation period* in seconds, *DHCP socket type* `raw` or `udp`, *Compatibility*, a multi-choice of four Kea flags) and the six `lexpire` fields of the lease expiry (reclaim wait time, flush interval, hold time, maximum number of leases and others; the dialog names each unit). An empty field means the OPNsense default. They go through the usual change dialog (preview, approval duty, backup, audit, *Undo*). The preview asks for a confirmation when the socket type is set to `udp` (clients without an address then can no longer be answered on every interface), when a timing field changes (the lease expiry works differently afterwards) and when a compatibility flag changes. The Kea **subnet** form has these fields since 1.46: *Interface* (a subnet on an interface that Kea does not serve is **blocked**; several subnets on one interface become one shared network in Kea, which is a confirmation), *Match code*, *Match encoding* and *Match data* (client classification; the three belong together, and *Interface* needs a match code: OPNsense's model says so, and OPNexus refuses it in the preview; a subnet with a match code answers only the clients that match, which is a confirmation), *Allocator* (empty, `iterative`, `random`, `flq`; `flq` is a warning), *Option 108* (`v6_only_preferred`, at least 300 seconds; clients that support IPv6-only then give up IPv4, confirmation) and *Option 162* (`v4_dnr`: Kea reads the text when it loads its configuration and **stops for every subnet** if it cannot, so the preview refuses a text in the wrong form; write it comma separated as *service priority*, *name of the DNS server* (a final dot is allowed) and, optional, *IPv4 addresses* separated by blanks, for example `100, dns.example.test., 192.0.2.53`; several entries are separated by `|`, and Kea's service parameters `alpn`, `port` and `dohpath` may follow as a fourth field). The preview also refuses a *lease time* above 4294967295 and, in a subnet or a reservation, an IPv6 address in *static routes* (Kea takes IPv4 only there). A change of the Kea settings or subnets on a new interface can leave clients without an address until the packet filter is reloaded (*Firewall › Reload*; OPNsense does not reload it together with Kea, seen in the live test), and an ISC `dhcpd` process that is still running after its section was removed is not seen by the service detection: stop it before you switch Kea on. Field names and limits come from the OPNsense model of 26.7.10; writing them has not been tried on a firewall yet.
 - **Kea Control Agent (since 1.46):** The card *Kea Control Agent* under the Kea settings shows whether the agent is on and where it listens, and its *Change* dialog sets *On/off*, *Address* and *Port* (the object `ctrlagent` of OPNsense; `kea/ctrl_agent/get` and `kea/ctrl_agent/set`, applied with `kea/service/reconfigure`). The agent is the control API of Kea and OPNsense gives it **no login**. Therefore OPNexus **blocks every address other than 127.0.0.1** while the agent is on or is being switched on (message: *The Control Agent would answer without a login on a non-loopback address*); the kea HA pair does not need it, since it talks over the peer URLs. A peer port that equals the agent port is a confirmation, as with the HA fields. OPNsense needs its own privilege for these calls (*Services: DHCP: Kea Ctrl Agent*), which the Kea privilege does not cover. OPNexus itself never calls the Kea control API. The preview **blocks** a port that is the port of the web interface of the firewall (taken from the address OPNexus uses, usually 443: the agent would then sit on 127.0.0.1 next to the web interface and answer what the firewall sends to itself), and asks for a **confirmation** for a port that another standard service of OPNsense listens on (22, 53, 80, 443, 953).
@@ -2198,7 +2448,7 @@ What the card shows:
 
 ### Devices
 
-**Network › Devices** manages the virtual network devices below the interfaces.
+**Network › Interfaces › Devices** manages the virtual network devices below the interfaces.
 
 | Device | Fields |
 |---|---|
@@ -2228,30 +2478,30 @@ the second node is the **receiver**: whatever differs there is overwritten by th
 is shown as **Sync pending** (neutral, not red) and the alert does **not** fire for it. This applies to DNS entries and DNS forwards (Unbound), DHCP hosts and dnsmasq ranges (dnsmasq), and Kea subnets and reservations (Kea).
 An entry that exists only on the receiver stays an ordinary difference ("missing"): somebody made it there by hand. The one exception is an entry that you **delete on the source**. Until the sync has removed it on the receiver, it looks exactly like one made by hand, so OPNexus remembers which entries it has seen identical on all nodes (a small table of names and times in the database, never of values; the periodic check keeps it, so it needs the alert "Network deviation in the cluster" switched on). An entry that was identical before and now exists only on the receiver is shown as **Sync pending (deleted on the source)** and raises no alarm. One that OPNexus never saw identical stays "missing".
 
-**Sync overdue.** OPNexus starts the sync only when you click *Sync with the partner now* or have switched on the setting *Sync with the partner automatically after changes* for the pair (the alert names the button in its hint since 1.46), and a sync that never runs would keep the difference silent for ever. A "Sync pending" row (also the deleted one) that has been waiting longer than the **grace period** becomes **Sync overdue**: it is counted as a difference and the alert "Network deviation in the cluster" opens with the text "Sync pending for over N h". The grace period is 24 hours; you change it under *Settings › Notifications › Alarm timing* ("Grace period for a pending sync", 1 to 168 hours). When the sync has run, the row and the alert disappear by themselves.
+**Sync overdue.** OPNexus starts the sync only when you click *Sync with the partner now* or have switched on the setting *Sync with the partner automatically after changes* for the pair (the alert names the button in its hint since 1.46), and a sync that never runs would keep the difference silent for ever. A "Sync pending" row (also the deleted one) that has been waiting longer than the **grace period** becomes **Sync overdue**: it is counted as a difference and the alert "Network deviation in the cluster" opens with the text "Sync pending for over N h". The grace period is 24 hours; you change it under *Settings › Thresholds › Alarm timing* ("Grace period for a pending sync", 1 to 168 hours). When the sync has run, the row and the alert disappear by themselves.
 
 **Which node receives.** The receiver is the node that owns the address the source names as the target of the sync (*System › High Availability › Settings* of the source). OPNexus compares that address with the interface addresses of the nodes (and the address it reaches them by); the address itself is never stored or shown. With three nodes only the one the source syncs to is a receiver. If the address belongs to none of the nodes, OPNexus does not know the receiver: the comparison reports every difference as it is, and the preview of a DNS change on a node of the pair shows a warning instead of the block. If OPNexus cannot read a node's HA settings (for example because the API user lacks the privilege), it does not know the receiver either and reports every difference as before.
 
-### Host system
+### Firewall system
 
 The **Host system** pages manage the firewall's own system settings. They follow the same preview-and-apply flow as the network
-pages, including the configuration backup beforehand and the audit entry; applying needs `hosts.operate`. The six tabs are [Fleet](#fleet-settings), [Tunables](#tunables), [Cron](#cron), [Syslog](#syslog), [Snapshots](#snapshots) and [Diagnostics](#diagnostics), each described on its own page.
+pages, including the configuration backup beforehand and the audit entry; applying needs `hosts.operate`. *Basic settings* has the pages [Comparison](#fleet-settings), [Tunables](#tunables), [Cron](#cron), [Syslog](#syslog) and *Rollouts*; next to it are [Accounts](#firewall-accounts-and-groups-since-147), Plugins, [Snapshots](#snapshots) and [Diagnostics](#diagnostics), each on a page of its own.
 
 ### Fleet settings
 
-**Host system › Fleet settings** (since 1.47) shows what every firewall has set, side by side: one column per firewall, one row per setting. It only looks; nothing on this page changes a firewall.
+**Firewall system › Basic settings** (since 1.47) shows what every firewall has set, side by side: one column per firewall, one row per setting. It only looks; nothing on this page changes a firewall.
 
 - **Where the values come from.** From the **newest stored configuration backup** of each firewall (the one the nightly backup keeps). Nothing is asked of the firewalls, so the page needs no extra permission on the firewall and puts no load on it. Each column says how old its backup is (a note appears when it is older than two days); a firewall without a usable backup has an empty column that says *no backup* or *unreadable*. The two nodes of an HA pair are two columns under one header.
 - **The rows.** *System:* host name, domain, time zone, language, DNS servers (and whether DHCP/PPP may override them), NTP servers, firmware type. *Management access:* web interface protocol, port and certificate (by its name), SSH server, port, root login, password login. *Remote logging:* one row per syslog target. *Tunables:* one row per tunable the firewall sets itself (a firewall that does not set it shows *default*; the stored configuration holds only your own entries). *Cron jobs* and *Categories* (names only): one row each. *Users and groups:* see below.
 - **Differences.** A marked cell (with the sign ≠ and the word *differs* for screen readers, not only a color) differs from the **reference firewall** if you pick one in the toolbar (a hint for the target value; nothing is written), otherwise from the value most firewalls have. Where no value has a majority, every cell of the row is marked. The host name is never marked (it is different on every firewall by nature). *Only differences* hides the rows that are the same everywhere.
 - **Many firewalls.** The first column stays in place while the matrix scrolls sideways. *Firewalls* limits the view to one HA pair or one group; the search field finds settings by name; *Area* shows one block of rows.
-- **Display only, with a reason.** Rows marked *Display only* explain why: host name, domain, time zone and NTP servers wait for **OPNexus Safe Change** (OPNsense has no single-field interface for them, and a wrong value can lock you out); web interface and SSH settings are not changed by OPNexus because a change could cut it off from the firewall.
-- **Rolling out a tunable or a log target (since 1.47, permission `hosts.prepare` to prepare, `hosts.operate` to start).** A row of a tunable or a log target has the actions *Roll out to firewalls* and *Remove everywhere*. A short dialog asks for the value (copied from a firewall that has it, or typed in), the firewalls, an optional **test firewall first** (alone in the first wave), the number of firewalls per wave and the minutes you have to confirm a wave. The check shows, per firewall, the value now and after, the wave and the risks you must confirm; looking writes nothing. The roll-out is a fleet job: the two nodes of an HA pair are written one after the other, a node that only receives the setting by HA sync is written after its source, and every write goes through the same single path as a change on one firewall (backup, checks, health check, automatic way back). **After each wave the job waits for you:** *Confirm wave*, or *Take wave back*. If you do nothing, OPNexus takes the whole wave back when the time is up. A boot-only tunable asks you to restart the first firewall yourself (Update Center) and look at it before you confirm. If a firewall fails, the job stops and says why; *Carry on* looks at the firewall again (a firewall that changed since the check is never overwritten blindly). A finished roll-out can be taken back with a new draft (*Take back*), which leaves out firewalls that changed since. The list of roll-outs is the tab *Roll-outs* of this page. Host name, domain, time zone and NTP servers stay *Display only*; so do cron jobs, users, groups and categories (their own pages). **Starting a draft (U2 fixes):** *Take back* of a finished roll-out and a draft whose request was withdrawn both end as a draft card on the tab *Roll-outs*. The card has *Check and start*: the same check as the wizard (value per firewall, risks to tick, boot note), then the start; the server compares again, a check that is no longer current is shown again and never started unseen. *Delete draft* asks first. The dialog starts with **no firewall chosen** (buttons *Choose all*, *Choose those that have it*, *Choose none*); the same risk or warning of several firewalls is shown once with the firewalls in brackets. **Protected setting (R2 fixes):** `kern.ipc.tls.enable` is only ever written as 0 and its 0 row is never removed, so a roll-out of it has no *Take back* (the button is off with the reason, and the server refuses with `SETTING_ROLLOUT_PROTECTED`; nothing is prepared that could never start). A draft that cannot be started says why next to the disabled *Start roll-out* (a block, nothing to change, boxes not yet ticked); a draft card shows the value the firewall holds now. The cluster hint for a tunable or a log target does not mention VIPs and gateways and is left out when the partner is in the same roll-out. **Test firewall already as wanted (S2 fixes):** if the firewall you chose to go first already has the wanted value, it is left out like any other and the check says so ("{name} is left out (already as wanted); the test firewall is now {other}"); the server takes the first firewall that changes, it does not refuse the start. The note "belongs to an HA pair" appears only when the test firewall really is in a pair. A refusal of the server when you click *Start roll-out* is always shown as a line next to the button. On a phone the first column (*Setting*) of the matrix is narrow (about 140 px, the text wraps) so the firewall columns can be reached by scrolling sideways. **Second re-test (T2 fixes):** a long setting name wraps inside that column instead of running over the first firewall column; the footer of the check step (buttons, reasons and the refusal of the server) stays at the bottom of the scrolled dialog and a refusal is scrolled into view; when another roll-out wrote the same firewalls between your check and the start, the line says so ("Nothing is left to write ...") instead of the generic "not possible"; *Copy from* starts empty (*Choose a firewall*) unless the matrix has a reference firewall or only one firewall has the setting; the same holds for the firewall select of the host system pages (Tunables, Cron jobs, Remote logging, Snapshots, Diagnostics) when several firewalls exist and none was chosen before in this session. The firewall accounts comparison and the plugin matrix show their "scroll sideways" line above the table, and a read of the settings matrix with accounts is listed in the audit under the kind *Fleet settings* (before: *Backup export*); the audit entry of a baseline comparison with account names is *Baseline comparison viewed (with account names)*.
+- **Display only, with a reason.** Rows marked *Display only* explain why: host name, domain, time zone and NTP servers are not changed by OPNexus, not through Guarded Change either (OPNsense has no single-field interface for them, and a wrong value can lock you out); web interface and SSH settings are not changed by OPNexus because a change could cut it off from the firewall.
+- **Rolling out a tunable or a log target (since 1.47, permission `hosts.prepare` to prepare, `hosts.operate` to start).** A row of a tunable or a log target has the actions *Roll out to firewalls* and *Remove everywhere*. A short dialog asks for the value (copied from a firewall that has it, or typed in), the firewalls, an optional **test firewall first** (alone in the first wave), the number of firewalls per wave and the minutes you have to confirm a wave. The check shows, per firewall, the value now and after, the wave and the risks you must confirm; looking writes nothing. The roll-out is a fleet job: the two nodes of an HA pair are written one after the other, a node that only receives the setting by HA sync is written after its source, and every write goes through the same single path as a change on one firewall (backup, checks, health check, automatic way back). **After each wave the job waits for you:** *Confirm wave*, or *Take wave back*. If you do nothing, OPNexus takes the whole wave back when the time is up. A boot-only tunable asks you to restart the first firewall yourself (Update Center) and look at it before you confirm. If a firewall fails, the job stops and says why; *Carry on* looks at the firewall again (a firewall that changed since the check is never overwritten blindly). A finished roll-out can be taken back with a new draft (*Take back*), which leaves out firewalls that changed since. The list of roll-outs is on the page *Rollouts* next to it (`/hostsystem/rollouts`). Host name, domain, time zone and NTP servers stay *Display only*; so do cron jobs, users, groups and categories (their own pages). **Starting a draft (U2 fixes):** *Take back* of a finished roll-out and a draft whose request was withdrawn both end as a draft card on the page *Rollouts*. The card has *Check and start*: the same check as the wizard (value per firewall, risks to tick, boot note), then the start; the server compares again, a check that is no longer current is shown again and never started unseen. *Delete draft* asks first. The dialog starts with **no firewall chosen** (buttons *Choose all*, *Choose those that have it*, *Choose none*); the same risk or warning of several firewalls is shown once with the firewalls in brackets. **Protected setting (R2 fixes):** `kern.ipc.tls.enable` is only ever written as 0 and its 0 row is never removed, so a roll-out of it has no *Take back* (the button is off with the reason, and the server refuses with `SETTING_ROLLOUT_PROTECTED`; nothing is prepared that could never start). A draft that cannot be started says why next to the disabled *Start roll-out* (a block, nothing to change, boxes not yet ticked); a draft card shows the value the firewall holds now. The cluster hint for a tunable or a log target does not mention VIPs and gateways and is left out when the partner is in the same roll-out. **Test firewall already as wanted (S2 fixes):** if the firewall you chose to go first already has the wanted value, it is left out like any other and the check says so ("{name} is left out (already as wanted); the test firewall is now {other}"); the server takes the first firewall that changes, it does not refuse the start. The note "belongs to an HA pair" appears only when the test firewall really is in a pair. A refusal of the server when you click *Start roll-out* is always shown as a line next to the button. On a phone the first column (*Setting*) of the matrix is narrow (about 140 px, the text wraps) so the firewall columns can be reached by scrolling sideways. **Second re-test (T2 fixes):** a long setting name wraps inside that column instead of running over the first firewall column; the footer of the check step (buttons, reasons and the refusal of the server) stays at the bottom of the scrolled dialog and a refusal is scrolled into view; when another roll-out wrote the same firewalls between your check and the start, the line says so ("Nothing is left to write ...") instead of the generic "not possible"; *Copy from* starts empty (*Choose a firewall*) unless the matrix has a reference firewall or only one firewall has the setting; the same holds for the firewall select of the host system pages (Tunables, Cron jobs, Remote logging, Snapshots, Diagnostics) when several firewalls exist and none was chosen before in this session. The firewall accounts comparison and the plugin matrix show their "scroll sideways" line above the table, and a read of the settings matrix with accounts is listed in the audit under the kind *Fleet settings* (before: *Backup export*); the audit entry of a baseline comparison with account names is *Baseline comparison viewed (with account names)*.
 - **Users and groups (permission `hosts.accounts`).** User names and group names are personal data, so they have a permission of their own, and the server does not send these rows at all to an account without it. The rows show only the **name**, whether the account is **disabled** and whether it has a **second factor** (yes/no); groups show their members by name. Password hashes, API keys, SSH keys, the one-time-password seed, mail addresses and full names are never read from the backup. Users and groups are matched by **name** between firewalls. Without the permission, the matrix shows a lock row with the reason and the name of the missing permission instead. Each time the rows are loaded, the audit trail records who looked (number of firewalls and rows, no names). The rows are not reachable through MCP, and API tokens below the scope *admin* never hold the permission.
 
 ### Tunables
 
-**Host system › Tunables** manages kernel and system parameters (sysctl): tunable name, value and description; the list also shows the
+**Firewall system › Basic settings › Tunables** manages kernel and system parameters (sysctl): tunable name, value and description; the list also shows the
 firewall's built-in default value.
 
 - Every change needs the extra confirmation: tunables change how the whole system behaves, some apply only after a reboot and some can make the
@@ -2265,7 +2515,7 @@ firewall's built-in default value.
 
 ### Cron
 
-**Host system › Cron** manages the firewall's scheduled tasks. The list shows *enabled*, the five time fields, the command and the description.
+**Firewall system › Basic settings › Cron** manages the firewall's scheduled tasks. The list shows *enabled*, the five time fields, the command and the description.
 
 | Field | Meaning |
 |---|---|
@@ -2276,12 +2526,12 @@ firewall's built-in default value.
 | Description | Free text, shown in the list. |
 | Enabled | A disabled job stays in the list but does not run. |
 
-Creating, changing and deleting follow the usual [preview-and-apply flow](#host-system): you see what changes, the configuration is backed up first and
+Creating, changing and deleting follow the usual [preview-and-apply flow](#firewall-system): you see what changes, the configuration is backed up first and
 the change is written to the audit log. Tasks that OPNsense creates itself, for example for updates or ACME renewals, appear in the same list.
 
 ### Syslog
 
-**Host system › Syslog** manages the firewall's remote log targets, the servers its own log messages are sent to. The list shows *enabled*, transport,
+**Firewall system › Basic settings › Syslog** manages the firewall's remote log targets, the servers its own log messages are sent to. The list shows *enabled*, transport,
 host name, port, programs, level and description.
 
 | Field | Meaning |
@@ -2295,13 +2545,13 @@ host name, port, programs, level and description.
 | RFC 5424 | Use the newer message format. Switch it on only if your server understands it. |
 | Description, Enabled | Free text; a disabled target stays in the list but receives nothing. |
 
-Changes go through the usual [preview-and-apply flow](#host-system). To put the same log target on **many firewalls** use the action *Roll out to firewalls* (or *Remove everywhere*) on its row in [Fleet settings](#fleet-settings): waves, a test firewall first and a confirmation after each wave (since 1.47). The [security posture](#security-posture) check "Logs are kept elsewhere too" is satisfied once a remote syslog target is configured.
+Changes go through the usual [preview-and-apply flow](#firewall-system). To put the same log target on **many firewalls** use the action *Roll out to firewalls* (or *Remove everywhere*) on its row in [Fleet settings](#fleet-settings): waves, a test firewall first and a confirmation after each wave (since 1.47). The [security posture](#security-posture) check "Logs are kept elsewhere too" is satisfied once a remote syslog target is configured.
 
 This page is about the firewall's own logging. The export of OPNexus's audit trail is configured under [Audit export](#audit-export).
 
 ### Firewall accounts and groups (since 1.47)
 
-**Host system › Firewall accounts** (`/accounts`) keeps the **user accounts and groups of your firewalls** (the ones you sign in with on OPNsense, not OPNexus users) as central objects: you describe a person or a group once, choose the firewalls, preview, roll out with automatic revert and confirm, exactly like an alias. The **name is the identity**: the same user name on several firewalls is one object, even though every firewall has its own internal numbers for it.
+**Firewall system › Accounts** (`/accounts`) keeps the **user accounts and groups of your firewalls** (the ones you sign in with on OPNsense, not OPNexus users) as central objects: you describe a person or a group once, choose the firewalls, preview, roll out with automatic revert and confirm, exactly like an alias. The **name is the identity**: the same user name on several firewalls is one object, even though every firewall has its own internal numbers for it.
 
 **Secrets (since package B-2b/B-2c).** A new account is created with a **random password nobody knows**. Three actions on the tab *Sign-in* and *API keys* handle a secret, and only these: *Set password* (you type it twice or let the browser generate one; it is sent to the firewalls you tick, once), *Set up second factor* (OPNexus makes a seed and writes it to the firewalls; the QR code and the seed are shown **once**) and *Create API key* (key and secret of one firewall are shown **once**, with *Copy* and *Download as file*). OPNexus **never stores, logs or reads back** any of them: not in the database, not in the audit trail, not in an error text or an approval. The one place a new key or seed is on screen is the reveal dialog; it closes only after you tick *I have saved it* (or confirm the question), and what you saw cannot be shown again: if it is lost, revoke the key or set up a new second factor. A password you set cannot be undone (the old one is not written back). What the actions need: the right *accounts.roll out* (administrators, or a role that was given it), **your own OPNexus password again** (if you sign in with single sign-on, a sign-in younger than 10 minutes), a session in the browser (**never an API token**, never MCP), the account rolled out and confirmed on the firewall, and a **verified certificate** of the firewall (a CA or a pinned fingerprint; otherwise the action is blocked, because a secret must not cross an unverified connection). On a firewall that gets its accounts by the HA sync, a password and a second factor are blocked unless the sync source is chosen with it; an API key is always blocked there (create it on the source). If OPNexus cannot tell the role (the sync settings of a partner cannot be read), an API key is blocked too, and a password or a second factor needs your explicit confirmation of that risk. A "verified certificate" means the connection really checks it: *Verify TLS* must be on (a stored pin counts only together with it; turning verification off removes the pin). If a second-factor write gets no answer, the seed is still shown once and the firewall is marked *no answer*: check it or set up again. A password must have at least 12 characters, at most 72 bytes, no control characters and not contain the account name.
 
@@ -2335,7 +2585,7 @@ The guard runs again, fresh, **immediately before every write** and again before
 
 ### Snapshots
 
-**Host system › Snapshots** creates and deletes ZFS snapshots (boot environments) on firewalls that use ZFS.
+**Firewall system › Snapshots** creates and deletes ZFS snapshots (boot environments) on firewalls that use ZFS.
 
 - The **active boot environment cannot be deleted**.
 - Activating a snapshot (which needs a reboot) is deliberately **not offered**. Use the firewall itself for that, or [Back to the previous firmware](#back-to-the-previous-firmware) for the update case.
@@ -2343,7 +2593,7 @@ The guard runs again, fresh, **immediately before every write** and again before
 
 ### Diagnostics
 
-**Host system › Diagnostics** runs four tests **from the firewall**: **Ping**, **Traceroute**, **Port check** and **DNS lookup**.
+**Firewall system › Diagnostics** runs four tests **from the firewall**: **Ping**, **Traceroute**, **Port check** and **DNS lookup**.
 
 - **Who:** everybody who may prepare changes (`hosts.prepare`: administrators and operators by default); read-only users cannot run tests. Input is
   strictly validated, and every run appears in the audit log. Results are not stored.
@@ -2356,7 +2606,7 @@ The guard runs again, fresh, **immediately before every write** and again before
 
 ## VPN: IPsec, OpenVPN, WireGuard
 
-VPN objects (VPN › IPsec VPN, OpenVPN, WireGuard) are defined centrally and rolled out to
+VPN objects (VPN › IPsec, OpenVPN, WireGuard) are defined centrally and rolled out to
 hosts or device groups, for example the same tunnel on both nodes of an
 HA pair. The flow is draft → preview → roll-out; history and deleting work
 as with rules.
@@ -2410,7 +2660,7 @@ removal runs at a time; a second one is rejected with "already running".
 
 ### IPsec tunnel fields
 
-The form **VPN › IPsec VPN › New tunnel** describes one site-to-site tunnel with a pre-shared key: one connection, one pair of
+The form **VPN › IPsec › New tunnel** describes one site-to-site tunnel with a pre-shared key: one connection, one pair of
 identities and one phase 2 (one local and one remote network). OPNexus writes these objects on every target firewall:
 the connection, the local and remote identity, the child (phase 2) and the pre-shared key.
 
@@ -2515,7 +2765,7 @@ two-step warning: **Register** (account) and **Sign** (certificate).
 
 ### Trust-store certificate fields
 
-**Certificates › Manage trust store › New certificate** works per host. First pick the **Host**, then the **Action**; the fields below the action depend on it.
+**VPN › Certificates › Manage trust store › New certificate** works per host. First pick the **Host**, then the **Action**; the fields below the action depend on it.
 
 | Action | What it does | Fields it asks for |
 | --- | --- | --- |
@@ -2542,7 +2792,7 @@ two-step warning: **Register** (account) and **Sign** (certificate).
 
 ### ACME fields
 
-**Certificates › ACME / Let's Encrypt** has two lists: accounts and certificate requests. Both belong to one host, which cannot be changed after the first roll-out.
+**VPN › Certificates › ACME / Let's Encrypt** has two lists: accounts and certificate requests. Both belong to one host, which cannot be changed after the first roll-out.
 
 **ACME account**
 
@@ -2581,12 +2831,12 @@ After **Roll out** the card shows *Registration: …*. **Register** is the actio
 > shows and manages. Making **OPNexus itself** fail-safe with a second server is something else and is described under
 > [High availability (warm standby)](#high-availability-warm-standby).
 
-Hosts with the same **cluster name** form a cluster. **Overview › Cluster**
+Hosts with the same **cluster name** form a cluster. **Fleet › Cluster**
 shows the nodes side by side with MASTER/BACKUP role, rule count, rule and
 NAT drift and a collapsible **CARP history**.
 
 - **CARP history:** role changes are detected at the pace of the notification check
-  (Settings › Notifications). A change that is reversed between two
+  (Settings › Events). A change that is reversed between two
   runs does not appear; the first run after
   creation only records the initial state.
 - **Alerts:** *split brain* (several MASTERs) and *no master* report through the
@@ -2606,11 +2856,249 @@ NAT drift and a collapsible **CARP history**.
 
 ---
 
+## Guarded Change (beta)
+
+With Guarded Change, a change **only stays on the firewall if it provably works**. Every change runs inside a
+**window**: the firewall itself keeps a rollback guard ready, independent of OPNexus. OPNexus tests from a client's point
+of view before and after the change and confirms only when everything is right. Without a confirmation the firewall
+rolls the change back on its own – even if OPNexus fails or the connection drops. If the firewall restarts during the
+window, its boot scripts take the unconfirmed change back while it starts (shown in the lab with planned restarts).
+There is **no promise** for a start with a completely full disk (after a power loss, a crash or a restart): OPNsense
+itself may then not boot; free space at the console and restart.
+
+> [!IMPORTANT]
+> Guarded Change is a **beta** and needs the plugin `os-guarded-change-alpha` on the firewall. It is hidden in OPNexus until you
+> switch it on: *Settings › Guarded Change* → **Show Guarded Change (beta)**. Then the menu entry
+> *Policy › Guarded Change (beta)*, *Deploy guarded* on the rules page and the Guarded Change line on the pages of the firewalls appear.
+
+### How Guarded Change works
+
+Every operation runs the same steps. If one fails, Guarded Change takes back what it changed and proves that.
+Two cases end differently. **Conflict:** somebody else changed the same object during the window. Nothing is
+overwritten and nothing of this operation is taken back (a new rule that somebody else edited is switched off, not
+deleted); you decide in OPNsense. **Rollback not proven:** the unconfirmed change may still be active. In both cases
+an alarm stays and OPNexus writes nothing else to the firewall until it is resolved.
+
+| Step | What happens |
+| --- | --- |
+| Pre-check | The firewall checks the test perspective (source interface, test IP) and that nothing unapplied waits in OPNsense. |
+| Pre-test | The probes of the test profile run from the injected test client and record the starting state. |
+| Guard armed | The firewall writes a journal and starts two independent dead-man timers for the window. |
+| Change | The change is written and applied like OPNsense's own *Apply*. |
+| Effect proof | The firewall proves that the change is **active**: the expected line in the loaded pf rule set (and its position), the route in the kernel routing table, the address on the device. |
+| Post-test | The probes run again. A rule change also gets a **behaviour test** of its own when it can be derived safely (the rule itself must decide the test flow). |
+| Confirmation | Only now does OPNexus confirm. Without it the firewall rolls back at the end of the window and proves the rollback. |
+
+The **test client** is not a device on your network: the firewall injects packets on the source interface as if they
+came from the test IP and catches the answers. Nothing is put on the wire of the source network.
+
+### Installing the Guarded Change plugin
+
+The plugin is an OPNsense package. If it is missing on a firewall, setting up Guarded Change in OPNexus shows **one line to copy**
+(with version and checksum). Run it as root in the shell of the firewall, over SSH or on the console (menu item 8). It downloads the
+package from the release on GitHub, checks the checksum and installs it; if the checksum does not match, nothing is installed. The
+firewall has to reach `github.com` for this; otherwise download the package on another machine, copy it to the firewall and install
+it there with `pkg add -f <file>`. Under *System › Firmware › Plugins* it is then listed as *orphaned*: that is normal for a package
+without a repository. The page in OPNexus notices by itself when the plugin is there. The API user OPNexus uses needs the privilege
+*Guarded Change: write access to firewall rules and network settings* (see [OPNsense API permissions](/opnsense-api-permissions/)). With it, rules and network settings can be changed even
+without the matching OPNsense privileges, so protect this API key like an administrator login.
+OPNexus checks what the plugin can do before every operation and refuses an operation an older plugin cannot carry out,
+naming the plugin version.
+
+Tested versions: OPNsense 26.7.10, 26.7.10p2 and 26.7.11p3. On 26.7.11p3, rules, alias contents, static routes and change sets were run
+on test firewalls; the experimental change types and IPv6 were not repeated there. On another version, run **Self-test of the firewall** first: it creates
+16 rules with documentation addresses, checks that the plugin reads every pf form correctly and removes them again. While it runs, OPNexus writes nothing else to
+this firewall; automatic rollbacks of unconfirmed changes go on. It does not start while a confirmation, a rollback or a maintenance is open on the firewall or its
+cluster.
+
+A version admitted by the self-test takes **single firewall rules only** (with either protection): the self-test checks how
+rules are read, nothing else. Aliases, routes, gateways, change sets and every other kind of change stay refused on such a
+firewall until a plugin lists that OPNsense version as tested; *New change* then offers rules only. To update the plugin,
+copy the newer package to the firewall and run `pkg add -f os-guarded-change-alpha-<version>.pkg` there as root (an open
+operation is rolled back first).
+
+### Basic protection
+
+**Basic protection** needs no test profile. The firewall applies the change with the same journal and the same two dead-man
+timers as a tested change and waits. Press **Keep** within the time (3 minutes by default, 2 to 30) and OPNexus first proves
+that it still reaches the firewall on a new connection, then confirms; press **Undo**, or nothing at all, and the firewall
+takes the change back by itself. *Keep* is offered on the page of the operation and in the confirmation bar on every page.
+
+Basic protection **checks your access, not your services**: a change that cuts off a web server but not OPNexus can be kept.
+Use *With tests* (a test profile) where services matter. It is preselected where a firewall has no test profile.
+
+In a rollout over two or more firewalls, *Continue without "Keep" once access is checked* keeps each firewall by itself
+after the access check. Under the [four-eyes approval](#approvals-four-eyes-since-143) the approver starts the change and
+someone still has to press *Keep* in time. A linked CARP pair always needs tests. It exists for filter rules only (the server refuses it for every other kind of
+change). It is not offered, and the server refuses it, when a rule of the rollout may affect management access (or that cannot be ruled out): OPNexus proves only its own connection, so a person has to press *Keep*. This covers, for example, an alias or a service name instead of a port number, a block on all ports, and a block that can hit a common VPN port (UDP 500, 4500, 1194, 51820, or UDP on all ports). Enter a moved SSH, GUI or VPN port as a further management port under Settings › Rule lifecycle › Rule cleanup. A rule that blocks ESP, AH or GRE as its protocol is not recognised (for example IPsec without NAT-T).
+
+### Guarded Change pages
+
+*Policy ▸ Guarded Change (beta)* has three places: **Firewalls** (the state of each firewall and what to do, for example
+*Set up* when the plugin is missing), **Tests** (test profiles, a new one in three steps) and **History** (every operation
+with its own address; evidence, test runs and timeline on a page of their own). A new change that has no page of its own
+(alias, route, ...) runs in four steps: type, change, protection, review.
+
+### Guarded Change test profiles
+
+A **test profile** describes the test perspective of a firewall and the success criteria:
+
+- **Source interface** and **test IP**: the spot where the firewall imitates a client. *Suggest* (and *Suggest IPv6*)
+  finds a free address outside DHCP ranges that nothing answers.
+- **Probes**: TCP, UDP, DNS (UDP and TCP) and ICMP, each with an expectation – *answered*, *drop*, *reject* or *blocked*,
+  optionally an expectation for the pre-test. A probe can expect that **the changed rule itself** decides it.
+- **Window**: how long the firewall waits for the confirmation before it rolls back on its own.
+
+Profiles belong to one firewall. They are part of [configuration as code](#configuration-as-code-yaml-git-ci) (section
+`guarded_change_profiles`) and of the full backup.
+
+### Making a guarded change
+
+On *Policy › Guarded Change (beta)*, press **Guarded change** and pick the firewall. A new change and the test profiles preselect the first firewall
+in the list that is ready (at most 12 are checked); if none of them is ready, pick one yourself. The Guarded Change overview shows what is missing.
+
+1. Pick the type (see the change types below). Rules come from the rules page (see below).
+2. Describe the change.
+3. Pick the protection: *Basic protection* or *With tests* with a test profile. **Show impact** (with tests, recommended): from its loaded rule set and state table the firewall works out what changes – which
+   rule takes traffic over, which rule decides afterwards, how many running connections are in range – and suggests a
+   matching post-test (*Add to profile*). Nothing is changed.
+4. **Apply guarded**. With [four-eyes approvals](#approvals-four-eyes-since-143) switched on, the button reads *Request approval*;
+   the approver then starts exactly this change.
+
+**History** lists every operation with its steps, the evidence of every probe, the effect proof and, for a
+conflict, a three-column comparison (before / Guarded Change / now).
+
+### Change types
+
+Rules, alias content and static routes (and change sets made only of these) are available as soon as Guarded Change is on.
+Gateway, WireGuard peer, interface address, virtual IP/CARP, VLAN network and linked rollouts are **experimental**: they
+are off until an administrator switches them on under *Settings › Guarded Change* (*Allow experimental change types*).
+
+| Type | Operations | Proof on the firewall |
+| --- | --- | --- |
+| Firewall rule | OPNexus rules: create and change via *Deploy guarded* on the rules page; rules only on the firewall: change, delete; also floating and outbound | rule line(s) in the loaded rule set at the right position; shadow check |
+| Alias content | hosts and networks | pf table |
+| Static route | create, change, delete; IPv4 and IPv6 | kernel routing table |
+| Gateway | create, change, delete; IPv4 and IPv6 | default route and routes via the gateway, predicted before the change |
+| WireGuard peer | create, change, delete | device, routes, handshake |
+| Interface address | set or remove a static IPv4 address | address on the device |
+| Virtual IP | IP alias or CARP: create, change, delete | address, mask, VHID, `advbase`/`advskew` on the device |
+| VLAN network | create (VLAN + assignment + address) or delete | device, VLAN tag and address – or everything gone |
+| Change set | 2 to 6 of the above in one operation | every part on its own |
+
+**Rules in detail.** An inbound rule must see the test traffic: on the profile's interface or floating on all
+interfaces. Outbound rules and rules for both directions may be on any interface – but the post-tests show their effect
+only if the test traffic leaves the firewall there. pf checks outbound rules **after** NAT: a WAN outbound rule with a
+LAN source never matches NAT'ed traffic; the form warns, and the post-test would show it. A change that another rule
+decides before it can act is refused before anything is applied, naming that rule.
+
+**Rollback never overwrites.** It restores only what still carries Guarded Change's values. If somebody changed the object
+during the window, nothing is overwritten: the operation ends as a **conflict** with the comparison, you decide in
+OPNsense and resolve it here. A deleted object is restored exactly, with its original identity.
+
+### Deploy guarded from the rules page
+
+**Rules are always created and changed on the rules page.** With Guarded Change switched on, *Review & roll out* of a rule shows
+**Deploy guarded** as the first way. You pick the protection (*With tests* or [*Basic protection*](#basic-protection); basic
+is preselected when none of the firewalls has a test profile): every firewall the deploy would change and that has the plugin
+– for *With tests* also a **default test profile** – gets the rule through Guarded Change – one operation for one firewall,
+a rollout one firewall after the other for several (it stops at the first one that does not confirm). Guarded Change writes
+exactly what the normal deploy would write (variables resolved), proves it (tests, or with basic protection only your
+access), and confirms or rolls back. Once confirmed, the rule counts as deployed in OPNexus – no
+drift. Firewalls without Guarded Change are listed; deploy them afterwards with **Deploy without Guarded Change** (the guarded
+ones already count as deployed then). *Deploy guarded individually …* at a firewall lets you pick another profile, the
+position and look at the impact first.
+
+**Not for IPv4+IPv6 rules.** Guarded Change cannot prove a rule that covers both IP versions yet, neither its deployment nor its
+removal (also not a change from IPv4+IPv6 to one version). Such firewalls show *IPv4+IPv6: only without Guarded Change*. Deploy
+the rule the normal way; the management access check and the automatic revert apply there. A normal removal asks the management
+access check but has no confirmation window.
+
+The same applies to a rule that was changed to IPv4+IPv6 by hand on the firewall: before the start OPNexus reads the rule there and refuses the
+guarded deploy. It also refuses if the firewall cannot be read, and a guarded rollout is then refused as a whole. This is checked at the start,
+not again before a later step of a rollout.
+
+The **default test profile** of a firewall is marked on the *Tests* page (*Make default*); the first profile of a
+firewall is its default.
+
+On the Guarded Change page itself, *New rule* only points to the rules page, and a rule OPNexus manages cannot be changed or
+deleted there (OPNexus refuses it too) – that would leave its central rule behind. Rules that exist only on the firewall
+can still be changed or deleted there.
+
+**Delete guarded.** While Guarded Change is on, the row menu of a rolled-out rule offers **Delete guarded …**: Guarded Change takes the rule off its firewalls one after the other, and OPNexus deletes the rule itself only after the last one has confirmed. If one firewall does not confirm, the rest stops and the rule stays in OPNexus. A rule can also be removed from a single firewall that way; it then stays in OPNexus.
+
+### Change sets, rollouts and CARP pairs
+
+- **Change set**: *Add to change set* collects 2 to 6 changes into one operation – one window, one confirmation, one
+  rollback of all parts in reverse order.
+- **Rollout**: the same change on several firewalls one after the other; it stops at the first firewall that does not
+  confirm.
+- **CARP VIP on both nodes**: one *linked* operation on both firewalls, each with its own guard. It is confirmed only when
+  both post-tests passed **and** exactly one node per VHID is MASTER, stable for two advertisement intervals. A pass
+  rule for CARP on the VIP's interface is needed; without it both nodes become MASTER and Guarded Change names the missing
+  rule. If the two confirmations end differently, the rollout is marked *not uniform* and an alarm is raised.
+- **HA sync**: during the window the sync target (*Synchronize config to IP*) is held empty, so nothing unconfirmed
+  reaches the partner.
+
+### Guarded Change and the management path
+
+A change of **routing, addresses or tunnels** that concerns the way OPNexus reaches the firewall (a route into the
+management network, the default gateway, the overlay tunnel, the address OPNexus arrives on) is refused at first. This
+covers static routes, gateways, interface addresses, virtual IPs, VLAN networks, WireGuard peers and change sets that
+contain them. With **Acknowledge management path** it runs – and is confirmed only if OPNexus reaches the firewall
+afterwards over a **newly opened** connection; otherwise the firewall rolls back on its own at the deadline. If the
+management address changes, OPNexus switches over only after the confirmation.
+
+**Firewall rules and aliases are not refused up front**, and the *Management path* check of ordinary roll-outs does not run
+for guarded changes. A rule that cuts OPNexus off cannot be confirmed, so the firewall takes it back; a note before the
+start says when a rule may take away the admin interface, SSH or VPN access. OPNexus proves only **its own** connection:
+a rule that locks out your browser or your SSH session can still be kept, so check that before you press *Keep*.
+
+### Guarded Change alarms, locks and conflicts
+
+While an operation is open or a blocking alarm is present, OPNexus writes nothing to the firewall (also not with the
+normal deploy). An alarm is not clicked away: **Have the firewall verify** asks the firewall to check that no unconfirmed
+value is active any more, and only then the lock goes. Changes that were saved in OPNsense but not applied yet are never
+activated along with a guarded change – Guarded Change refuses until they are applied or reverted.
+
+One exception: a change that was already written and is still waiting for its confirmation is taken back as usual
+(automatically at the deadline or with rollback) when a blocking alarm arrives meanwhile. An open operation still
+holds it back.
+
+### Guarded Change rights and approvals
+
+| Right | Tier | Allows |
+| --- | --- | --- |
+| `guarded_change.read` | read | see operations, profiles, alarms and locks |
+| `guarded_change.write` | prepare | create and change test profiles, show impact, pre-checks |
+| `guarded_change.operate` | deploy | run, abort, acknowledge and resolve operations |
+
+Guarded Change never grants more than the normal way: running a change also needs the deploy right of its area – rules and
+aliases `policy.deploy`; routes, gateways, addresses, VLAN networks and virtual IPs `hosts.operate`; WireGuard
+`vpn.deploy`. Starting an operation is part of the four-eyes approval; a rollout (several firewalls) is refused while
+the duty applies and is started step by step.
+
+### Limits of Guarded Change
+
+- Beta: tested on OPNsense 26.7.10, 26.7.10p2 and 26.7.11p3; IPv6 is marked beta.
+- Not guarded yet: NAT (port forward, outbound, 1:1), alias types other than hosts and networks, gateway groups and
+  policy routing, IPsec and OpenVPN, DNS and DHCP services, static IPv6 interface addresses, editing a VLAN network.
+- Rules on interface groups or with an inverted interface, and port aliases in a rule, are refused.
+- On an OPNsense version admitted by the self-test only, single rules are the one kind of change.
+- Changes saved but not applied on OPNsense's newer (MVC) pages leave no marker and cannot be detected.
+- *Deploy guarded* exists for rules; aliases, NAT and bulk deploys go the normal way.
+- If a **UDP service on the firewall itself** (for example DNS) answers only after the test has given up, the firewall asks
+  the source LAN for the test address. The run is then *inconclusive* (isolation violated), and the next run can be refused
+  for a short while. Run the test again, or choose a destination that answers in time.
+- **Rolling back aliases and rules.** The firewall then ends connections that were opened during the window and that the restored rules block. If it cannot decide this with certainty, it ends the connection as well. When a changed pass rule is rolled back, the connections it allowed during the window end too. Connections that existed before the change stay.
+
+---
+
 ## Maintenance and firewall updates
 
 ### Host maintenance
 
-On the host detail page: update status, update check, **reboot**, **stable
+On the *Maintenance* page of the firewall: update status, update check, **reboot**, **stable
 updates** and **major upgrades**. Every action runs through the same protective steps:
 
 The card reads the installed version from the package list of the firewall; if that list does not answer in time (for example because the package repository of the firewall is broken), the version of the update status is used and the card still loads. Only when no version can be read are the update actions locked (reboot and CARP stay available). A connection error always says why (a timeout names the call and the seconds waited).
@@ -2636,7 +3124,7 @@ version and services and document the completion. If an operation hangs,
 **Cancel operation** closes it with a reason. Open maintenance blocks new roll-outs on the
 affected host or cluster.
 
-**The open action is named (since 1.45).** The notice that an earlier maintenance blocks the next one names the action and the firewall: "An earlier maintenance must be completed first: CARP handover on fw-a. Check its result and finish it on the host page." If several are open, they are listed one after the other.
+**The open action is named (since 1.45).** The notice that an earlier maintenance blocks the next one names the action and the firewall: "An earlier maintenance must be completed first: CARP handover on fw-a. Check its result and finish it on the page of the firewall." If several are open, they are listed one after the other.
 
 **Try again (since 1.45).** If the firewall does not answer in time (for example right after its partner restarted) and reading the preview or the completion ends in a single 502, the panel and the Update Center offer *Try again*. Reading is safe to repeat. The button is never offered for *performing* the CARP switch itself: OPNexus does not repeat that.
 
@@ -2644,7 +3132,7 @@ affected host or cluster.
 
 #### The maintenance panel
 
-On the host page, **Open maintenance** (under *Host maintenance*) unfolds the panel; **Close maintenance** folds it again. It shows the installed version, the state of the firmware job, the
+The *Maintenance* page of the firewall (`/hosts/<id>/maintenance`) shows the installed version, the state of the firmware job, the
 available updates, the time of the last update check and of the newest backup. Then the buttons:
 
 | Button | What it does |
@@ -2683,14 +3171,14 @@ target version, the point and **what will be lost**.
 - After startup check the version and close the maintenance. A rollout **never**
   performs a way back by itself; on a failed host it stops, and you decide.
 - The abandoned boot environment (the state after the update) is kept so that you can also
-  go forward again. If you no longer need it, delete it under Host system › Snapshots.
+  go forward again. If you no longer need it, delete it under Firewall system › Snapshots.
   The firewall then runs from the boot environment named after the way-back point.
 - In a cluster the same applies as for a reboot: only on the BACKUP. For the MASTER, run the
   CARP handover first.
 
 ### Update Center
 
-**System › Update Center** shows the whole fleet: installed and available
+**Fleet › Updates** shows the whole fleet: installed and available
 versions, stable updates, major upgrades, reboot requirement, age of the local
 backup, package changes, check log and open jobs. When it is opened, an update check starts by itself on the suitable hosts
 for admins, but only on a firewall that OPNexus has not asked (and that did not check itself) in the last 30 minutes and that is not busy: a firewall
@@ -2796,7 +3284,7 @@ traffic back once it is demonstrably finished.
 
 ### Rollouts in waves
 
-**System › Rollouts** distributes a firmware update (stable update or major upgrade) in
+**Fleet › Updates › Rollouts** distributes a firmware update (stable update or major upgrade) in
 waves across the fleet. The waves consist of [device groups](#device-groups), which you create
 as rings, for example `ring-canary` (one unimportant firewall), `ring-pilot`
 (a few) and `ring-prod` (the rest). If a host is in several waves, the earliest applies.
@@ -2842,7 +3330,7 @@ deleted, the run is older than 14 days. The notification "Rollout
 stopped" is sent. **Resume** first re-checks all hosts updated so far; whoever
 resumes is responsible from then on. A failed host must be explicitly
 **skipped** beforehand (its maintenance action stays "unclear" until you complete it on the
-host page). **Cancel** discards everything that has not begun yet; an
+maintenance page of the firewall). **Cancel** discards everything that has not begun yet; an
 action that is already running on a firewall is brought to an end in a guided way. **Stopping**
 is allowed to anyone with write permission, everything else needs the permission to roll out.
 
@@ -2917,7 +3405,7 @@ Each window in the list shows its *next occurrences* and whether it is *open now
 
 ### Services and system load
 
-- **Services** (host detail page): all services reported by OPNsense with their description and status (*running* /
+- **Services** (the *Services* page of the firewall): all services reported by OPNsense with their description and status (*running* /
   *stopped*), plus **Start**, **Stop** and **Restart**. Viewing needs `hosts.read`, controlling needs `hosts.operate`.
   There is no selection list, so any service can be controlled; each action therefore asks for confirmation first
   ("this may briefly affect connectivity or other functions of this host"). Services that OPNsense reports as
@@ -2928,11 +3416,11 @@ Each window in the list shows its *next occurrences* and whether it is *open now
 
 ### Configuration backups of the firewalls
 
-On the host detail page you back up a firewall's configuration
+On the *Backups* page of the firewall you back up a firewall's configuration
 (**Back up now**) and see the locally stored backups. This is not
 the backup of OPNexus itself, see [Backup and restore](#backup-and-restore).
 
-**Scheduled and offsite** (Settings › Backup & export › Backups): OPNexus backs up every firewall
+**Scheduled and offsite** (Settings › Backups): OPNexus backs up every firewall
 automatically (default: daily) and keeps the newest ones (default 30 per firewall). Optionally every
 backup is **encrypted on your server with a passphrase** (AES-256-GCM, key derived with scrypt
 from the passphrase) and uploaded to **S3-compatible storage** (AWS S3, MinIO, Backblaze B2,
@@ -2951,7 +3439,7 @@ offsite integration is tested against the official AWS signature examples and ag
 signature verification (Garage, MinIO, RustFS and Versity S3 Gateway: upload, download, delete, 20 MB object, special characters in the
 key, wrong secret is rejected); for AWS itself, Backblaze, Wasabi & co. "Test target" shows you immediately whether your provider works.
 
-**Git export** (Settings › Backup & export › Git export, off by default, administrators only): after each backup OPNexus
+**Git export** (Settings › Git export, off by default, administrators only): after each backup OPNexus
 writes the **cleaned** configuration of every firewall to a Git repository on the server, one commit per change and
 firewall. The commit message names the firewall and the areas that changed (for example `fw-berlin: Firewall rules, Aliases`),
 the author is `OPNexus`, and the files are one per area (`<firewall>-<id>/rules.xml`, `nat.xml`, …). Nothing else is written:
@@ -3010,7 +3498,7 @@ automatic rules are not). Unused rules feed into the security posture as the fin
 
 ### Dashboard
 
-The start page (**Overview › Dashboard**) answers "does anything need me right now?". It reads only; every entry links to the page where
+The start page (**Fleet › Dashboard**) answers "does anything need me right now?". It reads only; every entry links to the page where
 you act on it. Without any firewall it offers **Go to hosts** and **Start the setup assistant** instead.
 
 **The four tiles** at the top: *Managed hosts*, *Online*, *Pending actions* and *Security warnings* (a fifth, *Approvals*, can be added, see *Customize*).
@@ -3063,7 +3551,7 @@ The **Wallboard** (button on the dashboard, address `/wallboard`) is a full-scre
 
 **Refresh.** The summary and the alarms are read every 20 seconds. The firmware state asks every firewall itself, so it is read every 10 minutes, one firewall after the other. The header shows the time of the last complete read. When reads fail, the numbers stay on screen and OPNexus retries with growing pauses (up to one minute); after three missed refreshes a red banner across the whole screen says *Data is old: last update …* and the tiles are dimmed, so an old all-clear is never mistaken for a current one. A read that does not answer within 15 seconds is cancelled and counts as failed, like an error. Screen readers are told once when the data becomes old and once when it is current again, not with every refresh. A screen that was asleep reads again as soon as it is shown.
 
-**Signing in.** The wallboard needs a signed-in session like every other page; there is no public link and no token in the address. Create **an account of its own** for the display (Users, role *Read-only*, or an own role with *Read hosts*, *Read notifications*, *Read maintenance* and *Read audit* as far as the tiles should show), sign in once on the display and leave it. The session ends after its lifetime (Settings › Sign-in & access); the wallboard then goes to the sign-in page and returns to itself after the sign-in. It does not show a stream of errors.
+**Signing in.** The wallboard needs a signed-in session like every other page; there is no public link and no token in the address. Create **an account of its own** for the display (Users, role *Read-only*, or an own role with *Read hosts*, *Read notifications*, *Read maintenance* and *Read audit* as far as the tiles should show), sign in once on the display and leave it. The session ends after its lifetime (Settings › Sign-in); the wallboard then goes to the sign-in page and returns to itself after the sign-in. With [Sign out when idle](#login) switched on, a wallboard without any input is signed out after that time too. It does not show a stream of errors.
 
 **Look.** *Theme* switches between light and dark, the arrow button at the end leaves for the dashboard, *Full screen* uses the browser's full screen. From 1024 px wide the wallboard is exactly as high as the screen and never scrolls: the text grows with the screen (16 px at 1920x1080, about 21 px at 2560x1440, 32 px at 3840x2160, never below 14 px) and the whole width is used. A list shows as many rows as fit and ends with *+ N more* for the rest; the worst come first (offline firewalls, critical alarms, pairs with a problem, major upgrades), so what is cut is the least important. Tested at 1366x768, 1920x1080, 2560x1440 and 3840x2160 with up to 20 firewalls. On a phone the tiles stack in one column and the page scrolls.
 
@@ -3098,7 +3586,7 @@ line (`rid`) is a rule OPNexus rolled out on that very firewall (a rule of the h
 OPNsense generates itself, rules made by hand or from before OPNexus show the text the firewall logged, without a link. Nothing is
 guessed: the id is compared as it is (ignoring dashes and case) and only on the firewall that logged the line.
 
-Settings › Operation › **Log collection**:
+Settings › **Log intake**:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -3106,6 +3594,14 @@ Settings › Operation › **Log collection**:
 | Fetch interval | 30 s | minimum 10 s |
 | Retention | 7 days | older entries are removed |
 | Max. storage | 10 GB | `0` = unlimited; when reached, the oldest entries are deleted |
+
+**Which applies first, retention or limit (since 1.48).** One entry with its indexes takes a little under 1 KB. At 2 lines per second and firewall,
+50 firewalls produce about 7.6 GB a day: the 10 GB limit then holds a bit more than one day, not the 7 days set. Log collection therefore shows what
+a day needs at the current rate and warns when the limit holds less than the retention, or when the free disk space does not suffice. Entries pushed
+out by the limit are gone; to keep them longer raise the limit (with enough disk) or log less on the firewall. Fixed in 1.48: after Postgres had
+tidied up the table, the limit could delete further entries in every round until the table was almost empty.
+
+**Pause when the disk is almost full (since 1.48).** Below 5 % or 1 GB of free disk space the import pauses, because a full disk stops the database; it resumes by itself above 8 % and 2 GB. *Log intake* shows the free space and says when the import is paused.
 
 The storage figure is an **estimate** from the table size: Postgres does not return deleted
 space to the file system, but reuses it for new logs. On
@@ -3125,7 +3621,7 @@ offset.
 - **The page of one firewall.** The baseline (backup, who approved it and when, note, fingerprint of the file), the areas that differ, worst first, each folded: counts of changed, added, removed and moved entries and, opened, a table of setting, before and now. **Secrets** (passwords, keys, pre-shared keys) are shown only as *Secret changed*, never as a value. **Users and groups** show their values only to accounts with `hosts.accounts` (the view is audited without content); without it the area shows counts and a lock with the reason. Below: the earlier baselines of the firewall.
 - **Actions.** *Set as new baseline* and *Choose another backup* (`backups.baseline`; while the firewall deviates, a note is required and the dialog says how many deviating areas it takes over), *Compare now*, *End baseline* (with a confirmation), and *Restore*, which opens the existing restore assistant with the baseline's backup (permission `hosts.prepare`). OPNexus restores nothing by itself: the assistant only prepares the manual restore in the OPNsense interface (see the restore plan, stage 1). Controls an account may not use stay visible, greyed out, with a lock and the name of the missing permission.
 - **Fix a deviation.** Where something was changed by hand on a firewall, the page of the firewall offers to put it back. Only what OPNexus can do **reliably** is offered, and every entry says why when it is not: a rule, alias, port forward, outbound NAT, 1:1 NAT or NPTv6 object that OPNexus rolled out to this firewall (rolled out and confirmed, with the baseline saying exactly what was sent) and whose fields OPNexus sends. A box next to the entry chooses the **whole object** (half a repair is never made). *Fix chosen objects* opens the preview, which reads the firewall now and shows per object what it has and what will be written, the block that stops it (for example the object is gone, or has settings OPNexus cannot send) and the [management path check](#management-path-check) with its confirmation. The write is a normal roll-out in every respect: maintenance lock, confirmation window, automatic revert to **what the firewall had before** (not to the rolled-out state), approval duty (area *Firewall policy*) and audit entry without values. It needs `policy.deploy` and `backups.baseline`. It is never automatic and **never moves the baseline**; after your confirmation the next comparison shows whether the object matches again. Several objects are written one after the other; if one fails, the ones before stay under their own confirmation window and the answer says where it stopped. Fix one firewall at a time: the next firewall with a deviation is offered only after the fix is confirmed. **Not offered, with the reason:** objects OPNexus never rolled out, deleted objects, objects with an unconfirmed roll-out, objects OPNexus sends differently from the baseline (the object was changed in OPNexus afterwards: roll it out again or set a new baseline), fields OPNexus does not send, a changed order, interfaces, users, certificates and all other areas (use the restore). **DNS:** deviations of Unbound host overrides, forwards and DNS over TLS entries become the rows of a batch change (set to the baseline's values, delete what only the firewall has, add what only the baseline has) and open the usual review of a batch change with its own preview and approval; DHCP, Kea and the other DNS objects have no verified translation and are not offered.
-- **Alarm "Baseline deviation".** One alarm per firewall for the **same set of deviations**: it is sent once, not every night. A deviation that gets smaller stays silent; a **new** deviating area is reported again, and the earlier state is replaced without a "resolved" message. The alarm closes when the firewall is in line again (*fixed*), when you set a new baseline (*new baseline set*), when you end the baseline or when the firewall is removed; the message says which. The alarm level is *Settings › Notifications › Baseline alarm: from level* (medium by default: lower deviations are shown on the page without an alarm). Acknowledging and muting work as for every other alarm. While a firewall cannot be judged (backup unreadable or too old, firewall switched off) an open alarm stays as it is.
+- **Alarm "Baseline deviation".** One alarm per firewall for the **same set of deviations**: it is sent once, not every night. A deviation that gets smaller stays silent; a **new** deviating area is reported again, and the earlier state is replaced without a "resolved" message. The alarm closes when the firewall is in line again (*fixed*), when you set a new baseline (*new baseline set*), when you end the baseline or when the firewall is removed; the message says which. The alarm level is *Settings › Thresholds › Baseline alarm: from level* (medium by default: lower deviations are shown on the page without an alarm). Acknowledging and muting work as for every other alarm. While a firewall cannot be judged (backup unreadable or too old, firewall switched off) an open alarm stays as it is.
 - **What OPNexus rolled out itself does not alarm.** A rule, alias, port forward, outbound NAT, 1:1 NAT, NPTv6 object or category that you created or changed through OPNexus (rolled out and confirmed after the baseline was approved) is listed as *Rolled out by OPNexus on …* and counts for nothing, so rolling out a change does not raise the baseline alarm. It only counts when all of this holds: the object has an identifier, a successful roll-out to **this** firewall with that identifier is on record, and the object in the newest backup says exactly what that roll-out sent. A change by hand afterwards, a field OPNexus never sends, a removed object, a roll-out that is not confirmed yet and every other kind of object (interfaces, DNS, DHCP, accounts, tunables and so on) stay a deviation. The spelling the firewall stores (for example `TCP` for a rule sent as `tcp`) and the time stamps OPNsense adds do not count as a difference. A category counts as rolled out but has no fix from the baseline page. In the deviation table a rule or alias shows its name, with the identifier as a tooltip. When a fix from the baseline page was written but is waiting for its confirmation, the baseline page says so and links to the confirmation. The baseline is never moved forward by itself: after a roll-out you take the new state over as the baseline yourself.
 - **HA pairs.** An area that is the same on both nodes and that the sync source received from its partner is counted on the sync source only; the other node shows it as *received by sync*. If OPNexus cannot tell which node is the source, both alarm, with a hint in the message.
 - **Privacy.** What OPNexus stores about a comparison is counts, levels, a fingerprint per area (made with a key of this installation, kept in a private file next to the other secrets) and at most three generalised paths. No value, no object name, no secret ever lands in the database, the alarm, the message or the log. The values on the page are worked out on request and not stored.
@@ -3133,13 +3629,18 @@ offset.
 
 ### Audit
 
-**Monitoring › Audit** logs without gaps requests, results per host,
+**Monitoring › Audit** records requests, results per host,
 confirmations, deletions, automatic and manual rollbacks, maintenance and
 network actions, diagnostic runs and update requests, each with user,
 time, correlation ID and content. Filters, paging and JSON export are
 available. Entries remain even after a rule or a host is deleted;
 a database trigger prevents changes and deletion. Passwords,
 API secrets and configuration files are not logged.
+
+**Not everything is in the audit log.** Signing in and out is not recorded there (successful and failed
+sign-ins are in the backend log, `docker compose logs backend`), not every change of a setting has an entry
+of its own, and changes made directly in OPNsense are not in it (the change history of a rule shows them as
+*external*).
 
 Opening an entry shows **what changed**, field by field (before and after), plus the comment given at roll-out time; the raw record stays
 available under *Technical details*.
@@ -3156,7 +3657,7 @@ the API (`GET /api/audit?group=operation`, and `?correlation_id=` for the steps 
 customer). Pick the start date (and optionally an end date) and, if you like, a firewall, a user or a type; the page lists **one row per
 operation** with time, user, what was done, the firewalls and the result. A row opens to the steps and what each of them changed, like the audit list.
 
-* **Left out on purpose:** sign-in and sign-out (not changes) and **refused attempts** (the request failed validation or the account lacked the right:
+* **Left out on purpose:** **refused attempts** (the request failed validation or the account lacked the right:
   nothing was changed). The page says how many refused attempts are hidden; *Include refused attempts* shows them.
 * **Kept on purpose:** an operation whose result is unclear (error, interrupted, rollback failed) stays in the report.
 * **Cut lists say so:** a report holds at most the newest 5000 operations; if more match, a notice says so. Choose a shorter period or a filter.
@@ -3172,7 +3673,7 @@ operation** with time, user, what was done, the firewalls and the result. A row 
 - **Pages.** *Schedules* (the planned mails), *Recertification* and *Baselines* (the two print views; the change report and the security report keep their own print views under *Audit* and *Security*). A page you may not read shows a lock that names the missing permission instead of the content.
 - **Plan a report.** *Plan a report* asks for a name, the report, the rhythm (every day, every week on a weekday, every month on day 1 to 28), the hour in **UTC**, the recipients, the language of the mail (English or German) and, for accounts with `settings.write`, optionally a **device group**: the report then covers only the firewalls of that group. A mail goes out within a minute of its time; a restart does not send it twice, and after a longer stop only the newest period is reported. At most 50 reports can be planned, each with up to 10 recipients.
 - **Permissions.** Seeing the list needs `reports.read` (it holds recipient addresses, so no token below the admin scope has it); planning, changing, sending and deleting needs `reports.plan`. Besides that you can plan a report only if you may read what it shows: `audit.read` for the change report, `security.read` for the security report, `policy.read` for the recertification, `backups.read` for the baseline deviations. Recipients are chosen among the recipients of the notification settings; **an address that is not known there can only be entered by an account with `settings.write`**, and only such an account can set or remove the device group.
-- **Checked again when it is due.** Like a scheduled maintenance, a report is checked again at send time against the account that planned or last changed it. If that account no longer exists, no longer holds `reports.plan` or the read permission of the report, or a recipient is no longer a known one (and the account may not enter new ones), or the device group is gone, **nothing is sent**: the report is marked *Skipped* with the reason, the audit trail records it, and the notification *Report not sent* goes out (switch in *Settings › Notifications*; it closes when the report is sent again or changed). If mail is not set up, the send fails with that reason and the same notification.
+- **Checked again when it is due.** Like a scheduled maintenance, a report is checked again at send time against the account that planned or last changed it. If that account no longer exists, no longer holds `reports.plan` or the read permission of the report, or a recipient is no longer a known one (and the account may not enter new ones), or the device group is gone, **nothing is sent**: the report is marked *Skipped* with the reason, the audit trail records it, and the notification *Report not sent* goes out (switch in *Settings › Events*; it closes when the report is sent again or changed). If mail is not set up, the send fails with that reason and the same notification.
 - **Send now** sends a report once, at once, with your own rights; the planned time does not change. It needs mail to be set up.
 - **Audit.** Every send writes one entry with the name of the report, its kind and the recipients; the content of the report is never stored in it. An unattended send is attributed to the planning account ("name (scheduled)"), a manual one to the account that asked.
 - **Dashboard.** The card *Reports due* (off by default; needs `reports.read`) shows the next planned reports and the ones whose last send did not happen, with the reason.
@@ -3180,7 +3681,7 @@ operation** with time, user, what was done, the firewalls and the result. A row 
 
 ### Audit export
 
-Under **Settings › Backup & export › Audit export** you forward the audit (who changed what, when, with which
+Under **Settings › Audit export** you forward the audit (who changed what, when, with which
 result) to a **syslog server** (RFC 5424 over UDP, TCP or TLS; facility local0,
 severity "warning" for rejected or failed actions) and/or a **webhook**
 (JSON batch, optionally with an HMAC-SHA256 signature in the header `X-OPNexus-Signature`) so that it also
@@ -3234,13 +3735,16 @@ Events (each can be switched individually; "on" is the default):
 | NAT drift in the cluster | on | the NAT entries of the nodes of an HA pair differ |
 | Network differences in the cluster | on | the network objects of the nodes differ (see [Comparing cluster nodes](#comparing-cluster-nodes)) |
 | Failed rollback | on | the automatic rollback of a roll-out did not work |
+| Expired block not lifted (since 1.48) | always (no switch) | an expired entry of the [block list](#block-list-block-an-address-on-all-firewalls-since-148) could not be lifted on a firewall after three tries; one message per firewall |
+| Change of addresses or ports reverted (since 1.48) | always (no switch) | an [address or port change](#network-access-and-tls) was taken back because nobody confirmed it |
+| Reverting a change of addresses or ports failed (since 1.48) | always (no switch) | the way back itself failed; the web interface may be unreachable |
 | Batch change did not end cleanly | on (the switch of *Failed rollback*) | a batch change of DNS or DHCP objects was written but could not be confirmed as applied, was taken back only in part (what is left goes live with the next apply of that service), or never ended; it closes by itself after three days |
 | DHCP pool almost full | on while the measurement is on | a DHCP pool is at or above the set share in two measurements in a row (see *Alarm "DHCP pool almost full"* under [DNS and DHCP](#dns-and-dhcp-at-a-glance)) |
 | Baseline deviation | on | a firewall deviates from its baseline at or above the alarm level (see [Baselines](#baselines)); one message per set of deviations, not every night |
 | Maintenance outcome unclear | on | a reboot, update or CARP action was started and its result is not known |
 | CARP state critical (split-brain / no master) | on | an HA pair has two masters or none |
 | CARP auto-revert failed | on | a CARP maintenance window could not hand the master role back |
-| Kea HA: partner not reachable | on (switch and time in *Settings › Notifications*; default 5 minutes) | a node of a Kea HA pair has been cut off from its partner for the set time, according to its Kea log (see *State of the Kea pair* under [DHCP](#dhcp-dnsmasq-and-kea)); needs the right to read the Kea log |
+| Kea HA: partner not reachable | on (switch and time in *Settings › Thresholds*; default 5 minutes) | a node of a Kea HA pair has been cut off from its partner for the set time, according to its Kea log (see *State of the Kea pair* under [DHCP](#dhcp-dnsmasq-and-kea)); needs the right to read the Kea log |
 | Scheduled maintenance did not run | on | a scheduled maintenance did not take place |
 | No recent backup / offsite copy failed | on | a firewall has no current configuration backup, or the offsite copy fails (see [Configuration backups](#configuration-backups-of-the-firewalls)) |
 | Git export failed | on (with the backup alarms) | the Git export could not write a firewall (unreadable backup, the secret scanner stopped it, repository not writable) or the push to the remote failed (see [Configuration backups](#configuration-backups-of-the-firewalls)) |
@@ -3274,7 +3778,7 @@ executed": it stays open for three days after the scheduled time and then closes
 without a "resolved" message, because a missed appointment does not fix itself.
 
 The
-language of the texts is set under Settings › Notifications › "Language of the messages" (Automatic, Deutsch or
+language of the texts is set under Settings › Events › "Language of the messages" (Automatic, Deutsch or
 English; Automatic follows the language of the oldest administrator account, and English if nobody ever chose one).
 The JSON object `context` of the webhook is never translated, so receivers that parse it keep working.
 
@@ -3290,12 +3794,12 @@ OPNexus does not assess it (that is reported by "Host unreachable") and leaves o
 - **Gateway failing** – **on by default**, because a WAN outage is what everyone wants to know about.
   - **When it fires:** one alarm per gateway if OPNsense lists it as *down*, or if packet loss (default from 20 %) or latency (default from 500 ms) is above the threshold (0 switches the respective threshold off). OPNsense itself decides on "down" according to the limits in the gateway ("Gateway monitoring" setting).
   - **When it stays silent:** gateways switched off by hand ("Disable gateway/forced down") and gateways without monitoring (no monitor IP, values "~") report nothing.
-  - **Where you see it:** on the host page (section "Gateways", read live), as a tile on the dashboard and in Prometheus.
-  - **Switching off individual gateways:** a dormant second WAN or a dead IPv6 gateway permanently report "offline". On the host page the bell behind the gateway switches the alarm off only for that gateway (tooltip "Alert for this gateway"); the gateway then carries the badge "Alert off", an open alarm resolves, and a click on the bell switches it on again. Only administrators may do this (like the other notification settings), and the change appears in the audit log. At most 200 gateways can be switched off.
+  - **Where you see it:** on the overview of the firewall (section "Gateways", read live), as a tile on the dashboard and in Prometheus.
+  - **Switching off individual gateways:** a dormant second WAN or a dead IPv6 gateway permanently report "offline". On the overview of the firewall the bell behind the gateway switches the alarm off only for that gateway (tooltip "Alert for this gateway"); the gateway then carries the badge "Alert off", an open alarm resolves, and a click on the bell switches it on again. Only administrators may do this (like the other notification settings), and the change appears in the audit log. At most 200 gateways can be switched off.
 - **API rights missing** – **on by default**. OPNexus's API user needs read privileges in OPNsense for the measurements on which the alarms
   are based: *System: Gateways* (gateway status), *Status: Services* (services) and *Lobby: Dashboard* (CPU, swap; the same privilege as the
   base values). If the firewall explicitly denies one of these accesses (HTTP 403), the associated alarm would never fire. Then the
-  host page and the dashboard show the warning badge "API rights missing: …" (tooltip names the missing privilege), there is one alarm per firewall and
+  page of the firewall and the dashboard show the warning badge "API rights missing: …" (tooltip names the missing privilege), there is one alarm per firewall and
   access, and it resolves as soon as the access works again. Timeouts and server errors count only as "unknown" and neither trigger
   anything nor close the alarm. Remedy: in OPNsense under System › Access add the named
   privilege to the user or group of the API key. Prometheus: `opnexus_host_api_rights_missing{host,read}` (1, only while it is missing).
@@ -3309,7 +3813,7 @@ OPNexus does not assess it (that is reported by "Host unreachable") and leaves o
 
 ### Rule analysis
 
-Under **Policy › Rule analysis** you ask which rule applies to a connection: source and destination IP,
+Under **Policy › Analysis** you ask which rule applies to a connection: source and destination IP,
 protocol, destination port and the ingress interface ("automatic" guesses it from the source IP and marks this as a
 note). With "Check the egress side" the rules for outgoing traffic are checked as well. The first packet of a new connection is checked against
 the rule set actually loaded on the firewall; it is read-only.
@@ -3322,7 +3826,7 @@ The query is in the address bar and can be shared as a link.
 
 #### Cleanup
 
-The **Cleanup** tab (Policy › Rule analysis › Cleanup) lists per firewall the rules worth a look. You choose the firewall
+The **Cleanup** tab (Policy › Analysis › Cleanup) lists per firewall the rules worth a look. You choose the firewall
 and the **threshold** (7, 30, 90 or 180 days); the selection is in the address bar (`?tab=cleanup&host=…&days=…`). The list itself is only read; changing goes through the selection (see below):
 
 | Finding | Meaning |
@@ -3347,10 +3851,10 @@ its findings "unused", "shadowed" and "duplicate" directly into this list. Via A
 
 Before the cleanup may change anything, you enter the **management sources**: the IP addresses or networks (CIDR, no host names) from which your firewalls are managed
 (OPNexus itself, your workstation, a jump host). Until then the tab shows a notice and (for administrators only) a small form; the same is under
-**Settings › Operation › Rule cleanup**, where you also find the **limit per run** (1 to 25, default 10) and the **waiting time before deletion** (1 to 365 days, default 7).
+**Settings › Rule lifecycle › Rule cleanup**, where you also find the **limit per run** (1 to 25, default 10) and the **waiting time before deletion** (1 to 365 days, default 7).
 
 For every selected rule OPNexus checks whether it can match a packet from a management source to an address of the firewall on a management port (API port from
-the host address, 443, 80, 22 and the **further management ports** that you enter under Settings › Operation › Rule cleanup, e.g. SSH on 2222 or the web interface
+the host address, 443, 80, 22 and the **further management ports** that you enter under Settings › Rule lifecycle › Rule cleanup, e.g. SSH on 2222 or the web interface
 on its own port; up to 20 ports).
 
 This is checked on every interface, also for packets over unassigned devices (WireGuard, OpenVPN, IPsec). If the rule matches or
@@ -3362,7 +3866,7 @@ that could hit management access requires explicit confirmation per rule.
 > ("additionally protected" or "already in the management sources"). If it cannot be determined (the API key lacks the privilege **Diagnostics: States**, or the
 > firewall is attached to the management tunnel), the preview says so. Then enter the address yourself (with NAT the sender address after translation, via the
 > management overlay the overlay address). If it is missing, a cleanup could disable exactly the rule through which OPNexus reaches the firewall; then the
-> automatic revert fails as well. Under Settings › Operation › Rule cleanup OPNexus also suggests your browser's address (as OPNexus sees it; the
+> automatic revert fails as well. Under Settings › Rule lifecycle › Rule cleanup OPNexus also suggests your browser's address (as OPNexus sees it; the
 > firewalls may see it differently). A "savepoint" with reversal by the firewall itself does not exist in OPNsense 26.7 (the endpoint `firewall/filter/savepoint` answers 404);
 > reverting remains OPNexus's job.
 > Sources, ports and firewall addresses are visible only to administrators; everyone else only sees whether something is entered.
@@ -3410,17 +3914,17 @@ firewall's interface, by script or through another access).
 The first observation of a firewall only stores the initial state, no
 "created" events arise for existing rules; an empty or incomplete response from the firewall is discarded, and if more than half of the rules disappear at once, only the second identical observation counts; a change between two observations appears at the time of the second. Events are kept for 365 days.
 
-The history is visible in the **live view** (Policy › Live across all hosts) via the row action **History**, in the cleanup list at the icon next to the rule,
+The history is visible in the **live view** (Policy › Live across all firewalls) via the row action **History**, in the cleanup list at the icon next to the rule,
 and via API (`GET /api/hosts/{id}/live-rules/{uuid}/history`). For a rule managed by OPNexus, the stored versions and the audit entries of the
 rule are shown as well. Automatic rules are not tracked.
 
 ### Plugins (since 1.46)
 
-**Monitoring › Plugins** (`/plugins`) answers the question *which plugins run where* without opening every firewall. Since 1.47 the plugin matrix can also **change** plugins (see *Install, remove, lock and unlock plugins* below); everything else on the page only reads. The page has the tabs *Plugins* and *Jobs*. The state of the intrusion detection (Suricata) is shown by **Monitoring › IDS/IPS** (see *IDS/IPS profiles (since 1.47)* below); an old link `/plugins?tab=ids` leads there.
+**Firewall system › Plugins** (`/plugins`) answers the question *which plugins run where* without opening every firewall. Since 1.47 the plugin matrix can also **change** plugins (see *Install, remove, lock and unlock plugins* below); everything else on the page only reads. The page has the tabs *Plugins* and *Jobs*. The state of the intrusion detection (Suricata) is shown by **Policy › IDS/IPS** (see *IDS/IPS profiles (since 1.47)* below); an old link `/plugins?tab=ids` leads there.
 
 **Tab Plugins.** A matrix with one row per plugin that is installed (or listed in the firewall's configuration) on at least one firewall and one column per firewall. A cell shows the installed version, a padlock marks a locked package, "Configured, not installed" marks a plugin the configuration lists but the package is missing (after a restore, for example). The filter **Only differences** keeps the rows that need a look; the search matches name and description.
 
-- **Inside an HA pair** (firewalls with the same cluster name) OPNexus flags a plugin that is *missing on the partner*, installed in *different versions*, or locked on one node only. The same sentences appear in the card *HA pairs* on the page and, collapsed, under each pair on **Overview › Cluster**. A plugin missing on the partner is exactly what stays unnoticed until a failover (the second node then has no ISC DHCP, for example).
+- **Inside an HA pair** (firewalls with the same cluster name) OPNexus flags a plugin that is *missing on the partner*, installed in *different versions*, or locked on one node only. The same sentences appear in the card *HA pairs* on the page and, collapsed, under each pair on **Fleet › Cluster**. A plugin missing on the partner is exactly what stays unnoticed until a failover (the second node then has no ISC DHCP, for example).
 - **Across the fleet** a different version on firewalls that are not partners is shown as information (grey), never as a pair difference.
 - A node that cannot be read is named, with the reason: *did not answer in time*, *could not be reached* or *answered with an error*. A firewall without internet access or DNS usually runs into the time limit: OPNsense builds its plugin list by asking the package mirror first, and no other function lists the installed packages without that query (OPNexus does not raise the limit; fix the firewall's access to the mirror). The rest of the pair is still shown, and no plugin is called "missing" because of it. At a phone width the matrix scrolls sideways and says so under the table.
 
@@ -3436,9 +3940,9 @@ Routes: `GET /api/plugins/fleet` (optional `?cluster=NAME` and `?fresh=1`, `host
 
 ### IDS/IPS profiles (since 1.47)
 
-**Monitoring › IDS/IPS** (`/ids`) keeps the settings of Suricata once, as a **profile**, and rolls them out to your firewalls **one firewall at a time**, like an alias or a NAT rule: draft, preview, roll-out, watching, confirm, way back. The page has two sub-pages: *Overview* (state of every firewall, rollouts that wait for a confirmation) and *Profiles* (list, *New*, *Adopt from a firewall*). A profile opens in sections: *General* (on or off, IDS or IPS, interfaces, home networks, logging), *Rule sets*, *Policies*, *Rules and exceptions* (user rules and signature adjustments), *Targets and watching* (firewalls, groups, checks, watch time) and *History*.
+**Policy › IDS/IPS** (`/ids`) keeps the settings of Suricata once, as a **profile**, and rolls them out to your firewalls **one firewall at a time**, like an alias or a NAT rule: draft, preview, roll-out, watching, confirm, way back. The page has two sub-pages: *Overview* (state of every firewall, rollouts that wait for a confirmation) and *Profiles* (list, *New*, *Adopt from a firewall*). A profile opens in sections: *General* (on or off, IDS or IPS, interfaces, home networks, logging), *Rule sets*, *Policies*, *Rules and exceptions* (user rules and signature adjustments), *Targets and watching* (firewalls, groups, checks, watch time) and *History*.
 
-**State of the firewalls (Overview).** One card per firewall: whether the service runs, the mode (**IDS** = alerts only, **IPS** = netmap or divert, can block), interfaces, pattern matcher and detection profile, enabled rule sets with the time of the last download, the number of enabled rules, and the policies (how many are enabled, how many turn rules into *drop*). Hints (grey/yellow): intrusion detection on but the service does not run; rules older than 7 days; no rule set enabled or one never downloaded; and for a pair: on for one node and off for the other, IDS on one and IPS on the other, different rule sets enabled. OPNexus never reads alert contents; the page shows counts and dates only. The time of the last download is the firewall's own time, so the age is exact to a day. The hint *no scheduled update* appears when the cron job that updates the rules is missing or switched off (OPNsense links the job *IDS rule updates* at the first apply and leaves it off); to read the job OPNexus needs the optional right *System: Settings: Cron* (`page-system-cron`), without it the schedule stays unknown and nothing is said. When the rule files have changed, the firewall rebuilds its rule cache inside the answer (about 18 seconds with 51 000 rules) and a part can run into the 10 second limit: the card then names the missing parts and says that they are not zero, and the next look (after 60 seconds) reads again. It is read with the right *Services: Intrusion Detection*; when the API user lacks it (or a part of it) the part that was refused shows **Right missing** with the right named, never an empty card. Route: `GET /api/ids/fleet` (optional `?cluster=NAME` and `?fresh=1`, `hosts.read`). The same hints appear, collapsed, under each pair on **Overview › Cluster**. Up to 1.46 this view was the tab *IDS / IPS* on the page *Plugins and IDS*; an old link `/plugins?tab=ids` leads here.
+**State of the firewalls (Overview).** One card per firewall: whether the service runs, the mode (**IDS** = alerts only, **IPS** = netmap or divert, can block), interfaces, pattern matcher and detection profile, enabled rule sets with the time of the last download, the number of enabled rules, and the policies (how many are enabled, how many turn rules into *drop*). Hints (grey/yellow): intrusion detection on but the service does not run; rules older than 7 days; no rule set enabled or one never downloaded; and for a pair: on for one node and off for the other, IDS on one and IPS on the other, different rule sets enabled. OPNexus never reads alert contents; the page shows counts and dates only. The time of the last download is the firewall's own time, so the age is exact to a day. The hint *no scheduled update* appears when the cron job that updates the rules is missing or switched off (OPNsense links the job *IDS rule updates* at the first apply and leaves it off); to read the job OPNexus needs the optional right *System: Settings: Cron* (`page-system-cron`), without it the schedule stays unknown and nothing is said. When the rule files have changed, the firewall rebuilds its rule cache inside the answer (about 18 seconds with 51 000 rules) and a part can run into the 10 second limit: the card then names the missing parts and says that they are not zero, and the next look (after 60 seconds) reads again. It is read with the right *Services: Intrusion Detection*; when the API user lacks it (or a part of it) the part that was refused shows **Right missing** with the right named, never an empty card. Route: `GET /api/ids/fleet` (optional `?cluster=NAME` and `?fresh=1`, `hosts.read`). The same hints appear, collapsed, under each pair on **Fleet › Cluster**. Up to 1.46 this view was the tab *IDS / IPS* on the page *Plugins and IDS*; an old link `/plugins?tab=ids` leads here.
 
 **What a profile holds.** The mode (**IDS** reports only; **IPS** with Netmap can drop traffic), the interfaces (by name or by a role such as `{{IF_NAME}}`, resolved per firewall), the rule sets that stay switched on (all others are switched off), policies, user rules and per-signature adjustments. OPNexus **only manages what it created itself**: policies and user rules that already exist on a firewall stay untouched; an adjustment of a signature that the profile lists is taken over, and put back as it was when the change is taken back. A firewall follows **one profile** only.
 
@@ -3472,6 +3976,10 @@ poor). The check downloads the firewall's configuration once, read-only,
 and evaluates it in memory; nothing on the firewall is changed and the
 configuration is not stored. The check runs by itself every six hours;
 "Check all" and "Check again" start it immediately.
+
+Since 1.48 most failed findings link to the place where they are put right: a page in OPNexus, or the matching page in the web
+interface of the firewall (in a new tab).
+
 
 | Check | Weight | When a finding arises |
 |---|---|---|
@@ -3509,7 +4017,7 @@ The values are also available as Prometheus metrics (see below).
 **DNS and DHCP checks.** They appear only when the service is on: the DNS checks only with Unbound switched on, the DHCP checks only when a DHCP server (ISC, dnsmasq or Kea) is active. They read the same configuration as all other checks; no further call to the firewall is added. For the open resolver OPNexus does **not evaluate the order of the rules**: if a block rule sits in front of the pass rule, the check still reports the resolver as open. It does not take interface groups, port forwards and virtual IPs into account. On freshly installed firewalls (Unbound listens on all interfaces, default action “Allow”) and no rule on the WAN that lets DNS through, the check “DNS resolver not open to the internet” shows only a **note without point deduction**; the score drops (medium, 8 points) only when a WAN rule with an alias, a schedule or a negation might let DNS through, and (high, 15 points) when one certainly does. The note goes away as soon as the access list admits only your networks or Unbound no longer listens on the WAN. **The scores of other checks can still change after the update** (the new DNS and DHCP checks). The remedy is shown for each check on the page. The DHCP check reads the DHCPv4 settings of ISC, dnsmasq and Kea; it does not include DHCPv6.
 
 The **dashboard** shows the firewalls with the lowest score. The **Report** button produces a printable overview
-of all checked firewalls with their open findings and hints for remediation; in the browser choose "Print / Save as PDF". In Settings › Notifications you can switch on **"Critical or high security finding"**
+of all checked firewalls with their open findings and hints for remediation; in the browser choose "Print / Save as PDF". In Settings › Events you can switch on **"Critical or high security finding"**
 (off by default, so that an existing fleet does not suddenly report all old findings at once): per
 firewall and check a message is sent when it occurs, and a "resolved" message when it has disappeared after the next
 check.
@@ -3519,7 +4027,7 @@ check.
 A click on the logo opens **About**: the product line ("Central management of multiple OPNsense firewalls."), the version of OPNexus with its release name and the maintainer
 ("OPNexus 1.42.3 “Dublin” · in-house development by …"), and the **fleet status**: per firewall its name, status, address, cluster,
 installed OPNsense version and the number of live rules. Use it when you need to name your exact version in a bug report; the version check under
-[Settings › System](#operating-settings-in-the-web-interface) tells you whether a newer one exists. The values load per host; an
+[Settings › OPNexus update](#operating-settings-in-the-web-interface) tells you whether a newer one exists. The values load per host; an
 unreachable firewall shows "not available". The own version appears in the footer
 of every page and in the settings.
 
@@ -3527,7 +4035,7 @@ of every page and in the settings.
 
 ## Automation: API tokens, Prometheus, AI assistants
 
-Under **System › API tokens** you create personal tokens. With a token,
+Under **Administration › API tokens** you create personal tokens. With a token,
 scripts, CI jobs, Prometheus and AI assistants talk to the OPNexus API without
 logging in:
 
@@ -3589,7 +4097,7 @@ Objects without an `updated_at` of their own (device groups, the role of an acco
 
 ### Configuration as code (YAML, Git, CI)
 
-Under **System › Configuration as code** (or via `opnexus export` / `opnexus apply`)
+Under **Administration › Configuration as code** (or via `opnexus export` / `opnexus apply`)
 all **centrally maintained objects** can be **exported** as a single YAML file and
 **imported** again: device groups, hierarchy groups, aliases, filter rules,
 port forwards, 1:1 NAT, outbound NAT, hierarchy rules and the values of the
@@ -3640,8 +4148,8 @@ created and changed. Prune is powerful and therefore an explicit switch
 - Prune of a group, an alias name or a hierarchy group that is **still in use** after the
   import (by rules, VPN, rollout waves, hosts, child groups).
 - Errors in the file itself (unknown host, group or hierarchy group, duplicate
-  key, cycle in the hierarchy tree, a host in two hierarchy groups, placeholders
-  `{{…}}` in hierarchy rules) reject the plan already, with line and path.
+  key, cycle in the hierarchy tree, a host in two hierarchy groups) reject the plan already,
+  with line and path. If OPNexus refuses a value, the plan says why.
 
 **Keys:** aliases, groups and hierarchy groups are recognised by their **name**,
 rules, NAT objects and hierarchy rules by a **`key`**
@@ -3796,9 +4304,9 @@ An AI assistant that is connected through MCP can read what OPNexus already know
 
 **Step 1: a restricted account for the assistant.** A token has the rights of its account, so give the assistant an account that can read only what the review needs.
 
-1. **Settings › Sign-in & access › Roles › New role**, name it for example *AI review* and tick `mcp.use`, `hosts.read`, `policy.read`, `audit.read` and `security.read`. Leave out `audit.read` if the audit trail (it names your staff) should not go to the assistant, and `security.read` if you do not want it to see the findings. Without `mcp.use` the endpoint refuses the token; without the read permission of an area, the tools of that area return the error of OPNexus as the tool result (flagged as an error; the text is the JSON of the refusal, with the code `PERMISSION_MISSING` and the name of the missing permission). A different code appears when the token, not the role, is the reason: `API_TOKEN_SCOPE_FORBIDDEN` (see open alarms below).
-2. **System › Users:** create an account with this role. Sign in once with it in the browser.
-3. **System › API tokens › New token:** scope **Read**, a short lifetime (a few days is enough for one review), your password for confirmation. The token starts with `opx_` and is shown **once**. When the review is done, revoke it; the token list shows when it was last used.
+1. **Users & roles › Roles › New role**, name it for example *AI review* and tick `mcp.use`, `hosts.read`, `policy.read`, `audit.read` and `security.read`. Leave out `audit.read` if the audit trail (it names your staff) should not go to the assistant, and `security.read` if you do not want it to see the findings. Without `mcp.use` the endpoint refuses the token; without the read permission of an area, the tools of that area return the error of OPNexus as the tool result (flagged as an error; the text is the JSON of the refusal, with the code `PERMISSION_MISSING` and the name of the missing permission). A different code appears when the token, not the role, is the reason: `API_TOKEN_SCOPE_FORBIDDEN` (see open alarms below).
+2. **Administration › Users & roles:** create an account with this role. Sign in once with it in the browser.
+3. **Administration › API tokens › New token:** scope **Read**, a short lifetime (a few days is enough for one review), your password for confirmation. The token starts with `opx_` and is shown **once**. When the review is done, revoke it; the token list shows when it was last used.
 
 Your own administrator token would also work, but it hands the assistant everything your account may read. Tokens cannot be limited to individual firewalls: whatever the role may read, the token may read, on every firewall.
 
@@ -3834,7 +4342,7 @@ curl --cacert opnexus-root-ca.crt -s https://opnexus.example/api/mcp \
 
 **What the recipe does not answer: open alarms.** "Which alarms are open?" does not work with a token with scope *Read* (reason and error code in step 1). Ask the assistant for what it can read (`fleet_overview`: pending actions, `carp_events`) and look at the wallboard for the alarms. If it reads `/api/openapi.json`, the answer is cut at 60,000 characters: name the paths from the table instead.
 
-**Reading the answers.** The assistant explains; it does not prove. Keep to the **certainty** OPNexus attaches to a finding (*certain*, *probable*, *unknown*, see [Rule analysis](#rule-analysis); the tools call the first one `sure`): do not rely on an answer that sounds sure about something OPNexus marks *unknown*. Look at the rule in OPNexus (**Policy › Rule analysis**) before you act, and make the change the normal way, with preview, confirmation and the way back (for a cleanup: the *Cleanup* tab under [Rule analysis](#rule-analysis), which disables first, asks for confirmation and reverts by itself).
+**Reading the answers.** The assistant explains; it does not prove. Keep to the **certainty** OPNexus attaches to a finding (*certain*, *probable*, *unknown*, see [Rule analysis](#rule-analysis); the tools call the first one `sure`): do not rely on an answer that sounds sure about something OPNexus marks *unknown*. Look at the rule in OPNexus (**Policy › Analysis**) before you act, and make the change the normal way, with preview, confirmation and the way back (for a cleanup: the *Cleanup* tab under [Rule analysis](#rule-analysis), which disables first, asks for confirmation and reverts by itself).
 
 **What the assistant cannot read.** Everything MCP refuses: configuration files and their comparison, the lease table, the DHCP overview, CSV exports, the address search, local data of the resolver, the blocklist addresses, tokens and sign-in data (the full list is above). It cannot start a check, a roll-out or a cleanup: all tools are read calls.
 
@@ -3869,7 +4377,7 @@ curl --cacert opnexus-root-ca.crt -s https://opnexus.example/api/mcp \
 ### Noticing an OPNexus outage (heartbeat)
 
 If OPNexus fails, every alarm it would send falls silent too. An external monitor helps against this: enter
-under **Settings › Notifications › External monitoring and mail** the ping address of such a
+under **Settings › Channels › External monitoring and mail** the ping address of such a
 service (healthchecks.io or self-hosted, a push monitor in Uptime Kuma, an ntfy topic). OPNexus calls
 it with `GET` after **every successful check cycle** of the notifications, so about once a minute.
 If the call stops, OPNexus has failed or can no longer reach its database; the monitor then raises the alarm. Set
@@ -3880,7 +4388,7 @@ The address usually contains a secret key: after saving it is no longer displaye
 and never logged. Alternatively use `HEARTBEAT_URL` in the `.env` (which then takes precedence).
 
 **Disk of the OPNexus server.** If the disk that OPNexus runs on fills up, the database stops and with it
-every alarm. The alarm "Disk of the OPNexus server almost full" (Settings › Notifications, on by default,
+every alarm. The alarm "Disk of the OPNexus server almost full" (Settings › Events, on by default,
 from 90 %) warns beforehand; the metric `opnexus_server_disk_used_percent` shows the fill level. It measures the
 file system of the Docker volumes (in a standard installation the same disk as the database).
 
@@ -3927,10 +4435,35 @@ restore takes everything **except** the database credentials, the version and th
 next to it as `.env.from-backup`, the previous one as `.env.before-restore`. With the CA, browsers that already
 trust it also trust the new server. `./opnexus status` shows when the last full backup was made.
 
+#### Unattended full backup (cron)
+
+`backup --full` runs without questions when the passphrase is in `OPNEXUS_BACKUP_PASSPHRASE`. Keep the passphrase (at least 12 characters) in a
+file only root can read, and keep a second copy away from the server. The example uses `/opt/opnexus` as the installation directory:
+
+```bash
+install -d -m 700 /var/backups/opnexus
+install -m 600 /dev/null /root/.opnexus-backup-passphrase   # then write the passphrase into this file
+```
+
+`/etc/cron.d/opnexus-backup` (every night at 02:30, files older than 14 days are removed):
+
+```
+30 2 * * * root OPNEXUS_BACKUP_PASSPHRASE="$(cat /root/.opnexus-backup-passphrase)" /opt/opnexus/opnexus backup --full /var/backups/opnexus/full-$(date -u +\%Y\%m\%d).opxfull --with-env --with-ca >> /var/log/opnexus-backup.log 2>&1
+50 2 * * * root find /var/backups/opnexus -name 'full-*.opxfull' -mtime +14 -delete
+```
+
+The command never overwrites an existing file, and the backend has to be running. A backup on the same server does not help when the server is
+lost: copy the files elsewhere, and check the log or `./opnexus status` from time to time. With HA, set this up on the primary.
+
 #### What is not in the dump
 
 - The tables of **log collection** and **system load** (schema only).
   After a restore they are empty and fill from the firewalls.
+  Nightly dumps (`opnexus-<time>.dump`) written before 1.48 do not even hold the definition of these two tables.
+  Since 1.48 the backend creates a missing one, empty, when it starts, so restoring such a dump needs no extra step.
+  An older version cannot do that: restore those dumps into 1.48 or newer. If you keep your own compose file
+  (customised file, Portainer stack), replace both `--exclude-table=` in the service `postgres-backup` with
+  `--exclude-table-data=`.
 - **Secrets** (API secrets, VPN and certificate keys, two-factor): they
   live in the separate volumes. For a complete backup use `./opnexus backup --full` (see above).
 
@@ -3943,7 +4476,7 @@ docker compose cp postgres-backup:/backups/<file>.dump /tmp/restore.dump
 docker compose cp /tmp/restore.dump postgres:/tmp/restore.dump
 docker compose stop backend frontend
 docker compose exec -e PGPASSWORD=<PASSWORD> postgres \
-  psql -U opnexus -d postgres -c "DROP DATABASE opnexus; CREATE DATABASE opnexus OWNER opnexus;"
+  psql -U opnexus -d postgres -c "DROP DATABASE opnexus" -c "CREATE DATABASE opnexus OWNER opnexus"
 docker compose exec -e PGPASSWORD=<PASSWORD> postgres \
   pg_restore -h localhost -U opnexus -d opnexus /tmp/restore.dump
 docker compose up -d backend frontend
@@ -4005,7 +4538,8 @@ harm than a failed OPNexus (the firewalls keep running unchanged without OPNexus
 
 two Linux servers in the same network (L2), on both OPNexus of the **same version** from the release bundle,
 SSH key login from the primary to the standby (as root), `openssl`, NTP on both, a free address as VIP (`ha init` checks that nobody uses it). On the
-standby enough space for the database (database plus reserve; the server's disk warning applies on both nodes).
+standby enough space for the database (database plus reserve; the server's disk warning applies on both nodes). Run the connection between the two
+nodes in a network that no other device can join.
 The HA commands run on the host, not in the updater container (VIP and cron need the host).
 
 #### Setting up without SSH (recommended, since 1.37)
@@ -4031,7 +4565,7 @@ updating and is still reachable only from the Compose network (backend) and thro
 
 #### Setting up and operating in the interface (since 1.37)
 
-Settings › System › High availability. On the future standby first log in and choose "Prepare this server as the standby": the card shows the pairing code
+Settings › High availability. On the future standby first log in and choose "Prepare this server as the standby": the card shows the pairing code
 (30 minutes, single use). On the future primary "Set up HA": paste the code, enter the shared address (VIP) with the prefix length (name, address and interface of the node are suggested and can be adjusted under "change"),
 "Check requirements" (changes nothing: version, space, VIP free, partner reachable), then "Set up now" (the page shows the log; the backend restarts in the process, the dialog stays open).
 
@@ -4124,12 +4658,12 @@ partner still answers as leader at its address (SSH alone is then merely disturb
 
 #### Alarms and metrics
 
-the leader checks five things (a switch under Settings › Notifications, on by default): standby
+the leader checks five things (a switch under Settings › Events, on by default): standby
 has not been streaming for 5 minutes, replication lag over 64 MB or 60 s, replication slot retains more than 50 % of the cap or
 is missing/lost ("Rebuild standby"), last secrets sync older than an hour, partner runs as a second primary
 (split brain). On the dashboard they appear among the health problems. For Prometheus there are `opnexus_ha_role`, `opnexus_ha_epoch`,
 `opnexus_ha_replication_lag_bytes`, `opnexus_ha_slot_retained_bytes`, `opnexus_ha_sync_age_seconds` and `opnexus_ha_split_brain` (even a
-fenced node answers the scrape). Settings › System shows the card "High availability" with the state of the pair.
+fenced node answers the scrape). Settings › High availability shows the card "High availability" with the state of the pair.
 
 #### Protection against two primaries
 
@@ -4237,7 +4771,7 @@ the backup. Installations up to 1.8.x go to 1.9.x first.
 ### Notice about new versions
 
 Optionally OPNexus shows administrators a notice at the top when a newer version
-has been published. It is switched on under **Settings › System › Update OPNexus**
+has been published. It is switched on under **Settings › OPNexus update**
 (switch "Enable version check", feed address `https://updates.opnexus.dev/latest.json`)
 — no change to the `.env` is needed. Whoever wants to fix the check centrally can
 instead write `UPDATE_CHECK_URL=https://updates.opnexus.dev/latest.json` into the `.env`;
@@ -4251,7 +4785,7 @@ notice installs nothing.
 
 ### One-click updates (optional)
 
-Instead of `opnexus update`, an admin can under **Settings › System › Update OPNexus**
+Instead of `opnexus update`, an admin can under **Settings › OPNexus update**
 view version and release notes, update, follow progress and, if needed,
 reset to the previous version. A failed update rolls back automatically.
 
@@ -4324,18 +4858,44 @@ different `PROXY_HTTPS_PORT` (e.g. 8443), `PROXY_HTTP_PORT`, `BACKEND_PORT`,
 `FRONTEND_PORT` and a matching `FRONTEND_ORIGIN`. Browsers do not separate cookies by
 port: open two instances under the same IP in separate profiles or windows.
 
+### Uninstalling
+
+Removing OPNexus changes nothing on your firewalls: rules, aliases, NAT, VPN and everything else you rolled out stay there and keep working, and you
+manage them in OPNsense again.
+
+1. Confirm open rollouts or let them roll back, while OPNexus is still running.
+2. If you want to keep the data: `./opnexus backup --full` and copy the file elsewhere.
+3. Only with a high-availability pair: `./opnexus ha dissolve` on the primary.
+4. In the installation directory, remove containers, volumes and images. **This deletes the database, all stored credentials, keys and configuration backups:**
+
+```bash
+docker compose --profile updater --profile overlay --profile gui --profile ha down -v --rmi all --remove-orphans
+```
+
+5. Delete the installation directory (the `.env` in it holds the database password) and the downloaded archive.
+6. On each firewall: delete the API user or API key you created for OPNexus (**System › Access › Users**). If the firewall was behind NAT, also remove
+   the WireGuard peer and instance of the management tunnel. Check other things you set up through OPNexus, such as cron jobs or log targets.
+7. If you imported the OPNexus certificate authority into browsers or operating systems, remove it there.
+
 ### Disk space
 
 A full disk makes Postgres crash, and then OPNexus stops working. Keep an eye on the space on the server and know what grows:
 
 | What | Where | Bounded by |
 |---|---|---|
-| Collected firewall logs | Database | Retention and limit under Settings › Operation › Log collection (see [Logs](#logs)) |
-| Resource samples (CPU, memory, disk per host) | Database | *Keep resource samples* under Operation › Sampling and retention (30 days by default) |
+| Collected firewall logs | Database | Retention and limit under Settings › Log intake (see [Logs](#logs)) |
+| Resource samples (CPU, memory, disk per host) | Database | *Keep resource samples* (30 days by default) and *Keep every sample* (7 days) under Operation › Sampling and retention, see below |
 | Nightly dump of OPNexus's own database | Docker volume `postgres_backups` | Dumps older than 14 days are deleted automatically; the log and sample tables are not part of the dump |
 | Firewall configuration backups | Docker volume `backups` | The newest backups per firewall are kept (30 by default, see [Configuration backups](#configuration-backups-of-the-firewalls)) |
 | Container logs | Docker | Each container keeps at most 3 files of 10 MB |
 | Old images and build caches | Docker | Not bounded: clean up from time to time with `docker image prune` and `docker builder prune` |
+
+**Thinning of resource samples (since 1.48).** OPNexus keeps every sample for 7 days (*Keep every sample*); after that one per firewall and 15 minutes
+stays (the first of the quarter hour, a measured value, not an average) until the retention ends. Short peaks are no longer visible in that older
+part. The charts of the web interface (24 hours) and the alarms are not affected; `GET /api/hosts/{id}/resource-samples` over a long period is.
+**The update thins nothing that was already stored:** only samples taken by the new version; the older ones leave with the retention as before. With
+50 firewalls and the defaults this settles at about 0.8 GB instead of 2.6 GB (estimate from the load test). *Sampling and retention* shows what the
+samples take and what the saved settings lead to. Postgres does not hand deleted space back to the file system, it reuses it.
 
 If the disk is already full, free up space first (the Docker clean-up commands above are the safest start), then lower the log retention and limit and start
 the stack again. See also [Troubleshooting](#troubleshooting).
@@ -4359,11 +4919,11 @@ the About page; all changes are in the [changelog](../CHANGELOG.md). Which versi
   `Server` and `X-Powered-By` removed; API responses `no-store`.
 - **Firewall connections:** HTTPS only, certificate pinnable, secrets
   only as files.
-- **Passwords:** Argon2id; login lockout; changing the password ends all sessions.
+- **Passwords:** Argon2id; login lockout; changing the password ends all sessions. Optional: [sign-out when idle](#login) and a [required second factor](#two-factor-login).
 - **Secrets outside the database:** API secrets, VPN keys,
   certificate keys, ACME account data, two-factor, webhook/SMTP credentials.
   Plain-text secrets never appear in history or audit log.
-- **Audit:** without gaps and protected against changes by a trigger.
+- **Audit:** entries are protected against change and deletion by a database trigger; what is not recorded is listed under [Audit](#audit).
 - **Roles:** the read-only protection applies server-side, not only in the interface.
 - **Foreign files:** the import of configuration files reads YAML only as data
   (no anchors, tags, merge keys or multiple documents), limits size and
@@ -4382,15 +4942,16 @@ You report security vulnerabilities confidentially to **security@opnexus.dev**
 
 | Symptom | Cause and solution |
 | --- | --- |
+| A page says that OPNexus is not available, and reloads by itself (since 1.48) | The proxy is up, but the backend or its database is not (restart, update, full disk). Wait; if it stays, check `docker compose ps`, the logs and the free disk space. `GET /api/health` reports `db` as `ok` or `down`. |
 | Browser warns about the certificate | The internal CA is not imported yet, see [Network access and TLS](#network-access-and-tls). |
 | Login fails despite the correct password, the network tab shows a CORS error | `FRONTEND_ORIGIN` does not match the address you opened. Enter the exact origin (`https://…`, without a trailing slash). |
 | Forgot password | `./opnexus password` |
 | Two-factor device and recovery codes lost | Another admin resets it, otherwise `docker compose exec backend python -m app.reset_2fa <user>`. |
-| Host "offline", detail names connection/certificate | Check address, API key and privileges; the firewall must allow the web interface from the OPNexus server. If the host reports "Certificate does not match the pinned one", the firewall renewed its certificate: fetch and confirm again under Hosts › Edit. |
+| Host "offline", detail names connection/certificate | Check address, API key and privileges; the firewall must allow the web interface from the OPNexus server. If the host reports "Certificate does not match the pinned one", the firewall renewed its certificate: fetch and confirm again under Firewalls › Edit. |
 | Firewall online, but firmware info or log collection fail, the log says "corrupted HTTP response" / `malformed chunk footer` | See [kTLS on OPNsense 26.x](#ktls-on-opnsense-26x). |
 | Outbound NAT roll-out is rejected with `OUTBOUND_MODE_BLOCKS_PUSH` | Intended: the firewall is set to "Automatic". In OPNsense under Firewall › NAT › Outbound set it to "Hybrid". |
 | Change to the interface IP is blocked | IP configuration via API exists only from OPNsense 26.7.6. |
-| After a network change the firewall is no longer reachable ("applied, cannot be verified") | Enter the new address under Hosts › Edit. If necessary use the backup from before the change. |
+| After a network change the firewall is no longer reachable ("applied, cannot be verified") | Enter the new address under Firewalls › Edit. If necessary use the backup from before the change. |
 | Action blocked, message names open maintenance, restore or open roll-out | First confirm, complete or cancel the open operation. |
 | Both nodes are in CARP maintenance mode | On the node that was demoted first, "Restore normal operation"; if the operation hangs, "Cancel operation". |
 | Backend does not start, message about the database revision | The database was migrated by a newer version. Start the newer version or restore a backup. |
@@ -4414,21 +4975,27 @@ not a bug in OPNexus.
 **Solution:** on the firewall under *System › Settings › Tunables* create the entry
 `kern.ipc.tls.enable` with value `0` and apply it. It takes effect immediately and is kept
 after a reboot. Alternatively OPNexus creates it under
-*Host system › Tunables*.
+*Firewall system › Basic settings › Tunables*.
 
 ---
 
 ## Limits
 
 - **No multi-tenancy**, no organisations.
-- **No IP allowlisting, no passkeys/WebAuthn;** the session lifetime is 30 days.
+- **No IP allowlisting, no passkeys/WebAuthn;** the session lifetime is 30 days by default.
 - **Rules:** export and import as YAML exist for the central objects
   ([configuration as code](#configuration-as-code-yaml-git-ci)); not included are
   hosts, VPN, network objects and certificates. No configuration templates or
   policy bundles with an atomic commit on the firewalls. The rule drift comparison uses
   a fingerprint and is not a complete field-by-field comparison.
-- **Rollback:** only for rules, aliases and NAT (roll-outs). Deleting, VPN and
-  network changes have no automatic rollback.
+- **Automatic rollback** (a confirmation window) exists for the roll-outs of rules (also
+  hierarchy rules, order changes and the rule cleanup), aliases, categories, port forwards,
+  1:1, outbound and NPTv6 NAT, firewall accounts and groups, IDS/IPS profiles, and tunables and
+  log targets rolled out to several firewalls; blueprints and baseline fixes use the same windows.
+  A runtime tunable that leaves the firewall unhealthy is put back at once. With
+  [Guarded Change](#guarded-change-beta) (beta) also for its change types. Without it there is
+  **no automatic rollback** for deleting a rule, alias or NAT entry, for VPN, certificates, the
+  other network, DNS and DHCP changes, plugin jobs and firmware updates.
 - **Restoring** a firewall backup is a guided handover to
   OPNsense, not an execution by OPNexus.
 - **Logs:** no live streaming (polling in the range of seconds), the free-text search is
@@ -4448,11 +5015,11 @@ after a reboot. Alternatively OPNexus creates it under
 - **Network:** no templates across several firewalls (none for DNS and DHCP
   either), no automatic rolling apply on CARP pairs (only transferring to the
   partner by click; on the sync source of a synchronised Unbound the OPNsense sync
-  does it), no Kea DDNS fields (Kea DDNS is shown, not changed), and of the Kea high availability only the peers and the three HA fields. **DNS:** host aliases (alias names of an entry),
+  does it), no Kea DHCPv6 changes (the Kea DDNS agent and the DDNS fields of DHCPv4 subnets can be changed since 1.46, not in a batch), and of the Kea high availability only the peers and the three HA fields. **DNS:** host aliases (alias names of an entry),
   access lists, blocklist policies and the Unbound settings are managed from 1.44 on
   (the blocklists themselves, their content and the type list, stay in OPNsense), and the forward test covers plain forwards on port 53
-  only, not DNS over TLS. **DHCP:** the ISC server is shown read-only (no changes,
-  no lease deletion for any service), the checks cover IPv4 only, and the lease
+  only, not DNS over TLS. **DHCP:** the ISC server is shown read-only (no changes),
+  single leases can be forgotten on Kea only (since 1.46, not on ISC or dnsmasq), the checks cover IPv4 only, and the lease
   table shows at most 2,000 leases. The MCP tool `search` does not return DNS names. The full list of what is not built is in [DNS and DHCP: permissions, assistant, privacy and limits](#dns-and-dhcp-permissions-assistant-privacy-and-limits).
 - **Adopted rules** apply per firewall individually: whoever additionally targets an adopted rule
   at another host creates a second, duplicate rule there
@@ -4464,16 +5031,18 @@ after a reboot. Alternatively OPNexus creates it under
 
 ## Usage, language, accessibility
 
-- **Navigation:** eight groups in the header with a submenu; below about
+- **Navigation:** since 1.48 seven groups (Fleet, Policy, Network, VPN, Firewall system, Monitoring, Administration) with a submenu; below about
   1150 px only icons with tooltip. On smartphones forms,
   tables and dialogs adapt.
+- **Sorting tables:** click a column header; where the columns are folded away (phone, tablet) use *Sort by*. The DHCP lists sort by address,
+  network, host name and MAC address, IPv4 and IPv6 addresses by their value.
 - **Quick search:** `Ctrl`/`⌘` + `K` or the search button. Finds pages, hosts and
   content (rules, aliases, NAT, VPN, DNS names, …) and jumps straight there.
 - **Hints** appear as info icons and tooltips instead of text blocks; they
   show on hover, keyboard focus and tap and close with `Esc`.
 - **Appearance:** light, dark or system, saved per account.
 - **Presentation mode:** `Alt+Shift+P` replaces names and addresses by stand-ins for screenshots and shared screens and blocks changes ([Presentation mode](#presentation-mode-since-146)).
-- **Language:** German or English, per account (Settings › My account › Language). Without a saved choice OPNexus follows the
+- **Language:** German or English, per account (Settings › Password & 2FA › Language). Without a saved choice OPNexus follows the
   browser language: German for a German browser, English otherwise. The choice
   applies immediately and is adopted on all devices. Everything OPNexus says is available in both languages: pages,
   messages and error texts (including the prose of roll-out previews, maintenance and audit entries), notifications (own

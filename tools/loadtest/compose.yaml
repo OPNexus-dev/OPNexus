@@ -1,0 +1,56 @@
+# Load test stack (tools/loadtest/run.sh): own project, own network, own volumes, loopback only. No real firewall is
+# reachable from here: the 50 "firewalls" are aliases of the mockfw container.
+name: ${LT_PROJECT:-opnexus-loadtest}
+x-env: &env
+  DATABASE_URL: postgresql+asyncpg://opnexus:opnexus@postgres:5432/opnexus
+  OPNSENSE_SECRET_DIR: /data/secrets
+  OPNSENSE_BACKUP_DIR: /data/backups
+  OVERLAY_DIR: /data/overlay
+  NOTIFICATION_SECRET_DIR: /data/notification
+  TOTP_SECRET_DIR: /data/totp
+  ADMIN_USERNAME: admin
+  ADMIN_PASSWORD: ${LT_ADMIN_PASSWORD:?run.sh sets it}
+  COOKIE_SECURE: "false"
+  FRONTEND_ORIGIN: http://127.0.0.1:${LT_PORT:-19730}
+  OPNEXUS_RUN_AS_ROOT: "1"
+services:
+  postgres:
+    image: postgres:16-alpine
+    shm_size: 256mb
+    cpus: 2
+    environment: {POSTGRES_USER: opnexus, POSTGRES_PASSWORD: opnexus, POSTGRES_DB: opnexus}
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U opnexus"], interval: 2s, timeout: 3s, retries: 60}
+  mockfw:
+    image: ${LT_BACKEND_IMAGE:-local/opnexus-backend:latest}
+    # 10 ms egress delay = 20 ms round trip (a LAN/VPN firewall); netem touches only this container's own interface
+    command: ["sh", "-c", "tc qdisc add dev eth0 root netem delay ${LT_DELAY:-10ms} limit 20000; exec python /lt/mockfw.py"]
+    cap_add: [NET_ADMIN]
+    cpus: 3
+    volumes: ["./:/lt:ro", "${LT_SRC:?}:/app:ro", "certs:/certs"]
+    environment: {PYTHONDONTWRITEBYTECODE: "1"}
+    networks: {default: {aliases: [fw01, fw02, fw03, fw04, fw05, fw06, fw07, fw08, fw09, fw10, fw11, fw12, fw13, fw14, fw15, fw16, fw17, fw18, fw19, fw20, fw21, fw22, fw23, fw24, fw25, fw26, fw27, fw28, fw29, fw30, fw31, fw32, fw33, fw34, fw35, fw36, fw37, fw38, fw39, fw40, fw41, fw42, fw43, fw44, fw45, fw46, fw47, fw48, fw49, fw50]}}
+  backend:
+    image: ${LT_BACKEND_IMAGE:-local/opnexus-backend:latest}
+    depends_on: {postgres: {condition: service_healthy}}
+    cpus: ${LT_BACKEND_CPUS:-2}
+    environment: {<<: *env, PYTHONDONTWRITEBYTECODE: "1"}
+    volumes: ["./:/lt:ro", "${LT_SRC:?}:/app:ro", "certs:/certs:ro", "data:/data"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 2s
+      timeout: 5s
+      retries: 90
+  frontend:
+    image: ${LT_FRONTEND_IMAGE:-local/opnexus-frontend:latest}
+    environment: {HOSTNAME: "0.0.0.0"}
+  lb:
+    image: caddy:2-alpine
+    depends_on: [backend, frontend]
+    ports: ["127.0.0.1:${LT_PORT:-19730}:8080"]
+    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro]
+volumes:
+  pg:
+  data:
+  certs:

@@ -32,8 +32,8 @@ from app import runtime_settings
 from app.errors import ErrorCode, api_error
 from app.models.alias import FirewallAlias
 from app.models.host import OpnsenseHost
-from app.services import audit_service, opnsense_client, variables_service
-from app.services.alias_deploy_service import _build_payload
+from app.services import alias_content, audit_service, opnsense_client, variables_service
+from app.services.alias_deploy_service import _build_payload, uses_site_variables
 from app.services.opnsense_client import OpnsenseForbiddenError
 
 logger = logging.getLogger(__name__)
@@ -327,7 +327,7 @@ def assess(host: OpnsenseHost, alias_name: str, payload: dict, capacity: Capacit
                          "reason": "aliases_unreadable"})
     own_before = (rows or {}).get(alias_name)
     steady = own_before is not None and str(own_before.get("type") or "").lower() == kind \
-        and entries(str(own_before.get("content") or "")) == entries(str(payload.get("content") or "")) and _is_enabled(own_before)
+        and alias_content.same(own_before.get("content"), payload.get("content")) and _is_enabled(own_before)
     for name in affected:
         today = capacity.tables.get(name, 0)
         count = count_table(name, live, capacity.tables, steady=steady and name == alias_name)
@@ -351,8 +351,10 @@ async def check_host(host: OpnsenseHost, alias: FirewallAlias, *, fresh: bool = 
     except variables_service.MissingVariables:
         return new_result(host, "skipped")              # a site variable has no value there: nothing is pushed either
     # Nothing is written to a firewall that already has exactly this alias (alias_deploy_service._deploy_to_host): nothing to check.
+    # An alias with site variables is written again when the firewall no longer holds it, so it is judged like a change.
     for deployment in getattr(alias, "deployments", []) or []:
-        if deployment.host_id == host.id and deployment.status in ("success", "reverted") and deployment.last_payload == payload:
+        if (deployment.host_id == host.id and deployment.status in ("success", "reverted") and deployment.last_payload == payload
+                and not uses_site_variables(alias)):
             return new_result(host, "not_applicable", reason="unchanged")
     try:
         capacity = await read_capacity(host, fresh=fresh)

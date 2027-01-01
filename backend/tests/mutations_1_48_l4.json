@@ -1,0 +1,58 @@
+[
+ {
+  "name": "L3: a rule leaves the database although its firewall did not confirm delete and apply",
+  "file": "app/services/rule_deploy_service.py",
+  "old": "        if id(deployment) in failed:\n",
+  "new": "        if id(deployment) in failed and False:\n",
+  "tests": "tests/test_bulk_together.py"
+ },
+ {
+  "name": "L3: the revert sweeper records a refused take-back as done",
+  "file": "app/services/rule_deploy_service.py",
+  "old": "            if exc is not None:\n                deployment.status = \"revert_failed\"",
+  "new": "            if exc is not None and False:\n                deployment.status = \"revert_failed\"",
+  "tests": "tests/test_bulk_together.py"
+ },
+ {
+  "name": "L3: a failed joint apply marks only the first written rule",
+  "file": "app/services/deploy_flow.py",
+  "old": "                    for item in written:\n                        events.put_nowait((\"failed\", item, True, exc))",
+  "new": "                    for item in written[:1]:\n                        events.put_nowait((\"failed\", item, True, exc))",
+  "tests": "tests/test_bulk_together.py"
+ },
+ {
+  "name": "part C: the message about the re-linked copy is lost",
+  "file": "app/services/deploy_flow.py",
+  "old": "                    if event[1].job.note is not None:\n",
+  "new": "                    if event[1].job.note is None:\n",
+  "tests": "tests/test_deploy_parallel_kinds.py -k relinked"
+ },
+ {
+  "name": "part C: a refused position on the hierarchy is not recorded",
+  "file": "app/services/policy_hierarchy_deploy_service.py",
+  "old": "        except OpnsenseAPIError as exc:\n            _not_positioned(deployment, exc)\n\n    # return_exceptions",
+  "new": "        except OpnsenseAPIError as exc:\n            pass\n\n    # return_exceptions",
+  "tests": "tests/test_deploy_parallel_kinds.py -k cannot_position"
+ },
+ {
+  "name": "part C: hierarchy moves are not applied",
+  "file": "app/services/policy_hierarchy_deploy_service.py",
+  "old": "            if await _reorder(host, interface, desired):\n",
+  "new": "            if await _reorder(host, interface, desired) and False:\n",
+  "tests": "tests/test_deploy_parallel_kinds.py -k cannot_position"
+ },
+ {
+  "name": "part C: port forwards go one after the other again",
+  "file": "app/services/port_forward_deploy_service.py",
+  "old": "    async with push_hosts(db, hosts, lambda host: _plan_host(db, rule, host), prefetch) as deployments:\n        await db.flush()",
+  "new": "    deployments = [await _deploy_to_host(db, rule, host) for host in hosts]\n    if True:\n        await db.flush()",
+  "tests": "tests/test_deploy_parallel_kinds.py -k \"same_time and port_forward\""
+ },
+ {
+  "name": "L3: the sum of the changes is not checked",
+  "file": "app/services/bulk_rule_service.py",
+  "old": "        guard = await guard_service.check_rules(db, pairs, fresh=True)\n\n        async def single(rule, host):",
+  "new": "        guard = {\"hosts\": [], \"risk\": \"none\"}\n\n        async def single(rule, host):",
+  "tests": "tests/test_bulk_together.py"
+ }
+]

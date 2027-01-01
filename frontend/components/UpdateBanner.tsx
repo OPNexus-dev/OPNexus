@@ -4,6 +4,7 @@ import { api, VersionCheck } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useCan, usePermitted } from "@/lib/usePermissions";
 import { ArrowUpCircle, X } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 const DISMISSED_KEY = "opnexus-update-dismissed";
@@ -72,9 +73,9 @@ export function UpdateBanner() {
           <p className="font-medium">{t("updateBanner.title", { latest: check.latest, current: check.current })}</p>
           <p className="text-xs">
             {t("updateBanner.how")}{" "}
-            <a href="/settings#opnexus-update" className="font-medium underline">
+            <Link href="/settings/updates" className="font-medium underline">
               {t("updateBanner.settings")}
-            </a>
+            </Link>
             {releaseUrl && (
               <>
                 {" "}

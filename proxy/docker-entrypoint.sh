@@ -25,6 +25,14 @@ for var in OPNEXUS_SITES OPNEXUS_GUI_SITES; do
   fi
 done
 
+# 3. Weiterleitung von http auf https: {host} in der Caddyfile ist ohne Port. Liegt HTTPS außen nicht auf 443 (PROXY_HTTPS_PORT, von Compose als
+#    OPNEXUS_PUBLIC_HTTPS_PORT durchgereicht), gehört der Port in die Zieladresse. Sonst bleibt das Suffix leer.
+case "${OPNEXUS_PUBLIC_HTTPS_PORT:-443}" in
+  443 | *[!0-9]*) OPNEXUS_REDIRECT_PORT_SUFFIX="" ;;
+  *) OPNEXUS_REDIRECT_PORT_SUFFIX=":$OPNEXUS_PUBLIC_HTTPS_PORT" ;;
+esac
+export OPNEXUS_REDIRECT_PORT_SUFFIX
+
 WEB_DIR=${OPNEXUS_WEB_DIR:-/data/opnexus-web}
 CA_DIR=${OPNEXUS_CA_DIR:-/data/caddy/pki/authorities/local}
 WEB_MODE=${OPNEXUS_WEB_CERT:-auto}

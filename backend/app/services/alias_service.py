@@ -4,7 +4,7 @@ rule-edit UI suggests from. Covers user-defined aliases (hosts, networks,
 ports, ...) as well as OPNsense's auto-generated `__<if>_network` aliases
 ("this interface's subnet").
 """
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ErrorCode, api_error
@@ -12,12 +12,12 @@ from app.models.alias import FirewallAlias
 from app.models.alias_deployment import AliasDeployment
 from app.models.host import OpnsenseHost
 from app.schemas.host import AliasOption
-from app.services import opnsense_client
+from app.services import alias_secrets, opnsense_client
 from app.services.deploy_flow import unsettled
 from app.services.opnsense_client import OpnsenseAPIError
 
 
-async def _rows(host: OpnsenseHost) -> list[dict]:
+async def alias_rows(host: OpnsenseHost) -> list[dict]:
     data = await opnsense_client.search_aliases(host)
     return data.get("rows", []) if isinstance(data, dict) else []
 
@@ -28,10 +28,10 @@ async def get_aliases(host: OpnsenseHost) -> list[AliasOption]:
             name=row["name"],
             type=row.get("type", ""),
             description=row.get("description") or "",
-            content=row.get("content") or "",
+            content=alias_secrets.mask_content(row.get("content")),
             enabled=row.get("enabled") in ("1", 1, True),
         )
-        for row in await _rows(host)
+        for row in await alias_rows(host)
         if row.get("name")
     ]
 
@@ -50,7 +50,7 @@ async def check_alias_consistency(hosts: list[OpnsenseHost], value: str) -> dict
     contents: dict[str, str] = {}
     for host in hosts:
         try:
-            rows = await _rows(host)
+            rows = await alias_rows(host)
         except OpnsenseAPIError:
             continue
         match = next((row for row in rows if row.get("name") == value), None)
@@ -64,9 +64,22 @@ def describe_alias_contents(contents: dict[str, str]) -> str:
     messages: OPNsense stores alias content newline-separated, which a plain
     repr() would render as literal "\\n" in the UI."""
     return "; ".join(
-        f"{name}: {', '.join(line.strip() for line in content.splitlines() if line.strip()) or '—'}"
+        f"{name}: {', '.join(line.strip() for line in alias_secrets.mask_content(content).splitlines() if line.strip()) or '—'}"
         for name, content in sorted(contents.items())
     )
+
+
+async def managed_names(db: AsyncSession, host_id) -> set[str]:
+    """Names of the aliases OPNexus deploys to this firewall (central name and the name last written there). A
+    deployment that was taken back or failed ("reverted", "error") counts while OPNexus knows the alias there: the firewall still has it,
+    and the next rollout goes by the recorded content. The same holds for managed rules (routers/guarded_change._managed_rules)."""
+    rows = (await db.execute(
+        select(FirewallAlias.name, AliasDeployment.last_payload)
+        .join(AliasDeployment, AliasDeployment.alias_id == FirewallAlias.id)
+        .where(AliasDeployment.host_id == host_id, or_(AliasDeployment.status.in_(("success", "pending", "revert_failed")),
+                                                       AliasDeployment.opnsense_alias_uuid.is_not(None)))
+    )).all()
+    return {name for central, last in rows for name in (central, (last or {}).get("name")) if name}
 
 
 async def ensure_aliases_settled(db: AsyncSession, hosts: list[OpnsenseHost], values: list[str | None]) -> None:

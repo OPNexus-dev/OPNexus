@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Live test E, finding 7: the areas of the settings page must not fire requests the role may not make (a read_only account got 403s). A section whose right is missing is
+// Live test E, finding 7: the settings pages must not fire requests the role may not make (a read_only account got 403s). A section whose right is missing is
 // not mounted at all; it is the section itself that asks the server, so "not mounted" is "not asked".
 const m = vi.hoisted(() => ({ settings: vi.fn() }));
 const held = vi.hoisted(() => ({ permissions: new Set<string>(), known: true }));
@@ -22,41 +22,37 @@ for (const name of ["TwoFactorSection", "NotificationChannelsSection", "RolesSec
 }
 for (const name of MARKED) vi.doMock(`@/components/${name}`, () => ({ [name]: () => <section data-testid={name} /> }));
 
-let SettingsPage: typeof import("../page").default;
+let SettingsArea: typeof import("@/components/settings/SettingsArea").SettingsArea;
 beforeEach(async () => {
   window.history.replaceState(null, "", "/");
   window.scrollTo = () => {};
   m.settings.mockReset();
   m.settings.mockResolvedValue({ username: "ro", theme: "light", language: "en", setup_done: true, deploy_confirm_window_seconds: 60, session_lifetime_seconds: 3600 });
   held.known = true;
-  SettingsPage = (await import("../page")).default;
+  SettingsArea = (await import("@/components/settings/SettingsArea")).SettingsArea;
 });
 
-describe("the settings areas for an account that may only read", () => {
-  it("mounts no section whose data it may not read", async () => {
+const PAGES: [string, (typeof MARKED)[number]][] = [["sso", "OidcSection"], ["gui-access", "GuiAccessSection"], ["web-certificate", "WebCertificateSection"], ["updates", "OpnexusUpdateSection"], ["ha", "HaSection"]];
+
+describe("the settings pages for an account that may only read", () => {
+  it.each(PAGES)("/settings/%s mounts no section whose data it may not read and says what is locked", async (slug, name) => {
     held.permissions = new Set(["settings.read", "hosts.read"]);
-    for (const hash of ["#access", "#system"]) {
-      window.history.replaceState(null, "", `/${hash}`);
-      const { unmount } = render(<SettingsPage />);
-      await waitFor(() => expect(screen.getByRole("button", { name: hash === "#access" ? "settings.nav.access" : "settings.nav.system" })).toHaveAttribute("aria-current", "page"));
-      for (const name of MARKED) expect(screen.queryByTestId(name)).toBeNull();
-      unmount();
-    }
+    render(<SettingsArea slug={slug} />);
+    expect(await screen.findByRole("note")).toBeInTheDocument();
+    expect(screen.queryByTestId(name)).toBeNull();
   });
 
-  it("shows them to an account that holds the rights, and while the rights are not known on the server side", async () => {
+  it.each(PAGES)("/settings/%s shows the section to an account that holds the right", async (slug, name) => {
     held.permissions = new Set(["settings.view", "system.status", "ha.status"]);
-    window.history.replaceState(null, "", "/#access");
-    const first = render(<SettingsPage />);
-    expect(await screen.findByTestId("OidcSection")).toBeInTheDocument();
-    expect(screen.getByTestId("GuiAccessSection")).toBeInTheDocument();
-    expect(screen.getByTestId("WebCertificateSection")).toBeInTheDocument();
-    first.unmount();
-    window.history.replaceState(null, "", "/#system");
+    render(<SettingsArea slug={slug} />);
+    expect(await screen.findByTestId(name)).toBeInTheDocument();
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it.each(PAGES)("/settings/%s shows it while the rights are not known on the server side", async (slug, name) => {
     held.known = false;
     held.permissions = new Set();
-    render(<SettingsPage />);
-    expect(await screen.findByTestId("OpnexusUpdateSection")).toBeInTheDocument();
-    expect(screen.getByTestId("HaSection")).toBeInTheDocument();
+    render(<SettingsArea slug={slug} />);
+    expect(await screen.findByTestId(name)).toBeInTheDocument();
   });
 });

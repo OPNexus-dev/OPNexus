@@ -9,6 +9,7 @@ from app.database import SessionLocal
 from app.models.host import OpnsenseHost
 from app.services import opnsense_client
 from app.services.rule_analysis import context as ctx_mod
+from tests.test_deploy_parallel import limit
 from tests.test_rule_analysis_api import FW, _mock_fw
 from tests.test_rule_usage_overlap import _rule
 from tests.test_rules import _create_host
@@ -128,8 +129,7 @@ async def test_a_copy_that_was_being_read_while_a_write_ended_is_not_reused(clie
 
 # ── The check that guards a push ─────────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.asyncio
-async def test_every_rule_of_a_bulk_deploy_is_checked_against_a_fresh_reading(client, respx_mock, monkeypatch):
+async def _two_pass_rules(client, respx_mock, monkeypatch):
     _mock_fw(respx_mock)
     _own(monkeypatch)
     respx_mock.post(f"{FW}/api/firewall/filter/addRule").mock(
@@ -140,11 +140,32 @@ async def test_every_rule_of_a_bulk_deploy_is_checked_against_a_fresh_reading(cl
     items = []
     for rule in rules:
         items.append({"rule_id": rule["id"], "preview_token": (await client.get(f"/api/rules/{rule['id']}/preview")).json()["token"]})
+    return host, rules, items
+
+
+@pytest.mark.asyncio
+async def test_a_bulk_deploy_is_judged_on_a_fresh_reading_of_the_firewall(client, respx_mock, monkeypatch):
+    host, rules, items = await _two_pass_rules(client, respx_mock, monkeypatch)
+    ctx_mod.clear_cache()
+    for rule in rules:
+        assert (await client.get(f"/api/rules/{rule['id']}/management-check")).status_code == 200      # warms the copy
+    before, read_before_the_write = _searches(respx_mock), []
+    add = respx_mock.post(f"{FW}/api/firewall/filter/addRule")
+    add.mock(side_effect=lambda r: read_before_the_write.append(_searches(respx_mock)) or httpx.Response(200, json={"result": "saved", "uuid": f"u-{len(read_before_the_write)}"}))
+    resp = await client.post("/api/rules/bulk/deploy", json={"items": items})
+    assert resp.status_code == 200 and resp.json()["deployed"] == 2, resp.text
+    assert read_before_the_write[0] > before                 # read again for the check, the copy was not enough
+
+
+@pytest.mark.asyncio
+async def test_rule_after_rule_every_rule_is_checked_against_a_fresh_reading(client, respx_mock, monkeypatch):
+    limit(monkeypatch, 1)
+    _host, _rules, items = await _two_pass_rules(client, respx_mock, monkeypatch)
     ctx_mod.clear_cache()
     before = _searches(respx_mock)
     resp = await client.post("/api/rules/bulk/deploy", json={"items": items})
     assert resp.status_code == 200 and resp.json()["deployed"] == 2, resp.text
-    assert _searches(respx_mock) - before >= 2              # one reading per rule, not one for both
+    assert _searches(respx_mock) - before >= 2               # one reading per rule, not one for both
 
 
 @pytest.mark.asyncio

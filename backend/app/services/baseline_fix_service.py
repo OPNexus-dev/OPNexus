@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException
@@ -39,6 +40,7 @@ from app.services import (backup_store, baseline_compare, baseline_drift_service
                           checked_deploy)
 from app.services.backup_diff_service import InvalidConfig
 from app.services.deploy_flow import ReassertRefused
+from app.services.policy_service import policy_lock
 
 REASSERT, NONE = "reassert", "none"
 MAX_ACTIONS = 50                       # objects in one fix (the preview reads the firewall once per object)
@@ -184,12 +186,12 @@ async def _judge(db: AsyncSession, host: OpnsenseHost, kind: str, ident: str, ro
         return refuse("baseline_not_translatable")
     sent = baseline_map.clean_payload(deployment.last_payload)
     try:
-        equal = baseline_map.payload_of(kind, values) == sent
+        equal = baseline_map.aligned(kind, baseline_map.payload_of(kind, values), sent) == sent
     except (TypeError, ValueError):
         equal = False
     if not equal:
         return refuse("central_differs")
-    managed = baseline_map.flat_keys(sent)
+    managed = baseline_map.managed_keys(kind, sent)
     ok = [r for r in rows if r["_rest"] in managed or baseline_map.is_bookkeeping(r["_rest"])]
     for row in rows:
         if row not in ok:
@@ -316,7 +318,7 @@ async def preview(db: AsyncSession, host: OpnsenseHost, action_ids: list[str], p
             live = await baseline_live.live_payload(action["kind"], host, action["ident"])
             deployment = await _deployment(db, baseline_map.SPECS[action["kind"]], host.id, action["ident"])
             desired = baseline_map.clean_payload(deployment.last_payload or {}) if deployment is not None else {}
-            item["fields"] = _differences(live, desired)
+            item["fields"] = _differences(baseline_map.aligned(action["kind"], live, desired), desired)
             seen.append([action_id, live])
             await checked_deploy.reassert_checked(db, action["kind"], uuid.UUID(action["object_id"]), host, acknowledge=False, dry_run=True)
         except (HTTPException, ReassertRefused) as exc:
@@ -336,7 +338,6 @@ AUDIT_KIND, AUDIT_ACTION = "backup", "baseline.fix"
 
 
 def _now():
-    from datetime import datetime, timezone
     return datetime.now(timezone.utc)
 
 
@@ -369,6 +370,7 @@ async def execute(db: AsyncSession, host: OpnsenseHost, action_ids: list[str], p
             failed = {"id": action_id, "title": action["title"], **_problem(exc)}
             break
         results.append({"id": action_id, "kind": action["kind"], "title": action["title"], "deployment_id": str(done.deployment.id), "status": done.deployment.status,
+                        "deployed_at": done.deployment.deployed_at.isoformat() if done.deployment.deployed_at else None,     # which write of the row this is (``confirm``)
                         "written": done.written, "revert_deadline": done.deployment.revert_deadline.isoformat() if done.deployment.revert_deadline else None})
     if failed is not None and not results:
         raise api_error(409, ErrorCode(failed["code"]), **failed["params"])
@@ -376,7 +378,8 @@ async def execute(db: AsyncSession, host: OpnsenseHost, action_ids: list[str], p
     await audit_service.persist(
         kind=AUDIT_KIND, action=AUDIT_ACTION, status="ok" if failed is None else "partial", entity_id=fix_id, host_id=str(host.id), host_name=host.name,
         details={"fix_id": fix_id, "acknowledged": bool(acknowledge), "requested": len(set(action_ids)),
-                 "actions": [{"kind": r["kind"], "deployment_id": r["deployment_id"], "status": r["status"], "written": r["written"]} for r in results],
+                 "actions": [{"kind": r["kind"], "deployment_id": r["deployment_id"], "status": r["status"], "written": r["written"],
+                              "deployed_at": r["deployed_at"]} for r in results],
                  "failed": failed["code"] if failed else None})
     deadlines = [r["revert_deadline"] for r in results if r["revert_deadline"]]
     return {"fix_id": fix_id, "status": "ok" if failed is None else "partial", "results": results, "failed": failed,
@@ -385,21 +388,27 @@ async def execute(db: AsyncSession, host: OpnsenseHost, action_ids: list[str], p
 
 async def confirm(db: AsyncSession, host: OpnsenseHost, fix_id: str) -> dict:
     """Keeps what a fix wrote: the deployments of that fix that are still ``pending`` and inside their window become ``success``. Looks only at the
-    deployments the audit entry of this fix names, on this firewall."""
+    deployments the audit entry of this fix names, on this firewall, and only those not rolled out again since (a later rollout of the same object
+    is confirmed by its own button)."""
     from app.models.audit import AuditEvent
+    await policy_lock(db)          # first, before any row lock: a rollout that is writing finishes before the rows are judged
     event = await db.scalar(select(AuditEvent).where(AuditEvent.kind == AUDIT_KIND, AuditEvent.action == AUDIT_ACTION, AuditEvent.entity_id == fix_id,
                                                       AuditEvent.host_id == str(host.id), AuditEvent.status.in_(("ok", "partial"))).limit(1))
     if event is None:
         raise api_error(404, ErrorCode.BASELINE_FIX_NOT_FOUND)
-    named: dict[str, set[str]] = {}
+    named: dict[str, dict[str, str | None]] = {}
     for item in (event.details or {}).get("actions", []):
-        named.setdefault(item["kind"], set()).add(item["deployment_id"])
+        named.setdefault(item["kind"], {})[item["deployment_id"]] = item.get("deployed_at")
     confirmed = 0
     for kind, ids in named.items():
         model = baseline_map.SPECS[kind].deployment
         rows = (await db.scalars(select(model).where(model.id.in_([uuid.UUID(i) for i in ids]), model.host_id == host.id, model.status == "pending",
                                                      model.revert_deadline > _now()).with_for_update())).all()
         for row in rows:
+            written = ids[str(row.id)]
+            # An entry from before the time was recorded: anything deployed after the entry was written is a later rollout.
+            if row.deployed_at != datetime.fromisoformat(written) if written else row.deployed_at > event.created_at:
+                continue
             row.status, row.revert_deadline = "success", None
             confirmed += 1
     await db.commit()

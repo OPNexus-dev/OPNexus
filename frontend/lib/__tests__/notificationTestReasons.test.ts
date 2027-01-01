@@ -41,7 +41,7 @@ describe("the limit of the notification test (RV2)", () => {
 
 describe("the sentences of the late review (RV16)", () => {
   it("name what to type again for the new target, in both languages", () => {
-    for (const kind of ["smtp", "webhook", "oidc", "s3", "channel", "other"]) {
+    for (const kind of ["smtp", "webhook", "oidc", "s3", "channel", "host", "other"]) {
       expect(message("en", "SECRET_NEEDED_FOR_NEW_TARGET", { kind }), kind).toMatch(/again .*Nothing was saved/);
       expect(message("de", "SECRET_NEEDED_FOR_NEW_TARGET", { kind }), kind).toMatch(/erneut ein.*Es wurde nichts gespeichert/);
     }

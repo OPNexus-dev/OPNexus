@@ -8,6 +8,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { api, AliasOption, Host } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
 import { groupHostsByCluster } from "@/lib/clusters";
+import { aliasContentKey } from "@/lib/aliasContent";
 import { Button } from "@/components/ui/Button";
 import { Network, RefreshCw, X } from "lucide-react";
 import { SoloHosts } from "@/components/SoloHosts";
@@ -16,6 +17,7 @@ import { useEffect, useState } from "react";
 // Unlike rules, aliases have a natural cross-host identity: their name.
 // So drift here means either "missing on some hosts" or "same name,
 // different content" — both computed directly by name, no fingerprinting.
+// The same entries in another order are the same content (aliasContent.ts).
 interface AliasRow {
   name: string;
   type: string;
@@ -56,7 +58,7 @@ async function computeClusterDrift(clusterHosts: Host[]): Promise<Omit<ClusterSt
 
   const rows = Array.from(byName.values())
     .map((row) => {
-      const contents = new Set(Array.from(row.byHost.values()).map((a) => a.content));
+      const contents = new Set(Array.from(row.byHost.values()).map((a) => aliasContentKey(a.content)));
       const drifted = row.byHost.size < reachable.length || contents.size > 1;
       return { ...row, drifted };
     })

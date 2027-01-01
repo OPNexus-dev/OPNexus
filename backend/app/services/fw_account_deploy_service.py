@@ -360,7 +360,7 @@ async def _record_take_over(db: AsyncSession, adapter: Adapter, obj, host: Opnse
     row._skip_audit = True
     await db.flush()
     row._skip_audit = False
-    await audit_service.persist(kind=adapter.kind, action="adopt", status="accepted", entity_id=str(obj.id), entity_name=adapter.name(obj),
+    await audit_service.persist_planned(db, kind=adapter.kind, action="adopt", status="accepted", entity_id=str(obj.id), entity_name=adapter.name(obj),
                                 host_id=str(host.id), host_name=host.name, details={"remote_uuid": check.row["uuid"]})
     return row
 
@@ -410,6 +410,7 @@ async def _write_to_host(db: AsyncSession, adapter: Adapter, obj, host: Opnsense
         return new_uuid
 
     created = existing is None
+    await audit_service.planned_written(db)      # the push commits the take-over recorded above
     make = lambda **fields: adapter.dep_model(**{adapter.fk: obj.id}, host_id=host.id, ensure=obj.ensure, guard_before=check.guard_before, **fields)  # noqa: E731
     dep = await push_to_host(db, existing=existing, uuid_attr=adapter.uuid_attr, make=make, prior_uuid=prior_uuid, prior_live_payload=prior_live_payload,
                              payload=payload, write=write, apply=_noop)
@@ -437,11 +438,16 @@ async def deploy(db: AsyncSession, obj, hosts: list[OpnsenseHost], *, acknowledg
         ctx["comment"] = comment
     names = {h.name for h in effective_hosts(obj) if h.enabled}
     out = []
-    for host in hosts:
-        fresh = await check_host(db, adapter, obj, host, target_names=names)           # right before the write: a firewall that changed since is seen
-        refuse_blocks([fresh])
-        out.append(await _write_to_host(db, adapter, obj, host, fresh))
-    await db.commit()
+    audit_service.planning_starts(db)
+    try:
+        for host in hosts:
+            fresh = await check_host(db, adapter, obj, host, target_names=names)           # right before the write: a firewall that changed since is seen
+            refuse_blocks([fresh])
+            out.append(await _write_to_host(db, adapter, obj, host, fresh))
+        await audit_service.planned_written(db)
+        await db.commit()
+    finally:
+        audit_service.planning_ends(db)
     return [d for d in out if d is not None]
 
 

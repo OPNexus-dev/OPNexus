@@ -16,9 +16,11 @@ import { DnsPanel } from "@/components/network/DnsPanel";
 import { useReadyNetwork } from "@/components/network/NetworkContext";
 import { Empty, TableProps, dash, objectActions } from "@/components/network/shared";
 import { HostNetwork, NetworkKind } from "@/lib/api";
+import { addressSortValue } from "@/lib/sortKeys";
 import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { Plus } from "lucide-react";
 import { useParams } from "next/navigation";
+import { useState } from "react";
 
 type Section = "interfaces" | "vlans" | "vips" | "gateways" | "routes" | "dns" | "dhcp" | "devices" | "compare";
 
@@ -43,6 +45,11 @@ function statusTone(status: string): BadgeTone {
   if (s === "down" || s === "offline") return "danger";
   return "neutral";
 }
+
+const HIDE_UNASSIGNED_KEY = "opnexus-network-hide-unassigned";
+
+/** A number column: the firewall delivers numbers as text; an empty one sorts last. */
+const numberValue = (v: string | null) => (v === null || v === "" || Number.isNaN(Number(v)) ? null : Number(v));
 
 export default function NetworkPage() {
   // The path picks the section (the sub-navigation of the menu links to /network/<section>).
@@ -106,17 +113,33 @@ function SectionPage({ section }: { section: Section }) {
 function InterfacesTable({ network, onChange, readOnly }: TableProps) {
   const { t } = useLanguage();
   type Row = HostNetwork["interfaces"][number];
+  // Only rendered once the inventory has arrived, so never on the server: the stored choice can be read right away.
+  const [hide, setHide] = useState(() => {
+    try { return localStorage.getItem(HIDE_UNASSIGNED_KEY) === "1"; } catch { return false; }
+  });
   if (network.interfaces.length === 0) return <Empty text={t("network.empty")} />;
   const edit = objectActions("interface", onChange, readOnly, t);
+  // Unassigned = OPNsense gives the device no identifier (its overview calls it "Unassigned Interface"). A disabled but assigned interface keeps its
+  // identifier and stays. `assigned` is not used here: it needs the assignment API, which older firewalls lack, and it does not list the loopback.
+  // The interface OPNexus reaches the firewall on is never hidden, assigned or not.
+  const unassigned = network.interfaces.filter((i) => !i.identifier && !i.is_management);
+  const rows = hide ? network.interfaces.filter((i) => !unassigned.includes(i)) : network.interfaces;
+  const toggle = (value: boolean) => {
+    setHide(value);
+    try { localStorage.setItem(HIDE_UNASSIGNED_KEY, value ? "1" : "0"); } catch { /* storage may be blocked */ }
+  };
+  const nameOf = (i: Row) => (i.identifier ? `${i.description || i.identifier} (${i.identifier})` : null);
   const columns: Column<Row>[] = [
     {
-      key: "device", header: t("network.col.device"), priority: "primary", isTitle: true, mono: true,
+      key: "device", header: t("network.col.device"), priority: "primary", isTitle: true, mono: true, sortable: true, sortValue: (i) => i.device,
       cell: (i) => (<>{i.device}{i.is_management && <Badge tone="warning" className="ml-2">{t("network.management")}</Badge>}</>),
     },
-    { key: "status", header: t("network.col.status"), priority: "primary", cell: (i) => <Badge tone={statusTone(i.status)}>{i.status}</Badge> },
-    { key: "name", header: t("network.col.name"), priority: "high", cell: (i) => (i.identifier ? `${i.description || i.identifier} (${i.identifier})` : <span className="text-slate-400">{t("network.unassigned")}</span>) },
+    { key: "status", header: t("network.col.status"), priority: "primary", sortable: true, sortValue: (i) => i.status, cell: (i) => <Badge tone={statusTone(i.status)}>{i.status}</Badge> },
+    { key: "name", header: t("network.col.name"), priority: "high", sortable: true, sortValue: nameOf, cell: (i) => nameOf(i) ?? <span className="text-slate-400">{t("network.unassigned")}</span> },
     {
-      key: "addresses", header: t("network.col.addresses"), priority: "medium", mono: true,
+      key: "addresses", header: t("network.col.addresses"), priority: "medium", mono: true, sortable: true,
+      // By the first address that is not link-local (every interface has an fe80:: one, which says nothing).
+      sortValue: (i) => addressSortValue((i.addresses.find((a) => !a.address.toLowerCase().startsWith("fe80:")) ?? i.addresses[0])?.address),
       cell: (i) => i.addresses.length === 0 ? dash : i.addresses.map((a) => (
         <div key={a.address + (a.vhid ?? "")}>
           {a.address}
@@ -124,14 +147,26 @@ function InterfacesTable({ network, onChange, readOnly }: TableProps) {
         </div>
       )),
     },
-    { key: "type", header: t("network.col.type"), priority: "medium", cell: (i) => [i.ipv4_type, i.ipv6_type].filter(Boolean).join(" / ") || dash },
-    { key: "vlan", header: t("network.col.vlan"), priority: "low", cell: (i) => (i.vlan_tag ? `${i.vlan_tag} (${i.vlan_parent ?? "?"})` : dash) },
+    { key: "type", header: t("network.col.type"), priority: "medium", sortable: true, sortValue: (i) => [i.ipv4_type, i.ipv6_type].filter(Boolean).join(" / ") || null, cell: (i) => [i.ipv4_type, i.ipv6_type].filter(Boolean).join(" / ") || dash },
+    { key: "vlan", header: t("network.col.vlan"), priority: "low", sortable: true, sortValue: (i) => numberValue(i.vlan_tag), cell: (i) => (i.vlan_tag ? `${i.vlan_tag} (${i.vlan_parent ?? "?"})` : dash) },
   ];
   return (
-    <DataTable
-      bare label={t("nav.items.network-interfaces")} rows={network.interfaces} rowKey={(i) => i.device} columns={columns}
-      actions={network.can_configure_interfaces ? (i) => (i.assigned && i.identifier ? edit(i.identifier) : []) : undefined}
-    />
+    <>
+      {unassigned.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-slate-200 px-4 py-2 text-sm text-slate-600">
+          <label className="flex min-h-8 items-center gap-2 [@media(pointer:coarse)]:min-h-11">
+            <input type="checkbox" className="h-4 w-4 shrink-0 [@media(pointer:coarse)]:h-5 [@media(pointer:coarse)]:w-5" checked={hide} onChange={(e) => toggle(e.target.checked)} />
+            {t("network.hideUnassigned")}
+          </label>
+          <span role="status">{hide ? t("network.hiddenCount", { count: unassigned.length }) : ""}</span>
+        </div>
+      )}
+      <DataTable
+        bare label={t("nav.items.network-interfaces")} rows={rows} rowKey={(i) => i.device} columns={columns}
+        empty={<Empty text={t("network.empty")} />}
+        actions={network.can_configure_interfaces ? (i) => (i.assigned && i.identifier ? edit(i.identifier) : []) : undefined}
+      />
+    </>
   );
 }
 
@@ -141,11 +176,11 @@ function VlansTable({ network, onChange, readOnly }: TableProps) {
   if (network.vlans.length === 0) return <Empty text={t("network.empty")} />;
   const edit = objectActions("vlan", onChange, readOnly, t);
   const columns: Column<Row>[] = [
-    { key: "device", header: t("network.col.device"), priority: "primary", isTitle: true, mono: true, cell: (v) => v.device ?? dash },
-    { key: "tag", header: t("network.col.tag"), priority: "primary", tabular: true, cell: (v) => v.tag },
-    { key: "parent", header: t("network.col.parent"), priority: "high", mono: true, cell: (v) => v.parent },
-    { key: "pcp", header: t("network.col.pcp"), priority: "medium", cell: (v) => v.pcp ?? dash },
-    { key: "description", header: t("common.description"), priority: "medium", cell: (v) => v.description || dash },
+    { key: "device", header: t("network.col.device"), priority: "primary", isTitle: true, mono: true, sortable: true, sortValue: (v) => v.device, cell: (v) => v.device ?? dash },
+    { key: "tag", header: t("network.col.tag"), priority: "primary", tabular: true, sortable: true, sortValue: (v) => numberValue(v.tag), cell: (v) => v.tag },
+    { key: "parent", header: t("network.col.parent"), priority: "high", mono: true, sortable: true, sortValue: (v) => v.parent, cell: (v) => v.parent },
+    { key: "pcp", header: t("network.col.pcp"), priority: "medium", sortable: true, sortValue: (v) => numberValue(v.pcp), cell: (v) => v.pcp ?? dash },
+    { key: "description", header: t("common.description"), priority: "medium", sortable: true, sortValue: (v) => v.description || null, cell: (v) => v.description || dash },
   ];
   return <DataTable bare label={t("nav.items.network-vlans")} rows={network.vlans} rowKey={(v) => v.uuid} columns={columns} actions={(v) => edit(v.uuid)} />;
 }
@@ -156,12 +191,12 @@ function VipsTable({ network, onChange, readOnly }: TableProps) {
   if (network.vips.length === 0) return <Empty text={t("network.empty")} />;
   const edit = objectActions("vip", onChange, readOnly, t);
   const columns: Column<Row>[] = [
-    { key: "address", header: t("network.col.address"), priority: "primary", isTitle: true, mono: true, cell: (v) => v.address },
-    { key: "mode", header: t("network.col.mode"), priority: "primary", cell: (v) => v.mode.toUpperCase() },
-    { key: "interface", header: t("network.col.interface"), priority: "high", cell: (v) => v.interface_label },
-    { key: "vhid", header: "VHID", priority: "medium", tabular: true, cell: (v) => v.vhid ?? dash },
-    { key: "advskew", header: t("network.col.advskew"), priority: "medium", tabular: true, cell: (v) => v.advskew ?? dash },
-    { key: "description", header: t("common.description"), priority: "medium", cell: (v) => v.description || dash },
+    { key: "address", header: t("network.col.address"), priority: "primary", isTitle: true, mono: true, sortable: true, sortValue: (v) => addressSortValue(v.address), cell: (v) => v.address },
+    { key: "mode", header: t("network.col.mode"), priority: "primary", sortable: true, sortValue: (v) => v.mode, cell: (v) => v.mode.toUpperCase() },
+    { key: "interface", header: t("network.col.interface"), priority: "high", sortable: true, sortValue: (v) => v.interface_label || null, cell: (v) => v.interface_label },
+    { key: "vhid", header: "VHID", priority: "medium", tabular: true, sortable: true, sortValue: (v) => numberValue(v.vhid), cell: (v) => v.vhid ?? dash },
+    { key: "advskew", header: t("network.col.advskew"), priority: "medium", tabular: true, sortable: true, sortValue: (v) => numberValue(v.advskew), cell: (v) => v.advskew ?? dash },
+    { key: "description", header: t("common.description"), priority: "medium", sortable: true, sortValue: (v) => v.description || null, cell: (v) => v.description || dash },
   ];
   return <DataTable bare label={t("nav.items.network-vips")} rows={network.vips} rowKey={(v) => v.uuid} columns={columns} actions={(v) => edit(v.uuid)} />;
 }
@@ -173,7 +208,7 @@ function GatewaysTable({ network, onChange, readOnly }: TableProps) {
   const edit = objectActions("gateway", onChange, readOnly, t);
   const columns: Column<Row>[] = [
     {
-      key: "name", header: t("network.col.name"), priority: "primary", isTitle: true,
+      key: "name", header: t("network.col.name"), priority: "primary", isTitle: true, sortable: true, sortValue: (g) => g.name,
       cell: (g) => (
         <>
           {g.name}
@@ -182,10 +217,10 @@ function GatewaysTable({ network, onChange, readOnly }: TableProps) {
         </>
       ),
     },
-    { key: "status", header: t("network.col.status"), priority: "primary", cell: (g) => <Badge tone={statusTone(g.status)}>{g.status || dash}</Badge> },
-    { key: "interface", header: t("network.col.interface"), priority: "high", cell: (g) => g.interface_label },
-    { key: "address", header: t("network.col.address"), priority: "high", mono: true, cell: (g) => g.address || dash },
-    { key: "priority", header: t("network.col.priority"), priority: "medium", tabular: true, cell: (g) => g.priority ?? dash },
+    { key: "status", header: t("network.col.status"), priority: "primary", sortable: true, sortValue: (g) => g.status || null, cell: (g) => <Badge tone={statusTone(g.status)}>{g.status || dash}</Badge> },
+    { key: "interface", header: t("network.col.interface"), priority: "high", sortable: true, sortValue: (g) => g.interface_label || null, cell: (g) => g.interface_label },
+    { key: "address", header: t("network.col.address"), priority: "high", mono: true, sortable: true, sortValue: (g) => addressSortValue(g.address), cell: (g) => g.address || dash },
+    { key: "priority", header: t("network.col.priority"), priority: "medium", tabular: true, sortable: true, sortValue: (g) => numberValue(g.priority), cell: (g) => g.priority ?? dash },
   ];
   return <DataTable bare label={t("nav.items.network-gateways")} rows={network.gateways} rowKey={(g) => g.uuid} columns={columns} actions={(g) => edit(g.uuid)} />;
 }
@@ -196,10 +231,10 @@ function RoutesTable({ network, onChange, readOnly }: TableProps) {
   if (network.routes.length === 0) return <Empty text={t("network.empty")} />;
   const edit = objectActions("route", onChange, readOnly, t);
   const columns: Column<Row>[] = [
-    { key: "network", header: t("network.col.network"), priority: "primary", isTitle: true, mono: true, cell: (r) => r.network },
-    { key: "status", header: t("network.col.status"), priority: "primary", cell: (r) => <Badge tone={r.disabled ? "neutral" : "success"}>{r.disabled ? t("common.statusDisabled") : t("network.active")}</Badge> },
-    { key: "gateway", header: t("network.col.gateway"), priority: "high", cell: (r) => r.gateway },
-    { key: "description", header: t("common.description"), priority: "medium", cell: (r) => r.description || dash },
+    { key: "network", header: t("network.col.network"), priority: "primary", isTitle: true, mono: true, sortable: true, sortValue: (r) => addressSortValue(r.network), cell: (r) => r.network },
+    { key: "status", header: t("network.col.status"), priority: "primary", sortable: true, sortValue: (r) => (r.disabled ? t("common.statusDisabled") : t("network.active")), cell: (r) => <Badge tone={r.disabled ? "neutral" : "success"}>{r.disabled ? t("common.statusDisabled") : t("network.active")}</Badge> },
+    { key: "gateway", header: t("network.col.gateway"), priority: "high", sortable: true, sortValue: (r) => addressSortValue(r.gateway), cell: (r) => r.gateway },
+    { key: "description", header: t("common.description"), priority: "medium", sortable: true, sortValue: (r) => r.description || null, cell: (r) => r.description || dash },
   ];
   return <DataTable bare label={t("nav.items.network-routes")} rows={network.routes} rowKey={(r) => r.uuid} columns={columns} actions={(r) => edit(r.uuid)} />;
 }

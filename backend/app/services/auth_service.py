@@ -15,7 +15,9 @@ Design notes
   solely in the client's httpOnly cookie. A DB leak therefore cannot be
   turned into a valid session.
 * Login attempts are rate-limited per (ip, username) with a temporary
-  lockout to blunt online brute-force / credential-stuffing.
+  lockout to blunt online brute-force / credential-stuffing. An attempt is
+  reserved before it is checked, so parallel requests share one budget;
+  wrong second-factor codes are also counted per account.
 * Unknown usernames still trigger a dummy verify so response timing does
   not reveal whether the account exists.
 """
@@ -30,13 +32,14 @@ from datetime import datetime, timedelta, timezone
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import runtime_settings
 from app.config import settings
 from app.errors import ErrorCode, api_error
 from app.models.user import AdminUser, Session
+from app.services import totp_service
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +114,35 @@ class _AttemptRecord:
     locked_until: float = 0.0
 
 
+class _Attempt:
+    """One reserved attempt. Use it as ``with throttle.reserve(...) as attempt:`` and call ``fail()`` or ``succeed()``
+    once the outcome is known; whatever else ends the block (an error, a cancelled request, an outcome that is no
+    failure such as "code missing") gives the place back uncounted."""
+
+    def __init__(self, owner: "_LoginThrottle", ip: str, username: str) -> None:
+        self._owner, self._ip, self._username = owner, ip, username
+        self._open = True
+
+    def release(self) -> None:
+        if self._open:
+            self._open = False
+            self._owner._release(self._ip, self._username)
+
+    def fail(self) -> None:
+        self.release()
+        self._owner.record_failure(self._ip, self._username)
+
+    def succeed(self) -> None:
+        self.release()
+        self._owner.reset(self._ip, self._username)
+
+    def __enter__(self) -> "_Attempt":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.release()
+
+
 class _LoginThrottle:
     """Failed-attempt limiter with two independent buckets per window:
 
@@ -118,6 +150,11 @@ class _LoginThrottle:
     * ``ip`` — spraying across many usernames from one source
 
     A login is blocked while *either* bucket is locked out.
+
+    ``reserve`` takes a place in both buckets before the credentials are
+    checked. Places in use count towards the limit but never start a lockout;
+    only ``record_failure`` does. There is no ``await`` between looking and
+    reserving, which makes it atomic within the one backend process.
 
     All state is bounded: records whose window and lockout have both passed
     are dropped, and a hard cap evicts the least recently active entries, so
@@ -128,9 +165,13 @@ class _LoginThrottle:
     MAX_COUNTERS = 5_000
     COUNTER_TTL_SECONDS = 24 * 3600
     _PURGE_EVERY_SECONDS = 30.0
+    RETRY_IN_FLIGHT_SECONDS = 2   # told to a caller who is only refused because other attempts are still being checked
 
     def __init__(self) -> None:
         self._records: dict[str, _AttemptRecord] = {}
+        # Attempts being checked right now, per bucket key (kept apart from the records: purging or resetting those must
+        # not lose a place in use). Bounded by the number of open requests; a key goes away with its last attempt.
+        self._in_flight: dict[str, int] = {}
         # Total failures per username since their last successful login —
         # informational only (shown to the user after login), separate from
         # the rolling lockout windows above: username -> (count, last_failure).
@@ -198,6 +239,36 @@ class _LoginThrottle:
             self._retry_after_key(self._ip_key(ip)),
         )
 
+    def _full(self, key: str, max_attempts: int) -> bool:
+        running = self._in_flight.get(key, 0)
+        if not running:
+            return False     # not locked out and nothing else running: one attempt is always possible
+        now, window = time.monotonic(), runtime_settings.value("login_window_seconds")
+        rec = self._records.get(key)
+        failures = sum(1 for t in rec.failures if now - t < window) if rec else 0
+        return failures + running >= max_attempts
+
+    def reserve(self, ip: str, username: str) -> _Attempt:
+        """Take a place for one attempt, or answer 429 (locked out, or the budget is used up by attempts still running)."""
+        wait = self.retry_after(ip, username)
+        user_key, ip_key = self._user_key(ip, username), self._ip_key(ip)
+        if wait == 0 and (self._full(user_key, runtime_settings.value("login_max_attempts"))
+                          or self._full(ip_key, runtime_settings.value("login_ip_max_attempts"))):
+            wait = self.RETRY_IN_FLIGHT_SECONDS
+        if wait > 0:
+            raise api_error(429, ErrorCode.TOO_MANY_LOGIN_ATTEMPTS, wait=wait)
+        for key in (user_key, ip_key):
+            self._in_flight[key] = self._in_flight.get(key, 0) + 1
+        return _Attempt(self, ip, username)
+
+    def _release(self, ip: str, username: str) -> None:
+        for key in (self._user_key(ip, username), self._ip_key(ip)):
+            left = self._in_flight.get(key, 0) - 1
+            if left > 0:
+                self._in_flight[key] = left
+            else:
+                self._in_flight.pop(key, None)
+
     def record_failure(self, ip: str, username: str) -> None:
         self._purge(time.monotonic())
         self._record_key(self._user_key(ip, username), runtime_settings.value("login_max_attempts"))
@@ -221,6 +292,98 @@ throttle = _LoginThrottle()
 # username), so repeating the request from a stolen session cannot be used to
 # guess the password or a second-factor code without limit.
 account_throttle = _LoginThrottle()
+# Wrong second-factor codes at the sign-in, per ACCOUNT whatever address they come from. Only reached with the right
+# password, so somebody who does not know it cannot use this to keep the owner out. Kept apart from account_throttle,
+# whose per-account total would otherwise let failed sign-ins block the security pages of the signed-in owner.
+code_throttle = _LoginThrottle()
+LOGIN_CODE = "login-code"
+
+
+def code_budget(user: AdminUser) -> str:
+    """Whose wrong codes are counted together: the account with its current password and authenticator. A reset of either one,
+    in the web interface or by a command on the server (another process), therefore starts with a fresh budget."""
+    current = f"{user.password_hash}|{totp_service.read_secret(user.id) or ''}"
+    return f"{user.id}:{hashlib.sha256(current.encode()).hexdigest()[:16]}"
+
+
+# ── Idle timeout and mandatory second factor (both optional, off by default) ──
+
+ACTIVITY_HEADER = "x-opnexus-activity"       # sent by the web interface after user input; pages poll, so a plain request is no activity
+IDLE_HEADER = "X-OPNexus-Idle-Timeout"       # tells the web interface that the idle timeout is on (seconds)
+IDLE_WRITE_EVERY = timedelta(seconds=60)     # sessions.last_used_at is written at most this often
+# What the stored time may lag behind the last input: IDLE_WRITE_EVERY plus the delay until it is reported (web interface 20 s,
+# GUI gateway 30 s). A session ends after the timeout without input, at the latest this much later - never earlier.
+IDLE_GRACE = timedelta(seconds=120)
+IDLE_MINIMUM = timedelta(minutes=5)          # also for a value that did not go through the web interface's own check
+
+
+def idle_timeout(seconds: int | None = None) -> timedelta | None:
+    """The idle timeout in effect (or the one ``seconds`` stands for); None = off."""
+    if seconds is None:
+        seconds = runtime_settings.value("session_idle_timeout_minutes")
+    return max(timedelta(seconds=seconds), IDLE_MINIMUM) if seconds > 0 else None
+
+
+def session_live(session: Session, now: datetime | None = None) -> bool:
+    """Not expired and, with the idle timeout on, used recently enough. Every place that accepts a session asks this."""
+    now = now or _now()
+    if session.expires_at <= now:
+        return False
+    idle = idle_timeout()
+    return idle is None or now - (session.last_used_at or session.created_at) <= idle + IDLE_GRACE
+
+
+def counts_as_activity(request) -> bool:
+    """A writing request, or any request the web interface marked as following user input."""
+    return request.method in ("POST", "PUT", "PATCH", "DELETE") or request.headers.get(ACTIVITY_HEADER) == "1"
+
+
+async def touch_session(db: AsyncSession, token_hash: str) -> None:
+    """Record activity of a session that was just found to be live. Writes (and commits) at most once a minute; with the idle
+    timeout off nothing is written at all."""
+    if idle_timeout() is None:
+        return
+    now = _now()
+    result = await db.execute(update(Session).where(
+        Session.token_hash == token_hash, or_(Session.last_used_at.is_(None), Session.last_used_at < now - IDLE_WRITE_EVERY)
+    ).values(last_used_at=now).execution_options(synchronize_session=False))
+    if result.rowcount:
+        await db.commit()
+
+
+def _ran_idle(idle: timedelta, now: datetime):
+    """The rows session_live refuses for idling, as a condition for the database."""
+    return func.coalesce(Session.last_used_at, Session.created_at) < now - idle - IDLE_GRACE
+
+
+async def end_idle_session(db: AsyncSession, token_hash: str) -> None:
+    """Remove a session that was refused for idling, so that an older version (which knows no idle timeout) cannot revive it after a
+    rollback. The condition is checked again by the delete: activity recorded meanwhile keeps the row."""
+    idle = idle_timeout()
+    if idle is None:
+        return
+    result = await db.execute(delete(Session).where(Session.token_hash == token_hash, _ran_idle(idle, _now()))
+                              .execution_options(synchronize_session=False))
+    if result.rowcount:
+        await db.commit()
+
+
+async def apply_idle_timeout_change(db: AsyncSession, old_seconds: int, new_seconds: int) -> None:
+    """Belongs to the transaction that saves the setting (no commit here). Switched on: open sessions start counting now.
+    Changed or switched off: sessions that had already run out under the old value are removed first, so that none comes back."""
+    old, new = idle_timeout(old_seconds), idle_timeout(new_seconds)
+    if old == new:
+        return
+    now = _now()
+    if old is not None:
+        await db.execute(delete(Session).where(_ran_idle(old, now)).execution_options(synchronize_session=False))
+    else:
+        await db.execute(update(Session).values(last_used_at=now).execution_options(synchronize_session=False))
+
+
+def second_factor_missing(user: AdminUser) -> bool:
+    """A local account without a second factor while it is mandatory. Single sign-on accounts are the provider's business."""
+    return bool(runtime_settings.value("require_second_factor")) and user.auth_source == "local" and not user.totp_enabled
 
 
 # ── Sessions ───────────────────────────────────────────────────────────
@@ -276,18 +439,28 @@ async def create_session(
         ip_address=ip_address,
     )
     db.add(session)
-    await db.execute(delete(Session).where(Session.user_id == user_id, Session.expires_at < _now()))
+    stale = Session.expires_at < _now()
+    idle = idle_timeout()
+    if idle is not None:
+        stale = or_(stale, _ran_idle(idle, _now()))
+    await db.execute(delete(Session).where(Session.user_id == user_id, stale).execution_options(synchronize_session=False))
     await db.commit()
     return token, expires_at
 
 
-async def resolve_session(db: AsyncSession, token: str) -> AdminUser | None:
+async def resolve_session(db: AsyncSession, token: str, *, activity: bool = False) -> AdminUser | None:
+    """``activity``: this request follows user input and keeps the session from running idle."""
     if not token:
         return None
     result = await db.execute(select(Session).where(Session.token_hash == _hash_token(token)))
     session = result.scalar_one_or_none()
-    if session is None or session.expires_at <= _now():
+    if session is None:
         return None
+    if not session_live(session):
+        await end_idle_session(db, session.token_hash)
+        return None
+    if activity:
+        await touch_session(db, session.token_hash)
     return await db.get(AdminUser, session.user_id)
 
 
@@ -312,17 +485,12 @@ async def revoke_sessions(db: AsyncSession, user_id, *, keep_token: str | None =
 
 # ── Authentication ────────────────────────────────────────────────────
 
-async def authenticate(
-    db: AsyncSession, username: str, password: str, ip: str, *, finalize: bool = True
-) -> AdminUser | None:
-    """Verify credentials. Returns the user on success, else None.
+async def authenticate(db: AsyncSession, username: str, password: str) -> AdminUser | None:
+    """Verify user name and password. Returns the user on success, else None.
 
     Performs a dummy verify on an unknown username to keep timing roughly
-    constant, and transparently upgrades the stored hash if Argon2
-    parameters changed. On success, stashes the *previous* login
-    timestamp/IP as transient (non-persisted) attributes on the returned
-    user before overwriting them, so the caller can show "last login was
-    ..." — the mapped columns always hold the current login after this.
+    constant. Changes nothing: once the whole sign-in passed (second factor
+    included) the caller runs upgrade_password_hash() and finalize_login().
     """
     result = await db.execute(select(AdminUser).where(AdminUser.username == username))
     user = result.scalar_one_or_none()
@@ -334,18 +502,35 @@ async def authenticate(
     if not await verify_password_async(user.password_hash, password):
         return None
 
-    if needs_rehash(user.password_hash):
-        user.password_hash = await hash_password_async(password)
-    if finalize:
-        await finalize_login(db, user, ip)
-    else:
-        await db.commit()
+    await db.commit()
     return user
 
 
+async def upgrade_password_hash(db: AsyncSession, user: AdminUser, password: str, verified_hash: str) -> str:
+    """Re-hash the password if the Argon2 parameters changed. Returns the hash this sign-in now stands on (for create_session).
+
+    Only after the whole sign-in passed: the hash is part of code_budget(), so it must not change while codes are still being
+    checked. The hash is only replaced if it is still the one that was verified, so a reset that committed meanwhile stays."""
+    if not needs_rehash(verified_hash):
+        return verified_hash
+    new_hash = await hash_password_async(password)
+    result = await db.execute(
+        update(AdminUser).where(AdminUser.id == user.id, AdminUser.password_hash == verified_hash)
+        .values(password_hash=new_hash).execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    await db.refresh(user, ["password_hash"])
+    if result.rowcount:
+        return new_hash
+    # Changed meanwhile: by a parallel sign-in with the same password (fine), or by a reset (create_session then refuses).
+    return user.password_hash if await verify_password_async(user.password_hash, password) else verified_hash
+
+
 async def finalize_login(db: AsyncSession, user: AdminUser, ip: str) -> None:
-    """Record the login (and expose the previous one). Split from authenticate()
-    so a user with a second factor is only stamped once that factor passed."""
+    """Record the login. Stashes the *previous* login timestamp/IP as transient
+    (non-persisted) attributes on the user, so the caller can show "last login
+    was ...". Split from authenticate() so a user with a second factor is only
+    stamped once that factor passed."""
     user.previous_login_at = user.last_login_at  # type: ignore[attr-defined]
     user.previous_login_ip = user.last_login_ip  # type: ignore[attr-defined]
     user.last_login_at = _now()

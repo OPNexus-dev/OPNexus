@@ -43,6 +43,12 @@ describe("alias drift", () => {
     expect(screen.queryByTestId("drift-unreachable")).toBeNull();
   });
 
+  it("does not call the same entries in another order a difference (GitHub issue #9)", async () => {
+    api.getHostAliases.mockImplementation((id: string) => Promise.resolve([alias("PORTS", id === "a" ? "1024:65535\n319:320" : "319:320\n1024:65535")]));
+    render(<LiveAliasesDrift />);
+    expect(await screen.findByText("drift.noDiffs")).toBeInTheDocument();
+  });
+
   it("reads again on 'Reload' and shows when it was read", async () => {
     api.getHostAliases.mockResolvedValueOnce([alias("ADMINS", "192.0.2.1")]).mockResolvedValueOnce([alias("ADMINS", "192.0.2.1")])
       .mockResolvedValueOnce([alias("ADMINS", "192.0.2.1")]).mockResolvedValueOnce([alias("ADMINS", "192.0.2.99")]);

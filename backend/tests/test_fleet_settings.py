@@ -179,7 +179,7 @@ def test_the_account_rows_are_only_built_when_asked_for():
 def test_only_the_rows_with_a_reason_say_display_only():
     rows = {r["key"]: r for r in _matrix([config(), config()])}
     for key in ("system.ntp", "system.timezone", "system.hostname", "system.domain"):
-        assert rows[key]["note"] == "safe_change", key
+        assert rows[key]["note"] == "guarded_change", key
     for key in ("access.webgui_protocol", "access.webgui_port", "access.webgui_cert", "access.ssh_enabled", "access.ssh_port"):
         assert rows[key]["note"] == "management_path", key
     assert rows["system.language"]["note"] is None and rows["system.dns"]["note"] is None

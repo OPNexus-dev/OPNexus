@@ -90,10 +90,10 @@ export function rolloutKeyOfRow(row: Pick<FleetRow, "kind" | "name">): string | 
 }
 
 /** Why a row is display only (a code the page writes out), or null for a row that can be rolled out. */
-export type ReadOnlyReason = "safe_change" | "management_path" | "cron" | "accounts" | "categories" | "logging_general" | "other";
+export type ReadOnlyReason = "guarded_change" | "management_path" | "cron" | "accounts" | "categories" | "logging_general" | "other";
 export function readOnlyReason(row: Pick<FleetRow, "kind" | "note" | "key" | "area">): ReadOnlyReason | null {
   if (row.kind === "tunable" || row.kind === "syslog") return null;
-  if (row.note === "safe_change") return "safe_change";
+  if (row.note === "guarded_change") return "guarded_change";
   if (row.note === "management_path") return "management_path";
   if (row.kind === "cron") return "cron";
   if (row.kind === "user" || row.kind === "group") return "accounts";

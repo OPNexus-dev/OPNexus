@@ -38,6 +38,8 @@ export interface AddressConflicts { conflicts: AddressConflict[]; personal_data_
 export interface FreeAddresses { subnet: string; addresses: string[]; basis: "config_only" | "with_leases" | "leases_throttled" | "leases_unavailable"; fetched_at: string | null; hosts?: string[] }
 export interface KnownNetwork { network: string; hosts: string[]; wan?: boolean }
 
+const NAT_PAGE: Record<string, string> = { "one-to-one": "/nat/one-to-one", "outbound-nat": "/nat/outbound", npt: "/nat/npt" };
+
 /** Where the object of a hit lives: the page that shows it, narrowed to its firewall where the page knows `?host=`. */
 export function hitHref(hit: AddressHit): string {
   const host = hit.host_id ? `host=${encodeURIComponent(hit.host_id)}` : "";
@@ -51,7 +53,7 @@ export function hitHref(hit: AddressHit): string {
     case "firewall": return `/hosts/${hit.host_id}`;
     case "nat_target": {
       const [type, id] = hit.object_ref.split(":");
-      return `/nat?type=${encodeURIComponent(type)}&rule=${encodeURIComponent(id ?? "")}`;
+      return `${NAT_PAGE[type] ?? "/nat"}?rule=${encodeURIComponent(id ?? "")}`;
     }
   }
 }

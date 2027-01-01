@@ -24,13 +24,14 @@ vi.mock("@/lib/api", async () => {
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }));
 
 import { NetworkChangeModal } from "@/components/NetworkChangeModal";
+import { networkFormReady } from "@/test/networkDialog";
 
 beforeEach(() => { document.body.replaceChildren(); calls.previews = []; });
 
 describe("a required field of the change dialog", () => {
   it("is starred, holds the preview back while empty and lets it go when filled in", async () => {
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="kea_option" action="add" onClose={() => {}} onDone={() => {}} />);
-    const preview = await screen.findByRole("button", { name: "network.change.toPreview" });
+    const preview = await networkFormReady();
     expect(screen.getByText("network.field.description *")).toBeInTheDocument();
     expect(preview).toBeDisabled();
     expect(screen.getByTestId("network-required-note")).toBeInTheDocument();

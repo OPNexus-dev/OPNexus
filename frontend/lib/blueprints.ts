@@ -188,7 +188,7 @@ export const KIND_ORDER = ["rule", "policy_hierarchy_rule", "alias", "port_forwa
 export const KNOWN_REASONS = [
   "alias_missing", "ambiguous", "busy", "differs", "draft_not_deployed", "exists_live", "interface_differs", "no_objects", "order_by_age",
   "order_differs", "outbound_mode", "reference_host_dead", "reference_host_unreadable", "role_missing", "role_not_assigned", "system_alias",
-  "variable_missing", "vpn_manual", "object_changed", "window_expired", "push_failed", "not_new", "already_there", "aborted",
+  "variable_missing", "list_conflict", "vpn_manual", "object_changed", "window_expired", "push_failed", "not_new", "already_there", "aborted",
 ];
 export const reasonKnown = (code: string | undefined | null): boolean => !!code && KNOWN_REASONS.includes(code);
 

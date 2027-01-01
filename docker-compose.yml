@@ -1,19 +1,18 @@
 name: opnexus
 
-# Dieses File enthält nur fertige Release-Images (kein `build:`) und ist
-# damit zugleich das Compose-File des Release-Bundles.
-#  - Fertige Release-Images: in .env OPNEXUS_IMAGE_REPO und OPNEXUS_VERSION
-#    setzen (siehe .env.example), dann `opnexus update` oder
+# This file contains only ready-made release images (no `build:`) and is
+# therefore also the compose file of the release bundle.
+#  - Ready-made release images: set OPNEXUS_IMAGE_REPO and OPNEXUS_VERSION in .env
+#    (see .env.example), then `opnexus update` or
 #      docker compose pull && docker compose up -d --no-build
-#  - Entwicklung/Selbstbau aus dem Repo: docker-compose.override.yml wird
-#    automatisch mitgeladen und ergänzt die Build-Kontexte:
+#  - Development/own build from the repository: docker-compose.override.yml is loaded
+#    automatically and adds the build contexts:
 #      docker compose up -d --build
-#    (taggt lokal als local/opnexus-<dienst>:latest)
+#    (tags locally as local/opnexus-<service>:latest)
 
-# Shared bound-size log driver — without this, Docker's default json-file
+# Shared bound-size log driver: without this, Docker's default json-file
 # driver keeps every log line forever, which on a long-running self-hosted
-# install can quietly fill the disk (this has already happened once here
-# via accumulated build cache, see the 2026-09-12 health audit — logs are
+# install can quietly fill the disk (build cache has done that once; logs are
 # the same failure mode).
 x-logging: &default-logging
   driver: json-file
@@ -27,26 +26,26 @@ services:
     restart: unless-stopped
     logging: *default-logging
     # Docker's default 64MB /dev/shm is too small for Postgres's parallel
-    # vacuum/query workers on anything but a toy dataset — found the hard
-    # way running VACUUM on a multi-GB table (see docs/HANDBUCH.md's "Logs" section for how
+    # vacuum/query workers on anything but a toy dataset (found the hard
+    # way running VACUUM on a multi-GB table, see "Logs" in docs/HANDBOOK.md for how
     # large that table gets). Official Postgres image docs recommend raising this.
     shm_size: "256mb"
-    # Nur no-new-privileges und eine großzügige Prozessgrenze (ein Prozess je Verbindung). Capabilities bleiben unangetastet: der
-    # offizielle Entrypoint stellt Besitzer um und wechselt den Benutzer, und ein Fehler hier träfe die Daten.
+    # Only no-new-privileges and a generous process limit (one process per connection). Capabilities stay untouched: the
+    # official entrypoint changes ownership and switches the user, and a mistake here would hit the data.
     security_opt: ["no-new-privileges:true"]
     pids_limit: 1024
     environment:
-      # Datenbank- und Benutzername. Wirken nur beim allerersten Start eines
-      # leeren Volumes; eine bestehende Installation behält ihre Namen und
-      # trägt sie in .env ein (siehe docs/HANDBUCH.md, "Datenbank-Namen").
+      # Database and user name. They only apply on the very first start of an
+      # empty volume; an existing installation keeps its names and
+      # enters them in .env (see docs/HANDBOOK.md, "Database names").
       POSTGRES_DB: ${POSTGRES_DB:-opnexus}
       POSTGRES_USER: ${POSTGRES_USER:-opnexus}
-      # No insecure fallback on purpose — a guessable baked-in default
+      # No insecure fallback on purpose: a guessable baked-in default
       # would ship as public, well-known source. Set it in .env.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting (in .env, or as an environment variable of the stack, see .env.example)}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    # No host port published — only reachable from other containers on
+    # No host port published: only reachable from other containers on
     # this stack's own network. Keeps us out of "which host ports are
     # free" territory entirely for this service.
     healthcheck:
@@ -56,20 +55,22 @@ services:
       retries: 10
 
   # Nightly logical dump of OPNexus's OWN database (users, rules, NAT,
-  # VPN/cert entities, audit trail, deployment history — everything
+  # VPN/cert entities, audit trail, deployment history: everything
   # except the secret material, which never touches Postgres in the
   # first place, see the *_secret_store.py modules). This is distinct
   # from the app's own backup feature under /hosts/{id}/backups, which
-  # backs up the MANAGED FIREWALLS' configs, not OPNexus's own data —
-  # before this, a lost/corrupted postgres_data volume had no recovery
+  # backs up the MANAGED FIREWALLS' configs, not OPNexus's own data.
+  # Before this, a lost or corrupted postgres_data volume had no recovery
   # path at all. Reuses the postgres image directly (pg_dump is already
-  # in it) rather than adding a new image to build/maintain.
-  # Excludes firewall_log_entries/host_resource_samples: high-volume,
-  # disposable operational history (see docs/HANDBUCH.md's "Logs" section for
-  # how large these get) rather than
-  # config a disaster recovery actually needs — including them would
+  # in it) rather than adding a new image to build and maintain.
+  # Leaves out the ROWS of firewall_log_entries/host_resource_samples:
+  # high-volume, disposable operational history (see "Logs" in
+  # docs/HANDBOOK.md for how large these get) rather than
+  # config a disaster recovery actually needs. Including them would
   # make the backup itself multi-GB and a disk-usage risk in its own
-  # right, working against the point of this service.
+  # right, working against the point of this service. Always
+  # --exclude-table-data, never --exclude-table: the latter also drops the
+  # table definitions, and a restored database then lacks the tables.
   postgres-backup:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -91,15 +92,15 @@ services:
           ts=$$(date +%Y%m%d-%H%M%S)
           echo "postgres-backup: dumping to /backups/opnexus-$$ts.dump"
           if pg_dump -h postgres -U ${POSTGRES_USER:-opnexus} -d ${POSTGRES_DB:-opnexus} -F c \
-            --exclude-table=firewall_log_entries --exclude-table=host_resource_samples \
+            --exclude-table-data=firewall_log_entries --exclude-table-data=host_resource_samples \
             -f "/backups/opnexus-$$ts.dump"; then
             find /backups -name 'opnexus-*.dump' -mtime +14 -delete
             sleep 86400
           else
-            # Kein Absturz-Neustart-Kreis: häufigster Grund ist ein Datenbank-Volume aus einem früheren Versuch mit anderem
-            # Passwort (POSTGRES_PASSWORD gilt nur beim ersten Start; siehe Handbuch, "Fehlerbehebung").
+            # No crash-restart loop: the most common reason is a database volume from an earlier attempt with another
+            # password (POSTGRES_PASSWORD only applies on the first start; see the handbook, "Troubleshooting").
             find /backups -name "opnexus-$$ts.dump" -size 0 -delete
-            echo "postgres-backup: Sicherung fehlgeschlagen (Passwort/Datenbank passen nicht zum Volume?), neuer Versuch in 10 Minuten" >&2
+            echo "postgres-backup: backup failed (password/database do not match the volume?), next attempt in 10 minutes" >&2
             sleep 600
           fi
         done
@@ -130,22 +131,22 @@ services:
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
       UPDATE_CHECK_URL: ${UPDATE_CHECK_URL:-}
       OPNEXUS_IMAGE_REPO: ${OPNEXUS_IMAGE_REPO:-}
-      # 1 = Backend wie früher als root betreiben (Notausgang, siehe backend/scripts/start.sh).
+      # 1 = run the backend as root like before (emergency exit, see backend/scripts/start.sh).
       OPNEXUS_RUN_AS_ROOT: ${OPNEXUS_RUN_AS_ROOT:-0}
       ALLOW_INSECURE_FIREWALL_URLS: ${ALLOW_INSECURE_FIREWALL_URLS:-false}
       ALLOW_INSECURE_SMTP_AUTH: ${ALLOW_INSECURE_SMTP_AUTH:-false}
       SMTP_CA_FILE: ${SMTP_CA_FILE:-}
       UPDATE_CHECK_INTERVAL_HOURS: ${UPDATE_CHECK_INTERVAL_HOURS:-12}
-      # Optionaler Heartbeat an einen externen Überwacher (nur https://), siehe Handbuch.
+      # Optional heartbeat to an external monitor (https:// only), see the handbook.
       HEARTBEAT_URL: ${HEARTBEAT_URL:-}
-      # Optionaler Updater-Dienst (Profil "updater", siehe unten). Ohne ihn
-      # zeigt das Webinterface nur an, wie man ihn aktiviert.
+      # Optional updater service (profile "updater", see below). Without it
+      # the web interface only shows how to enable it.
       UPDATER_URL: ${UPDATER_URL:-http://updater:8080}
-      # Optionaler GUI-Fernzugriff (Profil "gui", siehe gui-gateway unten).
-      # Leer = aus; das Backend lässt den Schalter dann nicht einschalten.
+      # Optional GUI remote access (profile "gui", see gui-gateway below).
+      # Empty = off; the backend then does not let the switch be turned on.
       OPNEXUS_GUI_SITES: ${OPNEXUS_GUI_SITES:-}
       GUI_GATEWAY_TOKEN: ${GUI_GATEWAY_TOKEN:-}
-      # Firewall-Konten, die OPNexus nie ändert (kommagetrennt), siehe Handbuch "Firewall-Konten".
+      # Firewall accounts that OPNexus never changes (comma-separated), see the handbook, "Firewall accounts".
       FW_ACCOUNTS_PROTECTED: ${FW_ACCOUNTS_PROTECTED:-}
     volumes:
       - secrets:/data/opnsense-secrets
@@ -157,29 +158,29 @@ services:
       - acme_secrets:/data/acme-secrets
       - totp_secrets:/data/totp-secrets
       - notification_secrets:/data/notification-secrets
-      # Management-Overlay: Konfiguration für den wg-hub und dessen Status.
+      # Management overlay: configuration for the wg-hub and its status.
       - overlay_state:/data/overlay
-      # Gleiches Volume wie der postgres-backup-Service: hier landet das
-      # automatische Sicherheits-Backup vor einer Schema-Migration.
+      # Same volume as the postgres-backup service: the automatic safety backup
+      # before a schema migration goes here.
       - postgres_backups:/backups
-      # Zugriffstoken des Updaters (nur lesen). Leer, solange der Updater
-      # nicht aktiviert ist.
+      # Access token of the updater (read only). Empty as long as the updater
+      # is not enabled.
       - updater_state:/updater:ro
-    # Das Backend startet als root nur, um die Volumes umzustellen, und läuft dann
-    # als uid 10001 (backend/scripts/start.sh). Neue Rechte kann es nicht mehr erlangen.
-    # Die Capabilities sind genau die, die start.sh braucht: Besitzer umstellen (CHOWN, FOWNER, DAC_OVERRIDE für root-eigene Altdateien),
-    # Benutzer wechseln (SETUID, SETGID) und danach die Bounding-Menge leeren (SETPCAP). Das Wurzeldateisystem ist schreibgeschützt;
-    # beschreibbar sind nur /tmp (RAM) und die Datenvolumes.
+    # The backend starts as root only to adjust the volumes and then runs
+    # as uid 10001 (backend/scripts/start.sh). It can no longer gain new privileges.
+    # The capabilities are exactly those start.sh needs: change ownership (CHOWN, FOWNER, DAC_OVERRIDE for old root-owned files),
+    # switch user (SETUID, SETGID) and then empty the bounding set (SETPCAP). The root file system is read-only;
+    # writable are only /tmp (RAM) and the data volumes.
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
     cap_add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "SETPCAP"]
     read_only: true
     tmpfs: ["/tmp"]
     pids_limit: 512
-    # Bound to loopback only by default — reachable from this host, not
+    # Bound to loopback only by default: reachable from this host, not
     # the network. Set BIND_ADDRESS in .env (e.g. to 0.0.0.0, or a
     # specific interface IP) for network-wide access instead of editing
-    # this file — see docs/HANDBUCH.md's "Zugriff aus dem Netz und TLS" for the TLS-proxy
+    # this file, see "Network access and TLS" in docs/HANDBOOK.md for the TLS-proxy
     # alternative, which is safer than widening this directly.
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${BACKEND_PORT:-8100}:8000"
@@ -188,8 +189,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-      # Der erste Start legt das ganze Schema an (Migrationen); auf langsamen Rechnern (Raspberry Pi, schwache VM)
-      # dauert das mehrere Minuten. Währenddessen zählen Fehlschläge nicht, ein gesundes Backend gilt sofort als gesund.
+      # The first start creates the whole schema (migrations); on slow machines (Raspberry Pi, weak VM)
+      # this takes several minutes. Failures do not count during that time, a healthy backend counts as healthy at once.
       start_period: 180s
 
   frontend:
@@ -205,11 +206,11 @@ services:
       # not via loopback) but breaks any in-container check (e.g. the
       # healthcheck below) that queries localhost.
       HOSTNAME: "0.0.0.0"
-    # Läuft als unprivilegierter Benutzer (frontend/Dockerfile) und braucht keine
-    # Capabilities.
+    # Runs as an unprivileged user (frontend/Dockerfile) and needs no
+    # capabilities.
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
-    # Nur lesbares Wurzeldateisystem: Next schreibt Zwischenspeicher nach /tmp und .next/cache, beides im RAM (Benutzer node, uid 1000).
+    # Read-only root file system: Next writes caches to /tmp and .next/cache, both in RAM (user node, uid 1000).
     read_only: true
     tmpfs: ["/tmp", "/app/.next/cache:uid=1000,gid=1000"]
     pids_limit: 512
@@ -241,11 +242,13 @@ services:
     environment:
       OPNEXUS_SITES: ${OPNEXUS_SITES:-localhost}
       OPNEXUS_DEFAULT_SNI: ${OPNEXUS_DEFAULT_SNI:-localhost}
-      # auto: ein Zertifikat für alle Adressen aus der internen CA (Standard) | internal: Caddy je Adresse | custom: eigenes Zertifikat (Handbuch)
+      # auto: one certificate for all addresses from the internal CA (default) | internal: Caddy per address | custom: own certificate (handbook)
       OPNEXUS_WEB_CERT: ${OPNEXUS_WEB_CERT:-auto}
       OPNEXUS_GUI_SITES: ${OPNEXUS_GUI_SITES:-https://localhost:9441}
-    # Caddy läuft als root im Container, braucht aber nur die Ports 80/443 (NET_BIND_SERVICE; ohne sie startet das caddy-Programm gar nicht,
-    # siehe ha-gate). Das Wurzeldateisystem ist schreibgeschützt: beschrieben werden nur die Volumes und /tmp (RAM).
+      # HTTPS port published outside: the redirect from http names it if it is not 443.
+      OPNEXUS_PUBLIC_HTTPS_PORT: ${PROXY_HTTPS_PORT:-443}
+    # Caddy runs as root in the container but only needs ports 80/443 (NET_BIND_SERVICE; without it the caddy program does not even start,
+    # see ha-gate). The root file system is read-only: only the volumes and /tmp (RAM) are written.
     cap_drop: ["ALL"]
     cap_add: ["NET_BIND_SERVICE"]
     security_opt: ["no-new-privileges:true"]
@@ -254,27 +257,28 @@ services:
     pids_limit: 512
     ports:
       - "${PROXY_BIND_ADDRESS:-0.0.0.0}:${PROXY_HTTPS_PORT:-443}:443"
-      - "${PROXY_BIND_ADDRESS:-0.0.0.0}:${PROXY_HTTP_PORT:-80}:80"
-      # Slot-Ports des GUI-Fernzugriffs (Profil "gui"). Standardmäßig nur auf
-      # 127.0.0.1; ohne den gui-gateway-Dienst antworten sie nur mit 502.
-      # Host- und Container-Port sind absichtlich gleich: die Ports stehen so
-      # auch in OPNEXUS_GUI_SITES, und der Proxy meldet dem Gateway den Port,
-      # auf dem die Verbindung ankam.
-      # Ohne GUI_PORTS belegt Docker zufällige freie Host-Ports: ein Update darf
-      # den Proxy nicht daran scheitern lassen, dass 9441-9444 schon vergeben
-      # sind (z. B. Portainer auf 0.0.0.0:9443). Zum Einschalten GUI_PORTS setzen.
+      # The HTTP redirect can be switched off (PROXY_HTTP_BIND_ADDRESS=127.0.0.1), otherwise it follows the proxy's binding.
+      - "${PROXY_HTTP_BIND_ADDRESS:-${PROXY_BIND_ADDRESS:-0.0.0.0}}:${PROXY_HTTP_PORT:-80}:80"
+      # Slot ports of the GUI remote access (profile "gui"). Only on
+      # 127.0.0.1 by default; without the gui-gateway service they only answer 502.
+      # Host and container port are the same on purpose: the ports are written
+      # that way in OPNEXUS_GUI_SITES, and the proxy tells the gateway the port
+      # the connection arrived on.
+      # Without GUI_PORTS Docker takes random free host ports: an update must not
+      # make the proxy fail because 9441-9444 are already taken
+      # (e.g. Portainer on 0.0.0.0:9443). Set GUI_PORTS to switch this on.
       - "${GUI_BIND_ADDRESS:-127.0.0.1}:${GUI_PORTS:-}:${GUI_PORTS:-9441-9444}"
     volumes:
       - caddy_data:/data
       - caddy_config:/config
 
-  # ── Optional: Management-Overlay (WireGuard-Hub) ─────────────────────
-  # Standardmäßig NICHT gestartet. Aktivieren mit COMPOSE_PROFILES=overlay in
-  # .env und `docker compose up -d`. Damit erreicht OPNexus auch Firewalls hinter
-  # NAT/CGNAT: sie wählen sich per WireGuard hier ein (UDP-Port ${OVERLAY_PORT:-51820}
-  # muss vom Internet erreichbar sein). Gleiches Image wie das Backend, mit
-  # NET_ADMIN nur für die WireGuard-Schnittstelle. Einrichtung: Handbuch,
-  # "Firewalls hinter NAT".
+  # ── Optional: management overlay (WireGuard hub) ─────────────────────
+  # NOT started by default. Enable with COMPOSE_PROFILES=overlay in
+  # .env and `docker compose up -d`. With it OPNexus also reaches firewalls behind
+  # NAT/CGNAT: they dial in here via WireGuard (UDP port ${OVERLAY_PORT:-51820}
+  # must be reachable from the internet). Same image as the backend, with
+  # NET_ADMIN only for the WireGuard interface. Setup: handbook,
+  # "Firewalls behind NAT".
   wg-hub:
     image: ${OPNEXUS_IMAGE_REPO:-local}/opnexus-backend:${OPNEXUS_VERSION:-latest}
     profiles: ["overlay"]
@@ -293,14 +297,14 @@ services:
     ports:
       - "${OVERLAY_PORT:-51820}:51820/udp"
 
-  # ── Optional: GUI-Fernzugriff auf verwaltete Firewalls ──────────────
-  # Standardmäßig NICHT gestartet und dreifach aus: Profil "gui"
-  # (COMPOSE_PROFILES=gui), GUI_BIND_ADDRESS (Standard 127.0.0.1) und der
-  # Schalter unter Einstellungen. Gleiches Image wie das Backend, aber ohne
-  # Datenbank, ohne Secret-Volumes und ohne eigene Ports: der Proxy terminiert
-  # TLS auf den Slot-Ports und leitet hierher weiter; mit dem Backend spricht
-  # das Gateway nur über /internal/gui/* (GUI_GATEWAY_TOKEN). Siehe Handbuch,
-  # "Firewall-Oberfläche über OPNexus".
+  # ── Optional: remote access to the web interface of managed firewalls ──
+  # NOT started by default and off three times over: profile "gui"
+  # (COMPOSE_PROFILES=gui), GUI_BIND_ADDRESS (default 127.0.0.1) and the
+  # switch under Settings. Same image as the backend, but without
+  # database, without secret volumes and without own ports: the proxy terminates
+  # TLS on the slot ports and forwards here; the gateway talks to the backend
+  # only through /internal/gui/* (GUI_GATEWAY_TOKEN). See the handbook,
+  # "Firewall interface through OPNexus".
   gui-gateway:
     image: ${OPNEXUS_IMAGE_REPO:-local}/opnexus-backend:${OPNEXUS_VERSION:-latest}
     profiles: ["gui"]
@@ -326,39 +330,39 @@ services:
       retries: 5
       start_period: 5s
 
-  # ── Optional: Updates aus dem Webinterface ──────────────────────────
-  # Standardmäßig NICHT gestartet. Aktivieren mit COMPOSE_PROFILES=updater in
-  # .env und `docker compose up -d`. Dies ist der einzige Container mit
-  # Zugriff auf den Docker-Socket (= root-gleiche Rechte auf diesem Host): er
-  # hat keine veröffentlichten Ports, ist nur mit seinem Token ansprechbar
-  # und kann nur "aktualisieren"/"zurückrollen" (updater/server.py). Das
-  # Backend selbst bekommt den Socket nie. Nur für Release-Images
-  # (OPNEXUS_IMAGE_REPO gesetzt).
+  # ── Optional: updates from the web interface ────────────────────────
+  # NOT started by default. Enable with COMPOSE_PROFILES=updater in
+  # .env and `docker compose up -d`. This is the only container with
+  # access to the Docker socket (= root-equivalent rights on this host): it
+  # has no published ports, is only reachable with its token
+  # and can only "update"/"roll back" (updater/server.py). The
+  # backend itself never gets the socket. Only for release images
+  # (OPNEXUS_IMAGE_REPO set).
   updater:
     profiles: ["updater"]
     image: ${OPNEXUS_IMAGE_REPO:-local}/opnexus-updater:${OPNEXUS_VERSION:-latest}
     restart: unless-stopped
     logging: *default-logging
-    # Bewusst nur no-new-privileges und eine Prozessgrenze, KEIN cap_drop/read_only: der Updater führt die `opnexus`-Kommandozeile aus
-    # (Dateien des Projektverzeichnisses beliebiger Besitzer, ssh zum Partner, Sicherung/Wiederherstellung) und braucht dafür die
-    # Root-Rechte im Container; wer ihn kapert, hat über den Docker-Socket ohnehin Root auf dem Host. Eine Einschränkung im Container
-    # brächte kaum Schutz und könnte Aktualisierungen brechen. Siehe SECURITY.md, "Updater".
+    # Deliberately only no-new-privileges and a process limit, NO cap_drop/read_only: the updater runs the `opnexus`
+    # command line (files of the project directory with any owner, ssh to the partner, backup/restore) and needs
+    # root rights inside the container for that; whoever takes it over has root on the host through the Docker socket anyway.
+    # A restriction inside the container would add little protection and could break updates. See SECURITY.md, "Updater".
     security_opt: ["no-new-privileges:true"]
     pids_limit: 512
     volumes:
-      # Docker-Socket des Hosts. Rootless Docker legt ihn unter
-      # /run/user/<UID>/docker.sock, nicht unter /var/run/docker.sock;
-      # DOCKER_HOST_SOCKET in der .env setzt dann den echten Host-Pfad
-      # (siehe .env.example und Handbuch, "Updates per Klick"). Im Container
-      # liegt der Socket immer unter /var/run/docker.sock — auch der
-      # Selbst-Update-Hilfscontainer (updater/server.py, self_update) liest
-      # den Host-Pfad aus den eigenen Mounts, statt ihn fest einzugeben.
+      # The host's Docker socket. Rootless Docker puts it at
+      # /run/user/<UID>/docker.sock, not at /var/run/docker.sock;
+      # DOCKER_HOST_SOCKET in the .env then sets the real host path
+      # (see .env.example and the handbook, "One-click updates"). Inside the container
+      # the socket is always at /var/run/docker.sock; the
+      # self-update helper container (updater/server.py, self_update) reads
+      # the host path from its own mounts instead of having it fixed.
       - ${DOCKER_HOST_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
-      # Das Verzeichnis mit docker-compose.yml und .env (der Updater schreibt
-      # nur OPNEXUS_VERSION und .opnexus-update-state hinein).
+      # The directory with docker-compose.yml and .env (the updater writes
+      # OPNEXUS_VERSION, the settings from the web interface such as addresses and ports, and .opnexus-* into it).
       - .:/project
       - updater_state:/state
-      # Zertifikat des HA-Gate (Profil "ha"); nur der Updater schreibt es.
+      # Certificate of the HA gate (profile "ha"); only the updater writes it.
       - ha_gate:/ha-gate
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
@@ -367,22 +371,22 @@ services:
       retries: 5
       start_period: 5s
 
-  # ── Optional: HA-Gate (Profil "ha", docs/DESIGN-HA-UI.md) ────────────
-  # Netzseite des HA-Agenten: der einzige Port, über den der Partner-Knoten den Updater erreicht (Kopplung und feste Verben).
-  # Läuft mit dem Proxy-Image und einer eingebackenen Caddyfile, hat weder den Docker-Socket noch Geheimnisse außer seinem
-  # TLS-Schlüssel (nur lesend). Wird von `opnexus ha prepare` bzw. der Oberfläche aktiviert, nie von Hand.
+  # ── Optional: HA gate (profile "ha", docs/DESIGN-HA-UI.md) ────────────
+  # Network side of the HA agent: the only port through which the partner node reaches the updater (pairing and fixed verbs).
+  # Runs with the proxy image and a built-in Caddyfile, has neither the Docker socket nor secrets except its
+  # TLS key (read only). Enabled by `opnexus ha prepare` or the web interface, never by hand.
   ha-gate:
     profiles: ["ha"]
     image: ${OPNEXUS_IMAGE_REPO:-local}/opnexus-proxy:${OPNEXUS_VERSION:-latest}
     restart: unless-stopped
     logging: *default-logging
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile.ha-gate", "--adapter", "caddyfile"]
-    # Kein root: nur Port 8445, die Dateien des Zertifikats sind lesbar (Volume `ha_gate`, schreibgeschützt), Arbeitsverzeichnisse im RAM.
+    # Not root: only port 8445, the certificate files are readable (volume `ha_gate`, read-only), working directories in RAM.
     user: "65534:65534"
     read_only: true
     tmpfs: ["/data:uid=65534,gid=65534", "/config:uid=65534,gid=65534"]
-    # Das caddy-Programm trägt die Dateifähigkeit cap_net_bind_service: ohne sie in der Menge lässt es sich nicht starten
-    # (Exit 126, „Operation not permitted“), auch wenn der Gate nur Port 8445 belegt.
+    # The caddy binary carries the file capability cap_net_bind_service: without it in the set it cannot be started
+    # (exit 126, "Operation not permitted"), even though the gate only uses port 8445.
     cap_drop: ["ALL"]
     cap_add: ["NET_BIND_SERVICE"]
     security_opt: ["no-new-privileges:true"]
@@ -390,7 +394,7 @@ services:
     volumes:
       - ha_gate:/gate:ro
     ports:
-      # Nur an der Adresse dieses Knotens (HA_GATE_BIND setzt `ha prepare`/`ha init`), sonst wie der Proxy.
+      # Only on this node's address (HA_GATE_BIND is set by `ha prepare`/`ha init`), otherwise like the proxy.
       - "${HA_GATE_BIND:-${PROXY_BIND_ADDRESS:-0.0.0.0}}:${HA_GATE_PORT:-8445}:8445"
 
 volumes:

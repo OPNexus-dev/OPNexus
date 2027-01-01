@@ -1,10 +1,12 @@
 "use client";
 
+import { LoadError } from "@/components/ui/LoadError";
 import { useChanged } from "@/lib/useDirty";
 import { useEditConflict } from "@/lib/editConflict";
 import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { AreaNav } from "@/components/AreaNav";
 import { useConfirm } from "@/components/ui/Confirm";
 import { InfoTip, Tooltip } from "@/components/ui/Tooltip";
 import { Badge } from "@/components/ui/Badge";
@@ -102,6 +104,7 @@ export default function UsersPage() {
       <PageHeader
         title={t("users.title")}
         info={t("users.intro")}
+        tabs={<AreaNav area="users" active="users" />}
         actions={
           <Button onClick={() => setShowCreate(true)}>
             <Plus size={16} />
@@ -110,9 +113,9 @@ export default function UsersPage() {
         }
       />
 
-      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && <LoadError message={error} onRetry={() => void load()} />}
 
-      {users === null && <Card className="space-y-3 p-5" aria-busy="true">{[0, 1].map((i) => <Skeleton key={i} className="h-5 w-full" />)}</Card>}
+      {users === null && !error && <Card className="space-y-3 p-5" aria-busy="true">{[0, 1].map((i) => <Skeleton key={i} className="h-5 w-full" />)}</Card>}
       {users && (
         <DataTable
           label={t("users.title")}

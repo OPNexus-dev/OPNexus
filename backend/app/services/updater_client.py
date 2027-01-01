@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 _STATUS_TIMEOUT = 50.0  # der Updater fragt docker ab (bis zu 45 s)
 _ACTION_TIMEOUT = 15.0
+_PLAN_TIMEOUT = 160.0     # `opnexus proxy plan` checks ports and runs `caddy validate`
 
 
 class UpdaterUnavailable(Exception):
@@ -113,3 +114,29 @@ async def cert_install(cert: str, key: str) -> dict:
 
 async def cert_remove() -> dict:
     return await _call("POST", "/cert/remove", {}, _ACTION_TIMEOUT)
+
+
+# Addresses, ports and certificate mode of the proxy (docs: Handbook, "Changing addresses and ports"). The updater validates again and runs
+# `opnexus proxy ...`; the deadline and the revert live there, so they work while this backend or the browser is gone.
+async def proxy_status() -> dict:
+    return await _call("GET", "/proxy/status", None, _PLAN_TIMEOUT)
+
+
+async def proxy_view() -> dict:
+    return await _call("GET", "/proxy/pending", None, _ACTION_TIMEOUT)
+
+
+async def proxy_plan(body: dict) -> dict:
+    return await _call("POST", "/proxy/plan", body, _PLAN_TIMEOUT)
+
+
+async def proxy_apply(body: dict) -> dict:
+    return await _call("POST", "/proxy/apply", body, _ACTION_TIMEOUT)
+
+
+async def proxy_confirm(host: str) -> dict:
+    return await _call("POST", "/proxy/confirm", {"host": host}, _STATUS_TIMEOUT)
+
+
+async def proxy_revert() -> dict:
+    return await _call("POST", "/proxy/revert", {}, _ACTION_TIMEOUT)

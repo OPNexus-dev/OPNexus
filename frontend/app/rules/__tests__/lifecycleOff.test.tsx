@@ -14,7 +14,7 @@ const mk = (id: string, name: string, over: Record<string, unknown> = {}) => ({
 });
 const rules = [mk("a", "Alpha"), mk("b", "Bravo", { enabled: false }), mk("c", "Charlie", { workflow_state: "pending", deployments: [dep("pending")] }), mk("d", "Delta", { deployments: [dep("success")] })];
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/rules", useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/components/ui/Confirm", () => ({ useConfirm: () => () => Promise.resolve(true) }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }));
 vi.mock("@/lib/api", async () => {
@@ -45,6 +45,7 @@ async function snapshotOf(): Promise<string> {
 
 beforeEach(() => { forgetPermissions(); document.body.replaceChildren(); });
 
+// Snapshots re-recorded in 1.48 (IA5): the row of tabs became a row of links, one address per page; everything below the head is byte for byte as before.
 describe("rule lifecycle off: the rules page is unchanged", () => {
   it("table on a desktop (tabs, filter bar, chips, row, badges)", async () => {
     setViewport(1440);
@@ -87,7 +88,7 @@ describe("rule lifecycle off: the rules page is unchanged", () => {
     fireEvent.click(row.querySelector('button[aria-haspopup="menu"]') as HTMLElement);
     await waitFor(() => expect(screen.getAllByRole("menuitem").length).toBeGreaterThan(0));
     expect(screen.queryByRole("menuitem", { name: /ruleLifecycle/ })).toBeNull();
-    expect(screen.queryByRole("tab", { name: /ruleLifecycle/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /ruleLifecycle/ })).toBeNull();
     expect(document.body.innerHTML).not.toMatch(/ruleLifecycle/);
   });
 });

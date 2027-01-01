@@ -370,6 +370,8 @@ class _Builder:
             item["rulebase"] = entity.rulebase
         try:
             payload = spec.service._build_payload(entity, self.host)
+        except variables_service.ListConflict as exc:      # every value is there, but the object cannot be built from them
+            return {**item, "verdict": CONFLICT, "reason": _reason("list_conflict", names=sorted(exc.missing[self.host.name]))}
         except variables_service.MissingVariables as exc:
             names = exc.missing.get(self.host.name, [])
             roles = [n for n in names if variables_service.is_role(n)]
@@ -726,8 +728,11 @@ class _Builder:
             suggest = ["placement_top", "hierarchy_pre"] if item["kind"] == "rule" and item["placement"] != "top" else []
             effects.append({"kind": found["kind"], "confidence": found["confidence"], "object": {"kind": item["kind"], "id": item["id"], "label": item["label"]},
                             "by": found["by"], "suggest": suggest})
-        return {"risk": guard["risk"], "status": result.get("status", "ok"), "findings": result.get("findings", []),
-                "opnexus_address_known": result.get("opnexus_address_known"), "carrying": carrying, "effects": effects}
+        answer = management_guard.HostAnswer({
+            "risk": guard["risk"], "status": result.get("status", "ok"), "findings": result.get("findings", []),
+            "opnexus_address_known": result.get("opnexus_address_known"), "carrying": carrying, "effects": effects})
+        answer.sure = getattr(result, "sure", frozenset())      # all sure findings: the start of a run records what was acknowledged
+        return answer
 
     # ── counters and token ──
     @staticmethod

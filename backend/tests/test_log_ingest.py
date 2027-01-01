@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import text, select
 
 from app.database import SessionLocal
 from app.models.host import OpnsenseHost
@@ -323,6 +323,38 @@ async def test_enforce_size_limit_noop_when_under_limit_or_unlimited(client, res
         assert await log_ingest_service.enforce_size_limit(db, max_size_gb=0) == 0
     async with SessionLocal() as db:
         assert len((await db.scalars(select(FirewallLogEntry).where(FirewallLogEntry.host_id == host_id))).all()) == 10
+
+
+@pytest.mark.asyncio
+async def test_enforce_size_limit_refreshes_the_table_statistics_before_trusting_them(client, monkeypatch):
+    gb = 1024**3
+    calls = []
+
+    async def fake_usage(db):
+        calls.append(1)
+        return {"used_bytes": 10 * gb, "live_bytes": 10 * gb, "entries": 100, "bytes_per_entry": gb // 10}
+
+    monkeypatch.setattr(log_ingest_service, "storage_usage", fake_usage)
+    async with SessionLocal() as db:
+        await log_ingest_service.enforce_size_limit(db, max_size_gb=5)
+    assert len(calls) == 2           # over the limit: ANALYZE, then read again
+    calls.clear()
+    async with SessionLocal() as db:
+        await log_ingest_service.enforce_size_limit(db, max_size_gb=50)
+    assert len(calls) == 1           # under the limit: nothing to refresh
+
+
+@pytest.mark.asyncio
+async def test_enforce_size_limit_works_after_the_statistics_were_reset(client, respx_mock):
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw-stat", "https://fw-stat.test")
+    await _seed_entries(uuid.UUID(host["id"]), 300)
+    async with SessionLocal() as db:
+        await db.execute(text("SELECT pg_stat_reset_single_table_counters('firewall_log_entries'::regclass)"))
+        await db.commit()
+    async with SessionLocal() as db:
+        deleted = await log_ingest_service.enforce_size_limit(db, max_size_gb=0.0000001)   # ~100 bytes: far over
+    assert deleted > 250               # without the refresh the reset counters make "bytes per entry" 0 and nothing is deleted
 
 
 @pytest.mark.asyncio

@@ -1,7 +1,8 @@
 """Apply: einen geprüften Plan in einer Transaktion in die Datenbank schreiben. Nie auf eine Firewall.
 
 Ablauf: `policy_lock`, Plan neu berechnen, Token vergleichen (sonst PlanStale), blockierte Pläne ablehnen, schreiben
-(Hierarchiegruppen → Gerätegruppen → Aliase → Regeln → NAT → Hierarchie-Regeln → Host-Zuordnung → Variablen,
+(Hierarchiegruppen → Gerätegruppen → Aliase → Regeln → NAT → Hierarchie-Regeln → Host-Zuordnung → Variablen →
+Guarded-Change-Prüfprofile,
 Löschungen umgekehrt), Revisionen und Audit wie in der UI, dann Selbstprüfung: die Datenbank muss danach genau dem
 erwarteten Zustand des Plans entsprechen, sonst SelfCheckFailed (der Aufrufer rollt zurück).
 
@@ -9,6 +10,7 @@ Dieses Modul importiert bewusst weder `opnsense_client` noch einen `*_deploy_ser
 Es legt keine Deployment-Zeile an und ruft kein `undeploy_*`: gelöscht werden nur Objekte ohne jedes Deployment.
 Den Commit macht der Aufrufer.
 """
+import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import delete, select
@@ -37,7 +39,7 @@ NOTE = "Import (Konfiguration als Code)"
 AUDIT_KIND = {
     "device_groups": "group", "policy_hierarchy_groups": "policy_hierarchy_group", "categories": "category", "aliases": "alias", "rules": "rule",
     "port_forwards": "port_forward", "one_to_one": "one_to_one", "npt": "npt", "outbound_nat": "outbound_nat",
-    "policy_hierarchy_rules": "policy_hierarchy", "variables": "variable",
+    "policy_hierarchy_rules": "policy_hierarchy", "variables": "variable", "guarded_change_profiles": "guarded_change",
 }
 
 
@@ -185,6 +187,8 @@ class _Writer:
                 setattr(row, name, after[name])
             if kind == "aliases":
                 row.content = "\n".join(after["entries"])
+                row.proto = ",".join(after["proto"] or [])
+                row.update_days = after["update_hours"] / 24 if after["update_hours"] else None
             if kind in ("aliases", "rules"):     # None = OPNexus does not manage them; the categories were applied before (the section comes first)
                 row.categories_managed = after["categories"] is not None
                 row.categories = [self.rows["categories"][name] for name in after["categories"] or []]
@@ -238,6 +242,34 @@ class _Writer:
             self.event(item, None, item.key)
         await self.db.flush()
 
+    async def guarded_change_profiles(self) -> None:
+        """Guarded Change test profiles, identity = firewall + profile name (one row per name; an older duplicate is left)."""
+        if "guarded_change_profiles" not in self.plan.touched:
+            return
+        from app.models.guarded_change import GuardedChangeProfile
+        rows = (await self.db.execute(select(GuardedChangeProfile).order_by(GuardedChangeProfile.created_at))).scalars().all()
+        existing: dict = {}
+        for row in rows:
+            existing.setdefault((row.host_id, row.name), row)
+        fields = ("source_iface", "test_ip", "window_seconds", "probes")
+        for item in self.items("guarded_change_profiles", "create", "update"):
+            host = self.hosts[item.after["host"]]
+            row = existing.get((host.id, item.after["name"]))
+            if row is None:
+                self.db.add(GuardedChangeProfile(id=uuid.uuid4(), host_id=host.id, name=item.after["name"], created_by=NOTE[:150],
+                                              **{f: item.after[f] for f in fields}))
+            else:
+                for f in fields:
+                    setattr(row, f, item.after[f])
+            self.event(item, row.id if row is not None else None, item.key)
+        for item in self.items("guarded_change_profiles", "delete"):
+            host = self.hosts[item.before["host"]]
+            row = existing.get((host.id, item.before["name"]))
+            if row is not None:
+                self.event(item, row.id, item.key)
+                await self.db.delete(row)
+        await self.db.flush()
+
     # -- deletions -------------------------------------------------------------------------------------------------------
     async def deletions(self) -> None:
         for kind in ("policy_hierarchy_rules", "outbound_nat", "npt", "one_to_one", "port_forwards", "rules", "aliases", "categories"):
@@ -277,6 +309,8 @@ async def _self_check(db: AsyncSession, plan: planner.Plan) -> None:
         if kind == "variables":
             got = {f"{h}/{n}": {"key": f"{h}/{n}", "host": h, "name": n, "value": v}
                    for h, values in actual["variables"].items() for n, v in values.items()}
+        elif kind == "guarded_change_profiles":
+            got = planner.profile_items(actual["guarded_change_profiles"])
         else:
             ident = planner.KIND_SPECS[kind].ident
             got = {item[ident]: item for item in actual[kind]}
@@ -315,6 +349,7 @@ async def apply_config(db: AsyncSession, parsed: Parsed, prune: bool, token: str
     await writer.hierarchy_positions()
     await writer.host_hierarchy()
     await writer.variables()
+    await writer.guarded_change_profiles()
     await writer.deletions()
     await _self_check(db, plan)
     db.add(audit_service.make_event(kind="config", action="import", status="success", entity_name=parsed.sha256[:16],

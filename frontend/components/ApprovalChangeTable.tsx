@@ -9,6 +9,7 @@ import { natFieldLabel, natValue } from "@/lib/natReview";
 import { useBreakpoint } from "@/lib/useBreakpoint";
 import { NETWORK_FLAG_FIELDS, reviewValue } from "@/lib/reviewValue";
 import { plainFieldName, vpnFieldLabel, vpnKindOfFields, vpnKindOfRoute, vpnValue, type VpnKind } from "@/lib/vpnReviewLabels";
+import { deployMessageClass } from "@/lib/deployMessage";
 
 const ACCOUNT_GROUPS = new Set(["fw_accounts", "fw_groups"]);
 const NAT_GROUPS = new Set(["port_forward", "one_to_one", "npt", "outbound_nat"]);
@@ -90,7 +91,7 @@ function HostBlock({ host, collapsible, vpn, group }: { host: ChangeHost; collap
   );
   const body = (
     <div className="mt-2 space-y-2">
-      {host.message && <p className="break-words text-sm text-red-700">{ts(host.message)}</p>}
+      {host.message && <p className={`break-words text-sm ${deployMessageClass(host.message)}`}>{ts(host.message)}</p>}
       {host.changes.length > 0 && <Rows changes={host.changes} create={host.action === "create"} vpn={vpn} group={group} />}
     </div>
   );

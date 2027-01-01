@@ -135,3 +135,9 @@ release_signature_state() {
   elif grep -qiE 'failed to verify signature|do not match threshold|no matching (signatures|attestations)|invalid signature' <<<"$out"; then echo invalid
   else echo unknown; fi
 }
+
+# Inhalt von SHA256SUMS zum Release-Bundle (beide Dateinamen, unter denen es am Release hängt). Dieselbe Funktion schreibt die Datei
+# (make_release_bundle.sh) und erzeugt auf dem Build-Host, was signiert wird (release-remote sign-sums): signiert wird nie freier Text.
+release_sums_text() {  # VERSION SHA256
+  printf '%s  opnexus-%s.tar.gz\n%s  opnexus.tar.gz\n' "$2" "$1" "$2"
+}

@@ -32,7 +32,8 @@ from tests.test_api_tokens import _bearer, _make
 from tests.test_network_changes import VLAN_ADD, _item, _setup as network_setup, opnexus_seen  # noqa: F401 - the fixture: a DHCP preview asks which address OPNexus comes from
 
 ALL_KEYS = sorted(registry.BY_KEY)
-NETWORK_BODY = {"network.execute": {**VLAN_ADD}, "network.batch_execute": {"items": [{"kind": "dns_host", "action": "add", "fields": {}}]}}
+NETWORK_BODY = {"network.execute": {**VLAN_ADD}, "network.batch_execute": {"items": [{"kind": "dns_host", "action": "add", "fields": {}}]},
+                "guarded_change.start": {"change": {"op": "add", "rule": {}}}}
 
 
 def area_of_key(key: str) -> str:
@@ -129,6 +130,17 @@ async def matrix_world(client, respx_mock) -> dict:
                             result={}, before={}, after={}))
         await db.commit()
         world["ids_rollout"] = str(ids_job.id)
+    # B5.2: a firewall with a Guarded Change test profile (a start writes nothing to the firewall before the engine runs it)
+    from app.models.guarded_change import GuardedChangeProfile
+    from app.services.guarded_change import service as gc_service
+    world["gc_host_id"] = (await _create_host(client, "fw-sc", "https://fw-sc.test"))["id"]
+    async with SessionLocal() as db:
+        data = gc_service.validate_profile({"source_iface": "vtnet1_vlan10", "test_ip": "198.18.102.199", "window_seconds": 300,
+                                            "probes": [{"id": "tcp-ok", "kind": "tcp", "dst": "198.18.110.61", "port": 18081, "expect": "answered"}]})
+        prof = GuardedChangeProfile(id=uuid.uuid4(), host_id=uuid.UUID(world["gc_host_id"]), created_by="t", **data)
+        db.add(prof)
+        await db.commit()
+        world["gc_profile_id"] = str(prof.id)
     return world
 
 
@@ -148,6 +160,8 @@ async def calls_of(client, world) -> dict[str, tuple[str, str, dict | None]]:
     out["rules.bulk_deploy"] = ("POST", "/api/rules/bulk/deploy", {"items": [{"rule_id": world["rule"], "preview_token": ZERO}]})
     out["hierarchy.reassert"] = ("POST", f"/api/policy-hierarchy/groups/{world['hierarchy_group']}/reassert-ordering", None)
     out["order.move"] = ("POST", f"/api/rule-order/hosts/{world['order_host_id']}/move", {"rule_uuid": "alpha", "before_uuid": None})
+    out["guarded_change.start"] = ("POST", f"/api/guarded-change/hosts/{world['gc_host_id']}/operations",
+                               {"profile_id": world["gc_profile_id"], "change": {"op": "add", "rule": {"action": "pass"}}, "request_key": "matrix-1"})
     out["network.execute"] = ("POST", f"/api/hosts/{world['net_host_id']}/network/changes", {**VLAN_ADD, "preview_token": ZERO, "acknowledge": False})
     out["network.batch_execute"] = ("POST", f"/api/hosts/{world['net_host_id']}/network/batches", {"items": [BATCH_ROW], "preview_token": ZERO, "acknowledge": False})
     out["ha_sync.restart"] = ("POST", f"/api/hosts/{world['net_host_id']}/ha-sync/restart", {"item": "kea", "preview_token": ZERO, "acknowledge": False})
@@ -210,12 +224,12 @@ async def _item_for(db, world, key, call, *, object_id=None) -> dict:
     route = registry.BY_KEY[key]
     method, url, body = call
     host = None
-    if route.kind in ("network", "network_batch", "rule_order", "ha_sync", "dhcp_lease", "baseline_fix"):
-        obj = await db.get(OpnsenseHost, uuid.UUID(world["order_host_id"] if route.kind == "rule_order" else world["net_host_id"]))
+    if route.kind in registry.HOST_KINDS:
+        obj = await db.get(OpnsenseHost, uuid.UUID(world[{"rule_order": "order_host_id", "guarded_change": "gc_host_id"}.get(route.kind, "net_host_id")]))
     else:
         obj = await load_object(key, object_id or world[route.kind], db)
         host = await db.get(OpnsenseHost, uuid.UUID(world["old_host_id"])) if route.action in registry.HOST_ACTIONS else None
-    payload = body if route.kind in ("network", "network_batch", "rule_order", "ha_sync", "dhcp_lease", "baseline_fix", *registry.ACCOUNT_KINDS) or (route.kind == "ids_profile" and route.action == "deploy") else None
+    payload = body if route.kind in (*registry.HOST_KINDS, *registry.ACCOUNT_KINDS) or (route.kind == "ids_profile" and route.action == "deploy") else None
     return {"object_kind": route.kind, "object_id": registry.object_id(route, obj), "action": route.action,
             "host_id": registry.item_host_id(route, obj, host), "fingerprint": await fp.compute(route, db, obj, host=host, payload=payload)}
 

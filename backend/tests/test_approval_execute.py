@@ -186,7 +186,7 @@ def test_the_retryable_refusals_are_exactly_the_documented_ones():
     """A refusal that is not on this list must never put a request back to open (it may have written something), and one that is must."""
     assert executor.RETRYABLE == {
         "MANAGEMENT_PATH_AT_RISK", "NETWORK_ACK_REQUIRED", "NETWORK_ACK_STALE", "NETWORK_CHANGE_RUNNING", "OPEN_HOST_MAINTENANCE_BLOCKS_DEPLOY", "OPEN_RESTORE_BLOCKS_DEPLOY",
-        "OPEN_CLEANUP_BLOCKS_DEPLOY", "OPEN_ORDER_CHANGE_BLOCKS_DEPLOY", "OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN"}
+        "OPEN_CLEANUP_BLOCKS_DEPLOY", "OPEN_ORDER_CHANGE_BLOCKS_DEPLOY", "FIREWALL_HOLDS_UNAPPLIED_CHANGE", "OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN"}
 
 
 def test_a_bulk_call_in_which_every_rule_was_refused_before_a_write_is_not_executed():

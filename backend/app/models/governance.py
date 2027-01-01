@@ -38,3 +38,9 @@ class GovernanceSettings(Base):
     rule_expiry_warn_days: Mapped[int] = mapped_column(Integer, nullable=False, default=7, server_default="7")
     # R20: new firewall from a blueprint. Default off: the menu entry and the host action stay away, the interface is as it was.
     blueprints_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Guarded Change (beta): whether the web interface shows it (menu, guarded deploy, host pages). Default off. Running operations,
+    # locks and alarms work whatever it says (the switch only hides, it never stops a guard).
+    guarded_change_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Guarded Change: the change types outside the normal beta (virtual IPs/CARP, linked rollouts, gateway, VLAN network, interface
+    # address, WireGuard peer). Default off, enforced by the server when a change is STARTED; never stops a running guard.
+    guarded_change_experimental_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")

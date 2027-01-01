@@ -1,7 +1,9 @@
 "use client";
 
+import { LoadError } from "@/components/ui/LoadError";
 import { useChanged } from "@/lib/useDirty";
 import { Badge } from "@/components/ui/Badge";
+import { AdoptAssistantModal } from "@/components/AdoptAssistantModal";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Column, DataTable } from "@/components/ui/DataTable";
@@ -12,11 +14,13 @@ import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusDot } from "@/components/ui/StatusDot";
 import { useToast } from "@/components/ui/Toast";
-import { api, ApiError, Host, HostCreate, HostUpdate, PolicyHierarchyGroup } from "@/lib/api";
+import { api, ApiError, Host, HostUpdate, PolicyHierarchyGroup } from "@/lib/api";
+import { sameTarget } from "@/lib/hostAddress";
 import { useCan } from "@/lib/usePermissions";
 import { mayRead } from "@/lib/mayRead";
 import { ExternalLink, Network, Pencil, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -24,17 +28,7 @@ import { BlueprintHostAction, BlueprintRunBadge, useOpenBlueprintRuns } from "@/
 import { TlsPinControl, TlsPinValue } from "@/components/TlsPinControl";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { WriteLock, WriteLockNote } from "@/components/ui/WriteLock";
-
-const emptyForm: HostCreate = {
-  name: "",
-  base_url: "",
-  api_key: "",
-  api_secret: "",
-  verify_tls: true,
-  enabled: true,
-  cluster_name: "",
-  policy_hierarchy_group_id: null,
-};
+import { setupHref } from "@/lib/guardedChangeSubpages";
 
 export default function HostsPage() {
   const readOnly = !useCan("hosts.manage");
@@ -42,18 +36,16 @@ export default function HostsPage() {
   const { t, ts, errorMessage } = useLanguage();
   const [hosts, setHosts] = useState<Host[] | null>(null);
   const [hierarchyGroups, setHierarchyGroups] = useState<PolicyHierarchyGroup[]>([]);
+  const [scLocked, setScLocked] = useState<Set<string>>(new Set());   // firewalls held by a Guarded Change lock
   const [error, setError] = useState<string | null>(null);
-  const [showModal, setShowModal] = useState(false);
-  const [form, setForm] = useState<HostCreate>(emptyForm);
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
   const [editHost, setEditHost] = useState<Host | null>(null);
-  const [tlsPin, setTlsPin] = useState<TlsPinValue>({ pem: null, insecure: false, clear: false });
-  // After a failed connection check the user may still save the host (behind NAT, tunnel not up yet).
-  const [connectionFailed, setConnectionFailed] = useState(false);
-  const [createAnyway, setCreateAnyway] = useState(false);
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   const [deleteName, setDeleteName] = useState("");
+  const mayAdopt = useCan("policy.write");
+  const router = useRouter();
+  // A firewall that was just added (and answered; /hosts/new hands its id over): offer to take over what is on it already. Nothing is read before the click.
+  const [added, setAdded] = useState<Host | null>(null);
+  const [adopting, setAdopting] = useState<Host | null>(null);
   const openRuns = useOpenBlueprintRuns();   // R20: hosts whose set-up from a blueprint is still open (empty while blueprints are off)
 
   async function load() {
@@ -61,9 +53,15 @@ export default function HostsPage() {
       // The hierarchy groups are only a column and a form field here (policy.read): a role that may read hosts but not the policy must
       // still see its firewalls, so the groups are not asked without the right (their 403 used to fail the whole page).
       const [hostList, groupList] = await Promise.all([api.listHosts(), mayRead("policy.read").then((may) => (may ? api.listPolicyHierarchyGroups() : []))]);
+      mayRead("guarded_change.read").then((may) => (may ? api.guardedChangeLocks() : [])).then((l) => setScLocked(new Set(l.map((x) => x.host_id)))).catch(() => setScLocked(new Set()));
       setHosts(hostList);
       setHierarchyGroups(groupList);
       setError(null);
+      const justAdded = new URLSearchParams(window.location.search).get("added");
+      if (justAdded) {
+        setAdded(hostList.find((h) => h.id === justAdded && h.enabled) ?? null);
+        window.history.replaceState(null, "", window.location.pathname);   // offered once, not again after a reload
+      }
     } catch (e) {
       setError(errorMessage(e, "hosts.loadFailed"));
     }
@@ -72,27 +70,6 @@ export default function HostsPage() {
   useEffect(() => {
     load();
   }, []);
-
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    setFormError(null);
-    try {
-      await api.createHost({ ...form, verify_tls: !tlsPin.insecure, tls_ca_pem: tlsPin.pem, cluster_name: form.cluster_name || null, policy_hierarchy_group_id: form.policy_hierarchy_group_id || null, verify_connection: !createAnyway });
-      setShowModal(false);
-      setConnectionFailed(false);
-      setCreateAnyway(false);
-      toast.show(t("hosts.created", { name: form.name }), "success");
-      setForm(emptyForm);
-      setTlsPin({ pem: null, insecure: false, clear: false });
-      await load();
-    } catch (e) {
-      setConnectionFailed(e instanceof ApiError && e.code === "HOST_CONNECTION_FAILED");
-      setFormError(errorMessage(e, "hosts.createFailed"));
-    } finally {
-      setSaving(false);
-    }
-  }
 
   // One delete at a time (RV15a N3): a double click, or Enter plus a click, sent the call twice and the second one answered 404 after the success.
   const deleteRunning = useRef(false);
@@ -133,6 +110,7 @@ export default function HostsPage() {
       cell: (host) => (
         <div>
           <StatusDot status={host.status} />
+          {scLocked.has(host.id) && <Link href={setupHref(host.id)} className="ml-2"><Badge tone="danger">{t("guarded_change.host.lockBadge")}</Badge></Link>}
           {host.status_detail && <div className="mt-0.5 max-w-xs break-words text-xs text-slate-500" title={ts(host.status_detail)}>{ts(host.status_detail)}</div>}
         </div>
       ),
@@ -164,12 +142,12 @@ export default function HostsPage() {
       {/* Read-only accounts: the write controls are disabled one by one (header button, row actions, dialogs). The table itself must
           stay outside a disabled fieldset, or its read-only controls (details, sorting) would be disabled too. */}
       <PageHeader
-        title="Hosts"
+        title={t("nav.items.hosts")}
         actions={
           <>
           <BlueprintHostAction />
           <WriteLock permission="hosts.manage">
-            <Button disabled={readOnly} onClick={() => { setConnectionFailed(false); setCreateAnyway(false); setFormError(null); setShowModal(true); }}>
+            <Button disabled={readOnly} onClick={() => router.push("/hosts/new")}>
               <Plus size={16} />
               {t("hosts.add")}
             </Button>
@@ -179,16 +157,24 @@ export default function HostsPage() {
       />
 
       <WriteLockNote permission="hosts.manage" what={t("permissionLock.what.hosts")} />
-      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && <LoadError message={error} onRetry={() => void load()} />}
+      {added && mayAdopt && (
+        <div role="status" className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-[rgb(var(--tone-info-border))] bg-[rgb(var(--tone-info-bg))] p-3 text-sm text-[rgb(var(--tone-info-text))]">
+          <p className="min-w-0 flex-1">{t("adopt.assistant.offer", { name: added.name })}</p>
+          <Button onClick={() => setAdopting(added)}>{t("adopt.assistant.button")}</Button>
+          <Button variant="ghost" onClick={() => setAdded(null)}>{t("common.close")}</Button>
+        </div>
+      )}
+      {adopting && <AdoptAssistantModal host={adopting} onClose={() => { setAdopting(null); setAdded(null); }} onAdopted={() => {}} />}
 
-      {hosts === null && (
+      {hosts === null && !error && (
         <Card className="space-y-3 p-5" aria-busy="true">
           {[0, 1, 2].map((i) => <Skeleton key={i} className="h-5 w-full" />)}
         </Card>
       )}
       {hosts && (
         <DataTable
-          label="Hosts"
+          label={t("nav.items.hosts")}
           rows={hosts}
           rowKey={(host) => host.id}
           columns={columns}
@@ -203,78 +189,6 @@ export default function HostsPage() {
       )}
 
       <fieldset disabled={readOnly} className="contents">
-      {showModal && (
-        <Modal title={t("hosts.add")} onClose={() => setShowModal(false)}>
-          <form onSubmit={handleCreate} className="space-y-4">
-            <FieldGroup label="Name">
-              <Input
-                required
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="fw-primary"
-              />
-            </FieldGroup>
-            <FieldGroup label={t("hosts.baseUrl")}>
-              <Input
-                required
-                value={form.base_url}
-                onChange={(e) => setForm({ ...form, base_url: e.target.value })}
-                placeholder="https://192.168.1.1"
-              />
-            </FieldGroup>
-            <FieldGroup label="API-Key">
-              <Input
-                required
-                value={form.api_key}
-                onChange={(e) => setForm({ ...form, api_key: e.target.value })}
-              />
-            </FieldGroup>
-            <FieldGroup label="API-Secret">
-              <Input
-                required
-                type="password"
-                value={form.api_secret}
-                onChange={(e) => setForm({ ...form, api_secret: e.target.value })}
-              />
-            </FieldGroup>
-            <FieldGroup label={t("hosts.clusterOptional")}>
-              <Input
-                value={form.cluster_name ?? ""}
-                onChange={(e) => setForm({ ...form, cluster_name: e.target.value })}
-                placeholder={t("hosts.clusterPlaceholder")}
-              />
-            </FieldGroup>
-            <FieldGroup label={t("hosts.policyGroupOptional")}>
-              <Select
-                value={form.policy_hierarchy_group_id ?? ""}
-                onChange={(e) => setForm({ ...form, policy_hierarchy_group_id: e.target.value || null })}
-              >
-                <option value="">{t("hosts.none")}</option>
-                {hierarchyGroups.map((g) => (
-                  <option key={g.id} value={g.id}>{g.name}</option>
-                ))}
-              </Select>
-            </FieldGroup>
-            <TlsPinControl baseUrl={form.base_url} value={tlsPin} onChange={setTlsPin} />
-            {formError && <p role="alert" className="text-sm text-red-600">{formError}</p>}
-            {connectionFailed && (
-              <label className="flex items-start gap-2 text-sm text-slate-700">
-                <input type="checkbox" className="mt-1" checked={createAnyway} onChange={(e) => setCreateAnyway(e.target.checked)} />
-                <span>{t("hosts.createAnyway")}</span>
-              </label>
-            )}
-            <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="ghost" onClick={() => setShowModal(false)}>
-                {t("common.cancel")}
-              </Button>
-              <Button type="submit" disabled={saving} loading={saving}>
-                {saving ? t("hosts.saving") : t("hosts.create")}
-              </Button>
-            </div>
-          </form>
-        </Modal>
-      )}
-
       {editHost && (
         <EditHostModal
           host={editHost}
@@ -317,9 +231,14 @@ function EditHostModal({ host, hierarchyGroups, onClose, onSaved }: { host: Host
   const [hierarchyGroupId, setHierarchyGroupId] = useState(host.policy_hierarchy_group_id ?? "");
   const [pin, setPin] = useState<TlsPinValue>({ pem: null, insecure: !host.verify_tls, clear: false });
   const [enabled, setEnabled] = useState(host.enabled);
+  const [apiKey, setApiKey] = useState("");
+  const [apiSecret, setApiSecret] = useState("");
+  const [askedFor, setAskedFor] = useState(false);   // the server wants key and secret (it reads the address its own way)
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const changed = useChanged({ name, baseUrl, clusterName, hierarchyGroupId, pin, enabled });
+  const changed = useChanged({ name, baseUrl, clusterName, hierarchyGroupId, pin, enabled, apiKey, apiSecret });
+  // The saved API key and secret belong to the saved address: another one needs them typed again.
+  const showCredentials = !sameTarget(baseUrl, host.base_url) || askedFor;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -328,6 +247,10 @@ function EditHostModal({ host, hierarchyGroups, onClose, onSaved }: { host: Host
     try {
       const payload: HostUpdate = { name, verify_tls: !pin.insecure, enabled, ...(host.version ? { expected_version: host.version } : {}) };
       if (baseUrl.trim() !== host.base_url) payload.base_url = baseUrl.trim();
+      if (showCredentials && apiKey.trim() && apiSecret.trim()) {
+        payload.api_key = apiKey.trim();
+        payload.api_secret = apiSecret.trim();
+      }
       if (pin.pem) payload.tls_ca_pem = pin.pem;
       if (pin.clear) payload.clear_tls_pin = true;
       if (clusterName.trim()) {
@@ -343,6 +266,7 @@ function EditHostModal({ host, hierarchyGroups, onClose, onSaved }: { host: Host
       await api.updateHost(host.id, payload);
       onSaved();
     } catch (err) {
+      if (err instanceof ApiError && err.code === "SECRET_NEEDED_FOR_NEW_TARGET") setAskedFor(true);
       setError(errorMessage(err));
     } finally {
       setSaving(false);
@@ -356,8 +280,19 @@ function EditHostModal({ host, hierarchyGroups, onClose, onSaved }: { host: Host
           <Input required value={name} onChange={(e) => setName(e.target.value)} />
         </FieldGroup>
         <FieldGroup label={t("hosts.baseUrl")} hint={t("hosts.baseUrlEditHint")}>
-          <Input required value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://192.168.1.1" />
+          <Input required value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); setAskedFor(false); }} placeholder="https://192.168.1.1" />
         </FieldGroup>
+        {showCredentials && (
+          <div className="space-y-3 rounded-xl border border-slate-200 p-3">
+            <p className="text-sm text-slate-600">{t("hosts.newAddressCredentials")}</p>
+            <FieldGroup label="API-Key">
+              <Input required autoComplete="off" spellCheck={false} value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+            </FieldGroup>
+            <FieldGroup label="API-Secret">
+              <Input required type="password" autoComplete="new-password" value={apiSecret} onChange={(e) => setApiSecret(e.target.value)} />
+            </FieldGroup>
+          </div>
+        )}
         <FieldGroup label={t("hosts.clusterOptional")}>
           <Input
             value={clusterName}

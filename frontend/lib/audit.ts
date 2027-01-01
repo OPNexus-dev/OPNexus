@@ -105,7 +105,7 @@ export function sinceFor(range: string, now: Date = new Date()): string {
 }
 
 /** Kinds the audit list and the change report can be filtered by (the middleware's `kind` values). */
-export const AUDIT_KINDS = ["rule","rule_cleanup","alias","category","port_forward","one_to_one","npt","outbound_nat","host","user","role","auth","backup","fleet_settings","network","network_batch","dns","dhcp","ipsec_tunnel","openvpn_instance","wireguard_tunnel","certificate","acme","notification","gui_access","system","plugin_job","report_schedule","setting_rollout","ids_profile","ids_rollout"];
+export const AUDIT_KINDS = ["rule","rule_cleanup","alias","category","port_forward","one_to_one","npt","outbound_nat","host","user","role","auth","backup","fleet_settings","network","network_batch","dns","dhcp","ipsec_tunnel","openvpn_instance","wireguard_tunnel","certificate","acme","notification","gui_access","guarded_change","system","plugin_job","report_schedule","setting_rollout","ids_profile","ids_rollout","policy_hierarchy","rule_order","overlay","settings"];
 
 /** `YYYY-MM-DD` of a date in the browser's time zone (what a date input holds). */
 export function dateInputValue(date: Date): string {

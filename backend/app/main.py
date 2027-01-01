@@ -3,7 +3,8 @@ import logging
 import re
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from app.schemas._secrets import SECRET_FIELDS
 from fastapi.openapi.utils import get_openapi
@@ -24,8 +25,9 @@ from app import migrate
 from app.routers import roles as roles_router
 from app.routers import approval_settings as approval_settings_router
 from app.routers import approvals as approvals_router
-from app.routers import auth, hosts, logs, rules, groups, aliases, port_forward, search as search_router, users as users_router, tokens as tokens_router, metrics as metrics_router, mcp as mcp_router, compliance as compliance_router, audit_export as audit_export_router, backups as backups_router, oidc as oidc_router, governance as governance_router, overlay as overlay_router, variables as variables_router
+from app.routers import adopt_assistant, auth, blocklist, hosts, logs, rules, groups, aliases, port_forward, search as search_router, users as users_router, tokens as tokens_router, metrics as metrics_router, mcp as mcp_router, compliance as compliance_router, audit_export as audit_export_router, backups as backups_router, oidc as oidc_router, governance as governance_router, overlay as overlay_router, variables as variables_router
 from app.routers import one_to_one
+from app.services import proxy_settings_service
 from app.services.one_to_one_deploy_service import sweep_expired_one_to_one_deployments
 from app.routers import ids_profiles, npt
 from app.services import ids_observe_service, ids_rollout_service
@@ -39,9 +41,10 @@ from app.services.fw_account_deploy_service import sweep_expired_fw_account_depl
 from app.services.category_deploy_service import sweep_expired_category_deployments
 from app.routers import outbound_nat
 from app.services.outbound_nat_deploy_service import sweep_expired_outbound_nat_deployments
-from app.services import auth_service, audit_service
+from app.services import auth_service, audit_service, disk_guard
 from app.routers import audit, maintenance, settings as settings_router, notifications as notifications_router
 from app.routers import system as system_router
+from app.routers import system_proxy as system_proxy_router
 from app.routers import ha_standby as ha_standby_router
 from app.routers import ha_manage as ha_manage_router
 from app.services.rule_deploy_service import sweep_expired_deployments
@@ -62,6 +65,7 @@ from app.routers import dns as dns_router
 from app.routers import dhcp as dhcp_router
 from app.routers import plugin_inventory as plugin_inventory_router
 from app.routers import plugin_jobs as plugin_jobs_router
+from app.routers import pending_confirmations as pending_confirmations_router
 from app.routers import setting_rollouts as setting_rollouts_router
 from app.routers import ids_rollouts as ids_rollouts_router
 from app.routers import addresses as addresses_router
@@ -95,6 +99,7 @@ from app.routers import rollouts as rollouts_router
 from app.routers import rule_analysis as rule_analysis_router
 from app.routers import rule_cleanup as rule_cleanup_router
 from app.routers import rule_order as rule_order_router
+from app.routers import guarded_change as guarded_change_router
 from app.routers import rule_lifecycle as rule_lifecycle_router
 from app.routers import config_code as config_code_router
 from app.routers import gui_access as gui_access_router
@@ -111,8 +116,12 @@ from app.services import carp_event_service, carp_maintenance_window_service
 from app.services import rule_history_service
 from app.services import rule_cleanup_service
 from app.services import rule_lifecycle_service
+from app.services import blocklist_service
 from app.services import dhcp_inventory, dns_inventory, naming_sampler
 from app.services import rule_order_service
+from app.services.guarded_change import engine as guarded_change_engine
+from app.services.guarded_change import alerts as guarded_change_alerts
+from app.services.opnsense_client import GuardedChangeLockedError
 from app.services import approval_service
 from app.services import heartbeat_service
 from app import leader, log_filters
@@ -325,7 +334,8 @@ async def _log_ingest_poll_loop():
                 max_size_gb = row.max_size_gb
                 await db.commit()
 
-                if enabled:
+                paused = disk_guard.evaluate()       # nearly full disk: no new rows (a full disk takes Postgres and with it all of OPNexus down)
+                if enabled and not paused:
                     result = await log_ingest_service.poll_all_hosts(db)
                     if result["inserted"]:
                         logger.info(
@@ -366,6 +376,10 @@ async def _resource_poll_loop():
                     deleted = await resource_monitor_service.prune_old_samples(db, runtime_settings.value("resource_sample_retention_days"))
                     if deleted:
                         logger.info("Resource sample retention: %d old entries deleted", deleted)
+                    thinned = await resource_monitor_service.thin_old_samples(db, runtime_settings.value("resource_sample_detail_days"))
+                    if thinned:
+                        logger.info("Resource samples older than %d days thinned to one per 15 minutes: %d entries deleted",
+                                    runtime_settings.value("resource_sample_detail_days"), thinned)
                     pruned = await rule_history_service.prune(db)
                     if pruned:
                         logger.info("Rule history retention: %d old entries deleted", pruned)
@@ -550,6 +564,21 @@ async def _rule_observe_loop():
 
 
 _RULE_LIFECYCLE_POLL_SECONDS = 60
+_BLOCKLIST_POLL_SECONDS = 60
+
+
+async def _blocklist_loop():
+    """Takes expired entries of the block list off the list and the firewalls (N2, services/blocklist_service.py). Leader only."""
+    while True:
+        await leader.checkpoint()
+        try:
+            async with SessionLocal() as db:
+                result = await blocklist_service.run_expiry(db)
+            if result:
+                logger.info("Block list expiry: %s", result)
+        except Exception:
+            logger.exception("Block list expiry failed")
+        await asyncio.sleep(_BLOCKLIST_POLL_SECONDS)
 
 
 async def _rule_lifecycle_loop():
@@ -567,6 +596,22 @@ async def _rule_lifecycle_loop():
         except Exception:
             logger.exception("Rule expiry failed")
         await asyncio.sleep(_RULE_LIFECYCLE_POLL_SECONDS)
+
+
+_PROXY_OUTCOME_POLL_SECONDS = 30
+
+
+async def _proxy_outcome_loop():
+    """A change of addresses or ports that was taken back without a click (deadline, failed probe) goes to the audit trail (1.48,
+    services/proxy_settings_service.py). Leader only; without the updater there is nothing to ask."""
+    while True:
+        await leader.checkpoint()
+        try:
+            async with SessionLocal() as db:
+                await proxy_settings_service.record_outcome(db)
+        except Exception:
+            logger.exception("Proxy change outcome could not be recorded")
+        await asyncio.sleep(_PROXY_OUTCOME_POLL_SECONDS)
 
 
 _NETWORK_INVENTORY_FIRST_RUN_SECONDS = 180
@@ -673,11 +718,7 @@ async def lifespan(app: FastAPI):
         if hint:
             logger.error("Start aborted: cannot connect to the database.\n%s", hint)
         raise
-    try:  # values from Settings › Betrieb; refreshed in every process (leader or not)
-        await runtime_settings.refresh()
-    except Exception:  # a replica whose schema is older than this code (standby updated first) has no such table yet
-        logger.warning("Settings from the web interface not readable, defaults apply until the next attempt",
-                       exc_info=True)
+    await runtime_settings.first_read()  # values from Settings › Betrieb; refreshed in every process (leader or not)
     async with SessionLocal() as db:
         await auth_service.bootstrap_admin(db)
         try:
@@ -705,11 +746,15 @@ async def lifespan(app: FastAPI):
         "audit-export": _audit_export_poll_loop,
         "backups": _backup_poll_loop,
         "rule-observe": _rule_observe_loop,
+        "guarded_change": guarded_change_engine.run_loop,
+        "guarded-change-alerts": guarded_change_alerts.poll_loop,
         "rule-lifecycle": _rule_lifecycle_loop,
+        "blocklist-expiry": _blocklist_loop,
         "network-inventory": _network_inventory_loop,
         "naming-sampler": _naming_sampler_loop,
         "report-schedules": _report_schedule_loop,
         "ids-observe": _ids_observe_loop,
+        "proxy-outcomes": _proxy_outcome_loop,
     })
     gate_task = asyncio.create_task(leader.gate.run(), name="leader-gate")
     settings_task = asyncio.create_task(runtime_settings.refresh_loop(), name="runtime-settings")
@@ -728,7 +773,7 @@ async def lifespan(app: FastAPI):
 API_DESCRIPTION = (
     "REST API of OPNexus, the central management for OPNsense firewall fleets.\n\n"
     "**Authentication:** send a personal API token as `Authorization: Bearer opx_...` "
-    "(create one under *System > API tokens*). Scopes: `read` (GET only), `deploy` "
+    "(create one under *Administration > API tokens*). Scopes: `read` (GET only), `deploy` "
     "(+ roll out rules, NAT, VPN, maintenance), `admin` (+ users, settings, hosts). "
     "A token never exceeds its owner's role. Token and account management is session-only.\n\n"
     "Errors are `{\"detail\": {\"code\": \"...\", \"params\": {...}}}` with a stable `code`."
@@ -781,8 +826,21 @@ async def _safe_validation_error(request: Request, exc: RequestValidationError):
 
 @app.exception_handler(variables_service.MissingVariables)
 async def _missing_variables(request: Request, exc: variables_service.MissingVariables):
-    """A deploy that needs a value no target host has defined is refused before anything is written."""
-    return JSONResponse(status_code=422, content={"detail": {"code": ErrorCode.VARIABLES_MISSING.value, "params": {"details": str(exc)}}})
+    """A deploy that needs a value no target host has defined (or cannot build one from its lists) is refused before anything is written."""
+    code = ErrorCode.VARIABLES_LIST_CONFLICT if isinstance(exc, variables_service.ListConflict) else ErrorCode.VARIABLES_MISSING
+    return JSONResponse(status_code=422, content={"detail": {"code": code.value, "params": {"details": str(exc)}}})
+
+
+@app.exception_handler(HTTPException)
+async def _guarded_change_lock_visible(request: Request, exc: HTTPException):
+    """Routers turn firewall errors into their own generic codes (``raise api_error(502, ...) from exc``). When the cause
+    is the Guarded Change write lock, nothing was sent to the firewall: say so plainly (423, GUARDED_CHANGE_LOCKED) instead of
+    "upstream request failed"."""
+    cause = exc.__cause__
+    if isinstance(cause, GuardedChangeLockedError):
+        return JSONResponse(status_code=423, content={"detail": {"code": ErrorCode.GUARDED_CHANGE_LOCKED.value,
+                                                                 "params": {"detail": str(cause)[:400]}}})
+    return await http_exception_handler(request, exc)
 
 
 @app.exception_handler(DBAPIError)
@@ -825,7 +883,7 @@ app.add_middleware(
     # Browsers hide all but a few standard response headers cross-origin
     # by default — the backup-download endpoint's filename (carried in
     # Content-Disposition) needs this to reach the frontend's fetch().
-    expose_headers=["Content-Disposition", "X-OPNexus-Truncated"],
+    expose_headers=["Content-Disposition", "X-OPNexus-Truncated", auth_service.IDLE_HEADER],
 )
 
 app.include_router(auth.router)
@@ -833,6 +891,7 @@ app.include_router(hosts.router, prefix="/api")
 app.include_router(rule_lifecycle_router.router, prefix="/api")   # before rules: /rules/lifecycle is no rule id
 app.include_router(rules.router, prefix="/api")
 app.include_router(rule_order_router.router, prefix="/api")
+app.include_router(guarded_change_router.router, prefix="/api")
 app.include_router(search_router.router, prefix="/api")
 app.include_router(users_router.router, prefix="/api")
 app.include_router(roles_router.router, prefix="/api")
@@ -852,6 +911,8 @@ app.include_router(variables_router.roles_router, prefix="/api")
 app.include_router(logs.router, prefix="/api")
 app.include_router(groups.router, prefix="/api")
 app.include_router(aliases.router, prefix="/api")
+app.include_router(adopt_assistant.router, prefix="/api")
+app.include_router(blocklist.router, prefix="/api")
 app.include_router(port_forward.router, prefix="/api")
 
 
@@ -861,7 +922,10 @@ async def health():
     # replica (database in recovery), fenced (the HA partner is leader with an epoch at least as high), starting.
     # The HTTP status stays 200 in every role: the API works in all of them. epoch/node: HA (ha_state, HA_NODE); the
     # partner guard of the other node reads role and epoch from here.
-    return {"status": "ok", "role": leader.current_role(), "epoch": await leader.read_epoch(),
+    # db: "ok" if this node's database answered within the health timeout, "down" if not (then epoch is null too). The HTTP status stays
+    # 200 on purpose (Docker healthcheck, partner guard); a monitor that wants to know about a dead database reads this field.
+    epoch = await leader.read_epoch()
+    return {"status": "ok", "role": leader.current_role(), "epoch": epoch, "db": "ok" if epoch is not None else "down",
             "node": settings.ha_node or None}
 
 app.include_router(one_to_one.router, prefix="/api")
@@ -884,6 +948,7 @@ app.include_router(maintenance.router, prefix="/api")
 
 app.include_router(settings_router.router, prefix="/api")
 app.include_router(system_router.router, prefix="/api")
+app.include_router(system_proxy_router.router, prefix="/api")
 app.include_router(ha_standby_router.router, prefix="/api")
 app.include_router(ha_manage_router.router, prefix="/api")
 
@@ -916,6 +981,7 @@ app.include_router(certificates_router.acme_accounts_router, prefix="/api")
 app.include_router(certificates_router.acme_certificates_router, prefix="/api")
 app.include_router(restore_router.router, prefix="/api")
 app.include_router(dashboard_router.router, prefix="/api")
+app.include_router(pending_confirmations_router.router, prefix="/api")   # 1.48 A1
 app.include_router(cluster_router.router, prefix="/api")
 app.include_router(services_router.router, prefix="/api")
 app.include_router(gateways_router.router, prefix="/api")

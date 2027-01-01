@@ -34,7 +34,7 @@ const notify = (extra: Record<string, unknown> = {}) => ({
   alert_confirm_samples: 3, resource_confirm_samples: 5, service_watchlist: [], language: "auto", poll_interval_seconds: 300, updated_at: "2026-12-01T00:00:00Z", version: "v1", ...extra,
 });
 
-let SettingsPage: typeof import("../page").default;
+let SettingsArea: typeof import("@/components/settings/SettingsArea").SettingsArea;
 beforeEach(async () => {
   window.history.replaceState(null, "", "/");
   window.scrollTo = () => {};
@@ -44,13 +44,12 @@ beforeEach(async () => {
   m.settings.mockResolvedValue({ username: "admin", theme: "light", language: "en", setup_done: true, deploy_confirm_window_seconds: 60, session_lifetime_seconds: 3600 });
   m.listApprovals.mockResolvedValue([]);
   m.approvalSummary.mockResolvedValue({ enabled: false, mode: "off", applies_to: "everyone", exempt: false, host_ids: [], open: 0, waiting_for_me: 0, mine_open: 0 });
-  SettingsPage = (await import("../page")).default;
+  SettingsArea = (await import("@/components/settings/SettingsArea")).SettingsArea;
 });
 
 async function openNotifications() {
-  render(<SettingsPage />);
-  fireEvent.click(await screen.findByRole("button", { name: "settings.nav.notifications" }));
-  await screen.findByText("settings.notify.events");
+  render(<SettingsArea slug="notification-events" />);
+  await screen.findByDisplayValue("300");
 }
 const switchBox = () => screen.queryByRole("checkbox", { name: "ruleLifecycle.settings.notifyEvent" }) as HTMLInputElement | null;
 const on = { rule_lifecycle_enabled: true, rule_review_interval_days: 365, rule_review_warn_days: 14, rule_expiry_warn_days: 7 };
@@ -101,11 +100,8 @@ describe("the switch for the rule lifecycle alerts", () => {
     expect(m.saveNotificationSettings.mock.calls[0][0]).not.toHaveProperty("rule_lifecycle_enabled");
   });
 
-  it("the lifecycle settings section is part of the access area and anchored as #rule-lifecycle", async () => {
-    window.history.replaceState(null, "", "/#rule-lifecycle");
-    m.notificationSettings.mockResolvedValue(notify());
-    render(<SettingsPage />);
-    await screen.findByRole("button", { name: "settings.nav.access" });
-    expect(screen.getByRole("button", { name: "settings.nav.access" })).toHaveAttribute("aria-current", "page");
+  it("the lifecycle settings have a page of their own", async () => {
+    render(<SettingsArea slug="rule-lifecycle" />);
+    expect(m.notificationSettings).not.toHaveBeenCalled();
   });
 });

@@ -13,10 +13,13 @@ won't show up as drift, on either side.
 from app.models.host import OpnsenseHost
 from app.schemas.host import LiveRule
 from app.services.live_rules_service import get_live_rules
+from app.services.bounded import map_bounded, results_of
 from app.services.opnsense_client import OpnsenseAPIError
 
 
 def fingerprint(rule: LiveRule) -> str:
+    # The IP version is only named when it is not IPv4: what was reported as a difference before keeps its key (and its notification).
+    family = [rule.ipprotocol] if rule.ipprotocol not in (None, "", "inet") else []
     return "|".join([
         rule.description,
         rule.interface or "",
@@ -27,6 +30,7 @@ def fingerprint(rule: LiveRule) -> str:
         rule.destination_net,
         rule.destination_port or "",
         rule.action,
+        *family,
     ])
 
 
@@ -49,7 +53,7 @@ async def compute_cluster_drift_with_reachable(hosts: list[OpnsenseHost]) -> tup
     the frontend's catch-and-skip — host-offline reporting already covers
     that case separately, no need to double-report it here as drift.
     """
-    per_host = {host.id: await _live_rules_or_none(host) for host in hosts}
+    per_host = dict(zip((h.id for h in hosts), results_of(await map_bounded(_live_rules_or_none, hosts))))
     reachable_ids = {host_id for host_id, rules in per_host.items() if rules is not None}
 
     by_fingerprint: dict[str, dict] = {}

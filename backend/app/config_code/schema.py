@@ -6,7 +6,7 @@ mehrzeilige Beschreibungen). Namen und Schlüssel (die Identität eines Objekts)
 alle anderen Werte säubert der Planer mit demselben API-Schema wie die UI (plan._check_api_model).
 """
 import re
-from typing import Annotated, Literal
+from typing import Any, Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 
@@ -82,7 +82,8 @@ NptPrefix = Annotated[str, Field(min_length=1, max_length=64), AfterValidator(_c
 NptPrefixOptional = Annotated[str, Field(max_length=64), AfterValidator(_clean_value)]
 NptTrackIf = Annotated[str, Field(max_length=64), AfterValidator(_clean_value)]
 
-IpProtocol = Literal["inet", "inet6"]
+IpProtocol = Literal["inet", "inet6"]                    # NAT: one IP version per entry
+RuleIpProtocol = Literal["inet", "inet6", "inet46"]     # filter rules can also cover both
 
 
 class _Doc(BaseModel):
@@ -120,10 +121,14 @@ class CategoryDoc(_Doc):
 
 class AliasDoc(_Doc):
     name: AliasName
-    type: Literal["host", "network", "port", "networkgroup", "mac", "asn"] = "host"
+    type: Literal["host", "network", "port", "networkgroup", "mac", "asn", "geoip", "url", "urltable"] = "host"
     description: Description = ""
     enabled: bool = True
+    # geoip: country codes; url / urltable: addresses. An address with an access token is exported masked (https://***@host/?key=***); an import
+    # keeps the stored address for a masked line and refuses a masked line it has no address for (1.48).
     entries: list[AliasEntry] = Field(default_factory=list)
+    proto: list[Literal["IPv4", "IPv6"]] | None = None        # geoip and asn only; missing = both (asn: no setting is sent)
+    update_hours: int | None = Field(default=None, ge=1, le=8760)    # urltable only; missing = 24 (every day)
     # Category names (1.47, B-1b). Missing/null = OPNexus does not manage the categories of this alias (categories set by hand on the firewall stay);
     # a list - also an empty one, "none" - = OPNexus owns the field. Every name must be a category of this file or of OPNexus.
     categories: list[CategoryName] | None = None
@@ -135,7 +140,7 @@ class RuleDoc(_Doc):
     description: RuleDescription
     interface: Interface
     direction: Literal["in", "out"] = "in"
-    ipprotocol: IpProtocol = "inet"
+    ipprotocol: RuleIpProtocol = "inet"
     protocol: Protocol = "any"
     action: Literal["pass", "block", "reject"] = "pass"
     source_net: Net = "any"
@@ -221,7 +226,7 @@ class HierarchyRuleDoc(_Doc):
     description: RuleDescription
     interface: Interface
     direction: Literal["in", "out"] = "in"
-    ipprotocol: IpProtocol = "inet"
+    ipprotocol: RuleIpProtocol = "inet"
     protocol: Protocol = "any"
     action: Literal["pass", "block", "reject"] = "pass"
     source_net: Net = "any"
@@ -247,6 +252,15 @@ VariableName = Annotated[str, AfterValidator(_variable_name)]
 VariableValue = Annotated[str, AfterValidator(_variable_value)]
 
 
+class GuardedChangeProfileDoc(_Doc):
+    """A Guarded Change test profile of one firewall (the probes are checked like the web interface checks them)."""
+    name: Annotated[str, Field(min_length=1, max_length=120), AfterValidator(_clean)]
+    source_iface: Annotated[str, Field(min_length=1, max_length=40)]
+    test_ip: Annotated[str, Field(min_length=1, max_length=64)]
+    window_seconds: int = 300
+    probes: list[dict[str, Any]] = Field(min_length=1, max_length=12)
+
+
 class ConfigDoc(_Doc):
     """One file. A missing section leaves the kind untouched (None); an empty section is an empty desired state."""
 
@@ -262,6 +276,7 @@ class ConfigDoc(_Doc):
     outbound_nat: list[OutboundNatDoc] | None = None
     policy_hierarchy_rules: list[HierarchyRuleDoc] | None = None
     variables: dict[HostName, dict[VariableName, VariableValue]] | None = None
+    guarded_change_profiles: dict[HostName, list[GuardedChangeProfileDoc]] | None = None
 
 
 # Abschnittsfolge der Datei = Reihenfolge, in der Export und Plan die Arten behandeln.
@@ -277,6 +292,7 @@ KINDS = (
     "outbound_nat",
     "policy_hierarchy_rules",
     "variables",
+    "guarded_change_profiles",
 )
 
 

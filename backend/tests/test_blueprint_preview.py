@@ -265,6 +265,17 @@ async def test_missing_variable_the_host_is_skipped_and_nothing_is_guessed(clien
 
 
 @pytest.mark.asyncio
+async def test_two_lists_in_one_alias_line_stop_the_set_up_with_their_own_reason(client, respx_mock):
+    ctx = await _setup(client, respx_mock)
+    await _post(client, "/api/aliases", _alias_payload([], name="ranges", content="{{A}}-{{B}}", target_group_ids=[ctx["blue"]]))
+    await _set_variables(client, ctx["new"], {"A": "10.0.0.1,10.0.0.2", "B": "10.0.0.8,10.0.0.9"})
+    preview = await _preview(client, ctx)
+    assert _verdicts(preview) == {"ranges": "conflict"}
+    assert _by_label(preview)["ranges"]["reason"] == {"code": "list_conflict", "params": {"names": ["A", "B"]}}
+    assert preview["can_start"] is False
+
+
+@pytest.mark.asyncio
 async def test_draft_not_deployed_an_unchecked_draft_is_skipped_never_pushed_along(client, respx_mock):
     ctx = await _setup(client, respx_mock, existing=True)
     blue = ctx["blue"]

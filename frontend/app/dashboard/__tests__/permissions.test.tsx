@@ -96,7 +96,7 @@ describe("dashboard asks only for what the role may read (R29b) and shows a lock
     role = "custom";
     render(<DashboardPage />);
     const again = await screen.findByRole("group", { name: /^Activity: locked/ });
-    expect(await within(again).findByRole("link", { name: "Open the roles" })).toHaveAttribute("href", "/settings#roles");
+    expect(await within(again).findByRole("link", { name: "Open the roles" })).toHaveAttribute("href", "/users/roles");
   });
 
   it("the tiles of a role without the right are locked tiles, the others stay tiles", async () => {
@@ -104,7 +104,7 @@ describe("dashboard asks only for what the role may read (R29b) and shows a lock
     const { container } = render(<DashboardPage />);
     await screen.findByText("fw1");
     await waitFor(() => expect(container.querySelectorAll("[data-locked-tile]").length).toBe(2));
-    expect(screen.getByText("Managed hosts")).toBeInTheDocument();
+    expect(screen.getByText("Managed firewalls")).toBeInTheDocument();
   });
 
   it("a role that holds the right gets the content, not the lock (one of several rights is enough)", async () => {

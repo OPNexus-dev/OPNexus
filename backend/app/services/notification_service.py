@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.notification import NotificationChannel, NotificationProblem, NotificationSettings
 from app.services import ha_checks, monitor_checks, notification_channels, notification_checks, notification_dedup, notification_delivery, notification_i18n
-from app.services import delivery_failures, network_drift_service, notification_mute_service, notification_settings_service
+from app.services import delivery_failures, network_drift_service, proxy_settings_service, notification_mute_service, notification_settings_service
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +34,11 @@ _CHECKS = [
     ("cert_expiry", "cert_expiring_enabled", notification_checks.check_certificates),
     ("rule_drift", "rule_drift_enabled", notification_checks.check_rule_drift),
     ("revert_failed", "revert_failed_enabled", notification_checks.check_revert_failed),
+    ("blocklist_expiry", ALWAYS, notification_checks.check_blocklist_expiry),   # 1.48: an expired block that could not be lifted is always told
     ("maintenance_unknown", "maintenance_unknown_enabled", notification_checks.check_maintenance_unknown),
     ("fleet_job_attention", "maintenance_unknown_enabled", notification_checks.check_fleet_jobs),
+    # Guarded Change alpha: rides on the "rollback failed" switch (an unproven rollback is that class of problem)
+    ("guarded_change_attention", "revert_failed_enabled", notification_checks.check_guarded_change_attention),
     ("carp_split_brain", "carp_health_enabled", notification_checks.check_carp_health),
     ("nat_drift", "nat_drift_enabled", notification_checks.check_nat_drift),
     ("network_drift", "network_drift_enabled", notification_checks.check_network_drift),
@@ -57,6 +60,8 @@ _CHECKS = [
     ("ha_sync_stale", "ha_alerts_enabled", ha_checks.check_sync_stale),
     ("ha_split_brain", "ha_alerts_enabled", ha_checks.check_split_brain),
     ("ha_agent_down", "ha_alerts_enabled", ha_checks.check_agent_down),
+    ("proxy_change_reverted", ALWAYS, proxy_settings_service.check_reverted),   # 1.48: addresses/ports taken back without a click
+    ("proxy_change_failed", ALWAYS, proxy_settings_service.check_failed),   # 1.48: the revert failed, the web interface may be unreachable
     ("network_batch_partial", "revert_failed_enabled", notification_checks.check_network_batch_problems),   # P2-06: a batch that did not end cleanly
     ("dhcp_pool_exhausted", ALWAYS, notification_checks.check_dhcp_pool_exhausted),   # P2-08: a DHCP pool is full (the sampler setting is its switch)
     ("setting_api_damaged", ALWAYS, notification_checks.check_setting_api_damaged),   # 1.47 B-5: a tunable broke the API and could not be taken back (never held back)
@@ -74,7 +79,7 @@ _CHECKS = [
 
 # Event-like problems: when they drop out of the window nothing was "fixed", so no
 # "behoben" message goes out for them.
-_NO_RESOLVED_NOTICE = {"scheduled_maintenance_failed", "rollout_start_failed", "approvals_disabled", "network_batch_partial", "alarm_muted", "report_not_sent"}
+_NO_RESOLVED_NOTICE = {"scheduled_maintenance_failed", "rollout_start_failed", "approvals_disabled", "network_batch_partial", "alarm_muted", "report_not_sent", "proxy_change_reverted"}
 
 
 # Delivery limits (1.29): a hanging channel must neither delay the others nor hold up the check loop.

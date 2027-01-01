@@ -1,12 +1,13 @@
 "use client";
 
+import { useOnConfirmationsChanged } from "@/lib/pendingConfirmations";
 import { LongLines } from "@/components/LongLines";
 import { useDirty } from "@/lib/useDirty";
 import { useConfirm } from "@/components/ui/Confirm";
 import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { Tooltip, InfoTip } from "@/components/ui/Tooltip";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import {
   AlertTriangle,
@@ -35,6 +36,7 @@ import { useCategories } from "@/lib/useCategories";
 import { AliasUsageModal } from "@/components/AliasUsageModal";
 import { LiveAliasesDrift } from "@/components/LiveAliasesDrift";
 import { AdoptObjectsModal } from "@/components/AdoptObjectsModal";
+import { AliasNameOnFirewalls } from "@/components/AliasNameOnFirewalls";
 import { Button } from "@/components/ui/Button";
 import { useCan } from "@/lib/usePermissions";
 import { Card } from "@/components/ui/Card";
@@ -43,13 +45,15 @@ import { FieldGroup, Input, Select } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { FilterBar } from "@/components/ui/FilterBar";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { Tabs } from "@/components/ui/Tabs";
+import { AreaNav } from "@/components/AreaNav";
+import { areaViewOf } from "@/lib/subpages";
 import { useToast } from "@/components/ui/Toast";
 import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { deploymentStillOpen } from "@/lib/deployOutcome";
 import { Loading } from "@/components/ui/Loading";
 import {
   api,
+  ApiError,
   DeploymentResult,
   DeviceGroup,
   Host,
@@ -57,7 +61,10 @@ import {
   PolicyAliasCreate,
   PolicyAliasType,
   PolicyHierarchyGroup,
+  IpVersion,
 } from "@/lib/api";
+import { GeoIpFields } from "@/components/GeoIpFields";
+import { AliasLoadedCheck } from "@/components/AliasLoadedCheck";
 import { ALIAS_NAME_MAX, aliasNameProblem } from "@/lib/aliasName";
 import { useRolledBackToast } from "@/lib/useRolledBackToast";
 import { WriteLock } from "@/components/ui/WriteLock";
@@ -76,7 +83,10 @@ const emptyForm: PolicyAliasCreate = {
   category_ids: null,
 };
 
-const aliasTypes: PolicyAliasType[] = ["host", "network", "port", "networkgroup", "mac", "asn"];
+const aliasTypes: PolicyAliasType[] = ["host", "network", "port", "networkgroup", "mac", "asn", "geoip", "url", "urltable"];
+// Types whose content the firewall fetches or derives itself: what it loaded is only known afterwards.
+const outsideTypes: PolicyAliasType[] = ["geoip", "url", "urltable"];
+const UPDATE_DAYS = [1 / 24, 0.25, 0.5, 1, 7];
 
 export default function AliasesPage() {
   const { t } = useLanguage();
@@ -126,13 +136,11 @@ function AliasesContent() {
   const [search, setSearch] = useState("");
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [activeTab, setActiveTab] = useState<"managed" | "live">("managed");
-
-  useEffect(() => {
-    setActiveTab(params.get("tab") === "live" ? "live" : "managed");
-  }, [params]);
+  const activeTab = areaViewOf("aliases", usePathname());      // /aliases or /aliases/live
 
   const hostsById = useMemo(() => new Map(hosts.map((h) => [h.id, h])), [hosts]);
+
+  useOnConfirmationsChanged(() => load());
 
   async function load() {
     try {
@@ -178,13 +186,29 @@ function AliasesContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params, aliases]);
 
+  // The type's own settings only: the others are sent empty (the server drops them too).
+  function payload(): PolicyAliasCreate {
+    return {
+      ...form,
+      proto: form.type === "geoip" ? form.proto ?? ["IPv4", "IPv6"] : form.type === "asn" ? form.proto ?? null : null,
+      update_days: form.type === "urltable" ? form.update_days ?? 1 : null,
+    };
+  }
+
+  // Changing between a type whose content is typed and one that is picked empties the field: country codes are no URLs.
+  function changeType(type: PolicyAliasType) {
+    setForm((f) => ({ ...f, type, proto: null, content: outsideTypes.includes(type) !== outsideTypes.includes(f.type) || type === "geoip" || f.type === "geoip" ? "" : f.content }));
+  }
+
+  const formHostIds = Array.from(new Set([...form.target_host_ids, ...groups.filter((g) => form.target_group_ids.includes(g.id)).flatMap((g) => g.host_ids)]));
+
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     setFormError(null);
     try {
-      if (editing) await api.updateAlias(editing.id, form, editing.updated_at);
-      else await api.createAlias(form);
+      if (editing) await api.updateAlias(editing.id, payload(), editing.updated_at);
+      else await api.createAlias(payload());
       setShowModal(false);
       setForm(emptyForm);
       await load();
@@ -246,6 +270,22 @@ function AliasesContent() {
       await load();
       toast.show(name ? t("aliases.deletedNamed", { name }) : t("aliases.deleted"), "success");
     } catch (e) {
+      if (e instanceof ApiError && e.code === "ALIAS_STILL_USED_KEEPABLE") await deleteKeepingFirewall(id, e.params ?? {}, name);
+      else setError(errorMessage(e, "common.deleteFailed"));
+    }
+  }
+
+  // Used, never rolled out, and every firewall concerned has this alias already: only the OPNexus entry goes.
+  async function deleteKeepingFirewall(id: string, p: Record<string, string>, name?: string) {
+    const differs = p.differs ? `\n\n${t("aliases.keepDiffers", { hosts: p.differs })}` : "";
+    const question = t("aliases.keepConfirm", { count: Number(p.count), names: p.names, hosts: p.hosts }) + differs;
+    if (!(await confirmAction(question, { danger: true }))) return;
+    try {
+      const out = await approval.guard(() => api.deleteAlias(id, true));
+      if (out.pending) return;
+      await load();
+      toast.show(name ? t("aliases.deletedNamed", { name }) : t("aliases.deleted"), "success");
+    } catch (e) {
       setError(errorMessage(e, "common.deleteFailed"));
     }
   }
@@ -301,16 +341,7 @@ function AliasesContent() {
             )}
           </>
         }
-        tabs={
-          <Tabs
-            items={[
-              { key: "managed", label: t("rules.managed") },
-              { key: "live", label: t("rules.live") },
-            ]}
-            active={activeTab}
-            onChange={(key) => setActiveTab(key as "managed" | "live")}
-          />
-        }
+        tabs={<AreaNav area="aliases" active={activeTab} />}
       />
 
       {usageFor && <AliasUsageModal aliasId={usageFor.id} aliasName={usageFor.name} onClose={() => setUsageFor(null)} />}
@@ -435,6 +466,9 @@ function AliasesContent() {
                   {windowHasRunOut(alias.deployments, now) && <span className="ml-auto text-xs font-medium text-amber-800">{t("rules.windowRanOut")}</span>}
                 </div>
               )}
+              {outsideTypes.includes(alias.type) && alias.deployments.some((d) => d.status === "pending" || d.status === "success") && (
+                <AliasLoadedCheck aliasId={alias.id} pending={alias.deployments.some((d) => d.status === "pending")} />
+              )}
             </Card>
           );
         })}
@@ -479,7 +513,7 @@ function AliasesContent() {
                 </p>
               </FieldGroup>
               <FieldGroup label={t("aliases.typeLabel")}>
-                <Select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as PolicyAliasType })}>
+                <Select value={form.type} onChange={(e) => changeType(e.target.value as PolicyAliasType)}>
                   {aliasTypes.map((value) => (
                     <option key={value} value={value}>
                       {typeLabel(value)}
@@ -488,19 +522,48 @@ function AliasesContent() {
                 </Select>
               </FieldGroup>
             </div>
+            {!editing && !nameProblem && <AliasNameOnFirewalls name={form.name} onAdopt={() => { setShowModal(false); setShowAdopt(true); }} />}
             <FieldGroup label={t("common.description")}>
               <Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Webserver Backends" />
             </FieldGroup>
-            <FieldGroup label={t("aliases.content")}>
-              <textarea
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 shadow-sm focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
-                rows={5}
-                value={form.content}
-                onChange={(e) => setForm({ ...form, content: e.target.value })}
-                placeholder={typeHint(form.type)}
-              />
-              <p className="mt-1 text-xs text-slate-500">{typeHint(form.type)}</p>
-            </FieldGroup>
+            {form.type === "geoip" ? (
+              <GeoIpFields content={form.content} onContent={(content) => setForm((f) => ({ ...f, content }))}
+                proto={form.proto ?? ["IPv4", "IPv6"]} onProto={(proto) => setForm((f) => ({ ...f, proto }))} hostIds={formHostIds} />
+            ) : (
+              <FieldGroup label={t(outsideTypes.includes(form.type) ? "aliases.urls" : "aliases.content")} hint={outsideTypes.includes(form.type) ? t("aliases.urlSecretHint") : undefined}>
+                <textarea
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 shadow-sm focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                  rows={outsideTypes.includes(form.type) ? 3 : 5}
+                  value={form.content}
+                  onChange={(e) => setForm({ ...form, content: e.target.value })}
+                  placeholder={outsideTypes.includes(form.type) ? "https://example.org/list.txt" : typeHint(form.type)}
+                />
+                <p className="mt-1 text-xs text-slate-500">{typeHint(form.type)}</p>
+              </FieldGroup>
+            )}
+            {form.type === "asn" && (
+              <FieldGroup label={t("asnAlias.versions")}>
+                {/* Empty: OPNexus sets no restriction. "Both" only exists when both are stored (taken over from a firewall). */}
+                <Select value={form.proto?.length === 2 ? "both" : form.proto?.[0] ?? ""}
+                  onChange={(e) => setForm({ ...form, proto: e.target.value === "both" ? ["IPv4", "IPv6"] : e.target.value ? [e.target.value as IpVersion] : null })}>
+                  <option value="">{t("asnAlias.none")}</option>
+                  {form.proto?.length === 2 && <option value="both">{t("asnAlias.both")}</option>}
+                  <option value="IPv4">{t("asnAlias.IPv4")}</option>
+                  <option value="IPv6">{t("asnAlias.IPv6")}</option>
+                </Select>
+              </FieldGroup>
+            )}
+            {form.type === "urltable" && (
+              <FieldGroup label={t("aliases.updateEvery")}>
+                <Select value={String(form.update_days ?? 1)} onChange={(e) => setForm({ ...form, update_days: Number(e.target.value) })}>
+                  {Array.from(new Set([...UPDATE_DAYS, form.update_days ?? 1])).sort((a, b) => a - b).map((days) => (
+                    <option key={days} value={String(days)}>
+                      {days >= 1 ? t("aliases.everyDays", { count: Math.round(days * 100) / 100 }) : t("aliases.everyHours", { count: Math.round(days * 24 * 10) / 10 })}
+                    </option>
+                  ))}
+                </Select>
+              </FieldGroup>
+            )}
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
               {t("aliases.active")}

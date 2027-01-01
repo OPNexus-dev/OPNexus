@@ -242,7 +242,7 @@ async def test_pruning_a_hierarchy_group_is_blocked_while_hosts_rules_or_childre
     (lambda d: d["rules"][0]["targets"]["groups"].append("nope"), "unknown_group"),
     (lambda d: d["rules"].append(copy.deepcopy(d["rules"][0])), "duplicate_object_key"),
     (lambda d: d["rules"][0]["targets"]["groups"].append("Filialen"), "duplicate_entry"),
-    (lambda d: d["policy_hierarchy_rules"][0].update(description="{{SITE}}"), "placeholder_not_supported"),
+    (lambda d: d["policy_hierarchy_rules"][0].update(source_net="not an address"), "refused"),
     (lambda d: d["policy_hierarchy_groups"][0].update(parent="Nord"), "hierarchy_cycle"),
     (lambda d: d["policy_hierarchy_groups"][0]["hosts"].append("fw-filiale-1"), "host_in_two_hierarchy_groups"),
     (lambda d: d["variables"].update({"nope": {"X": "1"}}), "unknown_host"),
@@ -335,14 +335,13 @@ async def test_interface_roles_round_trip_and_a_mixed_interface_is_refused_with_
     with pytest.raises(ConfigError) as err:
         await plan(bad)
     assert err.value.errors[0]["path"] == "rules[0].interface"
-    # hierarchy rules may carry a role in the interface too, but nothing else may be a placeholder
+    # hierarchy rules may carry a role in the interface too; a mixed interface is refused there as well
     hier = edit(await export(), lambda d: d["policy_hierarchy_rules"][0].update(interface="{{IF_GUEST}}"))
     assert (await plan(hier)).applicable
-    for field, value in (("interface", "lan{{IF_GUEST}}"), ("description", "{{SITE}}")):
-        refused = edit(await export(), lambda d: d["policy_hierarchy_rules"][0].update({field: value}))
-        with pytest.raises(ConfigError) as err:
-            await plan(refused)
-        assert err.value.errors[0]["path"] == f"policy_hierarchy_rules[0].{field}", field
+    refused = edit(await export(), lambda d: d["policy_hierarchy_rules"][0].update(interface="lan{{IF_GUEST}}"))
+    with pytest.raises(ConfigError) as err:
+        await plan(refused)
+    assert err.value.errors[0]["path"] == "policy_hierarchy_rules[0].interface"
 
 
 # -- conflicts, atomicity, self-check -----------------------------------------------------------------------------------
@@ -406,6 +405,8 @@ async def test_the_writer_covers_every_field_of_the_schema():
     computed = {"key", "targets", "entries", "group"}
     for kind, doc in docs.items():
         extra = {"categories"} if kind in ("aliases", "rules") else set()      # the names are resolved to rows, not copied (B-1b)
+        if kind == "aliases":
+            extra |= {"proto", "update_hours"}      # 1.48: converted to the columns proto / update_days, not copied
         assert set(applier.SCALARS[kind]) == set(doc.model_fields) - computed - extra, kind
 
 

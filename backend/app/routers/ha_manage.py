@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.errors import ErrorCode, api_error
 from app.models.user import AdminUser
-from app.routers.auth import _account_failure, _account_success, _check_account_budget, current_user
+from app.routers.auth import account_attempt, current_user
 from app.services import auth_service, updater_client
 
 logger = logging.getLogger(__name__)
@@ -30,11 +30,11 @@ async def _reauth(user: AdminUser, password: str, action: str) -> None:
     """The account's own password once more (same budget and lock-out as the other security endpoints)."""
     if user.auth_source != "local":
         raise api_error(403, ErrorCode.HA_LOCAL_ACCOUNT_REQUIRED)
-    _check_account_budget(user, action)
-    if not await auth_service.verify_password_async(user.password_hash, password):
-        _account_failure(user, action)
-        raise api_error(401, ErrorCode.AKTUELLES_PASSWORT_IST_FALSCH)
-    _account_success(user, action)
+    with account_attempt(user, action) as attempt:
+        if not await auth_service.verify_password_async(user.password_hash, password):
+            attempt.fail()
+            raise api_error(401, ErrorCode.AKTUELLES_PASSWORT_IST_FALSCH)
+        attempt.succeed()
 
 
 async def _call(coroutine):

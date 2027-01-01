@@ -12,7 +12,7 @@ describe("NPTv6 in the shared lists (1.47, B-6)", () => {
   });
 
   it("an approval of an NPTv6 rule links to the NPTv6 tab and is grouped as npt", () => {
-    expect(objectPage("npt")).toBe("/nat?type=npt");
+    expect(objectPage("npt")).toBe("/nat/npt");
     expect(routeGroup("npt.deploy")).toBe("npt");
   });
 

@@ -29,7 +29,7 @@ import defusedxml.ElementTree as safe_ET
 
 from app.models.rule import FirewallRule
 from app.models.rule_deployment import RuleDeployment
-from app.services import object_adopt_service as adopt, rule_adopt_service, rule_deploy_service
+from app.services import alias_content, object_adopt_service as adopt, rule_adopt_service, rule_deploy_service
 from app.services.backup_diff_service import MAX_BYTES, InvalidConfig, _secret_name
 
 _UUID = re.compile(r"[A-Za-z0-9-]{8,64}")
@@ -274,6 +274,29 @@ def flat_keys(payload: dict, prefix: str = "") -> set[str]:
     return keys
 
 
+def unowned_keys(kind: str, payload: dict) -> set[str]:
+    """Keys of ``payload`` that OPNexus does not own although it records them: a category without a colour is written without the field
+    (``category_deploy_service``), so the firewall keeps whatever colour it shows."""
+    return {"color"} if kind == "category" and not payload.get("color") else set()
+
+
+def managed_keys(kind: str, payload: dict) -> set[str]:
+    """The fields OPNexus owns on the firewall: what ``payload`` sends, plus the IP version of an ASN alias. An ASN alias without a
+    restriction sends no ``proto``, but OPNexus empties one it had set, and the repair from the baseline empties one set by hand."""
+    keys = flat_keys(payload)
+    if kind == "alias" and payload.get("type") == "asn":
+        keys.add("proto")
+    return keys - unowned_keys(kind, payload)
+
+
+def aligned(kind: str, payload: dict, other: dict) -> dict:
+    """``payload`` with the content of an alias written like the one of ``other`` when both hold the same entries: their order has no meaning
+    (``alias_content``), so it is no difference between two payloads."""
+    if kind == "alias" and "content" in payload and "content" in other and alias_content.same(payload["content"], other["content"]):
+        return {**payload, "content": other["content"]}
+    return payload
+
+
 def matches_payload(kind: str, row: dict | None, last_payload: dict | None) -> bool:
     """True when the object (a row of the newest file) is translatable and, translated, sends exactly what the deployment last sent."""
     if not isinstance(last_payload, dict):
@@ -282,7 +305,12 @@ def matches_payload(kind: str, row: dict | None, last_payload: dict | None) -> b
     if values is None:
         return False
     try:
-        return payload_of(kind, values) == clean_payload(last_payload)
+        sent = clean_payload(last_payload)
+        found = payload_of(kind, values)
+        for key in unowned_keys(kind, sent):
+            sent.pop(key, None)
+            found.pop(key, None)
+        return aligned(kind, found, sent) == sent
     except (TypeError, ValueError):
         return False
 
@@ -375,6 +403,6 @@ class Expectation:
         except InvalidConfig:
             return False
         last_payload, deployed_at = self._deployments[(where.kind, ident)]
-        if where.rest is not None and not (is_bookkeeping(where.rest) or where.rest in flat_keys(clean_payload(last_payload))):
+        if where.rest is not None and not (is_bookkeeping(where.rest) or where.rest in managed_keys(where.kind, clean_payload(last_payload))):
             return False
         return {"deployed_at": deployed_at.isoformat() if hasattr(deployed_at, "isoformat") else (str(deployed_at) if deployed_at else None)}

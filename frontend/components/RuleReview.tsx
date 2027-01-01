@@ -6,6 +6,7 @@ import { confirmWithFinding, withManagementAck } from "@/lib/managementAck";
 import { api, AuditOperation, Rule, RuleCreate, RulePreview, RuleRevision } from "@/lib/api";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { OverlapHint } from "@/components/OverlapHint";
+import { LiveStateHint } from "@/components/LiveStateHint";
 import { ManagementGuardHint, ManagementGuardState, NO_GUARD, guardAcknowledged, guardPending } from "@/components/ManagementGuardHint";
 import { DeployCommentField, useDeployCommentRequired } from "@/components/DeployCommentField";
 import { Button } from "@/components/ui/Button";
@@ -25,6 +26,9 @@ import { Loading } from "@/components/ui/Loading";
 import { reviewValue } from "@/lib/reviewValue";
 import { badAliasNames } from "@/lib/aliasName";
 import { reviewActionClass } from "@/lib/firewallTwins";
+import { GuardedDeployAll, GuardedDeployButton } from "@/components/guarded-change/GuardedDeploy";
+import { useGuardedChangeNav } from "@/lib/guardedChangeNav";
+import { deployMessageClass } from "@/lib/deployMessage";
 export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChanged }: {
   rule: Rule; mode: "preview" | "history"; onClose: () => void;
   onDeployed: () => void; onChanged: () => void; onRestore: (snapshot: RuleCreate) => void;
@@ -41,12 +45,15 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
   const [busy, setBusy] = useState(false);
   const [guard, setGuard] = useState<ManagementGuardState>(NO_GUARD);
   const onGuard = useCallback((state: ManagementGuardState) => setGuard(state), []);
+  const [liveDiffers, setLiveDiffers] = useState(false);
+  const [liveCompared, setLiveCompared] = useState(false);
   const [comment, setComment] = useState("");
   const commentRequired = useDeployCommentRequired();
   const toast = useToast();
   const { t, ts, errorMessage, locale } = useLanguage();
   const confirmAction = useConfirm();
   const approval = useApproval({ onAsk: () => setBusy(false) });
+  const guarded_change = useGuardedChangeNav();   // guarded deploy only while Guarded Change is switched on (Settings)
   const canDeploy = useCan("policy.deploy");
   const needsApproval = approval.requires(plan?.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id), "policy");
   const categories = useCategories();
@@ -77,6 +84,16 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
     load();
     return () => { active = false; };
   }, [rule.id, mode, reload, errorMessage]);
+  // the firewalls this deploy would change (the ones "Deploy guarded" can take)
+  const guardedHosts = (plan?.hosts ?? []).filter(h => h.changes.length > 0 && h.action !== "disabled" && h.action !== "retained")
+    .map(h => ({ host_id: h.host_id, host_name: h.host_name }));
+  // One comment for this deploy, guarded or not: with the guarded box on screen the field stands above both buttons.
+  const guardedBox = guarded_change.visible && mode === "preview" && !!plan?.can_deploy && guardedHosts.length > 0;
+  // The revert the management warning speaks of is the one of the normal roll-out: next to "Deploy guarded" it says so and stands at that
+  // button (the key keeps it, and its tick, while it moves). The guarded way has its own notes (StartNotes).
+  const managementHint = mode === "preview" && !!plan && plan.hosts.length > 0 && plan.can_deploy
+    ? <ManagementGuardHint key="management" ruleId={rule.id} scope={guardedBox ? t("rules.management.normalOnly") : undefined} onChange={onGuard} /> : null;
+  const commentField = <DeployCommentField value={comment} onChange={setComment} required={commentRequired} disabled={busy} />;
   async function push() {
     if (!plan) return;
     setBusy(true); setError(null);
@@ -117,25 +134,30 @@ export function RuleReview({ rule, mode, onClose, onDeployed, onRestore, onChang
     {notice && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
     {!loading && <Button variant="ghost" disabled={busy} onClick={() => { setError(null); setPlan(null); setReload(n => n + 1); }}>{t("review.reload")}</Button>}
     {plan && <div className="space-y-4">
-      <p className="text-sm text-slate-500">{ts(plan.basis)}</p>
+      {plan.basis && !(liveCompared && plan.hosts.length > 0) && <p className="text-sm text-slate-500">{ts(plan.basis)}</p>}
       {plan.warnings.map(w => <p key={w} className="rounded-lg bg-flame-50 p-3 text-sm text-flame-800">{ts(w)}</p>)}
       {mode === "preview" && badNames.map((b) => <p key={b.field} data-testid="bad-alias-name" className="rounded-lg bg-flame-50 p-3 text-sm text-flame-800">{t(b.field.endsWith("port") ? "review.rule.badAliasPort" : "review.rule.badAliasAddress", { field: fieldLabel(b.field), names: b.names.join(", ") })}</p>)}
       {(plan.category_blocks ?? []).map((b) => <p key={`${b.code}-${JSON.stringify(b.params)}`} role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{t(`network.blocks.${b.code}`, (b.params ?? {}) as Record<string, string | number>)}</p>)}
+      {(plan.deploy_blocks ?? []).map((b) => <p key={`${b.code}-${JSON.stringify(b.params)}`} role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{t(`errors.${b.code}`, (b.params ?? {}) as Record<string, string | number>)}</p>)}
+      {mode === "preview" && plan.hosts.length > 0 && <LiveStateHint kind="rule" guarded={guardedBox} check={() => api.ruleLiveState(rule.id)} checkKey={`${rule.id}:${plan.token}:${reload}`} onChange={setLiveDiffers} onCompared={setLiveCompared} />}
       {mode === "preview" && plan.hosts.length > 0 && <OverlapHint ruleId={rule.id} />}
-      {mode === "preview" && plan.hosts.length > 0 && plan.can_deploy && <ManagementGuardHint ruleId={rule.id} onChange={onGuard} />}
+      {!guardedBox && managementHint}
       {plan.hosts.length === 0 && <div className="space-y-2"><p className="text-sm text-slate-500">{t("review.rule.noTargets")}</p><Button onClick={() => onRestore(rule)}>{t("review.assignTargets")}</Button></div>}
       {plan.hosts.map(h => <div key={h.host_id} className="rounded-xl border border-slate-200 p-3">
         <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{h.host_name}</strong><span className={reviewActionClass(h.action)}>{t(`review.actions.${h.action}`)}</span></div>
-        {h.message && <p className="mt-2 break-words text-sm text-red-700">{ts(h.message)}</p>}
+        {h.message && <p className={`mt-2 break-words text-sm ${deployMessageClass(h.message)}`}>{ts(h.message)}</p>}
         {h.can_remove && <WriteLock permission="policy.deploy"><Button className="mt-3" variant="danger" disabled={busy || loading || !canDeploy} onClick={() => act(h, "remove")}>{t("review.removeFromHost")}</Button></WriteLock>}
+        {guarded_change.visible && mode === "preview" && h.changes.length > 0 && h.action !== "disabled" && h.action !== "retained" && <GuardedDeployButton ruleId={rule.id} hostId={h.host_id} hostName={h.host_name} disabled={busy || loading || !canDeploy} initialComment={comment} />}
         {h.can_retry_rollback && <WriteLock permission="policy.deploy"><Button className="mt-3" variant="secondary" disabled={busy || loading || !canDeploy} onClick={() => act(h, "rollback")}>{t("review.retryRollback")}</Button></WriteLock>}
         {(h.action === "disabled" || (h.action === "retained" && !h.can_remove && !h.can_retry_rollback)) && <p className="mt-2 text-sm text-slate-500">{t("review.actionsRequireHost")} <Link className="text-sky-700 underline" href={`/hosts/${h.host_id}`}>{t("review.viewHost")}</Link></p>}
         {h.changes.length > 0 && h.action !== "disabled" && <table className="mt-3 w-full table-fixed text-left text-xs"><thead><tr className="text-slate-400"><th className="w-1/3">{t("review.colField")}</th><th>{t("review.colBefore")}</th><th>{t("review.colDraft")}</th></tr></thead><tbody>
           {h.changes.map(c => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-2 pr-2">{fieldLabel(c.field)}</td><td className="break-words pr-2 text-slate-500">{cell(c.field, c.before) || "—"}</td><td className="break-words text-blue-800">{cell(c.field, c.after) || "—"}</td></tr>)}
         </tbody></table>}
       </div>)}
-      {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
-      {plan.can_deploy && <div className="space-y-2"><DeployCommentField value={comment} onChange={setComment} required={commentRequired} disabled={busy} /><WriteLock permission="policy.deploy"><Button disabled={busy || loading || guardPending(guard) || (commentRequired && !comment.trim()) || !canDeploy} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : "review.deployNow")}</Button></WriteLock><p className="flex items-center gap-1.5 text-xs text-slate-500">{t(needsApproval ? "approvals.pushShort" : "review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
+      {!plan.can_deploy && !plan.deploy_blocks?.length && !liveDiffers && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
+      {guardedBox && <>{commentField}<GuardedDeployAll ruleId={rule.id} hosts={guardedHosts} disabled={busy || loading || !canDeploy} comment={comment} commentRequired={commentRequired} onStarted={onChanged} /></>}
+      {guardedBox && managementHint}
+      {plan.can_deploy && <div className="space-y-2">{!guardedBox && commentField}<WriteLock permission="policy.deploy"><Button disabled={busy || loading || guardPending(guard) || (commentRequired && !comment.trim()) || !canDeploy} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : guarded_change.visible && guardedHosts.length > 0 ? "guarded_change.guarded.deployWithout" : "review.deployNow")}</Button></WriteLock><p className="flex items-center gap-1.5 text-xs text-slate-500">{t(needsApproval ? "approvals.pushShort" : "review.pushShort")}<InfoTip text={t("review.pushInfo")} size={13} /></p></div>}
     </div>}
     {mode === "history" && !loading && draftPlan && <section className="mb-4 space-y-2" aria-label={t("review.rule.draftVsDeployed")}>
       <p className="text-sm font-medium text-slate-700">{t("review.rule.draftVsDeployed")}</p>

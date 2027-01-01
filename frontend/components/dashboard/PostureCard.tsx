@@ -29,7 +29,7 @@ export function PostureCard() {
       {posture === null ? (
         <Skeleton className="h-10" />
       ) : posture.filter((h) => h.score !== null).length === 0 ? (
-        <p className="text-sm text-slate-500">{t("dashboard.postureNone")} <Link href="/security" className="text-sky-700 hover:underline">{t("dashboard.postureOpen")}</Link></p>
+        <p className="text-sm text-slate-500">{t("dashboard.postureNone")} <Link href="/security" className="text-sky-700 underline hover:no-underline">{t("dashboard.postureOpen")}</Link></p>
       ) : (
         <ul className="divide-y divide-slate-100">
           {[...posture].filter((h) => h.score !== null).sort((a, b) => (a.score ?? 0) - (b.score ?? 0)).slice(0, 6).map((h) => (

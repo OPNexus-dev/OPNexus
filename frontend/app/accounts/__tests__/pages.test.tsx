@@ -157,6 +157,19 @@ describe("adopt", () => {
     expect(screen.getByText("accounts.adopt.linkExisting")).toBeInTheDocument();       // the group "ops" links to the central object of that name
   });
 
+  it("on a phone the entries are cards with their button, no table that scrolls sideways", async () => {
+    setViewport(390);
+    render(<AdoptPage />);
+    await screen.findByRole("option", { name: "fw1" });
+    fireEvent.change(screen.getByLabelText("accounts.adopt.host"), { target: { value: "h1" } });
+    const list = await screen.findByRole("list", { name: "accounts.adopt.title" });
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(within(list).getAllByRole("button", { name: "accounts.adopt.one" })).toHaveLength(4);
+    expect(within(list).getByText("accounts.adopt.reasons.system_group")).toBeInTheDocument();
+    fireEvent.click(within(list).getAllByRole("button", { name: "accounts.adopt.one" })[0]);
+    await waitFor(() => expect(adoptFwObject).toHaveBeenCalledWith("h1", "group", "ops"));
+  });
+
   it("adopts one object with its kind and name", async () => {
     await load();
     fireEvent.click(within(screen.getByText("dave").closest("tr")!).getByRole("button", { name: "accounts.adopt.one" }));

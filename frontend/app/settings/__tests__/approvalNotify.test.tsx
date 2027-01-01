@@ -34,7 +34,7 @@ const notify = (extra: Record<string, unknown> = {}) => ({
   alert_confirm_samples: 3, resource_confirm_samples: 5, service_watchlist: [], language: "auto", poll_interval_seconds: 300, updated_at: "2026-12-01T00:00:00Z", version: "v1", ...extra,
 });
 
-let SettingsPage: typeof import("../page").default;
+let SettingsArea: typeof import("@/components/settings/SettingsArea").SettingsArea;
 beforeEach(async () => {
   window.history.replaceState(null, "", "/");
   window.scrollTo = () => {};
@@ -42,13 +42,12 @@ beforeEach(async () => {
   resetApprovalStore();
   m.settings.mockResolvedValue({ username: "admin", theme: "light", language: "en", setup_done: true, deploy_confirm_window_seconds: 60, session_lifetime_seconds: 3600 });
   m.listApprovals.mockResolvedValue([]);
-  SettingsPage = (await import("../page")).default;
+  SettingsArea = (await import("@/components/settings/SettingsArea")).SettingsArea;
 });
 
 async function openNotifications() {
-  render(<SettingsPage />);
-  fireEvent.click(await screen.findByRole("button", { name: "settings.nav.notifications" }));
-  await screen.findByText("settings.notify.events");
+  render(<SettingsArea slug="notification-events" />);
+  await screen.findByDisplayValue("300");
 }
 const switchBox = () => screen.queryByRole("checkbox", { name: "approvals.settings.notifyEvent" }) as HTMLInputElement | null;
 

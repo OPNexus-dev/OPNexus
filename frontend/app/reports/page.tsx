@@ -128,7 +128,7 @@ function Schedules({ allowed, lockedPlan }: { allowed: boolean; lockedPlan: bool
     <div className="space-y-4">
       {!data.smtp_configured && (
         <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          {t("reports.noSmtp")} <Link href="/settings" className="underline">{t("reports.noSmtpLink")}</Link>
+          {t("reports.noSmtp")} <Link href="/settings/notifications" className="underline">{t("reports.noSmtpLink")}</Link>
         </p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -150,7 +150,7 @@ function Schedules({ allowed, lockedPlan }: { allowed: boolean; lockedPlan: bool
           // Without e-mail the action is a link to the place that fixes it, and its words say why (a greyed icon says nothing).
           data.smtp_configured
             ? { key: "send", label: t("reports.action.send"), icon: Send, onSelect: () => void sendNow(s), disabled: busy === s.id }
-            : { key: "send", label: t("reports.action.sendNoSmtp"), icon: Send, href: "/settings" },
+            : { key: "send", label: t("reports.action.sendNoSmtp"), icon: Send, href: "/settings/notifications" },
           { key: "toggle", label: s.enabled ? t("reports.action.switchOff") : t("reports.action.switchOn"), icon: Power, onSelect: () => void toggle(s), disabled: busy === s.id },
           { key: "delete", label: t("reports.action.delete"), icon: Trash2, tone: "danger", onSelect: () => void remove(s), disabled: busy === s.id },
         ] : undefined}

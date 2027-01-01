@@ -1,9 +1,10 @@
 "use client";
 
+import { useOnConfirmationsChanged } from "@/lib/pendingConfirmations";
 import { useDirty } from "@/lib/useDirty";
 import { useConfirm } from "@/components/ui/Confirm";
 import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
-import { protocolSelect } from "@/lib/protocols";
+import { icmp6Conflict, protocolSelect } from "@/lib/protocols";
 import { InfoTip, Tooltip } from "@/components/ui/Tooltip";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -193,6 +194,8 @@ function PortForwardContent() {
 
   const hostsById = useMemo(() => new Map(hosts.map((h) => [h.id, h])), [hosts]);
 
+  useOnConfirmationsChanged(() => load());
+
   async function load() {
     try {
       const [ruleList, hostList, groupList, hierarchyGroupList] = await Promise.all([api.listPortForwards().then(rows => { setRules(rows); return rows; }), api.listHosts(), api.listGroups(), api.listPolicyHierarchyGroups()]);
@@ -353,7 +356,8 @@ function PortForwardContent() {
   const selectedInterfaceLabel = interfaceOptions.find((opt) => opt.name === form.interface)?.label;
   const interfaceMismatch = selectedInterfaceLabel?.includes(" / ") ?? false;
 
-  const { options: protocolSelectOptions, value: protocolSelectValue } = protocolSelect(protocolOptions, form.protocol);
+  const { options: protocolSelectOptions, value: protocolSelectValue } = protocolSelect(protocolOptions, form.protocol, form.ipprotocol);
+  const icmp6Wrong = icmp6Conflict(form.protocol, form.ipprotocol);
 
   const portAliasOptions = aliasOptions.filter((a) => a.type === "port");
   const netComboOptions: ComboOption[] = aliasOptions.map((a) => ({
@@ -614,7 +618,7 @@ function PortForwardContent() {
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FieldGroup label={t("nat.ipVersion")}><Select value={form.ipprotocol} onChange={e => setForm({ ...form, ipprotocol: e.target.value })}><option value="inet">IPv4</option><option value="inet6">IPv6</option></Select></FieldGroup>
+              <FieldGroup label={t("nat.ipVersion")}><Select value={form.ipprotocol} onChange={e => setForm({ ...form, ipprotocol: e.target.value })}><option value="inet">IPv4</option><option value="inet6">IPv6</option></Select>{icmp6Wrong && <p className="mt-1 text-xs text-red-600">{t("rules.icmp6NeedsIpv6")}</p>}</FieldGroup>
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.enabled} onChange={e => setForm({ ...form, enabled: e.target.checked })} />{t("rules.active")}</label>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -666,7 +670,7 @@ function PortForwardContent() {
               <Button type="button" variant="ghost" onClick={() => setShowModal(false)}>
                 {t("common.cancel")}
               </Button>
-              <Button type="submit" disabled={saving || (!!editing && !session?.restored && !dirty)} loading={saving}>
+              <Button type="submit" disabled={saving || icmp6Wrong || (!!editing && !session?.restored && !dirty)} loading={saving}>
                 {saving ? t("common.saving") : t("rules.saveDraft")}
               </Button>
             </div>

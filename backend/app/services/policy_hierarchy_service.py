@@ -179,6 +179,8 @@ def preview(rule: PolicyHierarchyRule, all_groups: list[PolicyHierarchyGroup]) -
         warnings.append("Offene Bestätigung oder fehlgeschlagener Rollback: Ausrollen gesperrt.")
     if any(r["action"] == "retained" for r in rows):
         warnings.append("Frühere Ziele behalten ihre Regel, bis du sie hier gezielt entfernst. Diese Löschung hat keinen automatischen Rollback.")
+    if any(r["action"] == "missing_variable" for r in rows):
+        warnings.append("Für mindestens einen Ziel-Host fehlt der Wert einer Variable ({{NAME}}). Erst auf der Host-Seite unter „Variablen“ eintragen.")
     if any(r["action"] == "not_applicable" for r in rows):
         warnings.append("Auf mindestens einem Ziel ist die Schnittstellen-Rolle nicht zugeordnet: dort wird nichts ausgerollt.")
     if any(r["action"] == "disabled" for r in rows):
@@ -191,7 +193,7 @@ def preview(rule: PolicyHierarchyRule, all_groups: list[PolicyHierarchyGroup]) -
                                       d.host.base_url, d.host.enabled, d.host.verify_tls) for d in rule.deployments], key=lambda row: row[0])}
     token = hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
     return {"token": token, "hosts": rows, "warnings": warnings,
-            "can_deploy": not blocked and any(r["action"] in ("create", "update") for r in rows),
+            "can_deploy": not blocked and not any(r["action"] == "missing_variable" for r in rows) and any(r["action"] in ("create", "update") for r in rows),
             "basis": "Zuletzt von OPNexus gespeicherter Rollout-Stand; kein Live-Abgleich."}
 
 
@@ -205,8 +207,9 @@ def workflow(rule: PolicyHierarchyRule, deployments, all_groups: list[PolicyHier
     counts = {
         "targets": len(hosts),
         "active_targets": len(active),
+        # A firewall without a value for a placeholder counts as a change; the list page must load all the same.
         "changes": sum(1 for h in active if not variables_service.is_skipped(_build_payload, rule, h)
-                       and (h.id not in by_host or by_host[h.id].last_payload != _build_payload(rule, h))),
+                       and (h.id not in by_host or by_host[h.id].last_payload != variables_service.payload_or_none(_build_payload, rule, h))),
         "pending": sum(d.status == "pending" for d in deployments),
         "errors": sum(d.status in ("error", "revert_failed") for d in deployments),
         "retained": sum(d.host_id not in target_ids for d in deployments),

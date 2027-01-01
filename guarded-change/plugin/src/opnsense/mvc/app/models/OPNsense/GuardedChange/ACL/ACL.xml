@@ -1,0 +1,19 @@
+<acl>
+    <page-guardedchange-status>
+        <name>Guarded Change: status (read only)</name>
+        <patterns>
+            <pattern>api/guardedchange/service/info</pattern>
+            <pattern>api/guardedchange/service/status*</pattern>
+            <pattern>api/guardedchange/service/list</pattern>
+            <pattern>api/guardedchange/service/alerts*</pattern>
+            <pattern>api/guardedchange/service/proberesult*</pattern>
+            <pattern>api/guardedchange/service/verify*</pattern>
+        </patterns>
+    </page-guardedchange-status>
+    <page-guardedchange-operate>
+        <name>Guarded Change: write access to firewall rules and network settings</name>
+        <patterns>
+            <pattern>api/guardedchange/service/*</pattern>
+        </patterns>
+    </page-guardedchange-operate>
+</acl>

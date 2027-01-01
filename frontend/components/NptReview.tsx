@@ -20,6 +20,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Loading } from "@/components/ui/Loading";
 import { reviewValue } from "@/lib/reviewValue";
+import { deployMessageClass } from "@/lib/deployMessage";
 function display(value: unknown): string { return value == null || value === "" ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value); }
 const KNOWN_EVENTS = new Set(["deploy.pending", "deploy.success", "deploy.error", "confirm.success", "rollback.reverted", "rollback.removed", "rollback.revert_failed"]);
 
@@ -123,7 +124,7 @@ export function NptReview({ rule, mode, onClose, onDeployed, onRestore, onChange
         const check = targets?.hosts.find((c) => c.host_id === h.host_id);
         return <div key={h.host_id} className="rounded-xl border border-slate-200 p-3">
           <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{h.host_name}</strong><span className="text-sky-700">{actionText(h.action)}</span></div>
-          {h.message && <p className="mt-2 break-words text-sm text-red-700">{ts(h.message)}</p>}
+          {h.message && <p className={`mt-2 break-words text-sm ${deployMessageClass(h.message)}`}>{ts(h.message)}</p>}
           {check?.blocks.map((b) => <p key={b.code} role="alert" className="mt-2 rounded-lg bg-red-50 p-2 text-sm text-red-700">{checkText("blocks", b)}</p>)}
           {check?.warnings.map((w) => <p key={w.code} className="mt-2 rounded-lg bg-flame-50 p-2 text-sm text-flame-800">{checkText("warnings", w)}</p>)}
           {h.can_remove && <WriteLock permission="policy.deploy"><Button className="mt-3" variant="danger" disabled={busy || loading || !canDeploy} onClick={() => act(h, "remove")}>{t("review.removeFromHost")}</Button></WriteLock>}

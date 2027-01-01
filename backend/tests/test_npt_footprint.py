@@ -23,7 +23,7 @@ async def test_groups_host_delete_dashboard_and_search_know_npt(client, respx_mo
     assert (await client.delete("/api/groups/" + g["id"])).status_code == 409          # a group an NPT rule still uses
 
     hits = (await client.get("/api/search", params={"q": "NPT group rule"})).json()
-    assert any(hit["subtitle"] == "NPTv6" and hit["href"] == f"/nat?type=npt&rule={rule['id']}" for hit in hits), hits
+    assert any(hit["subtitle"] == "NPTv6" and hit["href"] == f"/nat/npt?rule={rule['id']}" for hit in hits), hits
 
     respx_mock.post(f"{BASE}/api/firewall/npt/addRule").mock(return_value=httpx.Response(200, json={"result": "saved", "uuid": "npt1"}))
     respx_mock.post(f"{BASE}/api/firewall/npt/apply").mock(return_value=httpx.Response(200, json={"status": "ok"}))

@@ -108,7 +108,7 @@ describe("hitHref", () => {
     expect(hitHref(hit({ source: "dnsmasq_host" }) as never)).toBe("/network/dhcp/assignments?host=h1");
     expect(hitHref(hit({ source: "isc_staticmap" }) as never)).toBe("/network/dhcp/assignments?host=h1");
     expect(hitHref(hit({ source: "dns_override", name: "host-a.example.test" }) as never)).toBe("/network/dns?host=h1&q=host-a.example.test");
-    expect(hitHref(hit({ source: "nat_target", host_id: null, object_ref: "one-to-one:r1" }) as never)).toBe("/nat?type=one-to-one&rule=r1");
+    expect(hitHref(hit({ source: "nat_target", host_id: null, object_ref: "one-to-one:r1" }) as never)).toBe("/nat/one-to-one?rule=r1");
     expect(hitHref(hit({ source: "firewall" }) as never)).toBe("/hosts/h1");
   });
 });

@@ -45,7 +45,7 @@ def code_at(secret: str, at: float | None = None) -> str:
 def verify_code(secret: str, code: str, last_step: int = 0, now: float | None = None) -> int | None:
     """Return the matched time-step, or None. Steps <= last_step are refused (replay)."""
     code = code.strip().replace(" ", "")
-    if len(code) != DIGITS or not code.isdigit():
+    if len(code) != DIGITS or not (code.isascii() and code.isdigit()):
         return None
     current = int((now if now is not None else time.time()) // STEP_SECONDS)
     for step in range(current - WINDOW, current + WINDOW + 1):

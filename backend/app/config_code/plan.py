@@ -5,7 +5,7 @@ Der Plan ist ein reiner Inhaltsvergleich der kanonischen Formen (export.canonica
 blockieren. Ein Abschnitt, der in der Datei fehlt, lässt die Art unberührt; ein vorhandener, auch leerer Abschnitt plus
 `prune` gleicht die Art ab.
 
-Fehler in der Datei (unbekannter Host, Zyklus, doppelter Schlüssel, Platzhalter in Hierarchie-Regeln …) sind
+Fehler in der Datei (unbekannter Host, Zyklus, doppelter Schlüssel, ein Wert, den die Oberfläche ablehnt …) sind
 ConfigError (422). Zustände in der Datenbank, die das Übernehmen verhindern (offene Deployments, Prune von
 ausgerollten oder noch referenzierten Objekten), sind `blocked`: der Plan wird gezeigt, ist aber nicht anwendbar.
 
@@ -29,6 +29,7 @@ from app.config_code.loader import MAX_VARIABLES_PER_HOST, ConfigError, Parsed, 
 from app.database import Base
 from app.services.deploy_flow import is_unsettled
 from app.models.alias import FirewallAlias
+from app.models.blocklist import BlocklistSettings
 from app.models.category import FirewallCategory
 from app.models.host import OpnsenseHost
 from app.models.npt import NptRule
@@ -47,6 +48,7 @@ from app.schemas.outbound_nat import OutboundNatCreate
 from app.schemas.policy_hierarchy import PolicyHierarchyRuleCreate
 from app.schemas.port_forward import PortForwardCreate
 from app.schemas.rule import RuleCreate
+from app.services import alias_secrets, rule_family
 from app.services.variables_service import names_in
 
 DEPLOYED = ("success", "pending", "revert_failed")
@@ -74,6 +76,7 @@ KIND_SPECS = {
     "outbound_nat": Kind("outbound_nat", OutboundNatRule, "key", OutboundNatCreate, True),
     "policy_hierarchy_rules": Kind("policy_hierarchy_rules", PolicyHierarchyRule, "key", PolicyHierarchyRuleCreate, True),
     "variables": Kind("variables", None, "key"),
+    "guarded_change_profiles": Kind("guarded_change_profiles", None, "key"),
 }
 TARGET_KINDS = ("categories", "aliases", "rules", "port_forwards", "one_to_one", "npt", "outbound_nat")
 HIERARCHY_TARGET_KINDS = ("aliases", "port_forwards", "one_to_one", "npt", "outbound_nat")
@@ -98,13 +101,24 @@ class Item:
     implicit: bool = False  # not in the file, changed only as a consequence (position, hierarchy members)
     db_id: uuid.UUID | None = None
 
+    def _public_changes(self) -> list:
+        """The changed fields as shown to people: alias addresses without their access tokens."""
+        if self.kind != "aliases":
+            return self.changes
+
+        def masked(value):
+            return [alias_secrets.mask_content(v) for v in value] if isinstance(value, list) else value
+
+        return [{**c, "before": masked(c["before"]), "after": masked(c["after"])} if c["field"] == "entries" else c
+                for c in self.changes]
+
     def public(self) -> dict:
         return {
             "kind": self.kind,
             "key": self.key,
             "action": "blocked" if self.reasons else self.action,
             "planned_action": self.action,
-            "changes": self.changes,
+            "changes": self._public_changes(),
             "deployed_hosts": self.deployed_hosts,
             "reasons": self.reasons,
             "implicit": self.implicit,
@@ -153,8 +167,21 @@ def _err(errors: list, code: str, loc: tuple, lines: dict, **params) -> None:
     errors.append({"code": code, "path": _path(loc), "line": _line_for(lines, loc), "params": params})
 
 
+def profile_items(section: dict) -> dict[str, dict]:
+    """Guarded Change profiles ({host: [profile]}) keyed by "host/name", the shape plan, apply and self-check compare."""
+    out: dict[str, dict] = {}
+    for host, profiles in section.items():
+        for prof in profiles:
+            prof = prof.model_dump(mode="python") if hasattr(prof, "model_dump") else dict(prof)
+            out.setdefault(f"{host}/{prof['name']}", {"key": f"{host}/{prof['name']}", "host": host, **prof})
+    return out
+
+
 def _file_items(doc: schema.ConfigDoc, kind: str) -> list[dict]:
     section = getattr(doc, kind)
+    if kind == "guarded_change_profiles":
+        return [{"key": f"{host}/{prof.name}", "host": host, "_index": i, **prof.model_dump(mode="python")}
+                for host, profiles in section.items() for i, prof in enumerate(profiles)]
     if kind == "variables":
         return [{"key": f"{host}/{name}", "host": host, "name": name, "value": value}
                 for host, values in section.items() for name, value in values.items()]
@@ -182,6 +209,20 @@ def _normalize(kind: str, item: dict, loc: tuple, errors: list, lines: dict) -> 
     if kind in ("aliases", "rules") and item.get("categories") is not None:
         item["categories"] = sorted_unique(item["categories"], loc + ("categories",))
     return item
+
+
+def _unmask_entries(item: dict, stored: list[dict]) -> bool:
+    """A file written by the export holds masked addresses: put the stored ones back (in place). False = a masked
+    line stands for no stored address of this alias."""
+    content = "\n".join(item.get("entries") or [])
+    if not alias_secrets.is_masked(content):
+        return True
+    known = ["\n".join(a["entries"]) for a in stored if a["name"] == item["name"]]
+    try:
+        item["entries"] = [e for e in alias_secrets.unmask_content(content, known).split("\n") if e]
+    except alias_secrets.MaskedAddress:
+        return False
+    return True
 
 
 def _changes(before: dict, after: dict) -> list[dict]:
@@ -238,6 +279,7 @@ async def _load(db: AsyncSession) -> dict:
     loaded["device_groups"] = {g.name: g for g in (await db.execute(select(DeviceGroup))).scalars().all()}
     loaded["policy_hierarchy_groups"] = {g.name: g for g in (await db.execute(select(PolicyHierarchyGroup))).scalars().all()}
     loaded["hosts"] = {h.name: h for h in (await db.execute(select(OpnsenseHost))).scalars().all()}
+    loaded["blocklist_alias"] = await db.scalar(select(FirewallAlias.name).join(BlocklistSettings, BlocklistSettings.alias_id == FirewallAlias.id))
     return loaded
 
 
@@ -256,6 +298,7 @@ async def build_plan(db: AsyncSession, parsed: Parsed, prune: bool) -> Plan:
     # -- file objects: identity, duplicates, normalization -------------------------------------------------------------
     file_objects: dict[str, dict[str, dict]] = {}
     file_locs: dict[tuple, tuple] = {}
+    unresolved_addresses: set[str] = set()      # aliases with a masked address that stands for none of the stored ones
     for kind in touched:
         spec = KIND_SPECS[kind]
         objects: dict[str, dict] = {}
@@ -265,19 +308,28 @@ async def build_plan(db: AsyncSession, parsed: Parsed, prune: bool) -> Plan:
         for index, raw in enumerate(_file_items(doc, kind)):
             if kind == "variables":
                 ident, loc = raw["key"], ("variables", raw["host"], raw["name"])
+            elif kind == "guarded_change_profiles":
+                ident, loc = raw["key"], ("guarded_change_profiles", raw["host"], raw.pop("_index"))
             else:
                 ident, loc = raw[spec.ident], (kind, index)
             same_in_other_case = kind == "categories" and folded.get(ident.lower(), ident) != ident
             if kind == "categories" and ident not in objects:
                 folded[ident.lower()] = folded.get(ident.lower(), ident)
             if ident in objects or same_in_other_case:
-                _err(errors, "duplicate_object_key", loc + ((spec.ident,) if kind != "variables" else ()), lines, key=display(ident))
+                _err(errors, "duplicate_object_key", loc + ((spec.ident,) if kind not in ("variables", "guarded_change_profiles") else ("name",)), lines, key=display(ident))
                 continue
-            objects[ident] = raw if kind == "variables" else _normalize(kind, raw, loc, errors, lines)
+            if kind == "guarded_change_profiles":
+                objects[ident] = _check_profile(raw, loc, errors, lines)
+            else:
+                objects[ident] = raw if kind == "variables" else _normalize(kind, raw, loc, errors, lines)
+            if kind == "aliases" and not _unmask_entries(objects[ident], db_canon["aliases"]):
+                unresolved_addresses.add(ident)
             file_locs[(kind, ident)] = loc
         file_objects[kind] = objects
 
     def db_items(kind: str) -> dict[str, dict]:
+        if kind == "guarded_change_profiles":
+            return profile_items(db_canon["guarded_change_profiles"])
         if kind == "variables":
             return {f"{h}/{n}": {"key": f"{h}/{n}", "host": h, "name": n, "value": v}
                     for h, values in db_canon["variables"].items() for n, v in values.items()}
@@ -307,9 +359,9 @@ async def build_plan(db: AsyncSession, parsed: Parsed, prune: bool) -> Plan:
     for kind in touched:
         for ident, item in file_objects[kind].items():
             loc = file_locs[(kind, ident)]
-            if kind == "variables":
+            if kind in ("variables", "guarded_change_profiles"):
                 if item["host"] not in host_names:
-                    _err(errors, "unknown_host", ("variables", item["host"]), lines, host=display(item["host"]))
+                    _err(errors, "unknown_host", (kind, item["host"]), lines, host=display(item["host"]))
                 continue
             member_hosts = item.get("hosts", []) + item.get("targets", {}).get("hosts", [])
             for name in member_hosts:
@@ -327,13 +379,10 @@ async def build_plan(db: AsyncSession, parsed: Parsed, prune: bool) -> Plan:
                 for name in item.get("categories") or []:
                     if name not in post["categories"]:
                         _err(errors, "unknown_category", loc + ("categories",), lines, category=display(name))
-            if kind == "policy_hierarchy_rules":
-                for name, value in item.items():
-                    if name != "interface" and names_in(value):  # the interface may be an interface role ({{IF_NAME}}), nothing else
-                        _err(errors, "placeholder_not_supported", loc + (name,), lines)
             spec = KIND_SPECS[kind]
             if spec.api is not None:
-                item = file_objects[kind][ident] = post[kind][ident] = _check_api_model(kind, item, loc, errors, lines)
+                item = file_objects[kind][ident] = post[kind][ident] = _check_api_model(
+                    kind, item, loc, errors, lines, warnings, db_objects[kind].get(ident))
             for name in member_hosts:
                 host = hosts.get(name)
                 if host is not None and not host.enabled:
@@ -420,6 +469,11 @@ async def build_plan(db: AsyncSession, parsed: Parsed, prune: bool) -> Plan:
                     changes.append({"field": "position", "before": db_positions.get(ident), "after": positions.get(ident)})
                 item = Item(kind, ident, "update" if changes else "unchanged", before, after, changes)
             item.implicit = ident not in file_objects[kind] and ident not in deleted[kind]
+            if kind == "aliases" and ident in unresolved_addresses and ident not in deleted[kind]:
+                item.reasons.append("masked_address")
+            if kind == "aliases" and ident == loaded["blocklist_alias"] and (
+                    item.action == "delete" or any(c["field"] in ("type", "entries", "enabled") for c in item.changes)):
+                item.reasons.append("blocklist_managed")      # its content belongs to the block list, not to the file
             if row is not None:
                 item.db_id = row.id
                 deployments = getattr(row, "deployments", None) or []
@@ -460,20 +514,83 @@ def _implicit(kind: str, post: dict, db_objects: dict, positions: dict, db_posit
     return out
 
 
-def _check_api_model(kind: str, item: dict, loc: tuple, errors: list, lines: dict) -> dict:
+def _check_profile(item: dict, loc: tuple, errors: list, lines: dict) -> dict:
+    """A Guarded Change profile from the file through the same check the web interface uses; returns the stored form."""
+    from fastapi import HTTPException
+    from app.services.guarded_change.service import validate_profile
+    try:
+        clean = validate_profile(item)
+    except HTTPException as exc:
+        detail = exc.detail.get("params", {}).get("detail") if isinstance(exc.detail, dict) else str(exc.detail)
+        _err(errors, "bad_value", loc, lines, value=display(str(detail or "")[:120]))
+        return item
+    return {"key": item["key"], "host": item["host"], "name": item["name"], "source_iface": clean["source_iface"],
+            "test_ip": clean["test_ip"], "window_seconds": clean["window_seconds"], "probes": clean["probes"]}
+
+
+def _message(error: dict) -> str:
+    """The sentence of a validation error as the API says it (not ``display``: that would escape the umlauts of the sentence)."""
+    text = str((error.get("ctx") or {}).get("error") or error["msg"])
+    return "".join(c if c.isprintable() else "?" for c in text)[:300]
+
+
+# A few alias sentences repeat the refused line. One that could be a web address (it may carry a token) is never repeated.
+_ECHOED_LINE = re.compile(r"^(Inhalt, Zeile \d+ )\(([\s\S]*)\)(: )")
+_ADDRESS_LIKE = re.compile(r"://|[?@]|/[^/]*/")
+_OWN_REFUSALS = {rule_family.LITERAL_TEXT: "hybrid_literal", rule_family.ICMP6_TEXT: "icmp6_family"}
+
+
+def _without_addresses(message: str) -> str:
+    return alias_secrets.mask_text(_ECHOED_LINE.sub(
+        lambda m: f"{m[1]}({alias_secrets.MASK if _ADDRESS_LIKE.search(m[2]) else m[2]}){m[3]}", message))
+
+
+def _refused(errors: list, kind: str, error: dict, loc: tuple, lines: dict) -> None:
+    """What the API schema refused: a sentence of a validator keeps its reason (own code, or the server text as ``message``), the rest is "bad_value"."""
+    message = str(error.get("ctx", {}).get("error", "")) if error["type"] == "value_error" else ""
+    if message in _OWN_REFUSALS:
+        _err(errors, _OWN_REFUSALS[message], loc, lines)
+        return
+    if kind == "aliases":
+        message = _without_addresses(message)
+    if message:
+        _err(errors, "refused", loc, lines, message=message)
+    else:
+        _err(errors, "bad_value", loc, lines)
+
+
+def _check_api_model(kind: str, item: dict, loc: tuple, errors: list, lines: dict, warnings: list, stored: dict | None) -> dict:
     """The real API schema on the same values (minus references), so a file can never store what the UI refuses.
     Returns the item with the values as the API would store them (stripped fields, cleaned alias entries)."""
     values = {k: v for k, v in item.items() if k not in ("key", "targets", "group", "entries", "categories")}
     if kind == "aliases":
         values["content"] = "\n".join(item["entries"])
+        hours = values.pop("update_hours", None)          # the file counts in whole hours (its loader reads no fractions)
+        values["update_days"] = hours / 24 if hours else None
     if kind == "policy_hierarchy_rules":
         values["hierarchy_group_id"] = uuid.UUID(int=0)
+    kept_entries = False
     try:
         cleaned = KIND_SPECS[kind].api.model_validate(values)
     except ValidationError as exc:
-        for error in exc.errors(include_url=False):
-            _err(errors, "bad_value", loc + tuple(error["loc"]), lines)
-        return item
+        found = exc.errors(include_url=False)
+        entries_only = kind == "aliases" and all(tuple(e["loc"]) == ("content",) for e in found)
+        cleaned = None
+        # Entries OPNexus already holds (1.47 accepted a prefix length in a host alias) must not block the whole import: the
+        # other settings are still checked and the entries stay as they are, with a warning.
+        if entries_only and stored and (item["type"], item["entries"]) == (stored["type"], stored["entries"]):
+            try:
+                cleaned = KIND_SPECS[kind].api.model_validate({**values, "content": ""})
+                kept_entries = True
+            except ValidationError:          # a type that needs a line (URL, GeoIP): stays an error
+                pass
+        if cleaned is None:
+            for error in found:
+                field = ("entries",) if kind == "aliases" and tuple(error["loc"]) == ("content",) else tuple(error["loc"])
+                _refused(errors, kind, error, loc + field, lines)
+            return item
+        warnings.append({"code": "alias_entry_refused", "path": _path(loc + ("entries",)),
+                         "params": {"name": display(item["name"]), "message": _without_addresses(_message(found[0]))}})
     out = dict(item)
     for name in item:
         if name in values and name != "content" and hasattr(cleaned, name):
@@ -489,7 +606,9 @@ def _check_api_model(kind: str, item: dict, loc: tuple, errors: list, lines: dic
             _err(errors, "bad_value", loc + (field,), lines)
             return item
     if kind == "aliases":
-        out["entries"] = [e for e in cleaned.content.split("\n") if e]
+        if not kept_entries:
+            out["entries"] = [e for e in cleaned.content.split("\n") if e]
+        out["update_hours"] = round(cleaned.update_days * 24) if cleaned.update_days else None
     return out
 
 

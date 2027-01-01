@@ -2,7 +2,7 @@ from typing import Callable
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import or_, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -27,7 +27,7 @@ from app.models.rule import FirewallRule
 from app.models.wireguard_tunnel import WireguardTunnel
 from app.schemas.dns import DnsOverride
 from app.schemas.search import SearchHit
-from app.services import address_index, dns_inventory
+from app.services import address_index, alias_secrets, dns_inventory
 
 router = APIRouter(prefix="/search", tags=["search"])
 
@@ -60,6 +60,10 @@ CATEGORY_PERMISSION = {
     "accounts": "hosts.accounts",   # 1.47 B-2a: names of firewall users and groups are personal data (not offered to MCP: the tool lists its own categories)
     "addresses": "hosts.read",   # P2-11: addresses from the DHCP/DNS caches; never a MAC address or an ISC assignment here (see _search_addresses)
 }
+
+
+# The addresses of a URL alias may carry a token: they are not searched at all (a match would tell the token piece by piece).
+_SEARCHABLE_ALIAS_CONTENT = case((FirewallAlias.type.in_(("url", "urltable")), ""), else_=FirewallAlias.content).label("searchable_content")
 
 
 def _strip_scheme(base_url: str) -> str:
@@ -126,7 +130,7 @@ async def _search_plugin_jobs(db: AsyncSession, q: str, limit: int, request: Req
     return [
         SearchHit(
             category="plugin-jobs", id=str(job.id), title=str((job.subject or {}).get("plugin")),
-            subtitle=f"{job.kind.removeprefix('plugin_')} · {job.status}", href=f"/plugins?tab=jobs&job={job.id}",
+            subtitle=f"{job.kind.removeprefix('plugin_')} · {job.status}", href=f"/plugins/jobs?job={job.id}",
         )
         for _, job in scored
     ]
@@ -271,13 +275,13 @@ async def search(
         [
             (
                 FirewallAlias,
-                [FirewallAlias.name, FirewallAlias.content, FirewallAlias.description],
+                [FirewallAlias.name, _SEARCHABLE_ALIAS_CONTENT, FirewallAlias.description],
                 FirewallAlias.updated_at.desc(),
                 lambda a: SearchHit(
                     category="aliases",
                     id=str(a.id),
                     title=a.name,
-                    subtitle=a.content or a.description or None,
+                    subtitle=alias_secrets.mask_content(a.content) or a.description or None,
                     href=f"/aliases?alias={a.id}",
                 ),
             ),
@@ -312,7 +316,7 @@ async def search(
                     id=str(r.id),
                     title=r.description or f"{r.destination_net} → {r.target}",
                     subtitle="Port Forward",
-                    href=f"/nat?type=port-forward&rule={r.id}",
+                    href=f"/nat?rule={r.id}",
                 ),
             ),
             (
@@ -324,7 +328,7 @@ async def search(
                     id=str(r.id),
                     title=r.description or f"{r.source_net} ↔ {r.external}",
                     subtitle="1:1 NAT",
-                    href=f"/nat?type=one-to-one&rule={r.id}",
+                    href=f"/nat/one-to-one?rule={r.id}",
                 ),
             ),
             (
@@ -336,7 +340,7 @@ async def search(
                     id=str(r.id),
                     title=r.description or f"{r.source_net} → {r.destination_net or r.trackif}",
                     subtitle="NPTv6",
-                    href=f"/nat?type=npt&rule={r.id}",
+                    href=f"/nat/npt?rule={r.id}",
                 ),
             ),
             (
@@ -348,7 +352,7 @@ async def search(
                     id=str(r.id),
                     title=r.description or f"{r.source_net} → {r.target}",
                     subtitle="Outbound NAT",
-                    href=f"/nat?type=outbound-nat&rule={r.id}",
+                    href=f"/nat/outbound?rule={r.id}",
                 ),
             ),
         ],
@@ -416,7 +420,7 @@ async def search(
                     id=str(c.id),
                     title=c.description or c.commonname,
                     subtitle=c.commonname or None,
-                    href=f"/certificates?cert={c.id}",
+                    href=f"/certificates/trust?cert={c.id}",
                 ),
             ),
         ],

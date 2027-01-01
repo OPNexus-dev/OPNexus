@@ -13,7 +13,8 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { Tabs } from "@/components/ui/Tabs";
+import { AreaNav } from "@/components/AreaNav";
+import { areaViewOf } from "@/lib/subpages";
 import { useToast } from "@/components/ui/Toast";
 import { InfoTip, Tooltip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -22,10 +23,8 @@ import { codeText, RUN_TONE, windowSummary } from "@/lib/rollouts";
 import { useReadOnly } from "@/lib/useReadOnly";
 import { AlertTriangle, CalendarClock, ChevronRight, ListOrdered, Pencil, Play, Plus, Power, PowerOff, Trash2, Waves } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-
-type Tab = "runs" | "plans" | "windows";
 
 export default function RolloutsPage() {
   const { t, errorMessage, locale } = useLanguage();
@@ -33,7 +32,9 @@ export default function RolloutsPage() {
   const toast = useToast();
   const router = useRouter();
   const readOnly = useReadOnly();
-  const [tab, setTab] = useState<Tab>("runs");
+  // /rollouts (the runs), /rollouts/plans, /rollouts/windows
+  const view = areaViewOf("updates", usePathname());
+  const tab = view === "plans" || view === "windows" ? view : "runs";
   const [runs, setRuns] = useState<RolloutRunSummary[] | null>(null);
   const [plans, setPlans] = useState<RolloutPlan[] | null>(null);
   const [windows, setWindows] = useState<MaintenanceWindow[] | null>(null);
@@ -43,11 +44,6 @@ export default function RolloutsPage() {
   const [editWindow, setEditWindow] = useState<MaintenanceWindow | "new" | null>(null);
   const [preview, setPreview] = useState<{ mode: "start" | "activate"; data: RolloutPreview } | null>(null);
   const [move, setMove] = useState<{ window: MaintenanceWindow; occ: Occurrence; to: string } | null>(null);
-
-  useEffect(() => {
-    const wanted = new URLSearchParams(window.location.search).get("tab");
-    if (wanted === "plans" || wanted === "windows") setTab(wanted);
-  }, []);
 
   async function load() {
     try {
@@ -67,11 +63,6 @@ export default function RolloutsPage() {
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  function changeTab(next: string) {
-    setTab(next as Tab);
-    window.history.replaceState(null, "", next === "runs" ? "/rollouts" : `/rollouts?tab=${next}`);
-  }
 
   async function act(fn: () => Promise<unknown>, okKey: string) {
     try {
@@ -104,13 +95,7 @@ export default function RolloutsPage() {
             {!readOnly && tab === "windows" && <Button onClick={() => setEditWindow("new")}><Plus size={16} />{t("mwindows.new")}</Button>}
           </>
         }
-        tabs={
-          <Tabs active={tab} onChange={changeTab} items={[
-                  { key: "runs", label: t("rollouts.tab.runs") },
-                  { key: "plans", label: t("rollouts.tab.plans") },
-                  { key: "windows", label: t("rollouts.tab.windows") },
-                ]} />
-        }
+        tabs={<AreaNav area="updates" active={tab === "runs" ? "rollouts" : tab} />}
       />
       <RolloutStatusBanner />
       {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}

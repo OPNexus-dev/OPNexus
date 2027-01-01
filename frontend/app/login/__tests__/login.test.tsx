@@ -11,12 +11,20 @@ vi.mock("@/lib/api", async () => {
   return { ...actual, api: { ...actual.api, oidcConfig: vi.fn().mockResolvedValue({ enabled: false, name: null }), login: (...args: unknown[]) => login(...args) } };
 });
 
+import { IDLE_ENDED_KEY } from "@/lib/activity";
 import { ApiError } from "@/lib/api";
 import LoginPage from "../page";
 
 describe("login form", () => {
   const hydrated: { root: ReturnType<typeof hydrateRoot>; container: HTMLElement }[] = [];
   afterEach(() => { hydrated.splice(0).forEach(({ root, container }) => { act(() => root.unmount()); container.remove(); }); });
+
+  it("says once that the sign-out was for inactivity, and nothing otherwise", () => {
+    expect(render(<LoginPage />).container.querySelector('[role="status"]')).toBeNull();
+    sessionStorage.setItem(IDLE_ENDED_KEY, "1");
+    expect(render(<LoginPage />).container.querySelector('[role="status"]')?.textContent).toContain("login.idleSignedOut");
+    expect(sessionStorage.getItem(IDLE_ENDED_KEY)).toBeNull();
+  });
 
   it("declares method=post as a backstop against a native submit", () => {
     const { container } = render(<LoginPage />);

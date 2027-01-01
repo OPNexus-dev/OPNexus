@@ -49,7 +49,7 @@ async def test_the_dashboard_lists_the_paused_job_as_an_open_action(client, resp
     job_id, host, _ = await _failed_job(client, respx_mock)
     actions = (await client.get("/api/dashboard")).json()["pending_actions"]
     mine = [a for a in actions if a["kind"] == "fleet_job"]
-    assert len(mine) == 1 and mine[0]["entity_name"] == "os-x" and mine[0]["host_name"] == "fw-a" and mine[0]["link"] == f"/plugins?tab=jobs&job={job_id}"
+    assert len(mine) == 1 and mine[0]["entity_name"] == "os-x" and mine[0]["host_name"] == "fw-a" and mine[0]["link"] == f"/plugins/jobs?job={job_id}"
 
 
 @pytest.mark.asyncio
@@ -66,7 +66,7 @@ async def test_the_dashboard_hides_it_from_a_role_without_the_maintenance_read_r
 async def test_the_search_finds_a_job_by_the_plugin_name(client, respx_mock):
     job_id, _, _ = await _failed_job(client, respx_mock)
     hits = [h for h in (await client.get("/api/search", params={"q": "os-x"})).json() if h["category"] == "plugin-jobs"]
-    assert len(hits) == 1 and hits[0]["id"] == job_id and hits[0]["title"] == "os-x" and hits[0]["href"].startswith("/plugins?tab=jobs")
+    assert len(hits) == 1 and hits[0]["id"] == job_id and hits[0]["title"] == "os-x" and hits[0]["href"].startswith("/plugins/jobs?job=")
     only = (await client.get("/api/search", params={"q": "os-x", "categories": "hosts"})).json()
     assert [h for h in only if h["category"] == "plugin-jobs"] == []
 

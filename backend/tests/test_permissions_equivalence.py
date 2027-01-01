@@ -23,6 +23,9 @@ INTENDED: dict[tuple, str] = {
        for path in ("/api/rules/{rule_id}/lifecycle/expiry", "/api/rules/{rule_id}/lifecycle/retry-expiry") for scope in (None, "deploy")},
 }
 
+# 1.48: the bulk delete of rules writes to firewalls and needs policy.deploy like the single delete (the old rules had no way to say so for this path).
+INTENDED.update({("POST", "/api/rules/bulk/delete", "operator", scope, False): "deleting rules takes them off firewalls" for scope in (None, "deploy")})
+
 # 1.47 (B-4): starting and resuming a plugin job writes to firewalls: it needs maintenance.execute (deploy tier), so with "operators may deploy" off
 # only an administrator does it (the old rules had no way to say so for a path that is no deploy).
 INTENDED.update({("POST", f"/api/plugin-jobs/{{job_id}}/{step}", "operator", scope, False): "plugin jobs are started and resumed with maintenance.execute"
@@ -77,6 +80,14 @@ INTENDED.update({("POST", "/api/ids/profiles/{profile_id}/deployments/{host_id}/
 INTENDED.update({("POST", "/api/hosts/{host_id}/baseline/fix", "operator", scope, False): "fixing a deviation rolls out to the firewall: needs policy.deploy"
                  for scope in (None, "deploy")})
 
+# 1.48 N2: ending the open connections of a blocked address acts on the firewalls: policy.deploy (the old rules know the path as nothing).
+INTENDED.update({("POST", "/api/blocklist/end-connections", "operator", scope, False): "ending connections of a blocked address needs policy.deploy"
+                 for scope in (None, "deploy")})
+
+# 1.48 A1: taking an unconfirmed account or group change back now is a write to the firewall like its confirmation: accounts.deploy (admin only, not held by a deploy token).
+INTENDED.update({("POST", "/api/pending-confirmations/accounts/{kind}/{entity_id}/revert", role, scope, may_deploy): "accounts.deploy, like confirming the change"
+                 for role, scope, may_deploy in (("admin", "deploy", True), ("operator", None, True), ("operator", None, False), ("operator", "deploy", True), ("operator", "deploy", False))})
+
 # Which token scopes an account of a role can create (routers/tokens.py): the role caps the scope.
 SCOPES = {"admin": (None, "read", "deploy", "admin"), "operator": (None, "read", "deploy"), "read_only": (None, "read")}
 
@@ -110,6 +121,32 @@ INTENDED.update({(m, p, "operator", scope, may_deploy): "rolling accounts out is
 INTENDED.update({("POST", p, "admin", "admin", True): "a secret action is session only (B-2b)"
                  for p in ("/api/fw-accounts/{account_id}/password", "/api/fw-accounts/{account_id}/otp/new", "/api/fw-accounts/{account_id}/hosts/{host_id}/api-keys")})
 
+# Guarded Change alpha (routes that did not exist before R29, so the frozen old rules cannot know them):
+_GUARDED_CHANGE_INTENDED = {
+    ("POST", "/api/guarded-change/hosts/{host_id}/operations"): "starts a guarded change on a firewall: deploy tier like every rollout",
+    ("POST", "/api/guarded-change/operations/{op_id}/abort"): "rolls a firewall change back now: deploy tier",
+    ("POST", "/api/guarded-change/operations/{op_id}/keep"): "makes a firewall change final: deploy tier, like its start",
+    ("POST", "/api/guarded-change/rollouts"): "starts guarded changes on several firewalls: deploy tier",
+    ("POST", "/api/guarded-change/operations/{op_id}/acknowledge"):
+        "records that a person saw a conflict/failure: a person at a browser, never a token (session only)",
+    ("POST", "/api/guarded-change/operations/{op_id}/resolve"):
+        "manual resolution verified by the firewall, releases the write lock: a person at a browser (session only)",
+    ("POST", "/api/guarded-change/alerts/{alert_id}/acknowledge"):
+        "r6: Kenntnisnahme of a firewall alarm, changes nothing: a person at a browser (session only)",
+    ("POST", "/api/guarded-change/alerts/{alert_id}/verify"):
+        "r6: the firewall verifies the protection state and clears blocking alarms: a person at a browser (session only)",
+    ("POST", "/api/guarded-change/hosts/{host_id}/selftest"):
+        "Beta 1.6: the version self-test briefly adds and removes TEST-NET rules on the firewall: admin tier "
+        "(hosts.manage), a person at a browser (session only)",
+    ("POST", "/api/guarded-change/operations/{op_id}/release-unverified"):
+        "release without proof (r5: two steps, lock kept until the firewall journal is reconciled): admin tier "
+        "(hosts.manage), a person at a browser (session only)",
+}
+for (_m, _t), _why in _GUARDED_CHANGE_INTENDED.items():
+    for _role, _scopes in SCOPES.items():
+        for _scope in _scopes:
+            for _may in (True, False):
+                INTENDED[(_m, _t, _role, _scope, _may)] = _why
 # R18: whoever may read sees whether a change needs a second person (approvals.read is a read right); the old rules kept /api/settings/* for admins.
 INTENDED.update({("GET", "/api/settings/approvals", role, scope, may_deploy): "approvals.read is a read-tier right (DESIGN-APPROVAL 4)"
                  for role in SCOPES for scope in SCOPES[role] for may_deploy in (True, False)})
@@ -191,6 +228,20 @@ INTENDED.update({("GET", "/api/settings/dashboard-defaults", role, scope, may_de
 # kept the settings pages they list by name for administrators and let any session read a GET below /api/settings that they do not know.
 INTENDED.update({("GET", "/api/settings/git-export", role, scope, may_deploy): "the Git export settings need settings.view (A-11)"
                  for role in SCOPES for scope in SCOPES[role] for may_deploy in (True, False)})
+
+# 1.48 P0-4: replacing the API key of a firewall needs hosts.manage like adding one; the old rules do not know the path and let an operator (and an
+# admin token of scope deploy) write below /api/hosts/{id}.
+INTENDED.update({("PUT", "/api/hosts/{host_id}/api-credentials", "operator", scope, may_deploy): "new credentials need hosts.manage, like adding a firewall"
+                 for scope in (None, "deploy") for may_deploy in (True, False)})
+INTENDED.update({("PUT", "/api/hosts/{host_id}/api-credentials", "admin", "deploy", True): "new credentials need hosts.manage, like adding a firewall"})
+
+# 1.48 S1: the addresses and ports of OPNexus are read with system.status (administrators only), like the web certificate; the old rules do not
+# know the paths and let every role read any GET.
+INTENDED.update({("GET", path, role, scope, may_deploy): "addresses and ports of OPNexus need system.status"
+                 for path in ("/api/system/proxy", "/api/system/proxy/pending") for role in SCOPES for scope in SCOPES[role] for may_deploy in (True, False)})
+
+# ... and changing them is a person's act at a browser (session only): the old rules let an admin-scope token write anywhere below /api.
+INTENDED.update({("POST", f"/api/system/proxy/{step}", "admin", "admin", True): "changing addresses and ports is session only (1.48)" for step in ("plan", "apply", "confirm", "revert")})
 
 
 def _flatten(routes, prefix=""):

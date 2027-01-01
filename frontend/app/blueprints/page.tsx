@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadError } from "@/components/ui/LoadError";
 import { Copy, Pencil, Plus, Rocket, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -112,10 +113,10 @@ export default function BlueprintsPage() {
       />
       {loaded && !enabled && (
         <p role="status" className="mb-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
-          {t("blueprints.switchedOff")} <Link href="/settings#duties" className="font-medium text-brand-700 underline">{t("blueprints.switchedOffLink")}</Link>
+          {t("blueprints.switchedOff")} <Link href="/settings/features" className="font-medium text-brand-700 underline">{t("blueprints.switchedOffLink")}</Link>
         </p>
       )}
-      {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && <LoadError message={error} onRetry={() => void load()} />}
       {rows === null ? <Loading>{t("common.loading")}</Loading> : (
         <DataTable
           label={t("blueprints.list.tableLabel")}

@@ -213,3 +213,132 @@ async def test_variables_follow_the_host_and_operators_may_set_them(client, resp
     from sqlalchemy import select
     async with SessionLocal() as db:
         assert (await db.scalars(select(HostVariable))).all() == []
+
+
+# ── list values in aliases (issue #9) ────────────────────────────────────
+
+CAST = "192.0.2.110, 192.0.2.111, 192.0.2.112"
+
+
+def _alias(content, kind="host"):
+    from app.models.alias import FirewallAlias
+    return FirewallAlias(name="Cast", type=kind, content=content, description="d", enabled=True, proto="", update_days=None)
+
+
+def _content(content, kind="host", **values):
+    from app.services.alias_deploy_service import _build_payload
+    return _build_payload(_alias(content, kind), _host(**values))["content"]
+
+
+def test_a_list_value_becomes_one_entry_per_item():
+    assert _content("{{CAST}}", CAST=CAST) == "192.0.2.110\n192.0.2.111\n192.0.2.112"
+    assert _content("10.0.0.1\n{{CAST}}\n10.0.0.2", CAST="a, b") == "10.0.0.1\na\nb\n10.0.0.2"
+
+
+@pytest.mark.parametrize("kind", ["host", "network", "port", "networkgroup", "mac", "asn", "geoip"])
+def test_every_type_but_the_url_types_takes_one_entry_per_item(kind):
+    assert _content("{{X}}", kind, X="80,443") == "80\n443"
+
+
+@pytest.mark.parametrize("kind", ["url", "urltable"])
+def test_a_comma_is_part_of_a_web_address(kind):
+    assert _content("https://lists.example/get?sets={{SETS}}", kind, SETS="a,b") == "https://lists.example/get?sets=a,b"
+
+
+def test_what_stands_around_the_placeholder_applies_to_every_item_and_empty_items_are_dropped():
+    assert _content("!{{CAST}}", CAST=" 10.0.0.1 ,, 10.0.0.2 , ") == "!10.0.0.1\n!10.0.0.2"
+    assert _content("{{NET}}.{{LAST}}", NET="198.51.100", LAST="5,6") == "198.51.100.5\n198.51.100.6"
+
+
+def test_literal_content_is_never_split_and_a_scalar_value_gives_the_payload_of_before():
+    from app.services.alias_deploy_service import _base_payload, _build_payload
+    assert _content("10.0.0.1,10.0.0.2\n{{X}}", X="a,b") == "10.0.0.1,10.0.0.2\na\nb"        # the literal line stays for the firewall to judge
+    alias = _alias("10.0.0.1,10.0.0.2\n\n !{{X}} \n{{ X }}-10.0.0.9")
+    before = {**_base_payload(alias), "content": vs.PLACEHOLDER.sub("10.0.0.5", alias.content)}
+    assert _build_payload(alias, _host(X="10.0.0.5")) == before
+
+
+def test_only_the_content_takes_one_entry_per_item():
+    from app.services.alias_deploy_service import _build_payload
+    alias = _alias("{{X}}")
+    alias.description = "hosts {{X}}"
+    assert _build_payload(alias, _host(X="a,b"))["description"] == "hosts a,b"
+
+
+@pytest.mark.parametrize("line", ["{{A}}-{{B}}", "{{A}}-{{A}}"])
+def test_two_lists_in_one_line_are_not_guessed(line):
+    with pytest.raises(vs.ListConflict) as exc:
+        _content("10.0.0.1\n" + line, A="1,2", B="3,4")
+    assert exc.value.missing == {"fw": sorted(set(vs.PLACEHOLDER.findall(line)))}
+
+
+def test_a_value_of_only_commas_is_no_value():
+    with pytest.raises(vs.MissingVariables) as exc:
+        _content("10.0.0.1\n!{{A}}", A=" , ")
+    assert exc.value.missing == {"fw": ["A"]} and not isinstance(exc.value, vs.ListConflict)
+
+
+@pytest.mark.asyncio
+async def test_a_list_alias_is_rolled_out_as_separate_entries_and_shows_as_in_sync(client, respx_mock):
+    await _mock_hosts(respx_mock)
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    await client.put(f"/api/hosts/{host['id']}/variables", json={"variables": {"CAST": CAST}})
+    alias = (await client.post("/api/aliases", json=_alias_payload([host["id"]], content="{{CAST}}\n!{{CAST}}"))).json()
+    add = respx_mock.post("https://fw1.test/api/firewall/alias/addItem").mock(return_value=httpx.Response(200, json={"result": "saved", "uuid": "u-1"}))
+    respx_mock.post("https://fw1.test/api/firewall/alias/reconfigure").mock(return_value=httpx.Response(200, json={"status": "ok"}))
+    preview = (await client.get(f"/api/aliases/{alias['id']}/preview")).json()
+    lines = ["192.0.2.110", "192.0.2.111", "192.0.2.112"]
+    expected = "\n".join(lines + ["!" + x for x in lines])
+    assert {c["field"]: c["after"] for c in preview["hosts"][0]["changes"]}["content"] == expected
+    done = await client.post(f"/api/aliases/{alias['id']}/deploy", json={"preview_token": preview["token"]})
+    assert done.status_code == 200, done.text
+    assert json.loads(add.calls.last.request.content)["alias"]["content"] == expected
+    assert (await client.post(f"/api/aliases/{alias['id']}/confirm")).json()["workflow_counts"]["changes"] == 0
+    # an alias with variables is compared with the firewall, which now lists what was written
+    written = {**json.loads(add.calls.last.request.content)["alias"], "uuid": "u-1"}
+    respx_mock.get(url__regex=r".*/firewall/alias/searchItem.*").mock(return_value=httpx.Response(200, json={"rows": [written]}))
+    assert (await client.get(f"/api/aliases/{alias['id']}/preview")).json()["hosts"][0]["action"] == "unchanged"
+
+
+@pytest.mark.asyncio
+async def test_two_lists_in_one_line_refuse_the_deploy_before_anything_is_written(client, respx_mock):
+    await _mock_hosts(respx_mock)
+    h1 = await _create_host(client, "fw1", "https://fw1.test")
+    h2 = await _create_host(client, "fw2", "https://fw2.test")
+    await client.put(f"/api/hosts/{h1['id']}/variables", json={"variables": {"A": "10.0.0.1", "B": "10.0.0.9"}})
+    await client.put(f"/api/hosts/{h2['id']}/variables", json={"variables": {"A": "10.0.0.1,10.0.0.2", "B": "10.0.0.8,10.0.0.9"}})
+    alias = (await client.post("/api/aliases", json=_alias_payload([h1["id"], h2["id"]], content="{{A}}-{{B}}"))).json()
+    preview = (await client.get(f"/api/aliases/{alias['id']}/preview")).json()
+    rows = {r["host_name"]: r for r in preview["hosts"]}
+    assert rows["fw1"]["action"] == "create" and rows["fw2"]["action"] == "variable_conflict" and "A, B" in rows["fw2"]["message"]
+    assert preview["can_deploy"] is False and preview["warnings"]
+    writes = respx_mock.post(url__regex=r".*/firewall/alias/.*")
+    resp = await client.post(f"/api/aliases/{alias['id']}/deploy", json={"preview_token": preview["token"]})
+    assert resp.status_code == 422 and resp.json()["detail"]["code"] == "VARIABLES_LIST_CONFLICT", resp.text
+    assert "fw2: A, B" in resp.json()["detail"]["params"]["details"] and not writes.called
+    listed = (await client.get("/api/aliases")).json()[0]
+    assert listed["deployments"] == [] and listed["workflow_state"] == "draft"
+
+
+@pytest.mark.asyncio
+async def test_rules_keep_a_list_value_as_it_is(client, respx_mock):
+    await _mock_hosts(respx_mock)
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    await client.put(f"/api/hosts/{host['id']}/variables", json={"variables": {"CAST": "10.0.0.1,10.0.0.2"}})
+    rule = (await client.post("/api/rules", json=_rule_payload([host["id"]], source_net="{{CAST}}"))).json()
+    preview = (await client.get(f"/api/rules/{rule['id']}/preview")).json()
+    assert {c["field"]: c["after"] for c in preview["hosts"][0]["changes"]}["source_net"] == "10.0.0.1,10.0.0.2"
+
+
+@pytest.mark.asyncio
+async def test_an_alias_on_the_firewall_with_the_expanded_entries_is_the_same_alias(client, respx_mock):
+    """The first deploy links it instead of refusing the name (firewall_twin_service)."""
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    host = await _create_host(client, "fw1", "https://fw1.test")
+    await client.put(f"/api/hosts/{host['id']}/variables", json={"variables": {"CAST": "10.0.0.1, 10.0.0.2"}})
+    alias = (await client.post("/api/aliases", json=_alias_payload([host["id"]], content="{{CAST}}"))).json()
+    row = {"uuid": "11111111-1111-1111-1111-111111111111", "name": "Web_Backends", "type": "host", "enabled": "1",
+           "content": "10.0.0.1\n10.0.0.2", "description": "Webserver Backends"}
+    respx_mock.get(url__regex=r".*/alias/searchItem").mock(return_value=httpx.Response(200, json={"rows": [row]}))
+    hint = (await client.get(f"/api/aliases/{alias['id']}/firewall-twins")).json()
+    assert [(h["host_name"], h["state"]) for h in hint] == [("fw1", "link")], hint

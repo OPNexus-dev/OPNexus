@@ -4,7 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.rule import DeploymentResult
+from app.schemas.rule import DeploymentResult, RuleCreate
+from app.services.rule_family import refuse_icmp6, refuse_literal
 
 
 class PolicyHierarchyGroupWrite(BaseModel):
@@ -39,7 +40,7 @@ class PolicyHierarchyRuleCreate(BaseModel):
     description: str = Field(min_length=1, max_length=255)
     interface: str = Field(min_length=1, max_length=64)
     direction: Literal["in", "out"] = "in"
-    ipprotocol: Literal["inet", "inet6"] = "inet"
+    ipprotocol: Literal["inet", "inet6", "inet46"] = "inet"
     protocol: str = Field(default="any", min_length=1, max_length=16)
     action: Literal["pass", "block", "reject"] = "pass"
     source_net: str = Field(default="any", min_length=1, max_length=128)
@@ -54,6 +55,35 @@ class PolicyHierarchyRuleCreate(BaseModel):
         if not value.strip():
             raise ValueError("Feld darf nicht nur Leerzeichen enthalten")
         return value.strip()
+
+    @field_validator("description", "protocol", "source_net", "source_port", "destination_net", "destination_port")
+    @classmethod
+    def whole_placeholders(cls, value):
+        return RuleCreate.whole_placeholders(value)
+
+    # The format checks of the rule form, one definition (schemas/rule.py). The Read side does not carry them: a rule stored before still loads.
+    @field_validator("source_net")
+    @classmethod
+    def valid_source(cls, value):
+        return RuleCreate.valid_source(value)
+
+    @field_validator("destination_net")
+    @classmethod
+    def valid_destination(cls, value):
+        return RuleCreate.valid_destination(value)
+
+    @field_validator("source_port")
+    @classmethod
+    def valid_source_port(cls, value):
+        return RuleCreate.valid_source_port(value)
+
+    @field_validator("destination_port")
+    @classmethod
+    def valid_destination_port(cls, value):
+        return RuleCreate.valid_destination_port(value)
+
+    _no_literal_for_both_families = field_validator("source_net", "destination_net")(refuse_literal)
+    _icmp6_for_ipv6_only = field_validator("protocol")(refuse_icmp6)
 
     @field_validator("interface")
     @classmethod

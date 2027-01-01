@@ -103,6 +103,7 @@ from app.services import opnsense_client as client
 from app.services import rule_history_service as rhs
 from app.services import rule_hit_service
 from app.services.opnsense_client import OpnsenseAmbiguousError, OpnsenseAPIError, OpnsenseNotFoundError
+from app.services.guarded_change import gate as guarded_change_gate
 from app.services.rule_analysis import cleanup as cleanup_mod
 from app.services.rule_analysis import protection
 from app.services.rule_analysis import service as analysis
@@ -1078,6 +1079,7 @@ def _revert_order(items: list[RuleCleanupItem]) -> list:
     return seen
 
 
+@guarded_change_gate.taking_back
 async def _revert(db: AsyncSession, op: RuleCleanupOperation, *, allowed: tuple, heartbeat=None) -> bool:
     """Switch every changed item back (shared by the sweeper, "revert now" and "retry"). Claims the operation with a
     conditional UPDATE first; whoever loses does nothing. Errors are recorded per item, never retried here."""
@@ -1236,7 +1238,11 @@ async def sweep_expired_cleanups(db: AsyncSession) -> list[str]:
         .order_by(RuleCleanupOperation.created_at).with_for_update(skip_locked=True)
         .execution_options(populate_existing=True))).all()
     handled: list[str] = []
+    from app.services.host_maintenance_service import held_host_ids
+    held = await held_host_ids(db) if due else set()
     for op in due:
+        if held and held & {i.host_id for i in await _items(db, op)}:
+            continue      # switching back ends with an apply: stays due until the held-back change is off the firewall
         if op.status in ("running", "reverting"):
             items = await _items(db, op)
             nodes = len({i.host_id for i in items}) or 1

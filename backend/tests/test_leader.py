@@ -110,8 +110,9 @@ async def test_a_terminated_lock_session_stops_the_loops_and_the_other_takes_ove
         await _until(lambda: a.role == leader.LEADER and tracker.iterations.get("a", 0) > 0)
         tb = asyncio.create_task(b.run())
         await _until(lambda: b.role == leader.STANDBY)
-        pid = await a._conn.scalar(text("SELECT pg_backend_pid()"))
-        await a._conn.commit()
+        async with a._conn_lock:   # the gate's own checks use this connection too (r6: test_leader_race_repro.py)
+            pid = await a._conn.scalar(text("SELECT pg_backend_pid()"))
+            await a._conn.commit()
         async with engine.connect() as admin:
             assert await admin.scalar(text("SELECT pg_terminate_backend(:pid)"), {"pid": pid})
         await _until(lambda: b.role == leader.LEADER and tracker.iterations.get("b", 0) > 0)
@@ -139,8 +140,9 @@ async def test_a_long_iteration_is_cancelled_when_the_lock_is_lost():
         await _until(lambda: "a" in tracker.running, timeout=15)
         tb = asyncio.create_task(b.run())
         await _until(lambda: b.role == leader.STANDBY)
-        pid = await a._conn.scalar(text("SELECT pg_backend_pid()"))
-        await a._conn.commit()
+        async with a._conn_lock:   # the gate's own checks use this connection too (r6: test_leader_race_repro.py)
+            pid = await a._conn.scalar(text("SELECT pg_backend_pid()"))
+            await a._conn.commit()
         async with engine.connect() as admin:
             await admin.scalar(text("SELECT pg_terminate_backend(:pid)"), {"pid": pid})
         await _until(lambda: "a" not in tracker.running, timeout=5)
@@ -245,7 +247,7 @@ async def test_a_replica_never_becomes_leader():
 @pytest.mark.asyncio
 async def test_health_and_metrics_report_the_role(client):
     leader.gate = None
-    assert (await client.get("/api/health")).json() == {"status": "ok", "role": "starting", "epoch": 0, "node": None}
+    assert (await client.get("/api/health")).json() == {"status": "ok", "db": "ok", "role": "starting", "epoch": 0, "node": None}
     tracker = Tracker()
     gate = _gate(tracker, "a")
     leader.gate = gate

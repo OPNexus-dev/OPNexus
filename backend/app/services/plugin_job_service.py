@@ -45,7 +45,7 @@ ACTION_KIND = {v: k for k, v in KIND_ACTION.items()}
 INVERSE_ACTION = {"install": "remove", "remove": "install", "lock": "unlock", "unlock": "lock"}
 HOST_OPERATION = {"install": "plugin_install", "remove": "plugin_remove", "lock": "plugin_lock", "unlock": "plugin_unlock"}     # HostOperation.action (20 characters at most)
 
-# Plugins OPNexus itself needs on a firewall and therefore never removes from here. Empty for now: the name of the Safe Change agent package is not fixed yet.
+# Plugins OPNexus itself needs on a firewall and therefore never removes from here. Empty for now: the name of the Guarded Change agent package is not fixed yet.
 PROTECTED_PLUGINS: frozenset[str] = frozenset()
 # `os-acme-client` is what OPNexus' own ACME accounts and certificates live in on the firewall.
 ACME_PLUGIN = "os-acme-client"

@@ -24,7 +24,8 @@ PAIRS = [
     (schema.OutboundNatDoc, OutboundNatCreate, {"key", "targets"}, {"target_host_ids", "target_group_ids", "policy_hierarchy_group_id"}),
     (schema.HierarchyRuleDoc, PolicyHierarchyRuleCreate, {"key", "group"}, {"hierarchy_group_id"}),
     (schema.CategoryDoc, CategoryCreate, {"targets"}, {"target_host_ids", "target_group_ids"}),
-    (schema.AliasDoc, AliasCreate, {"entries", "targets", "categories"}, {"content", "target_host_ids", "target_group_ids", "policy_hierarchy_group_id", "category_ids"}),
+    # 1.48: the file counts the reload interval of a URL table in whole hours (update_hours), the API in days (update_days): the file loader reads no fractions.
+    (schema.AliasDoc, AliasCreate, {"entries", "targets", "categories", "update_hours"}, {"content", "target_host_ids", "target_group_ids", "policy_hierarchy_group_id", "category_ids", "update_days"}),
 ]
 
 

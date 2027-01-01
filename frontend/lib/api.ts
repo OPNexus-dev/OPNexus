@@ -4,6 +4,10 @@
 // runs client-side in the viewer's own browser, deriving the backend URL
 // from window.location at runtime instead adapts automatically — the
 // backend is reached on this same origin (proxy) or, in direct dev mode, on port 8100.
+import { announce, WRITE_EVENT } from "@/lib/pendingConfirmations";
+import { ACTIVITY_HEADER, activityAccepted, IDLE_ENDED_KEY, IDLE_HEADER, idledOut, idleTimeoutOn, SECOND_FACTOR_EVENT, SESSION_ENDED_EVENT, setActivityReporter, setIdleTimeout, takeActivity } from "@/lib/activity";
+import { serverAnswered, serverSilent } from "@/lib/serverState";
+import type { ProxyChange, ProxyJob, ProxyPlan, ProxyState, ProxyView } from "@/lib/proxy";
 import type { DhcpChecks, DhcpOverview, KeaHaCluster, KeaHaNode, KeaHaState, LeaseList } from "@/lib/dhcp";
 import type { DhcpMore } from "@/lib/dhcpMore";
 import type { DhcpUsage, DnsUsage } from "@/lib/naming";
@@ -69,6 +73,11 @@ function makeApiError(status: number, detail: string, code?: string, params?: Re
   // A standby node of an HA pair answers its whole API with NODE_STANDBY except its own door: send the browser there
   // (the page /standby signs in without writing and offers the takeover).
   if (code === "NODE_STANDBY" && typeof window !== "undefined" && window.location.pathname !== "/standby") window.location.replace("/standby");
+  // The proxy (or a restarting backend) answered 502/503/504 without a body of ours: say what that means instead of "Bad Gateway".
+  if (!code && (status === 502 || status === 503 || status === 504) && /^(bad gateway|service unavailable|gateway time-?out)?$/i.test(detail)) code = "BACKEND_UNAVAILABLE";
+  if (code === "BACKEND_UNAVAILABLE") serverSilent();
+  // An unhandled error of the application: it answers in plain text, so all there is to show would be "Internal Server Error".
+  if (!code && status === 500 && (!detail || detail === "Internal Server Error")) code = "SERVER_ERROR";
   // Presentation mode (A11): what a refusal names (a firewall, an address) is replaced like everything else on the screen.
   if (isPresentationActive()) {
     params = params ? maskResponse({ params }).params : params;
@@ -101,9 +110,41 @@ function approvalCallOf(path: string, options: RequestInit): ApprovalCall {
   return { method: (options.method ?? "GET").toUpperCase(), path: `/api${at >= 0 ? path.slice(0, at) : path}`, query, body };
 }
 
+/** The open page lost its session: the frame goes to the sign-in page, which names inactivity when that was the reason. */
+function sessionEnded(idle: boolean): void {
+  if (idle) {
+    try {
+      sessionStorage.setItem(IDLE_ENDED_KEY, "1");
+    } catch { /* storage blocked: the sign-in page without the notice */ }
+  }
+  announce(SESSION_ENDED_EVENT);
+}
+
+/** fetch(), but a failed connection (offline, other network, server down, certificate) becomes an ApiError with a message that says so (a bare TypeError says "Failed to fetch"). */
+async function doFetch(input: string, init: RequestInit): Promise<Response> {
+  // Recent input is told to the server only on requests that look at the session (the health check does not).
+  const active = !input.endsWith("/api/health") && takeActivity();
+  if (active) init = { ...init, headers: { ...(init.headers as Record<string, string> | undefined), [ACTIVITY_HEADER]: "1" } };
+  try {
+    const res = await fetch(input, init);
+    if (res.ok) serverAnswered();
+    if (res.ok && active && !input.endsWith("/api/auth/me")) activityAccepted();      // /auth/me answers 200 without a session too
+    const idle = res.headers?.get(IDLE_HEADER);
+    if (idle) setIdleTimeout(Number(idle));
+    else if (res.ok && input.endsWith("/api/auth/me")) setIdleTimeout(0);      // this answer always says it while the timeout is on
+    return res;
+  } catch (error) {
+    if (error instanceof TypeError) {
+      serverSilent();
+      throw makeApiError(0, "", "NETWORK_UNREACHABLE");
+    }
+    throw error;
+  }
+}
+
 /** The firewall list as the server sent it (not masked): the presentation mode learns the names from it before the first answer is shown. */
 async function loadHostsRaw(): Promise<unknown> {
-  const res = await fetch(`${API_URL}/api/hosts`, { cache: "no-store", credentials: "include" });
+  const res = await doFetch(`${API_URL}/api/hosts`, { cache: "no-store", credentials: "include" });
   if (!res.ok) throw new Error(`hosts ${res.status}`);
   return res.json();
 }
@@ -111,7 +152,7 @@ async function loadHostsRaw(): Promise<unknown> {
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   refuseInPresentation(options.method, path);
   if (isPresentationActive() && !path.startsWith("/auth/") && path !== "/hosts") await primeHostNames(loadHostsRaw);
-  const res = await fetch(`${API_URL}/api${path}`, {
+  const res = await doFetch(`${API_URL}/api${path}`, {
     ...options,
     headers: { "Content-Type": "application/json", ...options.headers },
     cache: "no-store",
@@ -121,6 +162,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     // config to reflect a specific origin (not "*"), which it does.
     credentials: "include",
   });
+  if ((options.method ?? "GET").toUpperCase() !== "GET" && !path.startsWith("/auth/")) announce(WRITE_EVENT);
   if (!res.ok) {
     let detail = res.statusText;
     let code: string | undefined;
@@ -136,6 +178,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       // response had no JSON body
     }
     const error = makeApiError(res.status, detail, code, params);
+    // The session ran out or an admin made the second factor mandatory while this page was open: the frame (AuthGate) moves on.
+    if (res.status === 401 && code === "NICHT_AUTHENTIFIZIERT" && idleTimeoutOn()) sessionEnded(idledOut());
+    if (code === "SECOND_FACTOR_SETUP_REQUIRED") announce(SECOND_FACTOR_EVENT);
     if (code === "APPROVAL_REQUIRED") error.call = approvalCallOf(path, options);
     throw error;
   }
@@ -152,7 +197,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 async function requestBlob(path: string): Promise<{ blob: Blob; filename: string; truncated: boolean }> {
   // A download carries the real names and addresses (a backup, a CSV): never in presentation mode.
   if (isPresentationActive()) throw new ApiError(423, translate(currentLanguage(), "errors.PRESENTATION_MODE"), "PRESENTATION_MODE");
-  const res = await fetch(`${API_URL}/api${path}`, { cache: "no-store", credentials: "include" });
+  const res = await doFetch(`${API_URL}/api${path}`, { cache: "no-store", credentials: "include" });
   if (!res.ok) {
     let detail = res.statusText;
     let code: string | undefined;
@@ -221,9 +266,21 @@ export interface TlsProbe {
   san: string[];
 }
 
+export interface HostConnectionTest {
+  reachable: "ok" | "failed";
+  certificate: "ok" | "unchecked" | "failed" | "skipped";
+  credentials: "ok" | "failed" | "unknown" | "skipped";
+  rights: { name: string; state: "ok" | "missing" | "unknown" }[];
+  reason: "unreachable" | "tls" | "credentials" | "forbidden" | "other" | null;
+  can_connect: boolean;
+}
+
 export interface HostUpdate {
   name?: string;
   base_url?: string;
+  /** Both together, for a new address (the saved key and secret belong to the old one). */
+  api_key?: string;
+  api_secret?: string;
   verify_tls?: boolean;
   tls_ca_pem?: string | null;
   clear_tls_pin?: boolean;
@@ -534,6 +591,8 @@ export interface OrderRow {
   uuid: string;
   description: string;
   action: string;
+  /** inet, inet6 or inet46 (IPv4+IPv6). */
+  ipprotocol?: string | null;
   action_label: string;
   direction: string;
   direction_label: string;
@@ -578,6 +637,8 @@ export interface LiveRule {
   uuid: string;
   description: string;
   action: string;
+  /** inet, inet6 or inet46 (IPv4+IPv6). */
+  ipprotocol?: string | null;
   action_label: string;
   direction: string;
   direction_label: string;
@@ -620,6 +681,7 @@ export interface AliasOption {
   description: string;
   content: string;
   enabled: boolean;
+  managed?: boolean;   // OPNexus deploys this alias to the firewall
 }
 
 export interface BackupDiff {
@@ -850,6 +912,8 @@ export interface UnmanagedRule {
   interface_roles: string[];
   direction: string;
   action: string;
+  /** inet, inet6 or inet46 (IPv4+IPv6). */
+  ipprotocol?: string | null;
   protocol: string;
   source_net: string;
   source_port: string;
@@ -882,7 +946,17 @@ export interface LinkTarget {
   name: string;
   targets: string[];
   diff: LinkDiff[];
+  /** Alias only: nothing but these differs, linkable once a side is chosen for each. */
+  choose?: LinkChoiceField[];
+  /** Alias only: the categories differ and the firewall carries these, which OPNexus cannot represent: not linkable. */
+  categories_blocked?: string[];
+  /** Waits for a confirmation: not linkable right now. */
+  busy?: boolean;
 }
+
+export type DescriptionSource = "central" | "firewall";
+export type CategoriesSource = "central" | "firewall";
+export type LinkChoiceField = "description" | "categories";
 
 export type AdoptKind = "aliases" | "port-forward" | "one-to-one" | "outbound-nat" | "npt" | "categories";
 
@@ -908,12 +982,57 @@ export interface UnmanagedObject {
   bulk_action: "link" | "new" | "skip" | null;
 }
 
+export type AssistantKind = "category" | "alias" | "port_forward" | "one_to_one" | "outbound_nat" | "npt" | "rule";
+
+export interface AssistantItem extends UnmanagedObject {
+  choice: "new" | "link" | "skip";
+  link_to: string | null;
+  why: "several_twins" | "similar" | "description_only" | "categories_only" | "description_categories" | "twin_busy" | "needs_reference" | null;
+}
+
+export interface AssistantSection {
+  kind: AssistantKind;
+  items: AssistantItem[];
+  error_code: string | null;
+  error_params: Record<string, string>;
+}
+
+export interface AssistantOverview {
+  host_id: string;
+  host_name: string;
+  cluster_name: string | null;
+  peers: string[];
+  sections: AssistantSection[];
+}
+
+export interface AssistantChoice {
+  kind: AssistantKind;
+  uuid: string;
+  action: "new" | "link";
+  link_to?: string;
+  description_from?: DescriptionSource;
+  categories_from?: CategoriesSource;
+  interface_role?: string;
+}
+
+export interface AssistantResult {
+  kind: AssistantKind;
+  uuid: string;
+  title: string;
+  outcome: "adopted" | "linked" | "failed";
+  reasons: string[];
+  reason_details: Record<string, string>;
+  error_code: string | null;
+  error_params: Record<string, string>;
+}
+
 export interface AdoptAllResult {
   adopted: { uuid: string; title: string; id: string; linked: boolean }[];
   skipped: { uuid: string; title: string; reasons: string[]; reason_details: Record<string, string> }[];
 }
 
-export type PolicyAliasType = "host" | "network" | "port" | "networkgroup" | "mac" | "asn";
+export type PolicyAliasType = "host" | "network" | "port" | "networkgroup" | "mac" | "asn" | "geoip" | "url" | "urltable";
+export type IpVersion = "IPv4" | "IPv6";
 
 export interface AliasUsage {
   total: number; truncated: boolean;
@@ -937,6 +1056,8 @@ export interface PolicyAlias {
   deployments: DeploymentResult[];
   categories_managed?: boolean;
   category_ids?: string[];
+  proto?: IpVersion[] | null;
+  update_days?: number | null;
 }
 
 export interface PolicyAliasCreate {
@@ -949,7 +1070,28 @@ export interface PolicyAliasCreate {
   target_group_ids: string[];
   policy_hierarchy_group_id: string | null;
   category_ids?: string[] | null;
+  proto?: IpVersion[] | null;          // geoip and asn
+  update_days?: number | null;         // urltable
 }
+
+export interface GeoIpStatus { host_id: string; host_name: string; state: "ready" | "missing" | "not_downloaded" | "unknown"; address_count: number | null; timestamp: string | null }
+export interface AliasLoadedCheck {
+  host_id: string; host_name: string; entries: number | null;
+  hits: { who: "opnexus" | "you" | "management"; address: string }[];
+  checked: string[]; unchecked: string[];
+}
+export interface BlocklistEntry { id: string; address: string; reason: string; created_by: string; created_at: string; expires_at: string | null; active_on: number }
+export interface BlocklistHost {
+  host_id: string; host_name: string; enabled: boolean; status: DeploymentResult["status"] | null;
+  revert_deadline: string | null; message: string | null; missing: string[]; extra: string[];
+}
+export interface BlocklistRule { id: string; ipprotocol: string; interface: string; enabled: boolean; description: string; deployments: DeploymentResult[] }
+export interface Blocklist {
+  configured: boolean; max_entries: number; alias: { id: string; name: string } | null;
+  entries: BlocklistEntry[]; hosts: BlocklistHost[]; rules: BlocklistRule[];
+}
+export interface BlocklistWarning { code: "private" | "connected" | "unreadable" | "source_unknown"; host?: string }
+export interface BlocklistShadow { host_id: string; host_name: string; readable: boolean; rolled_out: boolean; rules: { description: string; section: string; source: string }[] }
 
 export interface PolicyAliasRevision {
   id: string;
@@ -1038,6 +1180,8 @@ export interface AuthState {
   /** What the account (narrowed by its token) may do; the server decides again on every request. */
   permissions?: string[];
   read_only?: boolean;
+  /** A second factor is mandatory and this account has none yet: only the set-up page works. */
+  second_factor_setup_required?: boolean;
 }
 
 export interface PermissionInfo { name: string; area: string; tier: "read" | "prepare" | "deploy" | "admin"; secret: boolean; admin_only: boolean }
@@ -1651,6 +1795,8 @@ export type SystemSetting = {
   env: string | null;
   is_set?: boolean;
 };
+/** What the resource samples take on disk, and about how much at the saved settings (null: nothing to estimate from yet). */
+export interface SampleStorage { used_bytes: number; samples: number; oldest_at: string | null; expected_bytes: number | null; disk_free_bytes: number | null; disk_total_bytes: number | null; }
 export type UpdateCheckSettings = { enabled: boolean; feed_url: string; managed_by_server: boolean; version?: string };
 export interface UpdaterStatus {
   /** false = Updater nicht aktiviert/erreichbar (`reason` sagt warum). */
@@ -1826,7 +1972,7 @@ export const api = {
   hostUpdateProgress: (id:string) => request<{status:string;log?:string}>(`/hosts/${id}/maintenance/progress`),
   previewCarpSwitch: (id:string) => request<CarpSwitchPreview>(`/hosts/${id}/maintenance/carp-preview`,{method:"POST"}),
   executeCarpSwitch: (id:string, preview_id:string, confirm_name:string, acknowledge_downtime:boolean, auto_revert_minutes?: number | null) => request<HostOperation>(`/hosts/${id}/maintenance/carp-execute`,{method:"POST",body:JSON.stringify({preview_id,confirm_name,acknowledge_downtime,auto_revert_minutes})}),
-  listResourceSamples: (id:string, sinceHours = 24) => request<HostResourceSample[]>(`/hosts/${id}/resource-samples?since_hours=${sinceHours}`),
+  listResourceSamples: (id:string, sinceHours = 24) => request<HostResourceSample[]>(`/hosts/${id}/resource-samples?since_hours=${sinceHours}&raw=false`),
   listServices: (id:string) => request<{rows:OpnsenseService[]}>(`/hosts/${id}/services`),
   startService: (id:string, name:string) => request<{result:string}>(`/hosts/${id}/services/${encodeURIComponent(name)}/start`,{method:"POST"}),
   stopService: (id:string, name:string) => request<{result:string}>(`/hosts/${id}/services/${encodeURIComponent(name)}/stop`,{method:"POST"}),
@@ -1865,9 +2011,10 @@ export const api = {
   auditOperations: (filters: Record<string,string | number> = {}) => request<AuditOperationPage>(`/audit?${new URLSearchParams(Object.entries({ group: "operation", ...filters }).filter(([,v])=>v!=="").map(([k,v])=>[k,String(v)]))}`),
   dashboard: (options?: RequestInit) => request<DashboardSummary>("/dashboard", options),
   versionCheck: () => request<VersionCheck>("/system/version-check"),
-  systemSettings: () => request<{ settings: SystemSetting[]; version?: string }>("/settings/system"),
+  systemSettings: () => request<{ settings: SystemSetting[]; version?: string; proxy_untrusted?: boolean }>("/settings/system"),
   saveSystemSettings: (values: Record<string, number | string | boolean | string[] | null>, expectedVersion?: string) =>
-    request<{ settings: SystemSetting[]; version?: string }>("/settings/system", { method: "PUT", body: JSON.stringify({ values, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
+    request<{ settings: SystemSetting[]; version?: string; proxy_untrusted?: boolean }>("/settings/system", { method: "PUT", body: JSON.stringify({ values, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
+  sampleStorage: () => request<SampleStorage>("/settings/system/storage"),
   updateCheck: () => request<UpdateCheckSettings>("/system/update-check"),
   updateUpdateCheck: (body: { enabled?: boolean; feed_url?: string; expected_version?: string }) => request<UpdateCheckSettings>("/system/update-check", { method: "PUT", body: JSON.stringify(body) }),
   updaterStatus: () => request<UpdaterStatus>("/system/updater"),
@@ -1882,6 +2029,12 @@ export const api = {
   webCertCheck: (cert: string, key: string) => request<{ certificate: WebCertInfo }>("/system/web-certificate/check", { method: "POST", body: JSON.stringify({ cert, key }) }),
   webCertInstall: (cert: string, key: string) => request<{ job: WebCertJob }>("/system/web-certificate", { method: "POST", body: JSON.stringify({ cert, key }) }),
   webCertRemove: () => request<{ job: WebCertJob }>("/system/web-certificate", { method: "DELETE" }),
+  proxyState: () => request<ProxyState>("/system/proxy"),
+  proxyPending: () => request<ProxyView>("/system/proxy/pending"),
+  proxyPlan: (change: ProxyChange) => request<{ plan: ProxyPlan }>("/system/proxy/plan", { method: "POST", body: JSON.stringify(change) }),
+  proxyApply: (change: ProxyChange, planId: string) => request<{ job: ProxyJob }>("/system/proxy/apply", { method: "POST", body: JSON.stringify({ ...change, plan_id: planId }) }),
+  proxyConfirm: () => request<{ job: ProxyJob }>("/system/proxy/confirm", { method: "POST", body: "{}" }),
+  proxyRevert: () => request<{ job: ProxyJob }>("/system/proxy/revert", { method: "POST", body: "{}" }),
   updaterRollback: () => request<{ job: UpdaterJob }>("/system/updater/rollback", { method: "POST" }),
   getOutboundMode: (id: string) => request<OutboundMode>(`/outbound-nat/hosts/${id}/mode`),
   listPortForwards: () => request<PortForward[]>(`/port-forward`),
@@ -2031,10 +2184,67 @@ export const api = {
   fwPrivileges: (hostId: string) => request<{ privileges: FwPrivilege[] }>(`/hosts/${hostId}/accounts/privileges`),
 
   listHosts: () => request<Host[]>("/hosts"),
+  guardedChangeCapability: (hostId: string) => request<GuardedChangeCapability>(`/guarded-change/hosts/${hostId}/capability`),
+  guardedChangePreflight: (hostId: string, body: { source_iface: string; test_ip: string }) =>
+    request<GuardedChangePreflight>(`/guarded-change/hosts/${hostId}/preflight`, { method: "POST", body: JSON.stringify(body) }),
+  guardedChangeRules: (hostId: string) => request<{ rows: GuardedChangeLiveRule[] }>(`/guarded-change/hosts/${hostId}/rules`),
+  guardedChangeSelftest: (hostId: string, sourceIface: string) =>
+    request<{ status: string; code?: string; detail?: string; selftest?: { passed: boolean; forms: number; forms_ok: number; opnsense_version: string } }>(
+      `/guarded-change/hosts/${hostId}/selftest`, { method: "POST", body: JSON.stringify({ source_iface: sourceIface }) }),
+  guardedChangeTestipSuggest: (hostId: string, sourceIface: string, family: "inet" | "inet6" = "inet") =>
+    request<{ ok: boolean; network?: string; why?: string | null; candidates: { ip: string; checks: string[] }[] }>(
+      `/guarded-change/hosts/${hostId}/testip-suggest`, { method: "POST", body: JSON.stringify({ source_iface: sourceIface, family }) }),
+  guardedChangeWireguard: (hostId: string) => request<GuardedChangeWireguard>(`/guarded-change/hosts/${hostId}/wireguard`),
+  guardedChangeLocks: () => request<GuardedChangeLock[]>("/guarded-change/locks"),
+  guardedChangeInterfaces: (hostId: string) => request<{ interfaces: GuardedChangeIface[] | null; supported: boolean }>(`/guarded-change/hosts/${hostId}/interfaces`),
+  guardedChangeProfiles: () => request<GuardedChangeProfile[]>("/guarded-change/profiles"),
+  guardedChangeCreateProfile: (body: GuardedChangeProfileWrite) => request<GuardedChangeProfile>("/guarded-change/profiles", { method: "POST", body: JSON.stringify(body) }),
+  guardedChangeUpdateProfile: (id: string, body: GuardedChangeProfileWrite) => request<GuardedChangeProfile>(`/guarded-change/profiles/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  guardedChangeDeleteProfile: (id: string) => request<{ deleted: boolean }>(`/guarded-change/profiles/${id}`, { method: "DELETE" }),
+  guardedChangeOperations: () => request<GuardedChangeOperation[]>("/guarded-change/operations"),
+  // B5.5: a linked rollout = one window on several firewalls, confirmed or rolled back together (e.g. both CARP nodes)
+  guardedChangeRolloutStart: (body: { name: string; mode: "linked" | "sequential"; steps: GuardedChangeStepWrite[]; request_key: string; delete_rule_after?: string; auto_keep?: boolean; comment?: string }) =>
+    request<GuardedChangeRollout>("/guarded-change/rollouts", { method: "POST", body: JSON.stringify(body) }),
+  guardedChangeRollouts: () => request<GuardedChangeRollout[]>("/guarded-change/rollouts"),
+  // B5.6: what a change would do before it is started (read-only on the firewall)
+  guardedChangeStartNotes: (hostId: string, body: { profile_id?: string; change: GuardedChangeChange }) =>
+    request<{ notes: GuardedChangeStartNote[] }>(`/guarded-change/hosts/${hostId}/start-notes`, { method: "POST", body: JSON.stringify(body) }),
+  guardedChangePreview: (hostId: string, body: { profile_id: string; change: GuardedChangeChange }) =>
+    request<GuardedChangePreview>(`/guarded-change/hosts/${hostId}/preview`, { method: "POST", body: JSON.stringify(body) }),
+  guardedChangeOperation: (id: string) => request<GuardedChangeOperation>(`/guarded-change/operations/${id}`),
+  guardedChangeRuleChange: (hostId: string, ruleId: string, sequence?: string) =>
+    request<{ change: GuardedChangeSingle; deployment: { status: string; uuid: string | null } | null; normal_deploy_open: boolean; suggested_sequence: string | null; unsupported?: string | null }>(
+      `/guarded-change/hosts/${hostId}/rules/${ruleId}/change${sequence ? `?sequence=${encodeURIComponent(sequence)}` : ""}`),
+  guardedChangeRuleRemovalChange: (hostId: string, ruleId: string) =>
+    request<{ change: GuardedChangeChange | null; deployment: { status: string; uuid: string | null } | null; normal_deploy_open: boolean; unsupported?: string | null }>(
+      `/guarded-change/hosts/${hostId}/rules/${ruleId}/removal-change`),
+  guardedChangeStart: (hostId: string, body: GuardedChangeProtectionChoice & { change: GuardedChangeChange; request_key: string; source_rule_id?: string; source_rule_action?: "deploy" | "remove"; comment?: string }) =>
+    request<GuardedChangeOperation>(`/guarded-change/hosts/${hostId}/operations`, { method: "POST", body: JSON.stringify(body) }),
+  /** Basic protection: a person keeps the change (the server proves the access before it confirms). */
+  guardedChangeKeep: (id: string) => request<GuardedChangeOperation>(`/guarded-change/operations/${id}/keep`, { method: "POST" }),
+  /** What protection this firewall can give right now (read-only on the firewall). */
+  guardedChangeProtection: (hostId: string) => request<GuardedChangeProtection>(`/guarded-change/hosts/${hostId}/protection`),
+  guardedChangeAbort: (id: string) => request<GuardedChangeOperation>(`/guarded-change/operations/${id}/abort`, { method: "POST" }),
+  guardedChangeAcknowledge: (id: string, note: string) =>
+    request<GuardedChangeOperation>(`/guarded-change/operations/${id}/acknowledge`, { method: "POST", body: JSON.stringify({ note }) }),
+  guardedChangeResolve: (id: string, note: string) =>
+    request<{ verified: boolean; reason: string | null; operation: GuardedChangeOperation }>(`/guarded-change/operations/${id}/resolve`, { method: "POST", body: JSON.stringify({ note }) }),
+  guardedChangeAlerts: (params: { host_id?: string; op_id?: string; open_only?: boolean } = {}) =>
+    request<GuardedChangeAlert[]>(`/guarded-change/alerts?${new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString()}`),
+  guardedChangeAlertVerify: (id: string, note: string) =>
+    request<{ verified: boolean; reason?: string; cleared?: string[]; alert: GuardedChangeAlert }>(`/guarded-change/alerts/${id}/verify`, { method: "POST", body: JSON.stringify({ note }) }),
+  guardedChangeAlertAcknowledge: (id: string, note: string) =>
+    request<GuardedChangeAlert>(`/guarded-change/alerts/${id}/acknowledge`, { method: "POST", body: JSON.stringify({ note }) }),
+  guardedChangeReleaseUnverified: (id: string, note: string) =>
+    request<GuardedChangeOperation>(`/guarded-change/operations/${id}/release-unverified`, { method: "POST", body: JSON.stringify({ note }) }),
   getHost: (id: string) => request<Host>(`/hosts/${id}`),
   createHost: (data: HostCreate) => request<Host>("/hosts", { method: "POST", body: JSON.stringify(data) }),
+  testHostConnection: (data: Pick<HostCreate, "base_url" | "api_key" | "api_secret" | "verify_tls" | "tls_ca_pem">) =>
+    request<HostConnectionTest>("/hosts/connection-test", { method: "POST", body: JSON.stringify(data) }),
   updateHost: (id: string, data: HostUpdate) =>
     request<Host>(`/hosts/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  replaceHostCredentials: (id: string, data: { api_key: string; api_secret: string }) =>
+    request<Host>(`/hosts/${id}/api-credentials`, { method: "PUT", body: JSON.stringify(data) }),
   // The server wants the host's own name too (T4): deleting drops its stored credentials at once.
   deleteHost: (id: string, confirmName: string) => request<void>(`/hosts/${id}?confirm_name=${encodeURIComponent(confirmName)}`, { method: "DELETE" }),
   getLiveRules: (id: string) => request<LiveRule[]>(`/hosts/${id}/live-rules`),
@@ -2192,13 +2402,17 @@ export const api = {
 
   listRules: () => request<Rule[]>("/rules"),
   createRule: (data: RuleCreate) => request<Rule>("/rules", { method: "POST", body: JSON.stringify(data) }),
+  adoptOverview: (hostId: string) => request<AssistantOverview>(`/adopt/overview?host_id=${hostId}`),
+  adoptApply: (hostId: string, choices: AssistantChoice[]) => request<{ results: AssistantResult[] }>("/adopt/apply", { method: "POST", body: JSON.stringify({ host_id: hostId, choices }) }),
   listUnmanagedRules: (hostId: string) => request<UnmanagedRule[]>(`/rules/unmanaged?host_id=${hostId}`),
   listUnmanagedObjects: (kind: AdoptKind, hostId: string) => request<UnmanagedObject[]>(`/${kind}/unmanaged?host_id=${hostId}`),
-  adoptObject: (kind: AdoptKind, hostId: string, uuid: string, linkTo?: string, interfaceRole?: string) => request<{ id: string; kept?: string[] }>(`/${kind}/adopt`, { method: "POST", body: JSON.stringify({ host_id: hostId, uuid, link_to: linkTo ?? null, interface_role: interfaceRole ?? null }) }),
+  adoptObject: (kind: AdoptKind, hostId: string, uuid: string, linkTo?: string, interfaceRole?: string, descriptionFrom?: DescriptionSource, categoriesFrom?: CategoriesSource) => request<{ id: string; kept?: string[] }>(`/${kind}/adopt`, { method: "POST", body: JSON.stringify({ host_id: hostId, uuid, link_to: linkTo ?? null, interface_role: interfaceRole ?? null, description_from: descriptionFrom, categories_from: categoriesFrom }) }),
+  aliasOnFirewalls: (name: string) => request<{ host_id: string; host_name: string }[]>(`/aliases/on-firewalls?name=${encodeURIComponent(name)}`),
   adoptAllObjects: (kind: AdoptKind, hostId: string, linkExisting = true) => request<AdoptAllResult>(`/${kind}/adopt-all`, { method: "POST", body: JSON.stringify({ host_id: hostId, link_existing: linkExisting }) }),
-  adoptRule: (hostId: string, ruleUuid: string, linkTo?: string, interfaceRole?: string) => request<Rule & { kept?: string[] }>("/rules/adopt", { method: "POST", body: JSON.stringify({ host_id: hostId, rule_uuid: ruleUuid, link_to: linkTo ?? null, interface_role: interfaceRole ?? null }) }),
+  adoptRule: (hostId: string, ruleUuid: string, linkTo?: string, interfaceRole?: string, categoriesFrom?: CategoriesSource) => request<Rule & { kept?: string[] }>("/rules/adopt", { method: "POST", body: JSON.stringify({ host_id: hostId, rule_uuid: ruleUuid, link_to: linkTo ?? null, interface_role: interfaceRole ?? null, categories_from: categoriesFrom }) }),
   updateRule: (id: string, data: RuleCreate, expectedUpdatedAt: string) => request<Rule>(`/rules/${id}`, { method: "PUT", body: JSON.stringify({ ...data, expected_updated_at: expectedUpdatedAt }) }),
   previewRule: (id: string) => request<RulePreview>(`/rules/${id}/preview`),
+  ruleLiveState: (id: string) => request<LiveStateHost[]>(`/rules/${id}/live-state`),
   ruleRevisions: (id: string) => request<RuleRevision[]>(`/rules/${id}/revisions`),
   ruleUsage: () => request<RuleUsage[]>("/rules/usage"),
   // Rule lifecycle (R22). Every one of these is a 409 RULE_LIFECYCLE_DISABLED while the feature is off.
@@ -2236,11 +2450,22 @@ export const api = {
   createAlias: (data: PolicyAliasCreate) => request<PolicyAlias>("/aliases", { method: "POST", body: JSON.stringify(data) }),
   updateAlias: (id: string, data: PolicyAliasCreate, expectedUpdatedAt: string) => request<PolicyAlias>(`/aliases/${id}`, { method: "PUT", body: JSON.stringify({ ...data, expected_updated_at: expectedUpdatedAt }) }),
   previewAlias: (id: string) => request<RulePreview>(`/aliases/${id}/preview`),
+  aliasLiveState: (id: string) => request<LiveStateHost[]>(`/aliases/${id}/live-state`),
+  aliasGeoipStatus: (hostIds: string[]) => request<{ hosts: GeoIpStatus[] }>(`/aliases/geoip-status?${hostIds.map((id) => `host_id=${id}`).join("&")}`),
+  aliasLoadedCheck: (id: string) => request<{ hosts: AliasLoadedCheck[] }>(`/aliases/${id}/loaded-check`),
+  getBlocklist: () => request<Blocklist>("/blocklist"),
+  setupBlocklist: (data: { interface: string; target_host_ids: string[]; target_group_ids: string[] }) => request<{ alias_id: string; rule_ids: string[] }>("/blocklist/setup", { method: "POST", body: JSON.stringify(data) }),
+  releaseBlocklist: () => request<void>("/blocklist/release", { method: "POST" }),
+  checkBlockAddress: (address: string) => request<{ address: string; warnings: BlocklistWarning[] }>("/blocklist/check", { method: "POST", body: JSON.stringify({ address }) }),
+  addBlock: (data: { address: string; reason: string; hours: number | null; acknowledge: boolean }) => request<{ id: string; address: string }>("/blocklist/entries", { method: "POST", body: JSON.stringify(data) }),
+  removeBlock: (id: string) => request<void>(`/blocklist/entries/${id}`, { method: "DELETE" }),
+  blocklistShadowing: () => request<{ hosts: BlocklistShadow[] }>("/blocklist/shadowing"),
+  endBlockedConnections: (address: string) => request<{ hosts: { host_id: string; host_name: string; dropped: number | null; error: string | null }[] }>("/blocklist/end-connections", { method: "POST", body: JSON.stringify({ address }) }),
   aliasTwins: (id: string) => request<FirewallTwin[]>(`/aliases/${id}/firewall-twins`),
   aliasRevisions: (id: string) => request<PolicyAliasRevision[]>(`/aliases/${id}/revisions`),
   deployAlias: (id: string, previewToken?: string, acknowledgeManagementRisk = false) => request<PolicyAlias>(`/aliases/${id}/deploy`, { method: "POST", body: previewToken || acknowledgeManagementRisk ? JSON.stringify({ ...(previewToken ? { preview_token: previewToken } : {}), ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) : undefined }),
   confirmAlias: (id: string) => request<PolicyAlias>(`/aliases/${id}/confirm`, { method: "POST" }),
-  deleteAlias: (id: string) => request<void>(`/aliases/${id}`, { method: "DELETE" }),
+  deleteAlias: (id: string, keepOnFirewall = false) => request<void>(`/aliases/${id}${keepOnFirewall ? "?keep_on_firewall=true" : ""}`, { method: "DELETE" }),
   aliasUsage: (id: string) => request<AliasUsage>(`/aliases/${id}/usage`),
   removeAliasPreviousTarget: (id: string, hostId: string, token: string) => request<void>(`/aliases/${id}/deployments/${hostId}/remove`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
   retryAliasRollback: (id: string, hostId: string, token: string) => request<void>(`/aliases/${id}/deployments/${hostId}/retry-rollback`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
@@ -2253,10 +2478,15 @@ export const api = {
   retryRollback: (id: string, hostId: string, token: string) => request<void>(`/rules/${id}/deployments/${hostId}/retry-rollback`, { method: "POST", body: JSON.stringify({ preview_token: token }) }),
   deleteGroup: (id: string) => request<void>(`/groups/${id}`, { method: "DELETE" }),
   confirmRule: (id: string) => request<Rule>(`/rules/${id}/confirm`, { method: "POST" }),
+  pendingConfirmations: () => request<{ now: string; items: PendingConfirmation[] }>("/pending-confirmations"),
+  /** `path`: the confirm_path or revert_path the server named in the list above. */
+  decidePending: (path: string) => request<unknown>(path, { method: "POST" }),
   bulkDeployRules: (items: { rule_id: string; preview_token: string; acknowledge_management_risk?: boolean }[], comment = "") =>
     request<BulkDeployResult>("/rules/bulk/deploy", { method: "POST", body: JSON.stringify({ items, ...(comment.trim() ? { comment: comment.trim() } : {}) }) }),
   bulkConfirmRules: (ruleIds: string[]) =>
     request<BulkConfirmResult>("/rules/bulk/confirm", { method: "POST", body: JSON.stringify({ rule_ids: ruleIds }) }),
+  bulkDeleteRules: (items: { rule_id: string; acknowledge_management_risk?: boolean }[], keepOnFirewalls = false) =>
+    request<BulkDeleteResult>("/rules/bulk/delete", { method: "POST", body: JSON.stringify({ items, keep_on_firewalls: keepOnFirewalls }) }),
   /** `keepOnFirewalls`: let go of the rule - the central rule goes, the rule stays on every firewall as it is (nothing is sent to them). */
   deleteRule: (id: string, acknowledgeManagementRisk = false, keepOnFirewalls = false) => {
     const query = [acknowledgeManagementRisk ? "acknowledge_management_risk=true" : "", keepOnFirewalls ? "keep_on_firewalls=true" : ""].filter(Boolean).join("&");
@@ -2277,10 +2507,18 @@ export const api = {
     ),
   getLogFilterOptions: () => request<LogFilterOptions>("/logs/filter-options"),
 
-  me: () => request<AuthState>("/auth/me"),
+  me: async () => {
+    const watched = idleTimeoutOn();
+    const idle = idledOut();      // before the request: the answer without a session switches the watching off
+    const state = await request<AuthState>("/auth/me");
+    // A session that ran out is answered here with 200 and no idle header: say it like a refused request would.
+    if (watched && state?.authenticated === false) sessionEnded(idle);
+    else if (state?.authenticated) activityAccepted();
+    return state;
+  },
   login: (username: string, password: string, totp_code?: string) =>
     request<LoginResult>("/auth/login", { method: "POST", body: JSON.stringify({ username, password, ...(totp_code ? { totp_code } : {}) }) }),
-  twoFactorStatus: () => request<{ enabled: boolean; recovery_codes_left: number }>("/auth/2fa"),
+  twoFactorStatus: () => request<{ enabled: boolean; recovery_codes_left: number; mandatory?: boolean }>("/auth/2fa"),
   twoFactorSetup: (password: string) =>
     request<{ secret: string; otpauth_uri: string }>("/auth/2fa/setup", { method: "POST", body: JSON.stringify({ password }) }),
   twoFactorEnable: (code: string) =>
@@ -2342,6 +2580,8 @@ export const api = {
   getGovernance: () => request<GovernanceSettings>("/settings/governance"),
   updateGovernance: (operators_may_deploy: boolean, expectedVersion?: string) => request<GovernanceSettings>("/settings/governance", { method: "PUT", body: JSON.stringify({ operators_may_deploy, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
   setRequireDeployComment: (require_deploy_comment: boolean, expectedVersion?: string) => request<GovernanceSettings>("/settings/governance", { method: "PUT", body: JSON.stringify({ require_deploy_comment, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
+  setGuardedChangeExperimental: (guarded_change_experimental_enabled: boolean, expectedVersion?: string) => request<GovernanceSettings>("/settings/governance", { method: "PUT", body: JSON.stringify({ guarded_change_experimental_enabled, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
+  setGuardedChangeEnabled: (guarded_change_enabled: boolean, expectedVersion?: string) => request<GovernanceSettings>("/settings/governance", { method: "PUT", body: JSON.stringify({ guarded_change_enabled, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
   setBlueprintsEnabled: (blueprints_enabled: boolean, expectedVersion?: string) => request<GovernanceSettings>("/settings/governance", { method: "PUT", body: JSON.stringify({ blueprints_enabled, ...(expectedVersion ? { expected_version: expectedVersion } : {}) }) }),
   // Blueprints and set-up runs (R20, lib/blueprints.ts has the shapes)
   listBlueprints: () => request<Blueprint[]>("/blueprints"),
@@ -2397,6 +2637,7 @@ export const api = {
       body: JSON.stringify({ items: rules.map((rule) => ({ id: rule.id, expected_updated_at: rule.updated_at })) }),
     }),
   previewPolicyHierarchyRule: (id: string) => request<RulePreview>(`/policy-hierarchy/rules/${id}/preview`),
+  policyHierarchyRuleLiveState: (id: string) => request<LiveStateHost[]>(`/policy-hierarchy/rules/${id}/live-state`),
   policyHierarchyRuleTwins: (id: string) => request<FirewallTwin[]>(`/policy-hierarchy/rules/${id}/firewall-twins`),
   policyHierarchyRuleRevisions: (id: string) => request<PolicyHierarchyRuleRevision[]>(`/policy-hierarchy/rules/${id}/revisions`),
   deployPolicyHierarchyRule: (id: string, previewToken: string, acknowledgeManagementRisk = false) => request<PolicyHierarchyRule>(`/policy-hierarchy/rules/${id}/deploy`, { method: "POST", body: JSON.stringify({ preview_token: previewToken, ...(acknowledgeManagementRisk ? { acknowledge_management_risk: true } : {}) }) }),
@@ -2606,7 +2847,7 @@ export interface ApprovalResult {
   error?: { code?: string; params?: Record<string, string> };
   summary?: {
     status?: string; deployed?: number | string; failed?: number | string; skipped?: number | string; attention?: number | string;
-    deployments?: { host_id?: string; host_name?: string; status?: string; revert_deadline?: string | null }[];
+    deployments?: { host_id?: string; host_name?: string; status?: string; revert_deadline?: string | null; message?: string }[];
     results?: { rule_id?: string; status?: string; error?: string }[];
   } & Record<string, unknown>;
 }
@@ -2733,13 +2974,34 @@ export interface BulkRuleResult {
 }
 export interface BulkDeployResult { results: BulkRuleResult[]; deployed: number; attention: number; failed: number; skipped: number; }
 export interface BulkConfirmResult { confirmed: number; results: BulkRuleResult[]; }
+export interface BulkDeleteResult { results: { rule_id: string; status: "deleted" | "failed"; error?: { code: string; params?: Record<string, unknown> } | null }[]; deleted: number; failed: number; }
 export interface RuleRevision { id: string; created_at: string; note: string; snapshot: RuleCreate; }
 export interface RulePreview {
   token: string; can_deploy: boolean; basis: string; warnings: string[];
   /** B-1b: categories that are not on a target firewall yet (only for an object that manages its categories). */
   category_blocks?: { code: string; params?: Record<string, string | number> }[];
+  /** 1.48: what the deploy would refuse about the filled-in rule (error code and its parameters), only there when something blocks. */
+  deploy_blocks?: { code: string; params?: Record<string, string | number> }[];
+  /** 1.48, only for a geoip alias: whether each target has a GeoIP database. */
+  geoip?: GeoIpStatus[];
   hosts: { host_id: string; host_name: string; action: string; status: string | null; message: string | null; can_remove: boolean; can_retry_rollback: boolean;
     changes: { field: string; before: string | null; after: string }[] }[];
+}
+
+/** 1.48: what one firewall holds NOW for an object that was rolled out there (a separate, read-only call next to the preview). */
+export interface LiveStateHost {
+  host_id: string; host_name: string;
+  /** `replaced` (aliases): another object under this name. `synced` (rules): the HA sync put the partner's copy there. `guarded`: a Guarded Change
+   *  is open or left its marker. `not_compared`: nothing to compare there (nothing rolled out, switched off, a roll-out open). */
+  state: "same" | "changed" | "missing" | "replaced" | "synced" | "guarded" | "not_compared" | "unreadable";
+  /** A Guarded Change holds the firewall: nothing else is written there until it is finished. */
+  locked?: boolean;
+  /** Would a roll-out write to this firewall? null: not decided (a variable is missing). */
+  writes: boolean | null;
+  /** What the automatic revert of that write restores: the state rolled out last, the state on the firewall now, or nothing (the object is deleted again). */
+  revert: "opnexus" | "firewall" | "delete" | null;
+  /** `kept`: a setting OPNexus never sends, so a roll-out leaves it as it is. */
+  changes: { field: string; stored: unknown; live: unknown; kept: boolean }[];
 }
 
 export interface GroupImpact {
@@ -2947,6 +3209,7 @@ export interface GatewayHealth { name: string; address: string | null; status: s
 /** Side readings the newest fresh sample could not take because the API key lacks the right; null = unknown. */
 export interface ApiRightsState { missing: string[] | null; }
 export interface DashboardHost { id: string; name: string; status: HostStatus; carp_status: string | null; cluster_name: string | null; gateways: GatewayHealth[] | null; api_rights_missing: string[] | null; }
+export interface PendingConfirmation { kind: string; id: string; name: string; hosts: string[]; deadline: string; link: string; confirm_path: string | null; revert_path: string | null; }
 export interface PendingAction { kind: string; status: string; entity_name: string; host_name: string; message: string | null; created_at: string; link: string; }
 export interface ActivityItem { id: string; created_at: string; actor: string; kind: string; action: string; status: string; entity_name: string | null; host_name: string | null; message: string | null; /** a step OPNexus completed itself (a CARP handover it confirmed by observing the roles) */ automatic?: boolean; }
 export interface DashboardLayoutBody { v: 1; tiles: string[]; cards: string[]; }
@@ -3223,6 +3486,13 @@ export interface LogSettings {
   used_bytes: number;
   entries: number;
   oldest_at: string | null;
+  newest_at?: string | null;
+  /** What one day of log entries needs at the current rate; null while there is less than an hour of them. */
+  bytes_per_day?: number | null;
+  /** Free space of the disk the database lives on, and whether the log ingest is paused because of it. */
+  disk_free_bytes?: number | null;
+  disk_total_bytes?: number | null;
+  ingest_paused?: boolean;
   /** Fingerprint of what can be edited (R23): send it back as `expected_version`. */
   version?: string;
 }
@@ -3236,7 +3506,7 @@ export interface LogSettingsUpdate {
 }
 
 export type ProblemType =
-  | "host_offline" | "cert_expiry" | "rule_drift" | "revert_failed" | "maintenance_unknown" | "fleet_job_attention"
+  | "host_offline" | "cert_expiry" | "rule_drift" | "revert_failed" | "blocklist_expiry" | "maintenance_unknown" | "fleet_job_attention"
   | "carp_split_brain" | "nat_drift" | "carp_auto_revert_failed" | "network_drift"
   | "scheduled_maintenance_failed"
   | "backup_stale"
@@ -3245,13 +3515,14 @@ export type ProblemType =
   | "compliance_finding"
   | "gateway_down" | "resource_threshold" | "service_down" | "api_rights_missing"
   | "rollout_paused" | "rollout_start_failed" | "server_disk"
-  | "ha_standby_down" | "ha_replication_lag" | "ha_slot_retention" | "ha_sync_stale" | "ha_split_brain" | "ha_agent_down"
+  | "ha_standby_down" | "ha_replication_lag" | "ha_slot_retention" | "ha_sync_stale" | "ha_split_brain" | "ha_agent_down" | "proxy_change_reverted" | "proxy_change_failed"
   | "approval_pending" | "approvals_disabled" | "alarm_muted"
   | "rule_review_due" | "rule_expiring" | "rule_expiry_problem"
   | "network_batch_partial"
   | "dhcp_pool_exhausted"
   | "kea_ha_partner"
   | "setting_api_damaged"
+  | "guarded_change_attention"
   | "baseline_drift"
   | "report_not_sent";
 
@@ -3433,6 +3704,8 @@ export interface GovernanceSettings {
   operators_may_deploy: boolean; require_deploy_comment?: boolean;
   /** R20: the web interface shows blueprints (menu entry, host action). Default off; the API answers either way. */
   blueprints_enabled?: boolean;
+  guarded_change_enabled?: boolean;
+  guarded_change_experimental_enabled?: boolean;
   cleanup_max_rules: number; cleanup_delete_min_days: number;
   // The list itself only comes for admins; everybody else just learns whether it is set.
   cleanup_management_sources: string[]; cleanup_management_sources_configured: boolean;
@@ -3527,3 +3800,120 @@ export interface ConfigPlan {
   warnings: ConfigWarning[];
   applicable: boolean;
 }
+
+// ── Guarded Change (alpha, lab) ────────────────────────────────────────────────
+export type GuardedChangeProbe = {
+  id: string; kind: "tcp" | "dns" | "icmp" | "udp"; dst: string; port?: number; mode?: "connect" | "http" | "gc_echo" | "any"; name?: string;
+  dns_tcp?: boolean; expect: "answered" | "drop" | "reject" | "blocked"; expect_before?: string | null;
+  expect_rule?: string | null; timeout?: number;
+};
+/** What holds a firewall's Guarded Change write lock: an operation or a blocking alarm. */
+export type GuardedChangeLock = { kind: "operation" | "alarm"; host_id: string; host_name: string; op_id: string | null; state: string; alert?: string };
+/** Plugin 0.1.39: an assigned interface as a test source (live addresses; `usable` false with the reason). */
+export type GuardedChangeIface = { name: string; device: string; descr: string; inet: string | null; inet6: string | null; usable: boolean; why: string | null };
+export type GuardedChangeProfile = {
+  id: string; name: string; host_id: string; source_iface: string; test_ip: string; probes: GuardedChangeProbe[];
+  window_seconds: number; is_default: boolean; created_by: string; created_at: string; updated_at: string;
+};
+export type GuardedChangeProfileWrite = Omit<GuardedChangeProfile, "id" | "created_by" | "created_at" | "updated_at" | "is_default"> & { is_default?: boolean };
+export type GuardedChangeSingle =
+  | { type?: "rule"; op: "add" | "set" | "delete"; uuid?: string; rule: Record<string, string> }
+  | { type: "alias"; op: "set"; name: string; content: string[] }
+  | { type: "route"; op: "add" | "set" | "delete"; uuid?: string; route: Record<string, string> }
+  | { type: "wireguard_peer"; op: "add" | "set" | "delete"; uuid?: string; peer: Record<string, string> }
+  | { type: "interface_ip"; op: "set"; interface: string; ipaddr: string; subnet: string }
+  | { type: "interface_ip"; op: "remove"; interface: string }                                                            // plugin 0.1.43
+  | { type: "gateway"; op: "add" | "set" | "delete"; uuid?: string; gateway: Record<string, string> }   // B5.4
+  | { type: "vip"; op: "add" | "set" | "delete"; uuid?: string; vip: Record<string, string>; carp_partner?: string }   // B5.5
+  | { type: "vlan_interface"; op: "add"; parent: string; tag: string; ipaddr: string; subnet: string; descr?: string }    // new VLAN network
+  | { type: "vlan_interface"; op: "delete"; interface: string };                                                          // plugin 0.1.43
+// B5.3: a change set - several changes in one operation (one window, one test run, one confirmation)
+export interface GuardedChangeStartNote { code: "no_probe_for_change" | "management_port"; port?: number }
+
+export type GuardedChangeChange = (GuardedChangeSingle | { type: "changeset"; op: "apply"; parts: GuardedChangeSingle[] })
+  & { management_path?: "ack" };   // Beta 2.4: the operator acknowledges a change of the management path
+export type GuardedChangeWgInstance = { name: string; enabled: string; device: string; port: string; tunneladdress: string; disableroutes: string; carp_depend_on: string; pubkey: string; peers: string[]; device_up: boolean };
+export type GuardedChangeWgPeer = { name: string; enabled: string; pubkey: string; tunneladdress: string; serveraddress: string; serverport: string; keepalive: string; instance: string; psk_set: string; handshake: number };
+export type GuardedChangeWireguard = { general: string | null; instances: Record<string, GuardedChangeWgInstance>; peers: Record<string, GuardedChangeWgPeer> };
+export type GuardedChangeEvidence = { pflog?: string[]; egress?: string[]; states?: Record<string, unknown>[]; runtime_state?: string; injected_packets?: number };
+export type GuardedChangeProbeResult = {
+  id: string; kind: string; dst: string; port: number; expect: string; result: string; observed?: string | null;
+  verdict: "PASS" | "FAIL" | "INCONCLUSIVE"; reasons: string[]; evidence: GuardedChangeEvidence;
+};
+export type GuardedChangeTestRun = {
+  overall: "passed" | "failed" | "inconclusive"; reason?: string; probes?: GuardedChangeProbeResult[];
+  preflight?: GuardedChangePreflight; test_perspective?: Record<string, string>; lan_frames_with_test_ip?: number;
+  cleanup?: { ok: boolean; left: string[] }; ruleset_fingerprint_end?: string;
+};
+export type GuardedChangeFinding = { code: string; why?: string; label?: string | null; text?: string; check?: string };
+export type GuardedChangePreflight = {
+  status?: string; supported: boolean; blockers: GuardedChangeFinding[]; warnings: GuardedChangeFinding[]; iface_cidr?: string | null;
+  coverage_fingerprint?: string;
+};
+export type GuardedChangeComparisonField = { field: string; pre: string | null; guarded_change: string | null; current: string | null; class: string; ours: boolean };
+export type GuardedChangePreview = {
+  supported: boolean; type?: string; op?: string; notes?: string[];
+  shadow?: { name: string; decision: string; position: string; line: string } | null;
+  takes_over?: { name: string; decision: string; becomes: string; extent: "full" | "partial" | "maybe"; line: string }[];
+  falls_back?: { name: string; decision: string; extent: string; line?: string } | null;
+  live?: { connections: number; hosts: number; maybe: number; sample: string[]; interface_note: string | null } | null;
+  probes?: GuardedChangeProbe[];
+  // 0.1.33: other change types
+  added?: string[]; removed?: string[]; used_by?: { name: string; decision: string }[]; used_elsewhere?: string[];
+  routes?: { when?: string; network: string; via?: string | null; now?: string | null; before?: string | null; after?: string | null }[];
+  default?: { before: string | null; after: string | null }; management_peers?: string[];
+  address?: string; mode?: string; vhid?: string | null; parts?: GuardedChangePreview[];
+  old?: string | null; new?: string | null; device?: string; interface?: string; instance?: string;
+  endpoint?: { before: string | null; after: string | null };
+};
+/** "full": with tests, by a test profile. "basic": no test profile; the firewall rolls back unless a person keeps the change. */
+export type GuardedChangeLevel = "full" | "basic";
+export type GuardedChangeProtectionChoice = { level?: "full"; profile_id: string } | { level: "basic"; window_seconds?: number; profile_id?: undefined };
+export type GuardedChangeStepWrite = { change: GuardedChangeChange; source_rule_id?: string; source_rule_action?: "deploy" | "remove" }
+  & ({ level?: "full"; profile_id: string } | { level: "basic"; host_id: string; window_seconds?: number });
+export type GuardedChangeProtection = {
+  /** the OPNsense version is admitted by the self-test only: the firewall takes single rules, nothing else */
+  rules_only?: boolean;
+  plugin: "ready" | "not_installed" | "no_right" | "unreachable" | "too_old" | "unsupported"; detail: string | null;
+  plugin_version: string | null; opnsense_version: string | null; locked: boolean; default_profile_id: string | null;
+  basic: { possible: boolean; blockers: string[] }; full: { possible: boolean; blockers: string[] };
+};
+export type GuardedChangeRollout = {
+  id: string; name: string; mode: "linked" | "sequential"; steps: { profile_id?: string; level?: GuardedChangeLevel; host_id: string; change: GuardedChangeChange }[];
+  current: number; status: "running" | "completed" | "stopped" | "split"; stop_reason: string | null; created_by: string;
+  created_at: string; finished_at: string | null;
+};
+export type GuardedChangeOperation = {
+  id: string; host_id: string; host_name: string; profile_id: string | null; profile: GuardedChangeProfileWrite;
+  level?: GuardedChangeLevel; auto_keep?: boolean; keep_requested_by?: string | null;
+  change: GuardedChangeChange; state: string; outcome: string | null; outcome_label: string | null; change_state: string;
+  holds_lock: boolean; fw_state: string | null; deadline_at: string | null; window_seconds: number; message: string | null;
+  created_by: string; created_at: string; finished_at: string | null; rollout_id: string | null; rollout_step: number | null;
+  acknowledged_by: string | null; acknowledged_at: string | null; ack_note: string | null; rule_uuid: string | null;
+  overdue_since: string | null; resolution: "verified" | "released_unverified" | null; resolved_by: string | null;
+  resolved_at: string | null; resolution_note: string | null;
+  needs_manual_action: boolean; test_verdicts: { pre: string | null; post: string | null };
+  capability?: Record<string, unknown> | null; preflight?: GuardedChangePreflight | null; pretest?: GuardedChangeTestRun | null;
+  posttest?: GuardedChangeTestRun | null; events?: { t: string; event: string; [k: string]: unknown }[];
+  comparison?: { fields?: GuardedChangeComparisonField[]; change_active_in_config?: string; rule_label_in_loaded_ruleset?: boolean } | null;
+  manual_action?: string | null; readiness?: { ready?: boolean; problems?: string[] } | null;
+  fw_status?: { effect_proof?: GuardedChangeEffectProof } & Record<string, unknown>; alerts?: GuardedChangeAlert[];
+};
+export type GuardedChangeEffectProof = {
+  ok: boolean; reason?: string | null; saved: { ok: boolean; differences?: Record<string, unknown> };
+  active: { ok?: boolean; reason?: string; fields_ok?: boolean; order_ok?: boolean; checked?: string; active_lines?: string[];
+            field_differences?: Record<string, unknown>[]; order?: Record<string, unknown> };
+  parts?: { part: number; type: string; ok: boolean; reason?: string | null }[];   // B5.3: one proof per part of a change set
+};
+export type GuardedChangeAlert = {
+  id: string; host_id: string | null; host_name: string; fw_alert_id: string; stream: string | null; seq: number | null;
+  op_id: string | null; alert: string; detail: Record<string, unknown>; fw_time: number | null; received_at: string;
+  phase: "during_operation" | "late" | "unknown_operation" | "no_operation"; op_state_at_receipt: string | null;
+  op_outcome_at_receipt: string | null; blocks: boolean; reason: string; cleared_at: string | null; cleared_by: string | null;
+  clear_note: string | null; acknowledged_at: string | null; acknowledged_by: string | null; ack_note: string | null;
+};
+export type GuardedChangeCapability = { reachable: boolean; supported: boolean; problems: string[]; info?: Record<string, unknown> & { plugin_version?: string; opnsense_version?: string; tested_versions?: string[]; lab_mode?: boolean; guard?: Record<string, unknown>; open_operations?: unknown[]; support?: "tested" | "selftest" | null; reasons?: string[]; live_alarms?: { alert: string; op_id?: string }[] } };
+export type GuardedChangeLiveRule = { uuid: string; sequence: string; enabled: string; action: string; interface: string; direction: string; protocol: string; source_net: string; destination_net: string; destination_port: string; description: string; log: string; managed_rule_id?: string | null };
+
+// Input on a page that asks for nothing by itself is reported with this small request (lib/activity.ts).
+setActivityReporter(() => { void api.me().catch(() => {}); });

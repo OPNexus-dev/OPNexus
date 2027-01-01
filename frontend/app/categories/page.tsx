@@ -1,5 +1,6 @@
 "use client";
 
+import { useOnConfirmationsChanged } from "@/lib/pendingConfirmations";
 import { useConfirm } from "@/components/ui/Confirm";
 import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { Tooltip } from "@/components/ui/Tooltip";
@@ -13,6 +14,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { FieldGroup, Input } from "@/components/ui/Field";
 import { Loading } from "@/components/ui/Loading";
 import { Modal } from "@/components/ui/Modal";
+import { AreaNav } from "@/components/AreaNav";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { PermissionLock, useMissingPermission } from "@/components/ui/PermissionLock";
 import { useToast } from "@/components/ui/Toast";
@@ -62,6 +64,8 @@ function CategoriesContent() {
   const [review, setReview] = useState<{ category: FirewallCategory; mode: "preview" | "history" } | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+
+  useOnConfirmationsChanged(() => load());
 
   async function load() {
     try {
@@ -140,6 +144,7 @@ function CategoriesContent() {
       <PageHeader
         title={t("categories.title")}
         info={t("categories.subtitle")}
+        tabs={<AreaNav area="groups" active="categories" />}
         actions={!lacksRead && <>
           <PermissionLock missing={lacksWrite} text={t("categories.lockWrite")}>
             <Button variant="outline" onClick={() => setShowAdopt(true)} disabled={readOnly || !!lacksWrite}><Download size={16} />{t("adopt.button")}</Button>

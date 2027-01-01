@@ -1,5 +1,6 @@
 "use client";
 
+import { useOnConfirmationsChanged } from "@/lib/pendingConfirmations";
 import { useDirty } from "@/lib/useDirty";
 import { useConfirm } from "@/components/ui/Confirm";
 import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
@@ -129,9 +130,8 @@ function NptContent() {
   function setGroupFilter(id: string) {
     setSearch(""); setStateFilter("");
     const query = new URLSearchParams();
-    query.set("type", "npt");
     if (id) query.set("group", id);
-    router.push(`/nat?${query.toString()}`);
+    router.push(`/nat/npt${query.size ? `?${query.toString()}` : ""}`);
   }
 
   useEffect(() => {
@@ -141,12 +141,14 @@ function NptContent() {
       openEditor(null);
       const query = new URLSearchParams(params.toString());
       query.delete("new");
-      router.replace(`/nat${query.size ? `?${query.toString()}` : ""}`, { scroll: false });
+      router.replace(`/nat/npt${query.size ? `?${query.toString()}` : ""}`, { scroll: false });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params, rules, groups, groupFilter]);
 
   const hostsById = useMemo(() => new Map(hosts.map((h) => [h.id, h])), [hosts]);
+
+  useOnConfirmationsChanged(() => load());
 
   async function load() {
     try {

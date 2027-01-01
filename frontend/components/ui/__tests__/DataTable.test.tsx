@@ -125,6 +125,42 @@ describe("DataTable on a tablet", () => {
   });
 });
 
+describe("DataTable on a tablet: sorting by a folded column", () => {
+  const firstColumn = () => screen.getAllByRole("rowheader").map((c) => c.textContent);
+
+  it("offers Sort by when a hidden column is sortable, and keeps the header buttons", () => {
+    setViewport(820);
+    render(<DataTable {...base} />);
+    expect(screen.getByRole("table", { name: "Rules" })).toBeInTheDocument();
+    const select = screen.getByRole("combobox");
+    fireEvent.change(select, { target: { value: "hit:asc" } });
+    expect(firstColumn()).toEqual(["allow ntp", "Block telnet", "Allow DNS"]);
+    fireEvent.change(select, { target: { value: "" } });
+    expect(firstColumn()).toEqual(["Block telnet", "Allow DNS", "allow ntp"]);
+    // the header button still sorts, and the select says what it did
+    fireEvent.click(within(screen.getByRole("columnheader", { name: /Rule/ })).getByRole("button"));
+    expect((select as HTMLSelectElement).value).toBe("name:asc");
+  });
+
+  it("reports the choice to the parent in server mode", () => {
+    setViewport(820);
+    const onSortChange = vi.fn();
+    render(<DataTable {...base} sort={null} onSortChange={onSortChange} sortMode="server" />);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "hit:desc" } });
+    expect(onSortChange).toHaveBeenCalledWith({ key: "hit", dir: "desc" });
+  });
+
+  it("shows none when every sortable column is visible, and none on a desktop", () => {
+    setViewport(820);
+    const view = render(<DataTable {...base} columns={columns.map((c) => (c.key === "hit" ? { ...c, sortable: false } : c))} />);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    view.unmount();
+    setViewport(1440);
+    render(<DataTable {...base} />);
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+});
+
 describe("DataTable on a phone", () => {
   it("the sort control can shrink to the width of the screen, so a long German label does not make the page scroll sideways (RV18a, B5)", () => {
     setViewport(390);

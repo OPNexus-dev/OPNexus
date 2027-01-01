@@ -43,7 +43,7 @@ export function LockedCard({ title, icon: Icon, permissions }: { title: string; 
       </p>
       <p className="mt-1 text-xs text-slate-600">
         {customRole ? t("dashboard.locked.customRole", { role: customRole }) : t("dashboard.locked.ask")}
-        {customRole && mayManageRoles && <> <Link href="/settings#roles" className="touch-link text-sky-700 hover:underline">{t("dashboard.locked.rolesLink")}</Link></>}
+        {customRole && mayManageRoles && <> <Link href="/users/roles" className="touch-link text-sky-700 hover:underline">{t("dashboard.locked.rolesLink")}</Link></>}
       </p>
     </div>
   );

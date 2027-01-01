@@ -99,7 +99,7 @@ describe("blueprint list", () => {
   it("says that blueprints are switched off in the settings, but the page works", async () => {
     await open(ALL, false);
     expect(await screen.findByText(/blueprints.switchedOff$/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "blueprints.switchedOffLink" })).toHaveAttribute("href", "/settings#duties");
+    expect(screen.getByRole("link", { name: "blueprints.switchedOffLink" })).toHaveAttribute("href", "/settings/features");
     expect(await screen.findByRole("table")).toBeInTheDocument();
   });
 

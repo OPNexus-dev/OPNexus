@@ -5,6 +5,7 @@ The bulk endpoint must be exactly N single deploys: same preview approval, same 
 import httpx
 import pytest
 
+from app.config import settings
 from tests import access
 from app.services import api_token_service
 
@@ -134,6 +135,7 @@ async def test_bulk_deploy_deduplicates_and_validates_request(client, respx_mock
 
 @pytest.mark.asyncio
 async def test_bulk_deploy_stops_on_unexpected_error_and_skips_the_rest(client, respx_mock, monkeypatch):
+    monkeypatch.setattr(settings, "deploy_parallel_firewalls", 1)      # rule after rule; together: test_bulk_together.py
     respx_mock.get(url__regex=VIP).mock(return_value=httpx.Response(200, json={"rows": []}))
     host = await _host(client, "fw1", "https://fw1.test")
     rules = [await _rule(client, [host["id"]], f"r{i}", str(80 + i)) for i in range(3)]

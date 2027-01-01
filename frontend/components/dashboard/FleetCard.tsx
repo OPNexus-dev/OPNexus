@@ -22,11 +22,11 @@ export function FleetCard({ summary }: { summary: DashboardSummary | null }) {
       ) : (
         <ul className="divide-y divide-slate-100">
           {summary.hosts.map((host) => (
-            <li key={host.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-              <Link href={`/hosts/${host.id}`} className="touch-pad min-w-0 truncate font-medium text-sky-700 hover:underline">
+            <li key={host.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-sm">
+              <Link href={`/hosts/${host.id}`} className="touch-pad max-w-full shrink-0 truncate font-medium text-sky-700 hover:underline">
                 {host.name}
               </Link>
-              <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+              <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 {host.api_rights_missing && host.api_rights_missing.length > 0 && <ApiRightsBadge reads={host.api_rights_missing} />}
                 {host.cluster_name && <Badge tone="neutral">{host.cluster_name}</Badge>}
                 {host.carp_status && <Badge tone={host.carp_status === "MASTER" ? "success" : "info"}>{host.carp_status}</Badge>}

@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadError } from "@/components/ui/LoadError";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -206,7 +207,7 @@ export default function ApprovalsPage() {
         actions={!phone && <Button variant="ghost" aria-keyshortcuts="?" onClick={() => setShowKeys(true)}><Keyboard size={14} aria-hidden="true" />{t("approvals.keys.button")}</Button>}
       />
       {dutyOff && <p role="status" className="mb-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">{t("approvals.list.dutyOff")}</p>}
-      {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {error && <LoadError message={error} onRetry={() => void load()} />}
 
       <div className="mb-4 flex flex-wrap items-center gap-2" aria-label={t("approvals.list.counters")}>
         <StatChip count={counts.open} label={t("approvals.list.chip.open")} tone="warning" active={status === "open"} onClick={() => setStatus(status === "open" ? "" : "open")} />

@@ -137,6 +137,10 @@ async def compute(route: registry.Route, db: AsyncSession, obj, *, host: Opnsens
             raise api_error(502, ErrorCode.HOST_REQUEST_FAILED, host=obj.name) from exc
         return digest(ident, basis, _host_state(obj))
 
+    if kind == "guarded_change":
+        from app.services.guarded_change import service as gc_service
+        return digest(ident, _host_state(obj), await gc_service.approval_basis(db, obj, _payload_dict(payload)))
+
     if kind == "rule_order":
         from app.services import rule_order_service
         body = _payload_dict(payload)

@@ -84,15 +84,15 @@ def _icmp_name(q: Query) -> str | None:
     return ICMP_NAMES[q.af].get(q.icmptype, q.icmptype)
 
 
-def rule_fields(r: NormRule, q: Query, direction: str, iface: str, ctx: Context,
-                tags: set[str], first_leg_iface: str | None) -> dict[str, Outcome]:
+def _fields_without_addresses(r: NormRule, q: Query, direction: str, iface: str, ctx: Context,
+                              first_leg_iface: str | None) -> dict[str, Outcome]:
+    """Every field of a rule but the source, the destination and ``tagged``: these depend on no address of the packet, so
+    ``Verdicts`` judges them once for all packets that share the rest."""
     fields: dict[str, Outcome] = {
         "interface": resolve.iface_match(r.interfaces, r.if_not, iface, ctx),
         "direction": Outcome(r.direction in ("any", direction)),
         "family": Outcome(q.af in r.af),
         "protocol": Outcome(True if r.protos is None else q.proto in r.protos),
-        "source": resolve.endpoint_match(r.src, q.src, ctx),
-        "destination": resolve.endpoint_match(r.dst, q.dst, ctx),
     }
     if q.proto in _PORT_PROTOS:
         fields["source_port"] = resolve.port_match(r.sport, q.sport, ctx, ephemeral_default=True)
@@ -103,8 +103,6 @@ def rule_fields(r: NormRule, q: Query, direction: str, iface: str, ctx: Context,
         name = _icmp_name(q)
         fields["icmp_type"] = Outcome(None, ["ICMP_TYPE_NOT_GIVEN"]) if name is None else \
             Outcome(name in r.icmptypes or q.icmptype in r.icmptypes)
-    if r.tagged:
-        fields["tagged"] = Outcome(True) if r.tagged in tags else Outcome(None, ["TAGGED"])
     if r.received_on:
         if direction == "in":
             fields["received_on"] = Outcome(r.received_on == iface)
@@ -115,6 +113,17 @@ def rule_fields(r: NormRule, q: Query, direction: str, iface: str, ctx: Context,
     if r.action is None:
         fields["action"] = Outcome(None, ["ACTION_UNKNOWN"])
     return fields
+
+
+def rule_fields(r: NormRule, q: Query, direction: str, iface: str, ctx: Context,
+                tags: set[str], first_leg_iface: str | None) -> dict[str, Outcome]:
+    rest = _fields_without_addresses(r, q, direction, iface, ctx, first_leg_iface)
+    fields = {name: rest.pop(name) for name in ("interface", "direction", "family", "protocol")}
+    fields["source"] = resolve.endpoint_match(r.src, q.src, ctx)
+    fields["destination"] = resolve.endpoint_match(r.dst, q.dst, ctx)
+    if r.tagged:
+        rest["tagged"] = Outcome(True) if r.tagged in tags else Outcome(None, ["TAGGED"])
+    return {**fields, **rest}
 
 
 def match_rule(r: NormRule, q: Query, ctx: Context, *, iface: str | None = None,
@@ -220,6 +229,66 @@ def eval_leg(rules: list[NormRule], q: Query, ctx: Context, direction: str, ifac
         notes.append("RULES_NOT_LOADED")
     return LegResult(direction=direction, iface=iface, iface_source="given", action=action, decisive=decisive,
                      confidence=conf, rule_confidence=rule_conf, notes=notes, unknowns=unknowns, steps=steps)
+
+
+class Verdicts:
+    """``eval_leg`` for many packets against ONE rule list and firewall picture, without the steps: only the action, how sure it
+    is and the deciding rule (the management check asks up to 2000 packets per firewall, under the write lock). What a field says is
+    remembered: rules that cannot match by interface, family, protocol or port drop out once per combination, and a source or
+    destination is compared with a rule once. Build a new one whenever the rules or the context change. tests compare it with
+    ``eval_leg`` (test_rule_verdicts_fast.py); a change to the order of evaluation belongs in both."""
+
+    def __init__(self, rules: list[NormRule], ctx: Context):
+        self.ctx = ctx
+        self.rules = [r for r in rules if r.enabled and r.loaded is not False]
+        self._candidates: dict[tuple, list] = {}
+        self._matches: dict[tuple, dict[int, bool | None]] = {}      # ("source" | "destination", address) -> rule index -> Tri
+
+    def _candidates_for(self, q: Query, direction: str, iface: str, first_leg_iface: str | None) -> list:
+        key = (direction, iface, first_leg_iface, q.af, q.proto, q.sport, q.dport, q.icmptype)
+        found = self._candidates.get(key)
+        if found is None:
+            found = self._candidates[key] = []
+            for index, r in enumerate(self.rules):
+                value = t_and(*(f.value for f in _fields_without_addresses(r, q, direction, iface, self.ctx, first_leg_iface).values()))
+                if value is not False:
+                    found.append((index, r, value))
+        return found
+
+    def leg(self, q: Query, direction: str, iface: str, first_leg_iface: str | None = None) -> tuple[str, str, NormRule | None]:
+        """(action, confidence, deciding rule), as ``eval_leg``."""
+        sources = self._matches.setdefault(("source", q.src), {})
+        destinations = self._matches.setdefault(("destination", q.dst), {})
+        candidate = final = None
+        possible: list[NormRule] = []
+        after_candidate = 0              # from here on, a possible match came after the current candidate
+        tags: set[str] = set()
+        for index, r, value in self._candidates_for(q, direction, iface, first_leg_iface):
+            try:
+                source = sources[index]
+            except KeyError:
+                source = sources[index] = resolve.endpoint_match(r.src, q.src, self.ctx).value
+            if source is False:
+                continue
+            try:
+                destination = destinations[index]
+            except KeyError:
+                destination = destinations[index] = resolve.endpoint_match(r.dst, q.dst, self.ctx).value
+            if destination is False:
+                continue
+            if value is None or source is None or destination is None or (r.tagged and r.tagged not in tags) or r.quick is None:
+                possible.append(r)
+                continue
+            if r.quick:
+                final = r
+                break
+            candidate, after_candidate = r, len(possible)
+            if r.tag:
+                tags.add(r.tag)
+        decisive = final or candidate
+        action = decisive.action if decisive else "pass"
+        relevant = [p for n, p in enumerate(possible) if p.quick is not False or (final is None and n >= after_candidate)]
+        return action, SURE if all(p.action == action for p in relevant) else UNKNOWN, decisive
 
 
 def guess_iface(ip: IPAddr, ctx: Context) -> str | None:

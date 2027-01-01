@@ -121,6 +121,8 @@ async def test_edited_rule_push_and_rollback_restore_previous_payload(client, re
     assert updated.status_code == 200, updated.text
     plan = (await client.get(f"/api/rules/{r['id']}/preview")).json()
     assert {"field": "action", "before": "pass", "after": "block"} in plan["hosts"][0]["changes"]
+    respx_mock.get("https://fw1.test/api/firewall/filter/searchRule").mock(      # a rollback looks for the rule first
+        return_value=httpx.Response(200, json={"rows": [{"uuid": "fw1-rule"}]}))
     set_route = respx_mock.post("https://fw1.test/api/firewall/filter/setRule/fw1-rule").mock(return_value=httpx.Response(200, json={"result": "saved"}))
     response = await client.post(f"/api/rules/{r['id']}/deploy", json={"preview_token": plan["token"]})
     assert response.status_code == 200, response.text

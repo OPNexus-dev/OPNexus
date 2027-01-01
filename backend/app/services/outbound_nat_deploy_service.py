@@ -10,9 +10,13 @@ from app.models.outbound_nat import OutboundNatRule
 from app.models.outbound_nat_deployment import OutboundNatDeployment
 from app.services.outbound_nat_mode import require_manual_mode
 from app.services.audit_service import tracked_rollback
-from app.services import opnsense_client, variables_service
-from app.services.deploy_flow import push_to_host, reassert_push
+from app.services import opnsense_client, sync_link, variables_service
+from app.services.deploy_flow import HostPush, push_hosts, reassert_push
 from app.services.opnsense_client import OpnsenseAmbiguousError, OpnsenseAPIError
+
+
+async def _no_prepare() -> None:
+    return None
 
 
 def _now() -> datetime:
@@ -42,7 +46,17 @@ def _base_payload(rule: OutboundNatRule) -> dict:
     }
 
 
+RELINK_NOTE = "Die HA-Synchronisation hatte die Regel ersetzt; OPNexus hat die Kopie von {source} verknüpft und aktualisiert."
+
+
 async def _deploy_to_host(db: AsyncSession, rule: OutboundNatRule, host: OpnsenseHost) -> OutboundNatDeployment:
+    planned = await _plan_host(db, rule, host)
+    return await planned.push(db) if isinstance(planned, HostPush) else planned
+
+
+async def _plan_host(db: AsyncSession, rule: OutboundNatRule, host: OpnsenseHost) -> OutboundNatDeployment | HostPush:
+    """What has to happen on this firewall: the finished deployment when nothing is to be written, else the write and apply.
+    Reads only (the HA sync re-link moves the row to the copy's UUID, before anything is written)."""
     await require_manual_mode(host)
     payload = _build_payload(rule, host)
     existing = await db.scalar(
@@ -61,10 +75,14 @@ async def _deploy_to_host(db: AsyncSession, rule: OutboundNatRule, host: Opnsens
     if existing and existing.status in ("pending", "revert_failed"):
         return existing
 
-    prior_uuid = existing.opnsense_outbound_nat_uuid if existing else None
-    prior_live_payload = existing.last_payload if existing else None
+    resolved = await sync_link.resolve_uuid(db, sync_link.OUTBOUND_NAT, rule.id, host, existing.opnsense_outbound_nat_uuid if existing else None)
+    if resolved.relinked_from:
+        existing = await sync_link.relink(db, sync_link.OUTBOUND_NAT, rule, host, existing, resolved)
+    prior_uuid = resolved.uuid
+    # A rule that is no longer on the node is created again; what the revert then restores is "no rule", not the old content.
+    prior_live_payload = existing.last_payload if existing and not resolved.gone else None
 
-    async def write(uuid_):
+    async def write(uuid_, _wire):
         if uuid_:
             await opnsense_client.set_outbound_nat_rule(host, uuid_, payload)
             return uuid_
@@ -74,13 +92,14 @@ async def _deploy_to_host(db: AsyncSession, rule: OutboundNatRule, host: Opnsens
             raise OpnsenseAmbiguousError("Firewall hat keine Regel-UUID zurückgegeben; Stand manuell prüfen")
         return new_uuid
 
-    deployment = await push_to_host(
-        db, existing=existing, uuid_attr="opnsense_outbound_nat_uuid",
-        make=lambda **fields: OutboundNatDeployment(outbound_nat_id=rule.id, host_id=host.id, **fields),
+    rule_id, host_id = rule.id, host.id
+    return HostPush(
+        host=host, existing=existing, uuid_attr="opnsense_outbound_nat_uuid",
+        make=lambda **fields: OutboundNatDeployment(outbound_nat_id=rule_id, host_id=host_id, **fields),
         prior_uuid=prior_uuid, prior_live_payload=prior_live_payload, payload=payload,
-        write=write, apply=lambda: opnsense_client.apply_outbound_nat(host),
+        prepare=_no_prepare, write=write, apply=lambda: opnsense_client.apply_outbound_nat(host),
+        note=RELINK_NOTE.format(source=resolved.relinked_from) if resolved.relinked_from else None,
     )
-    return deployment
 
 
 
@@ -102,26 +121,31 @@ async def deploy_outbound_nat(db: AsyncSession, rule: OutboundNatRule, hosts: li
     hosts = variables_service.applicable_hosts(_build_payload, rule, hosts)  # hosts without the interface role take no part
     await ensure_no_maintenance(db, hosts)
     variables_service.ensure_resolvable(_build_payload, rule, hosts)  # before anything is written
-    deployments = []
+    async def prefetch(host):
+        await require_manual_mode(host)
+        if host.cluster_name:                              # the plan reads the list of a cluster node (re-link)
+            await opnsense_client.search_outbound_nat_rules(host)
+
     try:
-        for host in hosts:
-            deployments.append(await _deploy_to_host(db, rule, host))
-        await db.flush()
-        for host, deployment in zip(hosts, deployments):
-            if deployment.status != "pending":
-                continue
-            try:
-                await reassert_after_managed_change(db, host, {_build_payload(rule, host)["interface"]})
-            except OpnsenseAPIError as exc:
-                deployment.status = "error"
-                deployment.message = f"Outbound NAT wurde übernommen, Hierarchie-Reihenfolge aber nicht bestätigt: {exc}"
-                # The change is live: keep the revert deadline so an unconfirmed result is still undone.
+        async with push_hosts(db, hosts, lambda host: _plan_host(db, rule, host), prefetch) as deployments:
+            await db.flush()
+            by_host = {host.id: host for host in hosts}
+            for deployment in deployments:
+                host = by_host[deployment.host_id]
+                if deployment.status != "pending":
+                    continue
+                try:
+                    await reassert_after_managed_change(db, host, {_build_payload(rule, host)["interface"]})
+                except OpnsenseAPIError as exc:
+                    deployment.status = "error"
+                    deployment.message = f"Outbound NAT wurde übernommen, Hierarchie-Reihenfolge aber nicht bestätigt: {exc}"
+                    # The change is live: keep the revert deadline so an unconfirmed result is still undone.
+            await db.commit()
     except Exception:
         # A mode can change after fleet preflight. Preserve already applied
         # hosts and their rollback deadlines even if a later host now blocks.
         await db.commit()
         raise
-    await db.commit()
     return deployments
 
 
@@ -149,7 +173,8 @@ async def sweep_expired_outbound_nat_deployments(db: AsyncSession) -> list[Outbo
             OutboundNatDeployment.status.in_(("pending", "error")), OutboundNatDeployment.revert_deadline <= _now()
         )
     )
-    expired = list(result.scalars().all())
+    from app.services.host_maintenance_service import without_held
+    expired = await without_held(db, list(result.scalars().all()))
     touched: list[OutboundNatDeployment] = []
 
     for deployment in expired:
@@ -170,8 +195,10 @@ async def undeploy_outbound_nat(db: AsyncSession, rule: OutboundNatRule) -> None
         host = await db.get(OpnsenseHost, deployment.host_id)
         if host and deployment.opnsense_outbound_nat_uuid:
             try:
-                await opnsense_client.del_outbound_nat_rule(host, deployment.opnsense_outbound_nat_uuid)
-                await opnsense_client.apply_outbound_nat(host)
+                uuid_ = (await sync_link.follow(db, sync_link.OUTBOUND_NAT, deployment, host)).uuid
+                if uuid_:
+                    await opnsense_client.del_outbound_nat_rule(host, uuid_)
+                    await opnsense_client.apply_outbound_nat(host)
             except OpnsenseAPIError as exc:
                 deployment.status = "error"
                 deployment.message = str(exc)
@@ -191,14 +218,20 @@ async def revert_deployment(db: AsyncSession, deployment: OutboundNatDeployment)
         await db.delete(deployment)
         return True
     try:
+        resolved = await sync_link.follow(db, sync_link.OUTBOUND_NAT, deployment, host)
+        uuid_ = resolved.uuid
         if deployment.previous_payload is None:
-            if deployment.opnsense_outbound_nat_uuid:
-                await opnsense_client.del_outbound_nat_rule(host, deployment.opnsense_outbound_nat_uuid)
+            if uuid_:
+                await opnsense_client.del_outbound_nat_rule(host, uuid_)
                 await opnsense_client.apply_outbound_nat(host)
             await db.delete(deployment)
         else:
-            await opnsense_client.set_outbound_nat_rule(host, deployment.opnsense_outbound_nat_uuid, deployment.previous_payload)
-            await opnsense_client.apply_outbound_nat(host)
+            # A rule that is gone from the node by itself has nothing to restore the old content on; a later deploy creates it again.
+            if resolved.gone:
+                deployment.opnsense_outbound_nat_uuid = None
+            else:
+                await opnsense_client.set_outbound_nat_rule(host, uuid_, deployment.previous_payload)
+                await opnsense_client.apply_outbound_nat(host)
             deployment.last_payload = deployment.previous_payload
             deployment.status = "reverted"
             deployment.message = None

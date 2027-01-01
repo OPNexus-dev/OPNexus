@@ -11,7 +11,7 @@ from app.database import get_db
 from app.models.host import OpnsenseHost
 from app.models.log_entry import FirewallLogEntry
 from app.schemas.logs import LogEntryRead, LogFilterOptions, LogSearchResult, LogSettingsRead, LogSettingsUpdate, LogStatCount, LogStats
-from app.services import edit_version, log_ingest_service, log_rule_service, log_settings_service
+from app.services import disk_guard, edit_version, log_ingest_service, log_rule_service, log_settings_service
 
 router = APIRouter(prefix="/logs", tags=["logs"])
 
@@ -19,9 +19,14 @@ router = APIRouter(prefix="/logs", tags=["logs"])
 async def _settings_with_usage(db: AsyncSession, row) -> LogSettingsRead:
     usage = await log_ingest_service.storage_usage(db)
     data = LogSettingsRead.model_validate(row)
-    oldest = await db.scalar(select(func.min(FirewallLogEntry.timestamp)))
+    oldest, newest = (await db.execute(select(func.min(FirewallLogEntry.timestamp), func.max(FirewallLogEntry.timestamp)))).one()
+    span = (newest - oldest).total_seconds() if oldest else 0
+    per_day = int(usage["live_bytes"] * 86400 / span) if span >= 3600 and usage["live_bytes"] else None
+    space = disk_guard.free_space()
     return data.model_copy(update={"used_bytes": usage["used_bytes"], "entries": usage["entries"], "oldest_at": oldest,
-                                   "version": log_settings_service.version_of(row)})
+                                   "newest_at": newest, "bytes_per_day": per_day,
+                                   "disk_free_bytes": space[0] if space else None, "disk_total_bytes": space[1] if space else None,
+                                   "ingest_paused": disk_guard.is_paused(), "version": log_settings_service.version_of(row)})
 
 
 @router.get("/settings", response_model=LogSettingsRead)
@@ -146,16 +151,17 @@ async def log_stats(
     if cluster_name:
         clauses.append(FirewallLogEntry.host_id.in_(await _cluster_host_ids(db, cluster_name)))
 
-    by_action_rows = (await db.execute(
-        select(FirewallLogEntry.action, func.count())
+    # action and interface in one pass, then added up (two full passes before)
+    pairs = (await db.execute(
+        select(FirewallLogEntry.action, FirewallLogEntry.interface, func.count())
         .where(*clauses)
-        .group_by(FirewallLogEntry.action)
+        .group_by(FirewallLogEntry.action, FirewallLogEntry.interface)
     )).all()
-    by_interface_rows = (await db.execute(
-        select(FirewallLogEntry.interface, func.count())
-        .where(*clauses)
-        .group_by(FirewallLogEntry.interface)
-    )).all()
+    by_action: dict[str | None, int] = {}
+    by_interface: dict[str | None, int] = {}
+    for action, interface, count in pairs:
+        by_action[action] = by_action.get(action, 0) + count
+        by_interface[interface] = by_interface.get(interface, 0) + count
 
     source_count = func.count().label("source_count")
     top_sources_rows = (await db.execute(
@@ -176,8 +182,8 @@ async def log_stats(
     )).all()
 
     return LogStats(
-        by_action={(a or "unknown"): c for a, c in by_action_rows},
-        by_interface={(i or "unknown"): c for i, c in by_interface_rows},
+        by_action={(a or "unknown"): c for a, c in by_action.items()},
+        by_interface={(i or "unknown"): c for i, c in by_interface.items()},
         top_blocked_sources=[LogStatCount(value=s, count=c) for s, c in top_sources_rows],
         top_destination_ports=[LogStatCount(value=p, count=c) for p, c in top_ports_rows],
     )
@@ -189,15 +195,12 @@ async def filter_options(db: AsyncSession = Depends(get_db)):
     persisted log data — replaces the old live viewer's reliance on
     OPNsense's `logFiltersAction`, since that endpoint only ever reflects
     one host at a time and this feature now searches across all of them."""
-    actions = (await db.scalars(
-        select(FirewallLogEntry.action).where(FirewallLogEntry.action.is_not(None)).distinct()
+    # one pass over the table for all three (it was one full scan each)
+    found = (await db.execute(
+        select(FirewallLogEntry.action, FirewallLogEntry.interface, FirewallLogEntry.protocol)
+        .group_by(FirewallLogEntry.action, FirewallLogEntry.interface, FirewallLogEntry.protocol)
     )).all()
-    interfaces = (await db.scalars(
-        select(FirewallLogEntry.interface).where(FirewallLogEntry.interface.is_not(None)).distinct()
-    )).all()
-    protocols = (await db.scalars(
-        select(FirewallLogEntry.protocol).where(FirewallLogEntry.protocol.is_not(None)).distinct()
-    )).all()
+    actions, interfaces, protocols = ({row[i] for row in found if row[i] is not None} for i in range(3))
     return LogFilterOptions(
         actions=sorted(actions), interfaces=sorted(interfaces), protocols=sorted(protocols),
     )

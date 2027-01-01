@@ -1,12 +1,15 @@
 "use client";
 
+import { useOnConfirmationsChanged } from "@/lib/pendingConfirmations";
+import { AllowAllWarning } from "@/components/AllowAllWarning";
 import { useDirty } from "@/lib/useDirty";
+import { AreaNav } from "@/components/AreaNav";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
 import { useToast } from "@/components/ui/Toast";
 import { ApprovalBadge, useApproval } from "@/components/ApprovalRequestDialog";
 import { confirmWithFinding, riskyHosts, withManagementAck } from "@/lib/managementAck";
-import { protocolSelect } from "@/lib/protocols";
+import { icmp6Conflict, protocolSelect } from "@/lib/protocols";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -34,6 +37,7 @@ import { WorkflowBadge } from "@/components/WorkflowBadge";
 import { PolicyHierarchyRuleReview } from "@/components/PolicyHierarchyRuleReview";
 import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { useLanguage } from "@/components/LanguageProvider";
+import { wordText } from "@/lib/reviewValue";
 import { Loading } from "@/components/ui/Loading";
 import {
   api,
@@ -58,9 +62,10 @@ function emptyRuleForm(groupId: string, rulebase: PolicyHierarchyRulebase): Poli
     ipprotocol: "inet",
     protocol: "tcp",
     action: "pass",
-    source_net: "any",
+    // Chosen, never preset (1.48 S3).
+    source_net: "",
     source_port: null,
-    destination_net: "any",
+    destination_net: "",
     destination_port: null,
     enabled: true,
   };
@@ -133,6 +138,8 @@ function PolicyHierarchyContent() {
 
   const [now, setNow] = useState(() => Date.now());
   const reassertBusy = useRef(false);
+
+  useOnConfirmationsChanged(() => load(true));
 
   // quiet = the background re-read while a rollout waits for its confirmation: it must not wipe the error of an action the user just did.
   async function load(quiet = false) {
@@ -343,6 +350,7 @@ function PolicyHierarchyContent() {
       <PageHeader
         title={t("ph.title")}
         info={t("ph.subtitle")}
+        tabs={<AreaNav area="groups" active="hierarchy" />}
         actions={
           <Button onClick={() => openGroupModal(null)} disabled={readOnly}>
             <Plus size={16} />
@@ -538,8 +546,8 @@ function PolicyHierarchyContent() {
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <FieldGroup label={t("nat.protocol")}>
-                <Select value={protocolSelect([], ruleForm.protocol).value} onChange={(e) => setRuleForm({ ...ruleForm, protocol: e.target.value })}>
-                  {protocolSelect([], ruleForm.protocol).options.map((opt) => <option key={opt.name} value={opt.name}>{opt.label}</option>)}
+                <Select value={protocolSelect([], ruleForm.protocol, ruleForm.ipprotocol).value} onChange={(e) => setRuleForm({ ...ruleForm, protocol: e.target.value })}>
+                  {protocolSelect([], ruleForm.protocol, ruleForm.ipprotocol).options.map((opt) => <option key={opt.name} value={opt.name}>{opt.label}</option>)}
                 </Select>
               </FieldGroup>
               <FieldGroup label={t("fields.action")}>
@@ -551,26 +559,29 @@ function PolicyHierarchyContent() {
               </FieldGroup>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FieldGroup label={t("natReview.field.source")}><Input value={ruleForm.source_net} onChange={(e) => setRuleForm({ ...ruleForm, source_net: e.target.value })} /></FieldGroup>
+              <FieldGroup label={t("natReview.field.source")}><Input required value={ruleForm.source_net} placeholder={t("hierVariables.netPlaceholder")} onChange={(e) => setRuleForm({ ...ruleForm, source_net: e.target.value })} /></FieldGroup>
               <FieldGroup label={t("nat.sourcePortOptional")}><Input value={ruleForm.source_port ?? ""} onChange={(e) => setRuleForm({ ...ruleForm, source_port: e.target.value || null })} /></FieldGroup>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FieldGroup label={t("natReview.field.destination")}><Input value={ruleForm.destination_net} onChange={(e) => setRuleForm({ ...ruleForm, destination_net: e.target.value })} /></FieldGroup>
+              <FieldGroup label={t("natReview.field.destination")}><Input required value={ruleForm.destination_net} placeholder={t("hierVariables.netPlaceholder")} onChange={(e) => setRuleForm({ ...ruleForm, destination_net: e.target.value })} /></FieldGroup>
               <FieldGroup label={t("nat.destinationPortOptional")}><Input value={ruleForm.destination_port ?? ""} onChange={(e) => setRuleForm({ ...ruleForm, destination_port: e.target.value || null })} /></FieldGroup>
             </div>
+            <AllowAllWarning rule={ruleForm} />
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <FieldGroup label={t("nat.ipVersion")}>
                 <Select value={ruleForm.ipprotocol} onChange={(e) => setRuleForm({ ...ruleForm, ipprotocol: e.target.value })}>
                   <option value="inet">IPv4</option>
                   <option value="inet6">IPv6</option>
+                  <option value="inet46">{t("review.value.ipprotocol.inet46")}</option>
                 </Select>
+                {icmp6Conflict(ruleForm.protocol, ruleForm.ipprotocol) && <p className="mt-1 text-xs text-red-600">{t("rules.icmp6NeedsIpv6")}</p>}
               </FieldGroup>
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={ruleForm.enabled} onChange={(e) => setRuleForm({ ...ruleForm, enabled: e.target.checked })} />{t("rules.active")}</label>
             </div>
             {ruleError && <p className="text-sm text-red-600">{ruleError}</p>}
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="ghost" onClick={() => setRuleModal(null)}>{t("common.cancel")}</Button>
-              <Button type="submit" disabled={ruleSaving || (!!ruleModal?.editing && !ruleDirty)} loading={ruleSaving}>{ruleSaving ? t("common.saving") : t("rules.saveDraft")}</Button>
+              <Button type="submit" disabled={ruleSaving || (!!ruleModal?.editing && !ruleDirty) || icmp6Conflict(ruleForm.protocol, ruleForm.ipprotocol)} loading={ruleSaving}>{ruleSaving ? t("common.saving") : t("rules.saveDraft")}</Button>
             </div>
           </form>
         </Modal>
@@ -705,7 +716,7 @@ function RuleTable({
                     <ApprovalBadge kind="hierarchy_rule" id={rule.id} />
                   </div>
                   <p className="mt-1 break-words text-sm text-slate-500">
-                    {rule.interface} · {rule.direction === "in" ? t("rules.dirIn") : t("rules.dirOut")} · {rule.action} · {rule.protocol} ·{" "}
+                    {rule.interface} · {rule.direction === "in" ? t("rules.dirIn") : t("rules.dirOut")} · {rule.action} · {wordText(t, "ipprotocol", rule.ipprotocol) ?? rule.ipprotocol} · {rule.protocol} ·{" "}
                     {rule.source_net}{rule.source_port ? `:${rule.source_port}` : ""} → {rule.destination_net}{rule.destination_port ? `:${rule.destination_port}` : ""}
                   </p>
                   <p className="mt-1 text-xs text-slate-500">{t("ph.targetHosts", { count: rule.effective_host_ids.length, names: rule.effective_host_ids.map((id) => hostsById.get(id)?.name ?? id.slice(0, 8)).join(", ") || t("ph.none") })}</p>

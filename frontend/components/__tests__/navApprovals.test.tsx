@@ -47,14 +47,14 @@ describe("navigation: the entry only exists when approvals are in play", () => {
     expect(screen.queryByTestId("approvals-dot")).toBeNull();
   });
 
-  it("duty on: the entry is the last page of the overview group, with the number waiting for an approver", async () => {
+  it("duty on: the entry is the last page of the fleet group, with the number waiting for an approver", async () => {
     as(decider, summary({ open: 4, waiting_for_me: 3, mine_open: 1 }));
     setViewport(1440);
     render(<Nav />);
     const link = await waitFor(() => { const a = document.querySelector('a[href="/approvals"]'); expect(a).not.toBeNull(); return a as HTMLElement; });
     expect(link).toHaveTextContent("nav.items.approvals");
     expect(within(link).getByTestId("approvals-count")).toHaveTextContent("3");
-    expect(Array.from((await subNav()).querySelectorAll("a")).map((a) => a.getAttribute("href"))).toEqual(["/dashboard", "/hosts", "/cluster", "/approvals"]);
+    expect(Array.from((await subNav()).querySelectorAll("a")).map((a) => a.getAttribute("href"))).toEqual(["/dashboard", "/hosts", "/cluster", "/updates", "/approvals"]);
     expect(screen.getByTestId("approvals-dot")).toBeInTheDocument();    // the group says that something waits
   });
 

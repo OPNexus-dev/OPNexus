@@ -19,12 +19,14 @@ import math
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.host import OpnsenseHost
 from app.models.log_cursor import HostLogCursor
 from app.models.log_entry import FirewallLogEntry
 from app.services import opnsense_client
+from app.services.bounded import map_bounded
 from app.services.opnsense_client import OpnsenseAPIError
 
 logger = logging.getLogger(__name__)
@@ -125,7 +127,11 @@ async def poll_host(db: AsyncSession, host: OpnsenseHost) -> int:
     last_digest = cursor.last_digest if cursor else None
 
     data = await opnsense_client.get_log(host, limit=_FETCH_LIMIT, digest=last_digest)
-    rows = _extract_rows(data)
+    return await _store(db, host, cursor, _extract_rows(data))
+
+
+async def _store(db: AsyncSession, host: OpnsenseHost, cursor: HostLogCursor | None, rows: list[dict]) -> int:
+    """Writes what one firewall answered and advances its cursor (no commit)."""
 
     if cursor is None:
         cursor = HostLogCursor(host_id=host.id)
@@ -159,19 +165,42 @@ async def poll_host(db: AsyncSession, host: OpnsenseHost) -> int:
 async def poll_all_hosts(db: AsyncSession) -> dict:
     """Polls every enabled host independently — one host's failure (e.g.
     unreachable firewall) must not block ingest for the others, same
-    principle as host_status_service.get_statuses."""
+    principle as host_status_service.get_statuses.
+
+    The firewalls are asked at the same time (``bounded.map_bounded``), the database is used by one of them at a time and no
+    transaction is open while they are asked."""
     hosts = list((await db.scalars(select(OpnsenseHost).where(OpnsenseHost.enabled.is_(True)))).all())
+    digests = {c.host_id: c.last_digest for c in (await db.scalars(select(HostLogCursor))).all()}
+    await db.commit()
+
+    async def fetch(host: OpnsenseHost) -> list[dict]:
+        return _extract_rows(await opnsense_client.get_log(host, limit=_FETCH_LIMIT, digest=digests.get(host.id)))
+
+    answers = await map_bounded(fetch, hosts)
+
     inserted_total = 0
     failed = 0
-    for host in hosts:
+    for host, rows in zip(hosts, answers):
+        host_id, host_name = host.id, host.name
         try:
-            inserted_total += await poll_host(db, host)
+            if isinstance(rows, BaseException):
+                raise rows
+            # One savepoint per host: a firewall deleted while it was being read costs only its own lines.
+            async with db.begin_nested():
+                inserted_total += await _store(db, host, await db.get(HostLogCursor, host_id), rows)
+                await db.flush()
         except OpnsenseAPIError as exc:
             failed += 1
-            logger.warning("Log ingest for host %s failed: %s", host.name, exc)
+            logger.warning("Log ingest for host %s failed: %s", host_name, exc)
+        except IntegrityError:
+            if await db.scalar(select(OpnsenseHost.id).where(OpnsenseHost.id == host_id)) is None:
+                logger.debug("Log ingest: host %s was deleted while it was being read", host_name)
+            else:
+                failed += 1
+                logger.exception("Log ingest for host %s failed", host_name)
         except Exception:
             failed += 1
-            logger.exception("Log ingest for host %s failed", host.name)
+            logger.exception("Log ingest for host %s failed", host_name)
     await db.commit()
     return {"hosts_polled": len(hosts), "hosts_failed": failed, "inserted": inserted_total}
 
@@ -194,11 +223,28 @@ _SIZE_PRUNE_TARGET = 0.95
 _SIZE_PRUNE_MAX_ROWS = 500_000
 
 
+# What one entry costs on top of its row: the line pointer and its seven indexes (measured with 750,000 entries: 244 bytes of indexes).
+_ROW_OVERHEAD_BYTES = 254
+_ROW_SAMPLE = 1000
+
+
+async def _row_bytes(db: AsyncSession) -> int:
+    """Footprint of one entry, from the newest rows themselves (0 while the table is empty)."""
+    average = await db.scalar(text(
+        "SELECT avg(pg_column_size(e.*)) FROM (SELECT * FROM firewall_log_entries ORDER BY timestamp DESC LIMIT :n) AS e"
+    ), {"n": _ROW_SAMPLE})
+    return int(average) + _ROW_OVERHEAD_BYTES if average is not None else 0
+
+
 async def storage_usage(db: AsyncSession) -> dict[str, int]:
     """Disk footprint of the log table (incl. indexes) from Postgres statistics.
-    `live_bytes` scales that by the share of live tuples: Postgres keeps the
-    file size after DELETE (space is reused, not returned), so the raw size
-    alone would never fall below the cap again."""
+    Postgres keeps the file size after DELETE (space is reused, not returned), so
+    the raw size alone would never fall below the cap again. `live_bytes` is
+    what the remaining entries need. The share of live tuples alone is not enough
+    for that: once autovacuum has run there are no dead tuples left, the share is
+    100 % of a file that is still as big as before, and the size limit went on
+    deleting entries every round although the room was free (1.48). So it is also
+    bounded by entries times the size of one entry."""
     row = (await db.execute(text(
         "SELECT pg_total_relation_size('firewall_log_entries') AS total, "
         "COALESCE(s.n_live_tup, 0) AS live, COALESCE(s.n_dead_tup, 0) AS dead "
@@ -209,6 +255,9 @@ async def storage_usage(db: AsyncSession) -> dict[str, int]:
     tuples = live + dead
     live_bytes = int(total * live / tuples) if tuples else 0
     per_entry = int(total / tuples) if tuples else 0
+    row_bytes = await _row_bytes(db) if live else 0
+    if row_bytes and live * row_bytes < live_bytes:
+        live_bytes, per_entry = live * row_bytes, row_bytes
     return {"used_bytes": total, "live_bytes": live_bytes, "entries": live, "bytes_per_entry": per_entry}
 
 
@@ -219,6 +268,13 @@ async def enforce_size_limit(db: AsyncSession, max_size_gb: float) -> int:
         return 0
     limit = int(max_size_gb * 1024**3)
     usage = await storage_usage(db)
+    if usage["used_bytes"] > limit:
+        # The tuple counts come from pg_stat_user_tables, which Postgres resets after a crash or an immutable restore: a table of
+        # millions of rows then reports a few thousand, "bytes per entry" comes out as megabytes and a pass deletes next to nothing
+        # (seen 2026-12-17 after the disk-full crash, limit lowered from 10 to 4 GB). ANALYZE re-samples the counts; it is cheap.
+        await db.execute(text("ANALYZE firewall_log_entries"))
+        await db.commit()               # the new counts are only visible to a new transaction
+        usage = await storage_usage(db)
     if usage["live_bytes"] <= limit or usage["bytes_per_entry"] <= 0:
         return 0
     excess = usage["live_bytes"] - int(limit * _SIZE_PRUNE_TARGET)

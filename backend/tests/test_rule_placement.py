@@ -25,7 +25,7 @@ def _rule(host_id, **kw):
     return body
 
 
-def _fake_firewall(respx_mock, host="fw1", *, refuse_move=False, existing_first="pass-any"):
+def _fake_firewall(respx_mock, host="fw1", *, refuse_move=False, existing_first="pass-any", switch=None):
     """searchRule/moveRuleBefore on a firewall that already holds pass-any (seq 100) and another rule (seq 200)."""
     rows = {existing_first: 100, "other": 200}
     calls = {"add": [], "move": [], "set": []}
@@ -48,7 +48,7 @@ def _fake_firewall(respx_mock, host="fw1", *, refuse_move=False, existing_first=
     def move(req):
         sel, target = req.url.path.rsplit("/", 2)[-2:]
         calls["move"].append((sel, target))
-        if refuse_move:
+        if (switch["refuse"] if switch else refuse_move):
             return httpx.Response(500, json={"errorMessage": "Unexpected error"})
         rows[sel] = rows[target] - 50
         return httpx.Response(200, json={"status": "ok"})
@@ -106,6 +106,22 @@ async def test_refused_move_marks_the_deployment_as_error_with_armed_revert(clie
     dep = resp.json()["deployments"][0]
     assert dep["status"] == "error"
     assert dep["revert_deadline"] is not None  # the sweeper undoes the misplaced rule
+
+
+@pytest.mark.asyncio
+async def test_a_retry_after_a_refused_move_places_the_rule_again(client, respx_mock):
+    host = await _host(client, respx_mock)
+    switch = {"refuse": True}
+    calls = _fake_firewall(respx_mock, switch=switch)
+    rule = (await client.post("/api/rules", json=_rule(host["id"]))).json()
+    assert (await client.post(f"/api/rules/{rule['id']}/deploy")).json()["deployments"][0]["status"] == "error"
+
+    switch["refuse"] = False        # the firewall accepts the move now; the rule is updated, not added
+    calls["move"].clear()
+    resp = await client.post(f"/api/rules/{rule['id']}/deploy")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["deployments"][0]["status"] == "pending"
+    assert [m[0] for m in calls["move"]] == ["new-uuid"]
 
 
 @pytest.mark.asyncio

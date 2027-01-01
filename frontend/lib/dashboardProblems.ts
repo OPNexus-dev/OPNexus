@@ -3,6 +3,7 @@
 export const HEALTH_PROBLEM_TYPES: readonly string[] = [
   "host_offline", "cert_expiry", "rule_drift", "gateway_down", "resource_threshold", "service_down", "api_rights_missing", "server_disk",
   "ha_standby_down", "ha_replication_lag", "ha_slot_retention", "ha_sync_stale", "ha_split_brain", "ha_agent_down",
+  "proxy_change_reverted", "proxy_change_failed",
   "kea_ha_partner", "baseline_drift", "setting_api_damaged",
 ];
 

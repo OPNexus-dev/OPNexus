@@ -107,9 +107,16 @@ _last: dict = {}             # host id -> the last status that a probe really re
 _pending: dict = {}          # host id -> the probe that is still running (one per firewall, however often the list is read)
 
 
+def forget_status(host_id) -> None:
+    """After a change of the credentials: a probe that is still running with the old ones must not be remembered."""
+    _last.pop(host_id, None)
+    _pending.pop(host_id, None)
+
+
 def _probe_done(host_id, task: "asyncio.Task") -> None:
-    if _pending.get(host_id) is task:
-        _pending.pop(host_id, None)
+    if _pending.get(host_id) is not task:
+        return      # forgotten (forget_status) or replaced meanwhile
+    _pending.pop(host_id, None)
     if not task.cancelled() and task.exception() is None:
         _last[host_id] = task.result()
 

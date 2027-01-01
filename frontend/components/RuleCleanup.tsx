@@ -184,10 +184,9 @@ export function RuleCleanup() {
 
   function update(next: { host?: string; days?: number }) {
     const q = new URLSearchParams();
-    q.set("tab", "cleanup");
     q.set("host", next.host ?? hostId);
     q.set("days", String(next.days ?? days));
-    router.replace(`/analysis?${q.toString()}`);
+    router.replace(`/analysis/cleanup?${q.toString()}`);
   }
 
   const selectedKind = selection.kind;
@@ -327,7 +326,7 @@ export function RuleCleanup() {
               size={14}
             />
             {!notAdmin && !locked && (
-              <Link href="/settings#cleanup" className="ml-auto inline-flex items-center gap-1 text-xs text-brand-600 hover:underline">
+              <Link href="/settings/rule-lifecycle" className="ml-auto inline-flex items-center gap-1 text-xs text-brand-600 hover:underline">
                 <Settings size={13} aria-hidden="true" />{t("cleanup.settings.link")}
               </Link>
             )}

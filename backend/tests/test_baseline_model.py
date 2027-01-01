@@ -270,7 +270,7 @@ def test_the_retention_is_the_only_place_that_deletes_a_stored_backup_and_it_ask
 def test_the_right_backups_baseline_is_in_the_catalogue_and_the_roles():
     p = permissions.BY_NAME["backups.baseline"]
     assert p.tier == "prepare" and not p.secret and not p.admin_only and p.area == "backups"
-    assert len(permissions.CATALOGUE) == len(permissions.ALL) == 61
+    assert len(permissions.CATALOGUE) == len(permissions.ALL) == 64
     for deploy in (True, False):
         assert "backups.baseline" in permissions.builtin_permissions("operator", operators_may_deploy=deploy)
     assert "backups.baseline" not in permissions.builtin_permissions("read_only", operators_may_deploy=True)

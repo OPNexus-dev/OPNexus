@@ -26,8 +26,8 @@ Evidence (OPNsense core master, src/opnsense/mvc/app/…, read 2026-10-20, and l
 
 * Aliases — controllers/OPNsense/Firewall/Api/AliasController.php::searchItemAction -> searchBase
   ("aliases.alias"), model models/OPNsense/Firewall/Alias.xml. Row keys used: uuid, name, type
-  ("host", "network", "port", "networkgroup", "mac", "asn", plus the unsupported "url", "urltable",
-  "urljson", "geoip", "dynipv6host", "authgroup", and the system types "internal"/"external"),
+  ("host", "network", "port", "networkgroup", "mac", "asn", "geoip", "url", "urltable", plus the unsupported
+  "urljson", "dynipv6host", "authgroup", and the system types "internal"/"external"),
   enabled "1"/"0", content (entries separated by "\n", live-verified; for "authgroup" the controller
   rewrites it to group names), description, proto (only meaningful for asn/geoip). The built-in rows
   are bogons, bogonsv6, sshlockout, virusprot (type external) and one __<if>_network per interface
@@ -79,13 +79,13 @@ from app.models.outbound_nat import OutboundNatRule
 from app.models.outbound_nat_deployment import OutboundNatDeployment
 from app.models.port_forward import PortForwardRule
 from app.models.port_forward_deployment import PortForwardDeployment
-from app.schemas.alias import AliasType
-from app.services import alias_deploy_service, alias_policy_service
+from app.schemas.alias import PROTOCOLS, URL_TYPES, AliasType
+from app.services import alias_deploy_service, alias_policy_service, alias_secrets
 from app.services import category_deploy_service, category_policy_service, category_service
 from app.services import npt_deploy_service, npt_policy_service, npt_prefix, npt_service
 from app.services import one_to_one_deploy_service, one_to_one_policy_service
 from app.services import opnsense_client, outbound_nat_deploy_service, outbound_nat_policy_service
-from app.services import port_forward_deploy_service, port_forward_policy_service
+from app.services import port_forward_deploy_service, port_forward_policy_service, rule_family
 from app.services import adopt_link_service, category_adopt_service
 from app.services.adopt_common import NotAdoptable, NotFoundOnHost, clean, interface_role_for, kept_fields, on, roles_matching
 from app.services.nat_live_service import split_rows
@@ -229,15 +229,15 @@ def _alias_check(row: dict, ctx: dict) -> tuple[list[str], dict[str, str]]:
         reasons.append("name_exists")
     if len(_alias_content(row)) > ALIAS_CONTENT_MAX:
         reasons.append("content_too_large")
-    if type_ == "asn" and clean(row.get("proto")):
-        reasons.append("proto_set")  # OPNexus has no field for it: a deploy elsewhere would drop the restriction
+    if type_ in URL_TYPES and clean(row.get("authtype")):
+        reasons.append("url_auth")  # the login of the address is a setting OPNexus has no field for: a deploy elsewhere would fetch without it
     if _too_long(FirewallAlias, {"description": clean(row.get("description"))}):
         reasons.append("value_too_long")
     return reasons, details
 
 
 def _alias_info(row: dict) -> dict[str, str]:
-    lines = _alias_content(row).splitlines()
+    lines = alias_secrets.mask_content(_alias_content(row)).splitlines()
     return {
         "type": clean(row.get("type")),
         "type_label": clean(row.get("%type")) or clean(row.get("type")),
@@ -248,13 +248,25 @@ def _alias_info(row: dict) -> dict[str, str]:
 
 
 def _alias_build(row: dict) -> dict:
-    return {
+    values = {
         "name": clean(row.get("name")),
         "type": clean(row.get("type")),
         "content": _alias_content(row),
         "description": clean(row.get("description")),
         "enabled": on(row.get("enabled")),
     }
+    # only for the types that have them (see FirewallAlias): the other aliases are compared and created as before
+    if values["type"] in ("geoip", "asn"):
+        chosen = set(re.split(r"[,\s]+", clean(row.get("proto"))))
+        values["proto"] = ",".join(p for p in PROTOCOLS if p in chosen)     # an ASN alias may have none; it is compared either way
+        if values["type"] == "geoip":
+            values["proto"] = values["proto"] or ",".join(PROTOCOLS)
+    if values["type"] == "urltable":
+        try:
+            values["update_days"] = float(clean(row.get("updatefreq"))) or 1.0
+        except ValueError:
+            values["update_days"] = 1.0
+    return values
 
 
 # ── port forward ─────────────────────────────────────────────────────────
@@ -265,6 +277,8 @@ def _pf_check(row: dict, ctx: dict) -> tuple[list[str], dict[str, str]]:
         reasons.append("interface_not_single")
     if clean(row.get("ipprotocol")) not in ("inet", "inet6"):
         reasons.append("ipprotocol_unsupported")  # blank / inet46 have no counterpart in OPNexus
+    if rule_family.icmp6_conflict(clean(row.get("ipprotocol")), clean(row.get("protocol"))):
+        reasons.append("icmp6_family")
     if not clean(row.get("protocol")):
         reasons.append("protocol_any")
     if on(row.get("nordr")):
@@ -458,6 +472,8 @@ def _snat_check(row: dict, ctx: dict) -> tuple[list[str], dict[str, str]]:
         reasons.append("no_nat_rule")
     if clean(row.get("ipprotocol")) not in ("inet", "inet6"):
         reasons.append("ipprotocol_unsupported")
+    if rule_family.icmp6_conflict(clean(row.get("ipprotocol")), clean(row.get("protocol"))):
+        reasons.append("icmp6_family")
     if not clean(row.get("protocol")):
         reasons.append("protocol_missing")
     if not clean(row.get("description")):
@@ -633,11 +649,22 @@ def _bulk_actions(entries: list[Entry], order: list[Entry], link_existing: bool)
     return actions
 
 
-def _describe(kind: Kind, entry: Entry, action: str | None = None) -> dict:
+CHOOSABLE = ("description", "categories")
+
+
+def _choices(kind: Kind, entry: Entry, match, category_names: set[str]) -> dict:
+    """An alias of the same name that differs in nothing but the description and/or the categories can be linked once the operator says which side counts
+    (``choose``). Categories OPNexus cannot represent are named (``categories_blocked``) and then nothing is offered."""
+    if kind.key != "alias" or not set(entry.reasons) <= LINK_TOLERATED:
+        return {}
+    return category_adopt_service.link_choices(match, entry.row, category_names, CHOOSABLE)
+
+
+def _describe(kind: Kind, entry: Entry, category_names: set[str], action: str | None = None) -> dict:
     spec = kind.link_spec
     return {
         "matches": [adopt_link_service.describe(spec, m) for m in entry.matches],
-        "similar": [adopt_link_service.describe(spec, m) for m in entry.similar],
+        "similar": [{**adopt_link_service.describe(spec, m), **_choices(kind, entry, m, category_names)} for m in entry.similar],
         "linkable": entry.linkable,
         "bulk_action": action,
         "uuid": entry.uuid,
@@ -656,7 +683,8 @@ async def list_unmanaged(db: AsyncSession, kind_key: str, host: OpnsenseHost) ->
     kind = KINDS[kind_key]
     entries, order = await _plan(db, kind, host)
     actions = _bulk_actions(entries, order, True)
-    described = [_describe(kind, e, actions.get(e.uuid, ("skip", None))[0]) for e in entries]
+    category_names = await category_adopt_service.central_names(db) if kind.key == "alias" else set()
+    described = [_describe(kind, e, category_names, actions.get(e.uuid, ("skip", None))[0]) for e in entries]
     for entry, item in zip(entries, described):
         interface = clean(entry.row.get("interface")) if kind.key != "alias" else ""
         item["interface_roles"] = roles_matching(host, interface) if interface else []
@@ -680,7 +708,8 @@ async def _record(db: AsyncSession, kind: Kind, host: OpnsenseHost, obj, remote_
     await db.flush()
 
 
-async def adopt(db: AsyncSession, kind_key: str, host: OpnsenseHost, remote_uuid: str, link_to=None, interface_role: str | None = None):
+async def adopt(db: AsyncSession, kind_key: str, host: OpnsenseHost, remote_uuid: str, link_to=None, interface_role: str | None = None,
+                description_from: str | None = None, categories_from: str | None = None):
     """Takes over one object as a NEW central object, or - with `link_to` - links it to that existing
     central object (adopt_link_service). Either way the live state is read fresh here."""
     kind = KINDS[kind_key]
@@ -698,12 +727,21 @@ async def adopt(db: AsyncSession, kind_key: str, host: OpnsenseHost, remote_uuid
         if remote_uuid in await _managed_uuids(db, kind, host):
             raise NotAdoptable(["already_managed"])
         raise NotFoundOnHost(remote_uuid)
+    return await _take(db, kind, host, entry, link_to, interface_role, description_from, categories_from)
+
+
+async def _take(db: AsyncSession, kind: Kind, host: OpnsenseHost, entry: Entry, link_to=None, interface_role: str | None = None,
+                description_from: str | None = None, categories_from: str | None = None):
+    """One planned entry taken over: linked to ``link_to``, or (without it) recorded as a new central object."""
+    remote_uuid = entry.uuid
     if link_to is not None:
         if not set(entry.reasons) <= LINK_TOLERATED:
             raise NotAdoptable(entry.reasons, entry.details)
         target = await db.get(kind.model, link_to) if kind.key == "alias" else None
         extra = category_adopt_service.link_diff(target, entry.row) if target is not None else []
-        obj = await adopt_link_service.link(db, kind.link_spec, host, link_to, remote_uuid, kind.build(entry.row), extra_diff=extra)
+        choices = {"description_from": description_from, "categories_from": categories_from,
+                   "firewall_categories": lambda: category_adopt_service.firewall_categories(db, host, entry.row)} if kind.key == "alias" else {}
+        obj = await adopt_link_service.link(db, kind.link_spec, host, link_to, remote_uuid, kind.build(entry.row), extra_diff=extra, **choices)
         if kind.key == "alias":
             await category_adopt_service.register_linked(db, host, obj, entry.row)
         return obj
@@ -720,6 +758,51 @@ async def adopt(db: AsyncSession, kind_key: str, host: OpnsenseHost, remote_uuid
         obj.interface = interface_role_for(host, interface_role, clean(entry.row.get("interface")))
     await _record(db, kind, host, obj, remote_uuid)
     return obj
+
+
+async def apply_choices(db: AsyncSession, kind_key: str, host: OpnsenseHost, choices: list, attempt) -> None:
+    """The take-over assistant: the operator's choice per object of one kind (each with ``uuid``, ``action`` "new" | "link", ``link_to``, ``interface_role``,
+    ``description_from``, ``categories_from``), with one live read for all of them. Linked first, then new in dependency order (as ``adopt_all``). ``attempt(choice, title, work)``
+    runs ``work(host)`` on its own savepoint and records the outcome, so one refusal leaves the others standing."""
+    kind = KINDS[kind_key]
+    wanted = {c.uuid: c for c in choices}
+    entries, order = await _plan(db, kind, host)
+    found = {e.uuid: e for e in entries}
+    managed = await _managed_uuids(db, kind, host)
+    position = {e.uuid: n for n, e in enumerate(order)}
+    ranked = sorted(choices, key=lambda c: (c.action != "link", position.get(c.uuid, len(position))))
+    available: set[str] = set()
+    if kind.refs:
+        rows = [e.row for e in entries]
+        live = {kind.name(r) for r in rows}
+        central = set((await db.scalars(select(FirewallAlias.name))).all())
+        # a live name that is not among the unmanaged entries is managed or not there at all: only the unmanaged ones can be missing
+        pending = {kind.name(r) for r in rows if not _alias_is_system(r)} - central
+        available = (live | central) - pending
+    for choice in ranked:
+        entry = found.get(wanted[choice.uuid].uuid)
+
+        async def work(current: OpnsenseHost, entry=entry, choice=choice):
+            if entry is None:
+                if choice.uuid in managed:
+                    raise NotAdoptable(["already_managed"])
+                raise NotFoundOnHost(choice.uuid)
+            if choice.action == "link":
+                await _take(db, kind, current, entry, choice.link_to, description_from=choice.description_from, categories_from=choice.categories_from)
+                return
+            reasons = [r for r in entry.reasons if not (r == "references_unmanaged_alias" and entry.bulk)]
+            if reasons:
+                raise NotAdoptable(reasons, entry.details)
+            if kind.refs:
+                missing = sorted(ref for ref in kind.refs(entry.row) if ref in pending and ref not in available)
+                if missing:
+                    raise NotAdoptable(["references_unmanaged_alias"], {"references_unmanaged_alias": ", ".join(missing)})
+            fresh = Entry(entry.row, [], entry.details, categories=entry.categories, categories_kept=entry.categories_kept)
+            await _take(db, kind, current, fresh, interface_role=choice.interface_role)
+
+        title = kind.title(entry.row) if entry else choice.uuid
+        if await attempt(choice, title, work) and kind.refs and entry:
+            available.add(kind.name(entry.row))
 
 
 async def adopt_all(db: AsyncSession, kind_key: str, host: OpnsenseHost, link_existing: bool = False) -> dict:

@@ -30,7 +30,7 @@ from app.services.rule_analysis.model import (
     SECTION_ANTISPOOF, SECTION_FLOATING, SECTION_GROUP, SECTION_INTERFACE, SECTION_INVALID, SECTION_NAT_AUTO,
     Endpoint, NormRule,
 )
-from app.services.rule_analysis.normalize import _af, _protos
+from app.services.rule_analysis.normalize import _af, _protos_for
 from app.services.rule_analysis.resolve import ADDRESS_TYPES, MAX_ALIAS_DEPTH, port_ranges
 
 SURE, PROBABLE = "sure", "probable"
@@ -281,7 +281,7 @@ def from_config_rule(rule: dict) -> NormRule:
         uuid="", label="", description=rule["descr"], order=order, order_known=True, section=section,
         enabled=rule["enabled"], action=rule["action"] if rule["action"] in ("pass", "block", "reject") else None,
         quick=bool(rule["quick"]), interfaces=set(rule["interfaces"]), if_not=bool(rule.get("if_not")),
-        direction=rule["direction"] or "in", af=_af(rule["ipprotocol"]), protos=_protos(rule["protocol"]),
+        direction=rule["direction"] or "in", af=_af(rule["ipprotocol"]), protos=_protos_for(rule["protocol"], rule["ipprotocol"]),
         src=_config_endpoint(rule["src"], rule["src_not"]), dst=_config_endpoint(rule["dst"], rule["dst_not"]),
         sport=rule["sport"] or "", dport=rule["dport"] or "",
         icmptypes={t.strip() for t in (rule.get("icmptype") or "").split(",") if t.strip()} or None,

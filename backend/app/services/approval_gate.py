@@ -168,6 +168,23 @@ async def enforce(route_key: str, db: AsyncSession, obj, *, host: OpnsenseHost |
     await _refuse(route, db, obj, required, entity=registry.object_id(route, obj), areas=areas)
 
 
+async def require_free(route_key: str, db: AsyncSession, hosts: Sequence[OpnsenseHost]) -> None:
+    """A write that cannot be filed as one request (a Guarded Change rollout over several firewalls, B5.2): while the duty applies to one of
+    its firewalls for this caller it is refused with can_request false - the steps are started (and requested) one by one."""
+    settings = await approval_policy.read_settings(db)
+    if not approval_policy.is_on(settings):
+        return
+    required = await approval_policy.required_hosts(db, [h for h in hosts if h is not None], settings)
+    if required and settings.applies_to == "non_approvers" and approval_policy.holds_decide(_ctx().get("permissions")):
+        return
+    if required:
+        names = ", ".join(sorted(h.name for h in required))
+        await audit_service.persist(kind="approval", action="required", status="refused", entity_id=None,
+                                    details={"route_key": route_key, "hosts": sorted(h.name for h in required)})
+        raise api_error(409, ErrorCode.APPROVAL_REQUIRED, hosts=names, host_ids=sorted(str(h.id) for h in required),
+                        route_key=route_key, can_request=False)
+
+
 async def enforce_bulk(route_key: str, db: AsyncSession, objs: list) -> None:
     """The whole-call check of a bulk deploy, before its loop: one approval-needing rule refuses the whole call (no partial success).
     With a claim every rule must be covered by it. Each rule is checked again by ``enforce`` on its own path."""

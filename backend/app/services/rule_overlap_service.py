@@ -24,7 +24,7 @@ from app.services import variables_service
 from app.services.rule_analysis import context as ctx_mod, coverage
 from app.services.rule_analysis.normalize import normalize
 from app.services.rule_analysis.service import _managed_rules
-from app.services.rule_deploy_service import _build_payload
+from app.services.rule_deploy_service import _build_payload, moves_to_top
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +79,7 @@ async def _host_result(db: AsyncSession, rule: FirewallRule, host: OpnsenseHost,
         in_place = existing is not None and _tail(existing) is not None
         if in_place:
             rows = [r for r in rows if r is not existing]  # the new version takes the old one's place
+        if in_place and not moves_to_top(payload, next((d for d in rule.deployments if d.host_id == host.id and d.opnsense_rule_uuid), None)):
             sort_order = str(existing["sort_order"])
         else:
             sort_order = _new_sort_order(rows, payload, ctx)

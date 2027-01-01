@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Column, DataTable } from "@/components/ui/DataTable";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { api, NetworkAction, NetworkKind, NetworkObjects } from "@/lib/api";
+import { addressSortValue } from "@/lib/sortKeys";
 import { Pencil, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -78,6 +79,8 @@ export function NetworkObjectSection({ hostId, kind, title, reloadKey, readOnly,
             priority: index === 0 ? "primary" : index <= 2 ? "high" : "medium",
             isTitle: index === 0,
             mono: !(c === "description" || c === "descr"),
+            sortable: true,
+            sortValue: (row) => addressSortValue(row[c]),
             cell: (row) => kind === "tunable" && c === "type" && (row[c] === "w" || row[c] === "t")
               // 1.47 B-5: runtime = acts at once (OPNexus checks the API right after); boot = acts after the next reboot (nothing to check).
               ? <span className="inline-flex items-center gap-1.5" data-testid={`tunable-type-${row[c]}`}>

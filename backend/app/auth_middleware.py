@@ -1,3 +1,5 @@
+import logging
+import re
 import uuid
 from app.services import audit_service
 
@@ -15,6 +17,12 @@ from app.routers.auth import client_ip
 from app import permissions, route_index
 from app.services import api_token_service, auth_service, permission_service
 
+logger = logging.getLogger(__name__)
+
+# Families that got their request entry with 1.48: their routes change the firewall without failing on the audit trail. The entry written
+# BEFORE the change still has to succeed; if only the closing one fails, a change that is already live is not reported as an error.
+_CLOSING_ENTRY_OPTIONAL = frozenset({"policy-hierarchy", "rule-order", "overlay", "logs", "pending-confirmations"})
+
 _PUBLIC_PATHS = {
     "/api/auth/login",
     "/api/auth/logout",
@@ -24,6 +32,15 @@ _PUBLIC_PATHS = {
     "/api/auth/oidc/config",
     "/api/auth/oidc/start",
     "/api/auth/oidc/callback",
+}
+
+# While a second factor is mandatory, a local account without one reaches these (and the public paths above: status, sign-out) and
+# nothing else.
+_SECOND_FACTOR_SETUP = {
+    ("GET", "/api/auth/2fa"),
+    ("POST", "/api/auth/2fa/setup"),
+    ("POST", "/api/auth/2fa/enable"),
+    ("POST", "/api/auth/change-password"),
 }
 
 # /docs, /redoc and /openapi.json used to be public — fully documenting a
@@ -112,6 +129,9 @@ def _denial_params(code: ErrorCode, entry) -> dict:
     return {}
 
 
+_UUID_SEGMENT = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
 async def _operation_id(parts: list[str]) -> str:
     """The correlation id of a request: its own, except for the requests of one set-up run from a blueprint (``/api/blueprint-runs/<id>/...``):
     they all carry the id of the run, so the audit view shows the whole run as ONE operation (R20, DESIGN-BLUEPRINT 13). Only the id of a run
@@ -125,6 +145,56 @@ async def _operation_id(parts: list[str]) -> str:
             if await db.scalar(select(BlueprintRun.id).where(BlueprintRun.id == run_id)) is not None:
                 return str(run_id)
     return str(uuid.uuid4())
+
+
+_KINDS = {"rules": "rule", "aliases": "alias", "port-forward": "port_forward", "one-to-one": "one_to_one", "npt": "npt", "ids": "ids_profile", "categories": "category", "fw-accounts": "fw_account", "fw-groups": "fw_group", "outbound-nat": "outbound_nat", "hosts": "host", "users": "user", "system": "system", "backups": "backup", "maintenance-windows": "maintenance_window", "groups": "group", "config": "config", "roles": "role", "blueprints": "blueprint", "blueprint-runs": "blueprint_run", "plugin-jobs": "plugin_job", "report-schedules": "report_schedule", "setting-rollouts": "setting_rollout", "guarded-change": "guarded_change", "policy-hierarchy": "policy_hierarchy", "rule-order": "rule_order", "overlay": "overlay"}
+# /api/pending-confirmations/<policy|accounts>/<kind>/<id>/revert: the object the revert belongs to, by its own kind
+_REVERT_KINDS = frozenset({"rule", "alias", "category", "port_forward", "one_to_one", "npt", "outbound_nat", "policy_hierarchy", "fw_account", "fw_group"})
+
+
+def audit_event(path: str, method: str) -> tuple[list[str], str | None, dict]:
+    """``(parts, kind, event)`` of a request for the audit trail; ``kind`` None = no entry from here. Only path segments are used."""
+    parts = path.strip("/").split("/")
+    if len(parts) > 1 and parts[1] in _SECURITY_KINDS:
+        event = {**_security_event(parts, method), "details": {"method": method, "path": path}}
+        return parts, event["kind"], event
+    kind = _KINDS.get(parts[1]) if len(parts) > 1 else None
+    host_id = None
+    # Paths with a collection word before the id are shortened, so that the id and the action stand where they do everywhere else.
+    if kind == "ids_profile" and len(parts) > 2 and parts[2] == "profiles":
+        parts = parts[:2] + parts[3:]          # /api/ids/profiles/{id}/deploy reads like /api/npt/{id}/deploy
+    elif kind == "ids_profile" and len(parts) > 2 and parts[2] == "rollouts":
+        kind, parts = "ids_rollout", parts[:2] + parts[3:]       # /api/ids/rollouts/{id}/start reads like /api/setting-rollouts/{id}/start
+    elif kind == "policy_hierarchy" and len(parts) > 2 and parts[2] in ("rules", "groups"):
+        parts = parts[:2] + parts[3:]
+        if len(parts) > 4 and parts[3] == "deployments":
+            host_id = parts[4]
+    elif kind == "overlay" and len(parts) > 2 and parts[2] == "peers":
+        parts = parts[:2] + parts[3:]
+    elif kind == "rule_order" and len(parts) > 3 and parts[2] == "hosts":
+        host_id, parts = parts[3], parts[:2] + parts[3:]
+    elif len(parts) > 2 and parts[1] == "logs" and parts[2] == "settings":
+        parts = ["api", "settings", "logs"]    # reads like any other settings page (/api/settings/<name>)
+    elif len(parts) > 5 and parts[1] == "pending-confirmations" and parts[3] in _REVERT_KINDS:
+        kind, parts = parts[3], ["api", parts[1], parts[4], *parts[5:]]
+    if len(parts) > 2 and parts[1] == "settings":
+        kind = "settings"  # where OPNexus stores/sends things (own prefs at /api/settings stay unaudited)
+    # a last segment that is an object id is no action name (PUT /api/guarded-change/profiles/<id> used to log the id)
+    named = len(parts) > 3 and not _UUID_SEGMENT.match(parts[-1])
+    action = ("delete" if method == "DELETE" else parts[-1] if named else "edit" if method in ("PUT", "PATCH") else "create")
+    entity = parts[2] if len(parts) > 2 and kind != "config" and parts[2] != "bulk" else None
+    if kind == "rule_order":
+        entity = None                          # the id in the path is the firewall (host_id), not an object
+    event = {"kind": kind, "action": action, "entity_id": entity,
+             "host_id": parts[2] if kind == "host" and len(parts) > 2 else host_id,
+             "details": {"method": method, "path": path}}
+    if kind == "host" and len(parts) > 3 and parts[3] == "baseline":
+        if method == "DELETE":
+            event["action"] = "baseline_off"   # RV7 B3: ending a baseline reads "Baseline ended", not "Delete" (which sounds like deleting the firewall)
+        kind = event["kind"] = "backup"        # RV6 (V1 U4): "Compare now" / set / end of a baseline is filed with the backups and baselines, not under host maintenance
+    elif kind == "host" and method == "POST" and len(parts) == 4 and parts[3] == "backups":
+        kind = event["kind"] = "backup"        # RV7 A1: "Back up now" is filed with the backups and baselines like "Compare now" and "Download"
+    return parts, kind, event
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
@@ -148,7 +218,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
             token = bearer
         elif token:
             async with SessionLocal() as db:
-                user = await auth_service.resolve_session(db, token)
+                user = await auth_service.resolve_session(db, token, activity=auth_service.counts_as_activity(request))
+            if (user is not None and auth_service.second_factor_missing(user)
+                    and (request.method, route_index.route_path(request.scope)) not in _SECOND_FACTOR_SETUP):
+                return JSONResponse(status_code=403, content={"detail": {"code": ErrorCode.SECOND_FACTOR_SETUP_REQUIRED.value, "params": {}}})
         if token:
             held: frozenset[str] = frozenset()
             role_perms: frozenset[str] = frozenset()
@@ -172,34 +245,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
                             content={"detail": {"code": ErrorCode.API_TOKEN_SCOPE_FORBIDDEN.value, "params": {"scope": api_token.scope}}},
                         )
             if user is not None:
-                parts = request.url.path.strip("/").split("/")
-                kinds = {"rules": "rule", "aliases": "alias", "port-forward": "port_forward", "one-to-one": "one_to_one", "npt": "npt", "ids": "ids_profile", "categories": "category", "fw-accounts": "fw_account", "fw-groups": "fw_group", "outbound-nat": "outbound_nat", "hosts": "host", "users": "user", "system": "system", "backups": "backup", "maintenance-windows": "maintenance_window", "groups": "group", "config": "config", "roles": "role", "blueprints": "blueprint", "blueprint-runs": "blueprint_run", "plugin-jobs": "plugin_job", "report-schedules": "report_schedule", "setting-rollouts": "setting_rollout"}
+                parts, kind, event = audit_event(request.url.path, request.method)
                 writing = request.method in ("POST", "PUT", "PATCH", "DELETE")
-                if len(parts) > 1 and parts[1] in _SECURITY_KINDS:
-                    event = {**_security_event(parts, request.method), "details": {"method": request.method, "path": request.url.path}}
-                    kind = event["kind"]
-                else:
-                    kind = kinds.get(parts[1]) if len(parts) > 1 else None
-                    if kind == "ids_profile" and len(parts) > 2 and parts[2] == "profiles":
-                        parts = parts[:2] + parts[3:]          # /api/ids/profiles/{id}/deploy reads like /api/npt/{id}/deploy
-                    elif kind == "ids_profile" and len(parts) > 2 and parts[2] == "rollouts":
-                        kind, parts = "ids_rollout", parts[:2] + parts[3:]       # /api/ids/rollouts/{id}/start reads like /api/setting-rollouts/{id}/start
-                    if len(parts) > 2 and parts[1] == "settings":
-                        kind = "settings"  # where OPNexus stores/sends things (own prefs at /api/settings stay unaudited)
-                    action = ("delete" if request.method == "DELETE" else parts[-1] if len(parts) > 3 else "edit" if request.method in ("PUT", "PATCH") else "create")
-                    entity = parts[2] if len(parts) > 2 and kind != "config" and parts[2] != "bulk" else None
-                    event = {"kind": kind, "action": action, "entity_id": entity,
-                             "host_id": parts[2] if kind == "host" and len(parts) > 2 else None,
-                             "details": {"method": request.method, "path": request.url.path}}
-                    if kind == "host" and len(parts) > 3 and parts[3] == "baseline":
-                        if request.method == "DELETE":
-                            event["action"] = "baseline_off"   # RV7 B3: ending a baseline reads "Baseline ended", not "Delete" (which sounds like deleting the firewall)
-                        kind = event["kind"] = "backup"        # RV6 (V1 U4): "Compare now" / set / end of a baseline is filed with the backups and baselines, not under host maintenance
-                    elif kind == "host" and request.method == "POST" and len(parts) == 4 and parts[3] == "backups":
-                        kind = event["kind"] = "backup"        # RV7 A1: "Back up now" is filed with the backups and baselines like "Compare now" and "Download"
                 # A path that matches no route (a typo, a probe) is answered 404 and is not an entry: otherwise anybody signed in could fill the audit trail with
                 # rows of a kind the pages read (late review L4). Refused calls to real routes (entry is not None) are written below as before.
-                tracked = kind and writing and entry is not None and not request.url.path.endswith(("/preview", "/carp-preview", "/revisions", "/import/plan", "/network/exists"))
+                tracked = kind and writing and entry is not None and not request.url.path.endswith(("/preview", "/carp-preview", "/revisions", "/import/plan", "/network/exists", "/start-notes"))
                 # Asking for the permission of a secret action (POST .../secret-tickets) WITHOUT an approval claim is only the check "does this need a permission?": the interface
                 # makes it each time it opens the request dialog, and nothing is granted or changed. Only the call the executor makes for an approved request (it carries the
                 # claim) is an entry ("permission granted"). A refused attempt (no right) is still written below.
@@ -245,9 +295,17 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         held = response.status_code == 409 and bool(done.get("approval_required"))
                         # A secret action turned away by a rule (no permission yet, an HA receiver) was not "rejected" by anybody: "refused".
                         refused = response.status_code == 409 and bool(done.get("refused_by_rule"))
-                        await audit_service.persist(**{**event, "details": {**event["details"], **extra}},
-                                                    status="accepted" if response.status_code < 400 else "awaiting_approval" if held else "refused" if refused else "rejected",
-                                                    message=f"HTTP {response.status_code}")
+                        try:
+                            await audit_service.persist(**{**event, "details": {**event["details"], **extra}},
+                                                        status="accepted" if response.status_code < 400 else "awaiting_approval" if held else "refused" if refused else "rejected",
+                                                        message=f"HTTP {response.status_code}")
+                        except Exception:
+                            if request.url.path.split("/")[2] not in _CLOSING_ENTRY_OPTIONAL:
+                                raise
+                            logger.warning("Closing audit entry of %s %s not written", request.method, request.url.path, exc_info=True)
+                    idle = auth_service.idle_timeout() if api_token is None else None
+                    if idle is not None:
+                        response.headers[auth_service.IDLE_HEADER] = str(int(idle.total_seconds()))
                     return response
                 except Exception:
                     if tracked and not quiet_check:

@@ -74,10 +74,11 @@ OUTCOME_REASONS = ("write_failed", "verify_failed", "interrupted", "missed", "di
 
 _ERROR_REASON = {
     "MANAGEMENT_PATH_AT_RISK": "management_path",
-    "INTERFACE_MEANING_DIFFERS": "inconsistent", "ALIAS_CONTENT_DIFFERS": "inconsistent",
+    "INTERFACE_MEANING_DIFFERS": "inconsistent", "ALIAS_CONTENT_DIFFERS": "inconsistent", "ALIAS_NOT_AS_DEFINED": "inconsistent",
     "ROLE_NOT_APPLICABLE_ANYWHERE": "inconsistent", "ROLE_INTERFACE_UNKNOWN": "inconsistent",
     "OFFENES_DEPLOYMENT_ZUERST_BESTAETIGEN_ODER_ROLLBACK_KLAEREN": "open_deployment", "ALIAS_NOCH_NICHT_BESTAETIGT": "open_deployment",
     "OPEN_HOST_MAINTENANCE_BLOCKS_DEPLOY": "maintenance", "OPEN_RESTORE_BLOCKS_DEPLOY": "maintenance", "OPEN_ORDER_CHANGE_BLOCKS_DEPLOY": "maintenance",
+    "FIREWALL_HOLDS_UNAPPLIED_CHANGE": "maintenance",
     "OPEN_CLEANUP_BLOCKS_DEPLOY": "cleanup",
     "REGEL_HAT_KEINE_ZIEL_HOSTS": "unreachable",
 }
@@ -383,7 +384,8 @@ async def _guard(db: AsyncSession, rule: FirewallRule, targets: list[OpnsenseHos
     because a person is there to look). Nothing is acknowledged, ever. ``deploy_checked`` asks again right before the push; this one is what
     tells the reason."""
     hosts = await role_targets(rule_payload, rule, targets)
-    guard = await rule_management_guard_service.check_rule(db, rule, hosts, fresh=True)
+    with rule_management_guard_service.without_reorder():      # as the push below: the job never re-orders
+        guard = await rule_management_guard_service.check_rule(db, rule, hosts, fresh=True)
     unreadable = [h["host_name"] for h in guard.get("hosts", []) if h.get("status") == "unavailable"]
     if unreadable:
         return _skip("unreachable", hosts=sorted(unreadable))

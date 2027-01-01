@@ -13,6 +13,7 @@ import { FilterBar } from "@/components/ui/FilterBar";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { api, HostNetwork } from "@/lib/api";
 import { IscConfig, IscInterface, IscStaticMap, LeaseFilter, LeaseList, NO_LEASE_FILTER, NetLease, filterLeases, leaseToPreset } from "@/lib/dhcp";
+import { addressSortValue, macSortValue } from "@/lib/sortKeys";
 import { useHolds } from "@/lib/usePermissions";
 import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -70,9 +71,9 @@ export function LeasesCard({ hostId, hostName, network, onChange, readOnly = tru
   const interfaces = Array.from(new Set((data?.rows ?? []).map((r) => r.interface).filter(Boolean))).sort();
   const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale) : null);
   const columns: Column<NetLease>[] = [
-    { key: "address", header: t("network.dhcp.leases.col.address"), priority: "primary", isTitle: true, mono: true, cell: (r) => r.address, sortable: true, sortValue: (r) => r.address },
-    { key: "hostname", header: t("network.dhcp.leases.col.hostname"), priority: "primary", cell: (r) => r.hostname || dash, sortable: true, sortValue: (r) => r.hostname },
-    { key: "mac", header: t("network.dhcp.leases.col.mac"), priority: "high", mono: true, cell: (r) => r.mac || dash },
+    { key: "address", header: t("network.dhcp.leases.col.address"), priority: "primary", isTitle: true, mono: true, cell: (r) => r.address, sortable: true, sortValue: (r) => addressSortValue(r.address) },
+    { key: "hostname", header: t("network.dhcp.leases.col.hostname"), priority: "primary", cell: (r) => r.hostname || dash, sortable: true, sortValue: (r) => r.hostname || null },
+    { key: "mac", header: t("network.dhcp.leases.col.mac"), priority: "high", mono: true, cell: (r) => r.mac || dash, sortable: true, sortValue: (r) => macSortValue(r.mac) },
     { key: "interface", header: t("network.dhcp.leases.col.interface"), priority: "high", cell: (r) => r.interface || dash, sortable: true, sortValue: (r) => r.interface },
     {
       key: "kind", header: t("network.dhcp.leases.col.kind"), priority: "high",
@@ -159,8 +160,8 @@ export function IscSection({ isc, status }: { isc: IscConfig | null | undefined;
   if (!status || status === "none") return null;
   const interfaces = isc?.interfaces ?? [];
   const interfaceColumns: Column<IscInterface>[] = [
-    { key: "if", header: t("network.dhcp.isc.col.interface"), priority: "primary", isTitle: true, mono: true, cell: (i) => i.if_ },
-    { key: "range", header: t("network.dhcp.isc.col.range"), priority: "primary", mono: true, cell: (i) => (i.range_from ? `${i.range_from} – ${i.range_to}` : dash) },
+    { key: "if", header: t("network.dhcp.isc.col.interface"), priority: "primary", isTitle: true, mono: true, cell: (i) => i.if_, sortable: true, sortValue: (i) => i.if_ },
+    { key: "range", header: t("network.dhcp.isc.col.range"), priority: "primary", mono: true, cell: (i) => (i.range_from ? `${i.range_from} – ${i.range_to}` : dash), sortable: true, sortValue: (i) => addressSortValue(i.range_from) },
     { key: "enabled", header: t("network.dhcp.isc.col.state"), priority: "high", cell: (i) => <Badge tone={i.enabled ? "success" : "neutral"}>{t(i.enabled ? "common.statusOnline" : "common.statusDisabled")}</Badge> },
     { key: "lease", header: t("network.dhcp.isc.col.lease"), priority: "medium", mono: true, cell: (i) => (i.default_lease !== null || i.max_lease !== null ? `${i.default_lease ?? dash} / ${i.max_lease ?? dash}` : dash) },
     { key: "domain", header: t("network.dhcp.isc.col.domain"), priority: "medium", cell: (i) => i.domain || dash },
@@ -170,10 +171,10 @@ export function IscSection({ isc, status }: { isc: IscConfig | null | undefined;
   type Assignment = IscStaticMap & { if_: string };
   const assignments: Assignment[] = interfaces.flatMap((i) => i.staticmaps.map((m) => ({ ...m, if_: i.if_ })));
   const mapColumns: Column<Assignment>[] = [
-    { key: "ip", header: t("network.dhcp.isc.col.ip"), priority: "primary", isTitle: true, mono: true, cell: (m) => m.ipaddr || dash },
-    { key: "hostname", header: t("network.dhcp.isc.col.hostname"), priority: "primary", cell: (m) => m.hostname || dash },
-    { key: "mac", header: t("network.dhcp.isc.col.mac"), priority: "high", mono: true, cell: (m) => m.mac || dash },
-    { key: "if", header: t("network.dhcp.isc.col.interface"), priority: "high", mono: true, cell: (m) => m.if_ },
+    { key: "ip", header: t("network.dhcp.isc.col.ip"), priority: "primary", isTitle: true, mono: true, cell: (m) => m.ipaddr || dash, sortable: true, sortValue: (m) => addressSortValue(m.ipaddr) },
+    { key: "hostname", header: t("network.dhcp.isc.col.hostname"), priority: "primary", cell: (m) => m.hostname || dash, sortable: true, sortValue: (m) => m.hostname || null },
+    { key: "mac", header: t("network.dhcp.isc.col.mac"), priority: "high", mono: true, cell: (m) => m.mac || dash, sortable: true, sortValue: (m) => macSortValue(m.mac) },
+    { key: "if", header: t("network.dhcp.isc.col.interface"), priority: "high", mono: true, cell: (m) => m.if_, sortable: true, sortValue: (m) => m.if_ },
     { key: "descr", header: t("common.description"), priority: "medium", cell: (m) => m.description || dash },
     { key: "dns", header: t("network.dhcp.isc.col.ownDns"), priority: "low", cell: (m) => (m.own_dns ? <Badge tone="info">{t("network.dhcp.isc.col.ownDns")}</Badge> : dash) },
   ];

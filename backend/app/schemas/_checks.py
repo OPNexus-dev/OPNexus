@@ -10,6 +10,7 @@ authority. The texts are German source text of the server (see frontend/lib/i18n
 """
 import ipaddress
 import re
+from urllib.parse import urlsplit
 
 # A host name or an alias name: labels of letters, digits, underscore and hyphen, dots between them.
 _LABEL = r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?"
@@ -147,12 +148,43 @@ def port_field_ok(value: str | None) -> bool:
     return is_port_or_range(item) or is_name(item)
 
 
+def is_web_address(value: str) -> bool:
+    """A line of a URL alias: http(s), a host, no blank (the firewall splits its list at blanks)."""
+    if any(c.isspace() or c in '"<>\\' for c in value):
+        return False
+    try:
+        parts = urlsplit(value)
+        parts.port                                             # a port that is no number raises here
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.hostname)
+
+
+_COUNTRY = re.compile(r"^(?:[A-Z]{2})\Z")                     # ISO 3166 code, or "EU" (addresses MaxMind gives to no country); the firewall knows the list
+
+
+def is_country_code(value: str) -> bool:
+    return bool(_COUNTRY.match(value))
+
+
+def host_prefix(alias_type: str, line: str) -> tuple[int, bool] | None:
+    """(prefix length, is it one single address) when a line of a HOST alias is an address with a prefix length, else None. OPNsense accepts none of them, not
+    even /32 or /128, with or without ``!`` (measured on 26.7: ``Entry "192.0.2.7/32" is not a valid hostname, IP address or range.``)."""
+    item = line[1:] if line.startswith("!") else line
+    if alias_type != "host" or has_placeholder(line) or not is_cidr(item):
+        return None
+    network = ipaddress.ip_interface(item)
+    return network.network.prefixlen, network.network.prefixlen == network.max_prefixlen
+
+
 def alias_line_ok(alias_type: str, line: str) -> bool | None:
     """One content line of an alias. None = this type is not checked here (never reject what cannot be judged cheaply)."""
     if has_placeholder(line):
         return True
     if alias_type in ("host", "network"):
         item = line[1:] if line.startswith("!") else line
+        if alias_type == "host" and is_cidr(item):
+            return False              # OPNsense refuses any prefix length in a host alias (``host_prefix`` names it)
         if is_ip_or_cidr(item) or is_hostname(item):
             return True
         low, dash, high = item.partition("-")                  # an address range, as OPNsense takes it in host aliases

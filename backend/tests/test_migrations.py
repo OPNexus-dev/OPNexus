@@ -780,7 +780,7 @@ async def test_0043_creates_the_blueprint_tables_and_the_switch_and_is_idempoten
         await conn.execute(text("DELETE FROM blueprint_runs WHERE id = :r"), {"r": run})      # the items go with the run
         assert (await conn.execute(text("SELECT count(*) FROM blueprint_run_items"))).scalar() == 0
 
-    await _alembic(scratch, "downgrade", "-1")
+    await _alembic(scratch, "downgrade", "0042")      # undo 0043 itself (later migrations, e.g. Guarded Change 0044+, go first)
     async with scratch.connect() as conn:
         tables = set((await conn.execute(text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'"))).scalars().all())
         cols = set((await conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'governance_settings'"))).scalars().all())
@@ -1632,6 +1632,7 @@ def test_the_migration_chain_has_a_single_head_after_0064():
     assert script.get_revision("0064").down_revision == "0059"        # 1.47 B-2c
     assert script.get_revision("0065").down_revision == "0064"        # 1.47 B-3b
     assert script.get_revision("0066").down_revision == "0065"        # 1.47 U1
+    assert script.get_revision("0067").down_revision == "0066"        # 1.48 write epoch
 
 
 async def test_0064_creates_the_secret_ticket_table_without_any_secret_column_and_is_idempotent(scratch):
@@ -1712,3 +1713,120 @@ async def test_0066_adds_the_drift_marker_to_both_deployment_tables_and_is_idemp
             assert "drift_fields" not in cols and "drift_checked_at" not in cols
     await _alembic(scratch, "upgrade", "head")
     assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+# ── 1.48: Guarded Change (0068-0076, chained behind the write epoch) ────────────────────────────────────────────────
+
+_GUARDED_CHANGE_TABLES = ("guarded_change_profiles", "guarded_change_rollouts", "guarded_change_operations", "guarded_change_alerts", "guarded_change_gui_writes")
+
+
+def test_the_migration_chain_has_a_single_head_after_the_guarded_change_merge():
+    script = ScriptDirectory.from_config(migrate._config())
+    assert len(script.get_heads()) == 1
+    numbers = ["0067", "0068", "0069", "0070", "0071", "0072", "0073", "0074", "0075", "0076", "0077", "0078", "0079", "0080", "0081"]
+    for below, above in zip(numbers, numbers[1:]):
+        assert script.get_revision(above).down_revision == below, above
+
+
+async def test_upgrade_from_1_47_adds_guarded_change_switched_off_and_gives_custom_roles_their_rights(scratch):
+    """0066 is what a 1.47 installation is on. After the upgrade Guarded Change is there, off, and a custom role keeps exactly what it could do."""
+    await _alembic(scratch, "upgrade", "0066")
+    async with scratch.begin() as conn:
+        for table in _GUARDED_CHANGE_TABLES:
+            assert (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar() is False, table
+        await conn.execute(text("INSERT INTO roles (key, name, description, permissions, created_at, updated_at, updated_by) VALUES "
+                                "('net', 'net', '', '[\"policy.read\", \"policy.deploy\"]', now(), now(), '')"))
+        if not (await conn.execute(text("SELECT count(*) FROM governance_settings"))).scalar():
+            await conn.execute(text("INSERT INTO governance_settings (id, operators_may_deploy, cleanup_max_rules, cleanup_delete_min_days, "
+                                    "cleanup_management_sources, cleanup_management_ports) VALUES (1, true, 10, 7, '[]', '[]')"))
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+    async with scratch.connect() as conn:
+        for table in _GUARDED_CHANGE_TABLES:
+            assert (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar() is True, table
+        assert (await conn.execute(text("SELECT guarded_change_enabled FROM governance_settings"))).scalars().all() == [False]
+        permissions = (await conn.execute(text("SELECT permissions FROM roles WHERE key = 'net'"))).scalar()
+    assert permissions == ["policy.read", "policy.deploy", "guarded_change.read", "guarded_change.operate"]
+    await _alembic(scratch, "downgrade", "0067")
+    async with scratch.connect() as conn:
+        for table in _GUARDED_CHANGE_TABLES:
+            assert (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar() is False, table
+        assert (await conn.execute(text("SELECT permissions FROM roles WHERE key = 'net'"))).scalar() == ["policy.read", "policy.deploy"]
+    await _alembic(scratch, "upgrade", "head")
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+# ── Dumps without the two high-volume tables (the nightly backup up to 1.47) ───────
+_SKIPPED = ("firewall_log_entries", "host_resource_samples")
+
+
+async def _drop(engine, *tables: str) -> None:
+    async with engine.begin() as conn:
+        for table in tables:
+            await conn.execute(text(f"DROP TABLE {table}"))
+
+
+async def _exists(engine, table: str) -> bool:
+    async with engine.connect() as conn:
+        return (await conn.execute(text(f"SELECT to_regclass('{table}') IS NOT NULL"))).scalar_one()
+
+
+async def test_missing_skipped_tables_are_created_again_exactly_as_the_migrations_build_them(scratch, caplog):
+    await migrate.run()
+    await _drop(scratch, *_SKIPPED)
+    with caplog.at_level("WARNING", logger="app.migrate"):
+        await migrate.run()
+    assert await _schema_diff(scratch) == []
+    assert "firewall_log_entries, host_resource_samples" in caplog.text
+    async with scratch.connect() as conn:
+        for table in _SKIPPED:
+            assert (await conn.execute(text(f"SELECT count(*) FROM {table}"))).scalar_one() == 0
+
+
+@pytest.mark.parametrize("table", _SKIPPED)
+async def test_only_the_missing_table_is_created_and_a_present_one_keeps_its_rows(scratch, table):
+    await migrate.run()
+    other = next(t for t in _SKIPPED if t != table)
+    async with scratch.begin() as conn:
+        await _insert_with_required_columns(conn, "opnsense_hosts", name="fw", base_url="https://fw")
+        host_id = (await conn.execute(text("SELECT id FROM opnsense_hosts"))).scalar_one()
+        await _insert_with_required_columns(conn, other, host_id=str(host_id))
+    await _drop(scratch, table)
+    await migrate.run()
+    assert await _schema_diff(scratch) == []
+    async with scratch.connect() as conn:
+        assert (await conn.execute(text(f"SELECT count(*) FROM {other}"))).scalar_one() == 1
+
+
+async def test_missing_skipped_tables_of_an_older_dump_are_created_before_the_upgrade(scratch):
+    await _alembic(scratch, "upgrade", "0066")
+    await _drop(scratch, *_SKIPPED)
+    await migrate.run()
+    assert await _version(scratch) == _head() and await _schema_diff(scratch) == []
+
+
+@pytest.mark.parametrize("option, survives", [("--exclude-table", False), ("--exclude-table-data", True)])
+async def test_a_restored_nightly_dump_ends_up_with_both_tables(scratch, tmp_path, option, survives):
+    """The real tools: the old form of the nightly dump loses the tables (the start repairs that), the new form keeps them."""
+    import os
+    import subprocess
+
+    await migrate.run()
+    url = make_url(settings.database_url)
+    conn_args = ["-h", url.host, "-p", str(url.port or 5432), "-U", url.username]
+    env = {**os.environ, "PGPASSWORD": url.password or ""}
+    dump = tmp_path / "nightly.dump"
+    subprocess.run(["pg_dump", *conn_args, "-d", url.database, "-F", "c",
+                    *[f"{option}={t}" for t in _SKIPPED], "-f", str(dump)], check=True, capture_output=True, env=env)
+    await scratch.dispose()
+    admin = create_async_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    async with admin.connect() as conn:
+        await conn.execute(text(f'DROP DATABASE "{url.database}" WITH (FORCE)'))
+        await conn.execute(text(f'CREATE DATABASE "{url.database}"'))
+    await admin.dispose()
+    subprocess.run(["pg_restore", *conn_args, "-d", url.database, "--exit-on-error", str(dump)],
+                   check=True, capture_output=True, env=env)
+    for table in _SKIPPED:
+        assert await _exists(scratch, table) is survives, table
+    await migrate.run()
+    assert await _schema_diff(scratch) == []

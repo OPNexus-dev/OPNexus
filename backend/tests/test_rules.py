@@ -111,7 +111,7 @@ async def test_deploy_rule_mixed_host_failure(client, respx_mock):
     respx_mock.get(url__regex=r".*/getRule$").mock(
         return_value=httpx.Response(200, json={"rule": {"interface": {"wan": {"value": "WAN", "selected": 0}}}})
     )
-    respx_mock.get(url__regex=r".*/searchItem$").mock(
+    respx_mock.get(url__regex=r".*/searchItem(\?.*)?$").mock(
         return_value=httpx.Response(200, json={"total": 0, "rowCount": 0, "current": 1, "rows": []})
     )
 

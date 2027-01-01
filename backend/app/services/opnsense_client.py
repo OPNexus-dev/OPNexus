@@ -8,6 +8,8 @@ required.
 
 Auth is HTTP Basic: username = API key, password = API secret.
 """
+import asyncio
+import copy
 import ipaddress
 import logging
 from contextlib import contextmanager
@@ -23,8 +25,8 @@ import httpx
 from app import runtime_settings
 from app.config import settings
 from app.models.host import OpnsenseHost
-from app.services import firewall_errors, firewall_url, fw_account_wire, opnsense_secret_store, overlay_service, tls_pin_service
-from app.services.redaction import redact_data, redact_text, scrub
+from app.services import firewall_errors, firewall_url, fw_account_wire, opnsense_secret_store, overlay_service, tls_pin_service, write_lock
+from app.services.redaction import MAX_ANSWER, redact_data, redact_text, scrub
 
 logger = logging.getLogger(__name__)
 
@@ -54,10 +56,37 @@ class OpnsenseNotFoundError(OpnsenseAPIError):
     not part of the rules model - legacy or automatic). A refusal, never an unknown outcome."""
 
 
+class GuardedChangeLockedError(OpnsenseAPIError):
+    """Refused by OPNexus itself before anything was sent: a Guarded Change operation holds this firewall's write lock
+    (services/guarded_change/gate.py). A refusal, never an unknown outcome."""
+    status = 423
+
+
 class OpnsenseForbiddenError(OpnsenseAPIError):
     """The firewall answered 403: the API key lacks the privilege for this endpoint. A refusal, not an unknown
     outcome; callers that only read can tell "no rights" from "unreachable". 401 (wrong key or secret) stays a
     plain OpnsenseAPIError."""
+
+
+# (host id, secret) being tried out before it is stored (replacing a host's API key); only the calling task sees it.
+_trial_secret: ContextVar[tuple[str, str] | None] = ContextVar("opnexus_trial_secret", default=None)
+
+
+@contextmanager
+def trying_secret(host: OpnsenseHost, secret: str):
+    """Requests to this host inside the block authenticate with ``secret`` instead of the stored one; nothing is written."""
+    token = _trial_secret.set((str(host.id), secret))
+    try:
+        yield
+    finally:
+        _trial_secret.reset(token)
+
+
+def _secret_of(host: OpnsenseHost) -> str | None:
+    trial = _trial_secret.get()
+    if trial is not None and trial[0] == str(host.id):
+        return trial[1]
+    return opnsense_secret_store.read_secret(host.id)
 
 
 def _client(host: OpnsenseHost) -> httpx.AsyncClient:
@@ -65,7 +94,7 @@ def _client(host: OpnsenseHost) -> httpx.AsyncClient:
     reason = firewall_url.check_base_url(host.base_url)
     if reason:
         raise OpnsenseAPIError(f"Host '{host.name}': {reason}")
-    secret = opnsense_secret_store.read_secret(host.id)
+    secret = _secret_of(host)
     if not secret:
         raise OpnsenseAPIError(f"Kein API-Secret für Host '{host.name}' hinterlegt")
     return httpx.AsyncClient(
@@ -106,6 +135,61 @@ async def _before_reload(host: OpnsenseHost) -> None:
         logger.info("Counter probe before applying on %s failed: %s", host.name, exc)
 
 
+async def _reload_gate(host: OpnsenseHost) -> None:
+    """In front of every request that reloads pf: it loads whatever is stored, so not while a refused rule change is still in there."""
+    from app.services.host_maintenance_service import ensure_reload_allowed  # needs the database; this module does not
+    await ensure_reload_allowed(host)
+    await _before_reload(host)
+
+
+# ── Reads of one operation (1.48) ──────────────────────────────────────────
+# The checks in front of a rollout ask a firewall for the same lists again and again (the alias list up to four times). Inside
+# ``operation_reads()`` an identical GET to the same firewall is sent once, concurrent askers share it, and every write to that
+# firewall forgets what was read from it. It lives only as long as one deploy operation: the next one reads fresh.
+_reads: ContextVar[dict | None] = ContextVar("opnexus_operation_reads", default=None)
+_ALIAS_LIST = "/firewall/alias/searchItem"
+
+
+@contextmanager
+def operation_reads(enabled: bool = True):
+    """``enabled`` False switches sharing OFF for the block (and every task started in it). A block inside another one
+    keeps the outer one's reads."""
+    current = _reads.get()
+    token = _reads.set((current if current is not None else {}) if enabled else None)
+    try:
+        yield
+    finally:
+        _reads.reset(token)
+
+
+async def _shared_read(memo: dict, host: OpnsenseHost, path: str, kwargs: dict) -> Any:
+    if path == _ALIAS_LIST and not kwargs.get("params"):
+        kwargs = {**kwargs, "params": {"rowCount": -1}}  # one complete list for every asker
+    key = (str(host.id), path, json.dumps(kwargs, sort_keys=True, default=str))
+    return await _once(memo, key, lambda: _fetch(host, "GET", path, **kwargs))
+
+
+async def _once(memo: dict, key: tuple, read) -> Any:
+    task = memo.get(key)
+    if task is None:
+        task = memo[key] = asyncio.ensure_future(read())
+
+        def forget_failure(done: asyncio.Future, key=key) -> None:
+            if done.cancelled() or done.exception() is not None:
+                if memo.get(key) is done:
+                    del memo[key]  # a failed read is not an answer: the next asker tries again, as without sharing
+
+        task.add_done_callback(forget_failure)
+    return copy.deepcopy(await asyncio.shield(task))
+
+
+def _forget_reads(host: OpnsenseHost) -> None:
+    memo = _reads.get()
+    if memo:
+        for key in [k for k in memo if k[0] == str(host.id)]:
+            del memo[key]
+
+
 def _refuse_unresolved_placeholders(method: str, path: str, kwargs: dict) -> None:
     """Last line of defence for site variables: a payload that still contains a {{NAME}} placeholder was never
     resolved for this host and must not reach a firewall."""
@@ -130,18 +214,47 @@ def last_write(host: OpnsenseHost) -> float:
     return _last_write.get(str(host.id), 0.0)
 
 
+def _may_change(method: str, path: str) -> bool:
+    return method.upper() not in ("GET", "HEAD", "OPTIONS") and path not in _READ_ONLY_POSTS and not path.startswith("/diagnostics/")
+
+
 def _note_write(host: OpnsenseHost, method: str, path: str) -> None:
-    if method.upper() in ("GET", "HEAD", "OPTIONS") or path in _READ_ONLY_POSTS or path.startswith("/diagnostics/"):
+    if not _may_change(method, path):
         return
     _last_write[str(host.id)] = time.monotonic()
+    _forget_reads(host)
 
 
 async def _do_request(host: OpnsenseHost, method: str, path: str, **kwargs) -> httpx.Response:
+    """The one way a request reaches a firewall (but the read-only probe ``observed_source_address``). Every write, whoever
+    sends it (deploy coordinator or worker, bulk rollout, sweeper, maintenance), passes the Guarded Change write lock here."""
     _refuse_unresolved_placeholders(method, path, kwargs)
+    from app.services.guarded_change import gate
+    if not gate.needs_gate(method, path):
+        return await _perform(host, method, path, **kwargs)
+    # Guarded Change write lock: checked and held for the whole write (see gate.py); refused before sending.
+    async with gate.write_slot(host.id) as holding:
+        if holding is not None:
+            raise GuardedChangeLockedError(gate.lock_message(path, host.name, holding))
+        # Beta 1.5: an operation of ANOTHER OPNexus installation on this firewall (remote_lock.py)
+        from app.services.guarded_change import remote_lock
+        foreign = await remote_lock.foreign_operation(host)
+        if foreign is not None:
+            raise GuardedChangeLockedError(remote_lock.message(host.name, foreign))
+        return await _perform(host, method, path, **kwargs)
+
+
+async def _perform(host: OpnsenseHost, method: str, path: str, **kwargs) -> httpx.Response:
+    """Send it, and keep the books every request that may change a firewall needs (``write_lock``, ``last_write``)."""
+    changes = _may_change(method, path)
+    if changes:
+        await write_lock.record_write()         # before AND after: ``write_lock``, "Did anybody else write meanwhile?"
     try:
         return await _send(host, method, path, **kwargs)
     finally:
         _note_write(host, method, path)
+        if changes:
+            await write_lock.record_write()
 
 
 def _failure_detail(exc: Exception, path: str, kwargs: dict) -> str:
@@ -160,6 +273,9 @@ def _failure_detail(exc: Exception, path: str, kwargs: dict) -> str:
     return type(exc).__name__
 
 
+WEB_PAGE_ANSWER = "Die Firewall antwortete mit einer Webseite statt mit der API (etwa während eines Neustarts)"
+
+
 async def _send(host: OpnsenseHost, method: str, path: str, **kwargs) -> httpx.Response:
     # ``known_secrets``: values THIS call sends (a new password, an OTP seed): taken out of the answer's text next to the key and the stored secret (1.47 B-2)
     known = tuple(s for s in (kwargs.pop("known_secrets", None) or ()) if s)
@@ -170,12 +286,14 @@ async def _send(host: OpnsenseHost, method: str, path: str, **kwargs) -> httpx.R
             return resp
         except httpx.HTTPStatusError as exc:
             # The body may reflect submitted secrets: keep only a scrubbed, bounded excerpt.
-            secret = opnsense_secret_store.read_secret(host.id)
+            secret = _secret_of(host)
             status = exc.response.status_code
             error = OpnsenseAmbiguousError if status >= 500 else OpnsenseForbiddenError if status == 403 else OpnsenseAPIError
-            refusal = error(
-                f"{exc.response.status_code} {path}: {redact_text(exc.response.text, host.api_key, secret, *known)}"
-            )
+            said = redact_text(exc.response.text, host.api_key, secret, *known)
+            # A web page instead of an API answer (the web GUI while the firewall restarts): its markup says nothing to a person.
+            if exc.response.text.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
+                said = WEB_PAGE_ANSWER
+            refusal = error(f"{exc.response.status_code} {path}: {said}")
             refusal.status = status
             # What the firewall said, parsed and scrubbed (None when it was no JSON object), and as one readable line (finding 2).
             refusal.body = _error_body(exc.response, *known)
@@ -219,9 +337,11 @@ def _redact_known(value: Any, known: tuple[str, ...]) -> Any:
 
 
 def _error_body(response: httpx.Response, *known_secrets: str) -> dict | None:
+    if len(response.text) > MAX_ANSWER:       # not parsed at all: the message says only how long it was (redaction.unshown)
+        return None
     try:
         parsed = response.json()
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(parsed, dict):
         return None
@@ -243,12 +363,19 @@ async def _request_readable(host: OpnsenseHost, method: str, path: str, **kwargs
 
 
 async def _request(host: OpnsenseHost, method: str, path: str, **kwargs) -> Any:
+    memo = _reads.get()
+    if memo is not None and method == "GET":
+        return await _shared_read(memo, host, path, kwargs)
+    return await _fetch(host, method, path, **kwargs)
+
+
+async def _fetch(host: OpnsenseHost, method: str, path: str, **kwargs) -> Any:
     resp = await _do_request(host, method, path, **kwargs)
     if not resp.content:
         return None
     try:
         return resp.json()
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise OpnsenseAPIError(f"Ungültige API-Antwort von {host.name} bei {path}") from exc
 
 
@@ -382,6 +509,23 @@ async def get_table_size(host: OpnsenseHost) -> dict:
     return await _request_acl(host, "GET", ("/firewall/alias/get_table_size", "/firewall/alias/getTableSize"))
 
 
+# GeoIP database of a firewall (1.48, N1; live on 26.7): getGeoIP -> {"alias": {"geoip": {"url", "address_count", "file_count", "timestamp",
+# ...}}}. ``url`` carries the licence key of the download account: it never leaves this function.
+async def get_geoip(host: OpnsenseHost) -> dict | None:
+    """``{"configured", "address_count", "file_count", "timestamp"}`` or None when the answer is not of that shape."""
+    data = await _request(host, "GET", "/firewall/alias/getGeoIP")
+    alias = data.get("alias") if isinstance(data, dict) else None
+    geo = alias.get("geoip") if isinstance(alias, dict) else None
+    if not isinstance(geo, dict):
+        return None
+    try:
+        addresses, files = int(geo.get("address_count") or 0), int(geo.get("file_count") or 0)
+    except (TypeError, ValueError):
+        return None
+    return {"configured": bool(str(geo.get("url") or "").strip()), "address_count": addresses, "file_count": files,
+            "timestamp": str(geo.get("timestamp") or "")}
+
+
 async def get_pf_states(host: OpnsenseHost) -> dict:
     return await _request(host, "GET", "/diagnostics/firewall/pf_states")
 
@@ -403,7 +547,7 @@ async def del_alias_item(host: OpnsenseHost, alias_uuid: str) -> dict:
 
 
 async def reconfigure_aliases(host: OpnsenseHost) -> dict:
-    await _before_reload(host)
+    await _reload_gate(host)
     return _mutation_result(await _request(host, "POST", "/firewall/alias/reconfigure"), "Aliase anwenden", set())
 
 
@@ -557,7 +701,7 @@ def rule_write_payload(rule: dict) -> dict[str, str]:
 
 
 async def apply(host: OpnsenseHost) -> dict:
-    await _before_reload(host)
+    await _reload_gate(host)
     return _mutation_result(await _request(host, "POST", "/firewall/filter/apply"), "Änderungen anwenden", set())
 
 
@@ -705,7 +849,7 @@ async def apply_port_forward(host: OpnsenseHost) -> dict:
     apply (verified in core source: neither DNatController nor
     FilterController override applyAction). Called via its own semantically
     named endpoint anyway, matching what OPNsense's own UI does."""
-    await _before_reload(host)
+    await _reload_gate(host)
     return _mutation_result(await _request(host, "POST", "/firewall/d_nat/apply"), "Änderungen anwenden", set())
 
 
@@ -745,7 +889,7 @@ async def del_one_to_one_rule(host: OpnsenseHost, rule_uuid: str) -> dict:
 
 async def apply_one_to_one(host: OpnsenseHost) -> dict:
     """Apply through the type-specific controller, using FilterBaseController reload."""
-    await _before_reload(host)
+    await _reload_gate(host)
     return _mutation_result(await _request(host, "POST", "/firewall/one_to_one/apply"), "Änderungen anwenden", set())
 
 
@@ -790,7 +934,7 @@ async def del_npt_rule(host: OpnsenseHost, rule_uuid: str) -> dict:
 
 async def apply_npt(host: OpnsenseHost) -> dict:
     """`firewall/npt/apply` (FilterBaseController::applyAction: `filter reload`, which resets the rule counters: sample them first)."""
-    await _before_reload(host)
+    await _reload_gate(host)
     return _mutation_result(await _request_readable(host, "POST", "/firewall/npt/apply"), "Änderungen anwenden", set())
 
 
@@ -844,7 +988,7 @@ async def del_outbound_nat_rule(host: OpnsenseHost, rule_uuid: str) -> dict:
 
 async def apply_outbound_nat(host: OpnsenseHost) -> dict:
     """Apply through the type-specific controller, using FilterBaseController reload."""
-    await _before_reload(host)
+    await _reload_gate(host)
     return _mutation_result(await _request(host, "POST", "/firewall/source_nat/apply"), "Änderungen anwenden", set())
 
 
@@ -890,6 +1034,14 @@ def _stream_addr(response: httpx.Response, which: str) -> tuple[str, int] | None
 
 
 async def own_source_address(host: OpnsenseHost) -> str | None:
+    """``_own_source_address``, asked once per operation (``operation_reads``)."""
+    memo = _reads.get()
+    if memo is None:
+        return await _own_source_address(host)
+    return await _once(memo, (str(host.id), "own_source_address", ""), lambda: _own_source_address(host))
+
+
+async def _own_source_address(host: OpnsenseHost) -> str | None:
     """The address this firewall sees OPNexus's API requests come from (B10): behind NAT or the management tunnel it is
     not what OPNexus knows about itself, so the firewall is asked. Two requests on one keep-alive connection: the first
     tells the firewall address and the local port of this connection, the second lists pf's states for that address
@@ -912,7 +1064,7 @@ async def own_source_address(host: OpnsenseHost) -> str | None:
             second.raise_for_status()
             local, server = _stream_addr(second, "client_addr"), _stream_addr(second, "server_addr")
             rows = second.json().get("rows") or []
-        except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        except (httpx.HTTPError, ValueError, AttributeError, RecursionError) as exc:
             raise OpnsenseAPIError(f"Zustandstabelle von {host.name} nicht lesbar: {str(exc)[:200]}") from exc
     if local is None or server is None:
         return None
@@ -949,6 +1101,17 @@ async def find_alias_references(host: OpnsenseHost, ip: str) -> list[str] | None
     if not isinstance(data, dict) or data.get("status") != "ok" or not isinstance(data.get("matches"), list):
         return None
     return [str(name) for name in data["matches"]]
+
+
+# Diagnostics/Api/FirewallController::killStatesAction (core stable/26.7, live 2026-12-27): POST {"filter": "<ip or net>"} ->
+# {"result": "ok", "dropped_states": n}; the filter matches source, destination, NAT and gateway address by network overlap. ACL
+# "Diagnostics: Show States".
+async def kill_states(host: OpnsenseHost, address: str) -> int:
+    """Ends the open connections from or to ``address`` (the caller passes a parsed address or network, nothing else)."""
+    data = await _request(host, "POST", "/diagnostics/firewall/kill_states", json={"filter": address})
+    if not isinstance(data, dict) or data.get("result") != "ok":
+        raise OpnsenseAPIError(f"{host.name}: Verbindungen nicht beendet")
+    return int(data.get("dropped_states") or 0)
 
 
 async def get_filter_interface_list(host: OpnsenseHost) -> dict:
@@ -1189,7 +1352,7 @@ async def reconfigure_ipsec(host: OpnsenseHost) -> dict:
     Deliberately its own call, separate from the 5 config-write calls
     above — see ipsec_deploy_service.py for why this app never bundles it
     silently."""
-    await _before_reload(host)
+    await _reload_gate(host)
     return _mutation_result(await _request(host, "POST", "/ipsec/service/reconfigure"), "IPsec-Dienst neu laden", set())
 
 
@@ -1287,7 +1450,7 @@ async def reconfigure_openvpn(host: OpnsenseHost) -> dict:
     section comment above for why this is NOT assumed symmetric with
     IPsec's `{"status": "ok"}`), dispatched via _mutation_result with the
     "result"-based branch (results={"ok"})."""
-    await _before_reload(host)
+    await _reload_gate(host)
     return _mutation_result(await _request(host, "POST", "/openvpn/service/reconfigure"), "OpenVPN-Dienst neu laden", {"ok"})
 
 
@@ -1464,7 +1627,7 @@ async def reconfigure_wireguard(host: OpnsenseHost) -> dict:
     IPsec's `{"status": "ok"}`, and matches OpenVPN's shape instead),
     dispatched via _mutation_result with the "result"-based branch
     (results={"ok"})."""
-    await _before_reload(host)
+    await _reload_gate(host)
     return _mutation_result(await _request(host, "POST", "/wireguard/service/reconfigure"), "WireGuard-Dienst neu laden", {"ok"})
 
 
@@ -1974,7 +2137,10 @@ async def write_network_item(host: OpnsenseHost, kind: str, action: str, uuid: s
 
 
 async def reconfigure_network(host: OpnsenseHost, kind: str) -> dict:
-    await _before_reload(host)
+    if NETWORK_ITEM_APIS[kind]["reconfigure"].startswith(("/interfaces/", "/routing/", "/routes/")):      # the others only restart a service
+        await _reload_gate(host)
+    else:
+        await _before_reload(host)
     api = NETWORK_ITEM_APIS[kind]
     # an apply that downloads (dnsbl) takes long: only the READ may wait that long, connecting and sending keep the normal limit (L1)
     extra = {"timeout": httpx.Timeout(runtime_settings.value("opnsense_timeout"), read=api["reconfigure_timeout"])} if api.get("reconfigure_timeout") else {}
@@ -2420,7 +2586,7 @@ async def _accounts_rows(host: OpnsenseHost, path: str, **params) -> list:
         raise AccountsListTooLarge(f"{path}: Antwort von {host.name} zu groß")
     try:
         data = resp.json()
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise OpnsenseAPIError(f"Ungültige API-Antwort von {host.name} bei {path}") from exc
     rows = data.get("rows") if isinstance(data, dict) else None
     if not isinstance(rows, list):
@@ -2529,7 +2695,7 @@ async def add_fw_api_key(host: OpnsenseHost, username: str) -> fw_account_wire.A
     resp = await _do_request(host, "POST", f"/auth/user/addApiKey/{quote(username, safe='')}")
     try:
         data = resp.json() if resp.content else None
-    except ValueError:
+    except (ValueError, RecursionError):
         data = None
     try:
         return fw_account_wire.parse_new_api_key(data)

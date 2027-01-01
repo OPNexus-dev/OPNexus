@@ -30,6 +30,13 @@ def personal_details(details: dict) -> dict:
     return {**{k: v for k, v in details.items() if k not in _PERSONAL_KEYS}, ADMIN_ONLY_DETAILS: inner}
 
 
+def _masked_alias_payloads(details: dict) -> dict:
+    """A URL alias may carry a token in its address: the audit trail (and its export) keeps the masked form."""
+    from app.services import alias_secrets
+    return {**details, **{key: alias_secrets.mask_payload(details[key])
+                          for key in ("before_payload", "after_payload", "rollback_payload", "requested_payload") if details.get(key)}}
+
+
 # Column widths of audit_events. entity_id/host_id/action are taken from the
 # request path BEFORE the router validated it, so a junk segment (300 chars,
 # or a NUL byte which Postgres text cannot store) used to turn into a 500 or a
@@ -56,6 +63,35 @@ def make_event(**values):
 # Audit kinds that write the network configuration of a firewall or sync it to its partner: what the comparison of a cluster shows is out of date afterwards
 # (``network_drift_cache``, review 1.46 K9).
 _NETWORK_KINDS = frozenset({"network", "dhcp"})
+
+
+_PLANNED = "planned_audit"
+
+
+def planning_starts(db) -> None:
+    """A deploy plans firewall after firewall; what planning records (a re-linked or taken-over object) is only true once it is committed.
+    From here on ``persist_planned`` keeps the entries back until ``planned_written``."""
+    db.info[_PLANNED] = []
+
+
+async def persist_planned(db, **values) -> None:
+    queue = db.info.get(_PLANNED)
+    if queue is None:
+        await persist(**values)
+    else:
+        queue.append(values)
+
+
+async def planned_written(db) -> None:
+    """The planned rows are about to be committed: write the entries kept back."""
+    queue = db.info.get(_PLANNED)
+    while queue:
+        await persist(**queue.pop(0))
+
+
+def planning_ends(db) -> None:
+    """Entries still kept back belong to a plan that failed: they are dropped."""
+    db.info.pop(_PLANNED, None)
 
 
 async def persist(**values) -> str:
@@ -128,9 +164,11 @@ def deployment_history(session, flush_context, instances):
             details["approval"] = copy.deepcopy(ctx["approval"])
         # The change would have cut the way OPNexus reaches the firewall and someone acknowledged that (R12b-2): the entry of a host
         # carries the findings of that host only (a deploy to several firewalls acknowledged a finding on one of them).
-        own_ack = [f for f in (ctx.get("management_ack") or []) if host is not None and f.get("host") == host.name]
+        # A bulk operation (1.48) names the object a finding belongs to; a finding that only the combination has is on all of them.
+        own_ack = [f for f in (ctx.get("management_ack") or []) if host is not None and f.get("host") == host.name
+                   and f.get("object_id") in (None, str(entity_id))]
         if own_ack:
-            details["management_ack"] = copy.deepcopy(own_ack)
+            details["management_ack"] = [{k: v for k, v in f.items() if k != "object_id"} for f in own_ack]
         # A failed push may never have populated last_payload. Preserve the
         # intended payload separately from the last known applied state.
         if entity is not None and action == "deploy":
@@ -142,10 +180,38 @@ def deployment_history(session, flush_context, instances):
                 details["requested_payload"] = builder(entity)
         if kind in PERSONAL_KINDS:
             details = personal_details(details)
+        if kind == "alias":
+            details = _masked_alias_payloads(details)
         session.add(make_event(kind=kind, action=action, status="removed" if deleted else dep.status,
             entity_id=str(entity_id), entity_name=(getattr(entity, "name", None) or getattr(entity, "username", None) or getattr(entity, "description", None)),
             host_id=str(dep.host_id), host_name=host.name if host else None,
             message=dep.message, details=details))
+
+
+async def announce_rollback(kind: str, db, deployment) -> tuple[dict, dict]:
+    """The attempt, stored BEFORE a firewall is contacted: ``(values, context)`` of the rollback of ``deployment``. ``values`` name the entry that
+    follows an unclear end, ``context`` is the audit context its state change has to be flushed in."""
+    from app.models import OpnsenseHost
+    ctx = context.get() or {"actor": "system:rollback", "id": str(uuid.uuid4()), "action": "rollback"}
+    host = await db.get(OpnsenseHost, deployment.host_id)
+    values = {"kind": kind, "action": ctx.get("action", "rollback"),
+              "entity_id": str(getattr(deployment, f"{kind}_id")),
+              "host_id": str(deployment.host_id), "host_name": host.name if host else None}
+    requested = {
+        "remote_uuid": getattr(deployment, f"opnsense_{kind}_uuid"),
+        "rollback_payload": copy.deepcopy(deployment.previous_payload),
+        "before_payload": copy.deepcopy(deployment.last_payload)}
+    token = context.set(ctx)
+    if kind == "alias":
+        requested = _masked_alias_payloads(requested)
+    try:
+        await persist(**values, status="requested", details=personal_details(requested) if kind in PERSONAL_KINDS else requested)
+    finally:
+        context.reset(token)
+    return values, ctx
+
+
+INTERRUPTED = "Rollback-Ausgang unklar; gespeicherten und tatsächlichen Stand prüfen."
 
 
 def tracked_rollback(kind):
@@ -156,29 +222,19 @@ def tracked_rollback(kind):
     def decorate(function):
         @wraps(function)
         async def wrapped(db, deployment, **kwargs):
-            from app.models import OpnsenseHost
-            token = None
-            if context.get() is None:
-                token = context.set({"actor": "system:rollback", "id": str(uuid.uuid4()), "action": "rollback"})
-            host = await db.get(OpnsenseHost, deployment.host_id)
-            values = {"kind": kind, "action": (context.get() or {}).get("action", "rollback"),
-                      "entity_id": str(getattr(deployment, f"{kind}_id")),
-                      "host_id": str(deployment.host_id), "host_name": host.name if host else None}
+            values, ctx = await announce_rollback(kind, db, deployment)
+            token = context.set(ctx)
+            from app.services.guarded_change import gate
             try:
-                requested = {
-                    "remote_uuid": getattr(deployment, f"opnsense_{kind}_uuid"),
-                    "rollback_payload": copy.deepcopy(deployment.previous_payload),
-                    "before_payload": copy.deepcopy(deployment.last_payload)}
-                await persist(**values, status="requested", details=personal_details(requested) if kind in PERSONAL_KINDS else requested)
-                result = await function(db, deployment, **kwargs)
+                with gate.reverting():      # the way back of an unconfirmed change passes a late Guarded Change alarm
+                    result = await function(db, deployment, **kwargs)
                 await db.flush()
                 return result
             except Exception:
-                await persist(**values, status="interrupted", message="Rollback-Ausgang unklar; gespeicherten und tatsächlichen Stand prüfen.")
+                await persist(**values, status="interrupted", message=INTERRUPTED)
                 raise
             finally:
-                if token is not None:
-                    context.reset(token)
+                context.reset(token)
         return wrapped
     return decorate
 

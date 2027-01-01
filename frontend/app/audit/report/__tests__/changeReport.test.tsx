@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 const op = (id: string, over: Record<string, unknown> = {}) => ({
   correlation_id: id, started_at: "2026-11-20T09:00:00Z", ended_at: "2026-11-20T09:00:05Z", actor: "anna", kind: "rule", action: "deploy",
@@ -7,8 +7,8 @@ const op = (id: string, over: Record<string, unknown> = {}) => ({
 });
 const report = (over: Record<string, unknown> = {}) => ({ since: "x", until: null, total: 2, truncated: false, max_operations: 5000, skipped: { not_a_change: 0, refused: 0 }, items: [op("a"), op("b")], ...over });
 
-let auditChanges: ReturnType<typeof vi.fn>;
-let auditChangesCsv: ReturnType<typeof vi.fn>;
+let auditChanges: Mock<(...args: unknown[]) => unknown>;
+let auditChangesCsv: Mock<(...args: unknown[]) => unknown>;
 vi.mock("@/lib/api", () => ({
   api: {
     listHosts: () => Promise.resolve([{ id: "h1", name: "fw1" }, { id: "h2", name: "fw2" }]),

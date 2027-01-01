@@ -18,7 +18,10 @@
             "port",
             "networkgroup",
             "mac",
-            "asn"
+            "asn",
+            "geoip",
+            "url",
+            "urltable"
           ],
           "title": "Type",
           "type": "string"
@@ -42,6 +45,39 @@
           },
           "title": "Entries",
           "type": "array"
+        },
+        "proto": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "IPv4",
+                  "IPv6"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Proto"
+        },
+        "update_hours": {
+          "anyOf": [
+            {
+              "maximum": 8760,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Update Hours"
         },
         "categories": {
           "anyOf": [
@@ -124,6 +160,53 @@
         "name"
       ],
       "title": "DeviceGroupDoc",
+      "type": "object"
+    },
+    "GuardedChangeProfileDoc": {
+      "additionalProperties": false,
+      "description": "A Guarded Change test profile of one firewall (the probes are checked like the web interface checks them).",
+      "properties": {
+        "name": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "source_iface": {
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Source Iface",
+          "type": "string"
+        },
+        "test_ip": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Test Ip",
+          "type": "string"
+        },
+        "window_seconds": {
+          "default": 300,
+          "title": "Window Seconds",
+          "type": "integer"
+        },
+        "probes": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "maxItems": 12,
+          "minItems": 1,
+          "title": "Probes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "source_iface",
+        "test_ip",
+        "probes"
+      ],
+      "title": "GuardedChangeProfileDoc",
       "type": "object"
     },
     "HierarchyGroupDoc": {
@@ -219,7 +302,8 @@
           "default": "inet",
           "enum": [
             "inet",
-            "inet6"
+            "inet6",
+            "inet46"
           ],
           "title": "Ipprotocol",
           "type": "string"
@@ -728,7 +812,8 @@
           "default": "inet",
           "enum": [
             "inet",
-            "inet6"
+            "inet6",
+            "inet46"
           ],
           "title": "Ipprotocol",
           "type": "string"
@@ -1082,6 +1167,28 @@
       ],
       "default": null,
       "title": "Variables"
+    },
+    "guarded_change_profiles": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/GuardedChangeProfileDoc"
+            },
+            "type": "array"
+          },
+          "propertyNames": {
+            "maxLength": 120,
+            "minLength": 1
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Guarded Change Profiles"
     }
   },
   "required": [

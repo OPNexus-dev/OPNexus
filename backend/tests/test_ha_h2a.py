@@ -190,10 +190,10 @@ async def test_the_http_probe_brackets_an_ipv6_address(respx_mock):
 async def test_health_reports_epoch_and_node(client, monkeypatch):
     leader.gate = None
     monkeypatch.setattr(settings, "ha_node", "")
-    assert (await client.get("/api/health")).json() == {"status": "ok", "role": "starting", "epoch": 0, "node": None}
+    assert (await client.get("/api/health")).json() == {"status": "ok", "role": "starting", "epoch": 0, "db": "ok", "node": None}
     await _set_state(4)
     monkeypatch.setattr(settings, "ha_node", "a")
-    assert (await client.get("/api/health")).json() == {"status": "ok", "role": "starting", "epoch": 4, "node": "a"}
+    assert (await client.get("/api/health")).json() == {"status": "ok", "role": "starting", "epoch": 4, "db": "ok", "node": "a"}
 
 
 @pytest.mark.asyncio
@@ -204,7 +204,8 @@ async def test_health_stays_up_when_the_database_cannot_be_read(client, monkeypa
         raise RuntimeError("database down")
 
     monkeypatch.setattr(leader, "SessionLocal", broken)
-    assert (await client.get("/api/health")).json()["epoch"] is None
+    body = (await client.get("/api/health")).json()
+    assert body["epoch"] is None and body["db"] == "down" and body["status"] == "ok"
 
 
 # ── settings rows on a replica ───────────────────────────────────────────────

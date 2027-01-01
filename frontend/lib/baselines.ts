@@ -345,7 +345,7 @@ export interface FixPlan {
 }
 
 /** The page of the object where an ordinary roll-out is confirmed. */
-export const OBJECT_PAGE: Record<string, string> = { rule: "/rules", alias: "/aliases", port_forward: "/nat", outbound_nat: "/nat", one_to_one: "/nat", npt: "/nat" };
+export const OBJECT_PAGE: Record<string, string> = { rule: "/rules", alias: "/aliases", port_forward: "/nat", outbound_nat: "/nat/outbound", one_to_one: "/nat/one-to-one", npt: "/nat/npt" };
 
 export interface FixProblem { code: string; params: Record<string, string> }
 export interface FixField { field: string; live: string; desired: string }

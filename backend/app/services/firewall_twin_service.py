@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
-from app.services import adopt_link_service, object_adopt_service, rule_adopt_service
+from app.services import adopt_link_service, object_adopt_service, rule_adopt_service, variables_service
 from app.services.adopt_common import HostAlreadyHasObject, LinkTargetBusy, LinkTargetChanged, LinkTargetNotFound, NotAdoptable, NotFoundOnHost, clean
 
 logger = logging.getLogger(__name__)
@@ -39,9 +39,10 @@ def judge(kind: str, entity, host: OpnsenseHost, rows: list[dict], *, strict: bo
     """``{"state": "create"}``, ``{"state": "link", "live_uuid"}`` or ``{"state": "conflict", "code", "params"[, "diff"]}`` for ``entity`` against the firewall's ``rows`` of
     its kind (what ``object_adopt_service.KINDS[kind].fetch`` / ``rule_adopt_service._live_rows`` read)."""
     if kind in HIERARCHY_KINDS:
-        found = [r for r in rows if not r.get("is_automatic") and clean(r.get("description")) == clean(entity.description)]
+        description = variables_service.resolve({"description": entity.description}, host)["description"]      # what a deploy would write there
+        found = [r for r in rows if not r.get("is_automatic") and clean(r.get("description")) == clean(description)]
         if found:      # no link path exists for a hierarchy rule: a rule of the same description is never silently duplicated
-            return {"state": CONFLICT, "code": "exists_live", "params": {"name": entity.description}}
+            return {"state": CONFLICT, "code": "exists_live", "params": {"name": description}}
         return {"state": CREATE}
     adopt = object_adopt_service.KINDS[kind]
     wanted = adopt_link_service._norm(getattr(entity, adopt.identity))  # noqa: SLF001

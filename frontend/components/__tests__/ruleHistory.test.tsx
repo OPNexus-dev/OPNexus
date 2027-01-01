@@ -1,8 +1,8 @@
 import { render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
-let preview: ReturnType<typeof vi.fn>;
-let operations: ReturnType<typeof vi.fn>;
+let preview: Mock<(...args: unknown[]) => unknown>;
+let operations: Mock<(...args: unknown[]) => unknown>;
 const revision = { id: "rev1", created_at: "2026-11-20T10:00:00Z", note: "Entwurf gespeichert", snapshot: { description: "Web in", action: "pass", source_net: "any", destination_net: "lan", destination_port: "443" } };
 const plan = (changes: { field: string; before: string | null; after: string }[], action = "update") => ({
   token: "t".repeat(64), basis: "", warnings: [], can_deploy: changes.length > 0,
@@ -17,6 +17,7 @@ vi.mock("@/lib/api", async () => {
   } };
 });
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }));
+vi.mock("@/lib/guardedChangeNav", () => ({ useGuardedChangeNav: () => ({ visible: false, enabled: false, loaded: true }) }));
 vi.mock("@/components/ui/Confirm", () => ({ useConfirm: () => () => Promise.resolve(true) }));
 vi.mock("@/components/OverlapHint", () => ({ OverlapHint: () => null }));
 vi.mock("@/components/ManagementGuardHint", async () => ({ ...(await vi.importActual<typeof import("@/components/ManagementGuardHint")>("@/components/ManagementGuardHint")), ManagementGuardHint: () => null }));

@@ -17,8 +17,8 @@ vi.mock("@/lib/api", async () => {
     getGovernance: () => Promise.resolve({ operators_may_deploy: true, require_deploy_comment: false }),
     approvalSummary: () => Promise.resolve({ enabled: false, mode: "off", applies_to: "everyone", exempt: false, host_ids: [], open: 0, waiting_for_me: 0, mine_open: 0 }),
     listApprovals: () => Promise.resolve([]),
-    ruleManagementCheck: () => Promise.resolve({ level: "ok", findings: [] }),
-    ipsecManagementCheck: () => Promise.resolve({ level: "ok", findings: [] }),
+    ruleManagementCheck: () => Promise.resolve({ risk: "none", hosts: [] }),
+    ipsecManagementCheck: () => Promise.resolve({ risk: "none", hosts: [] }),
   };
   return { ...actual, api: new Proxy(known, { get: (t, k: string) => t[k] ?? (() => Promise.reject(new Error("not mocked: " + k))) }) };
 });

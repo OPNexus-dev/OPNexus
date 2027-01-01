@@ -3,6 +3,8 @@
 The fake keeps the rules of ONE priority group in a list (sort_order = prio_group.sequence, sequences 100, 200, ...)
 and understands searchRule, moveRuleBefore, setRule (partial body, only ``sequence`` is read), addRule, delRule and apply.
 """
+import asyncio
+import contextvars
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -13,7 +15,7 @@ from sqlalchemy import select
 
 from app.database import SessionLocal
 from app.models.rule_order import RuleOrderChange
-from app.services import rule_order_service
+from app.services import rule_order_service, write_lock
 from tests import access
 
 
@@ -278,3 +280,27 @@ async def test_move_that_does_not_show_on_the_firewall_is_not_reported_as_succes
     assert r.status_code == 502 and r.json()["detail"]["code"] == "ORDER_MOVE_FAILED"
     async with SessionLocal() as db:
         assert (await db.scalars(select(RuleOrderChange))).one().status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_the_guard_is_asked_again_under_the_retaken_lock(client, respx_mock, monkeypatch):
+    """1.48 review E4: the intent commit of a move gives the lock up; what got in there is judged before anything moves."""
+    from app.services import rule_management_guard_service
+
+    fw = Fw(respx_mock)
+    host = await _host(client)
+    asked = []
+
+    async def check(db, h, rule_uuid, before_uuid, *, fresh=False):
+        asked.append(1)
+        later = len(asked) > 1
+        if not later:       # somebody else writes to a firewall meanwhile (alone, there is no second question)
+            await asyncio.get_running_loop().create_task(write_lock.record_write(), context=contextvars.Context())
+        return {"host_id": str(h.id), "host_name": h.name, "status": "ok", "risk": "blocks" if later else "none",
+                "findings": [{"who": "opnexus", "port": 443, "sure": True}] if later else []}
+
+    monkeypatch.setattr(rule_management_guard_service, "check_move", check)
+    r = await _move(client, host, "delta", "bravo")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "MANAGEMENT_PATH_AT_RISK", r.text
+    assert len(asked) == 2 and not fw.calls
+    assert (await client.get("/api/rule-order/open")).json() == []

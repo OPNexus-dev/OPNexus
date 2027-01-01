@@ -163,6 +163,10 @@ ROUTES: tuple[Route, ...] = tuple(
         # Asking needs accounts.deploy as well: a person who cannot run the action has no use for the ticket.
         _r("fw_accounts.secret_ticket", "POST", "/api/fw-accounts/{account_id}/secret-tickets", "fw_account", "secret_ticket", "accounts.deploy", "account_id",
            body={"action", "host_ids"}, extra_permission="hosts.accounts"),
+        # Guarded Change (Beta B5.2): one guarded change on one firewall - profile and change in the body, the firewall in the path
+        _r("guarded_change.start", "POST", "/api/guarded-change/hosts/{host_id}/operations", "guarded_change", "execute", "guarded_change.write", None, "host_id",
+           body={"profile_id", "level", "window_seconds", "change", "request_key", "source_rule_id",
+                 "source_rule_action", "comment"}),   # review B6R-14: a guarded rule deploy stays one; a basic start stays basic
     ]
 )
 # file:line and name of each handler (the def line, as of the code this register was written against; the test checks file and name)
@@ -230,6 +234,7 @@ _HANDLERS: dict[str, tuple[str, int, str]] = {
     "fw_accounts.otp_remove": ("routers/fw_accounts.py", 233, "remove_otp"),
     "fw_accounts.key_revoke": ("routers/fw_accounts.py", 261, "revoke_api_key"),
     "fw_accounts.secret_ticket": ("routers/fw_accounts.py", 279, "secret_ticket"),
+    "guarded_change.start": ("routers/guarded_change.py", 265, "start_operation"),
 }
 ROUTES = tuple(replace(r, source=f"{_HANDLERS[r.key][0]}:{_HANDLERS[r.key][1]} {_HANDLERS[r.key][2]}") for r in ROUTES)
 BY_KEY: dict[str, Route] = {r.key: r for r in ROUTES}
@@ -254,7 +259,9 @@ WAY_BACK: frozenset[tuple[str, str]] = frozenset(
        # 1.47 A-13: the decision after a wave. confirm keeps what an approved roll-out wrote, revert is the counter-change through the single path (all its protection rules hold),
        # cancel stops and never writes.
        ("POST", "/api/setting-rollouts/{job_id}/confirm"), ("POST", "/api/setting-rollouts/{job_id}/revert"), ("POST", "/api/setting-rollouts/{job_id}/cancel"),
-       ("POST", "/api/hosts/{host_id}/baseline/fix/{fix_id}/confirm")])        # 1.47 A-12: keeps what a fix wrote (like every other confirm)
+       ("POST", "/api/hosts/{host_id}/baseline/fix/{fix_id}/confirm"),        # 1.47 A-12: keeps what a fix wrote (like every other confirm)
+       # 1.48 A1: "take back now" of the pending bar only brings the automatic revert of an unconfirmed account or group change forward
+       ("POST", "/api/pending-confirmations/accounts/{kind}/{entity_id}/revert")])
 # Operations (updates, restarts, rollouts, maintenance plans, services, snapshots): their own narrow flows, not part of 1.43 (E1).
 OPERATIONAL: frozenset[tuple[str, str]] = frozenset([
     ("POST", "/api/acme/certificates/{request_id}/poll"),
@@ -271,6 +278,8 @@ OPERATIONAL: frozenset[tuple[str, str]] = frozenset([
     ("POST", "/api/hosts/{host_id}/services/{name}/stop"), ("POST", "/api/hosts/{host_id}/snapshots"),
     ("POST", "/api/hosts/{host_id}/network/batches/{batch_id}/apply"),      # 1.45 K2: only applies what a saved (approved) batch wrote
     ("DELETE", "/api/hosts/{host_id}/snapshots/{snapshot_uuid}"),
+    # 1.48 N2: ends the open connections of an address whose block is already rolled out (pf states only, no configuration).
+    ("POST", "/api/blocklist/end-connections"),
 ])
 # Central drafts and OPNexus's own records: nothing is written to a firewall.
 CENTRAL: frozenset[tuple[str, str]] = frozenset([
@@ -316,6 +325,9 @@ SECRET_STEP: frozenset[tuple[str, str]] = frozenset([
     ("POST", "/api/fw-accounts/{account_id}/password"), ("POST", "/api/fw-accounts/{account_id}/otp/new"),
     ("POST", "/api/fw-accounts/{account_id}/hosts/{host_id}/api-keys"),
 ])
+# 1.48: the bulk delete of rules is not an approvable call. Under the duty every rule that needs an approval is refused inside it
+# (``approval_gate.ensure_free_to_deploy``) and is deleted on its own through ``rules.delete``, which asks.
+REFUSES_UNDER_DUTY: frozenset[tuple[str, str]] = frozenset([("POST", "/api/rules/bulk/delete")])
 # The one exception of 1.43: the rule cleanup has its own five-minute preview, bound to the person, and a typed host name (E1).
 EXEMPT: frozenset[tuple[str, str]] = frozenset([("POST", "/api/hosts/{host_id}/rule-cleanup/{op_id}/deploy")])
 
@@ -352,6 +364,13 @@ NETWORK_KIND_AREA: dict[str, str] = {
     **dict.fromkeys(("tunable", "cron_job", "syslog_destination"), "system"),
 }
 NETWORK_KINDS = frozenset({"network", "network_batch"})
+# A Guarded Change start (``guarded_change.start``) changes what its body says: the area follows the ``type`` of the change (None = a filter rule),
+# a change set touches the areas of all its parts. The test compares the keys with what ``guarded_change.service.validate_change`` accepts.
+GUARDED_CHANGE_TYPE_AREA: dict[str | None, str] = {
+    **dict.fromkeys((None, "rule", "alias"), "policy"),
+    **dict.fromkeys(("route", "gateway", "interface_ip", "vip", "vlan_interface"), "network"),
+    "wireguard_peer": "vpn",
+}
 # The objects of a blueprint run (blueprint_service.OBJECT_KINDS) are not register routes but are rolled out by the same deploy services: each has
 # the area of the route that would roll it out. The test compares the keys with ``blueprint_service.OBJECT_KINDS``.
 BLUEPRINT_KIND_AREA: dict[str, str] = {
@@ -384,10 +403,28 @@ def _kind_area(kind: Any) -> str | None:
     return NETWORK_KIND_AREA.get(kind) if isinstance(kind, str) else None
 
 
+def _guarded_change_areas(payload: Any) -> frozenset:
+    body = _as_dict(payload)
+    change = _as_dict(body.get("change")) if body is not None else None
+    if change is None:
+        return frozenset({None})
+    parts = change.get("parts") if change.get("type") == "changeset" else [change]
+    if not isinstance(parts, (list, tuple)) or not parts:
+        return frozenset({None})
+    out = set()
+    for part in parts:
+        row = _as_dict(part)
+        kind = row.get("type") if row is not None else ""
+        out.add(GUARDED_CHANGE_TYPE_AREA.get(kind) if kind is None or isinstance(kind, str) else None)
+    return frozenset(out)
+
+
 def areas_of(route: Route, payload: Any = None) -> frozenset:
     """The areas a call touches: one for every route but a network batch, the areas of its rows for a batch. ``None`` in the set is the STRICTEST
     case (a kind no table knows, a body without a readable kind, a batch without rows): the duty then applies whichever areas are exempt.
     ``payload`` is the body (a dict or the request model)."""
+    if route.kind == "guarded_change":
+        return _guarded_change_areas(payload)
     if route.kind == "network":
         body = _as_dict(payload)
         return frozenset({_kind_area(body.get("kind")) if body is not None else None})
@@ -413,16 +450,31 @@ def area_of(route: Route, payload: Any = None) -> str | None:
 
 def available_areas() -> tuple[str, ...]:
     """The areas that have at least one route (or body kind) in this release, in catalogue order: what the settings page offers."""
-    used = {AREA_OF_KIND.get(r.kind) for r in ROUTES if r.kind not in NETWORK_KINDS}
+    used = {AREA_OF_KIND.get(r.kind) for r in ROUTES if r.kind not in NETWORK_KINDS and r.kind != "guarded_change"}
+    if any(r.kind == "guarded_change" for r in ROUTES):
+        used |= set(GUARDED_CHANGE_TYPE_AREA.values())
     if any(r.kind in NETWORK_KINDS for r in ROUTES):
         used |= set(NETWORK_KIND_AREA.values())
     return tuple(a for a in APPROVAL_AREAS if a in used)
 
 
-CLASSIFIED: frozenset[tuple[str, str]] = frozenset(BY_ROUTE) | WAY_BACK | OPERATIONAL | CENTRAL | EXEMPT | BLUEPRINT_RUN | JOB_RUN | SECRET_STEP
+# Guarded Change (beta): starting ONE operation is in the register above (guarded_change.start). A rollout (several firewalls one after the
+# other) cannot be one stored request: while the duty applies to one of its firewalls it is refused (can_request false) and the steps are
+# started one by one (approval_gate.require_free). abort/acknowledge/resolve and the alarm checks end or record an operation (the abort
+# is the way back and never blocked).
+GUARDED_CHANGE_BETA: frozenset[tuple[str, str]] = frozenset([
+    ("POST", "/api/guarded-change/rollouts"),
+    ("POST", "/api/guarded-change/operations/{op_id}/abort"), ("POST", "/api/guarded-change/operations/{op_id}/acknowledge"),
+    ("POST", "/api/guarded-change/operations/{op_id}/keep"),            # ends a change that was already approved at its start
+    ("POST", "/api/guarded-change/operations/{op_id}/resolve"),
+    ("POST", "/api/guarded-change/alerts/{alert_id}/acknowledge"), ("POST", "/api/guarded-change/alerts/{alert_id}/verify"),
+])
+
+CLASSIFIED: frozenset[tuple[str, str]] = frozenset(BY_ROUTE) | WAY_BACK | OPERATIONAL | CENTRAL | EXEMPT | BLUEPRINT_RUN | JOB_RUN | SECRET_STEP | REFUSES_UNDER_DUTY | GUARDED_CHANGE_BETA
 
 # Permissions of the route table that mean "changes a firewall" (or its rollout): every route holding one must be classified above.
-FIREWALL_WRITE_PERMISSIONS = frozenset({"policy.deploy", "vpn.deploy", "certificates.deploy", "policy.cleanup", "maintenance.execute", "hosts.operate", "ids.deploy", "accounts.deploy"})
+FIREWALL_WRITE_PERMISSIONS = frozenset({"policy.deploy", "vpn.deploy", "certificates.deploy", "policy.cleanup", "maintenance.execute", "hosts.operate", "ids.deploy", "accounts.deploy",
+                                        "guarded_change.operate"})
 
 
 def is_classified(method: str, path: str) -> bool:
@@ -462,6 +514,8 @@ def match(method: str, path: str) -> tuple[Route, dict[str, uuid.UUID]] | None:
                 return None
             return route, params
     return None
+
+
 
 
 # ── Object kinds ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -516,7 +570,7 @@ KINDS: dict[str, Kind] = {k.name: k for k in (
 )}
 # The kinds whose object is the firewall itself (no object id; the path names the firewall): a network change, a batch of them, a move of a rule,
 # the trigger of the config sync (1.45 K3), forgetting one Kea lease (1.46 K6).
-HOST_KINDS = frozenset({"network", "network_batch", "rule_order", "ha_sync", "dhcp_lease", "baseline_fix"})
+HOST_KINDS = frozenset({"network", "network_batch", "rule_order", "ha_sync", "dhcp_lease", "baseline_fix", "guarded_change"})
 # The kinds whose object is a fleet job (services/fleet_job_runner.py), and the prefix of the job kinds each one stands for.
 FLEET_JOB_KINDS = {"plugin_job": "plugin_", "setting_rollout": "setting_", "ids_rollout": "ids_"}
 # The actions whose path names a firewall next to the object (a remove of a deployment, the undo of an IDS/IPS roll-out): the call is bound to that firewall.
@@ -708,6 +762,10 @@ async def preview_of(route: Route, db: AsyncSession, obj, *, host: OpnsenseHost 
         from app.services import baseline_fix_service
         body = payload if isinstance(payload, dict) else payload.model_dump()
         return await baseline_fix_service.preview(db, obj, list(body.get("action_ids") or []))
+    if route.kind == "guarded_change":
+        from app.services.guarded_change import service as gc_service
+        body = payload if isinstance(payload, dict) else payload.model_dump()
+        return await gc_service.approval_preview(db, obj, body)
     return {"object": object_name(obj) if route.kind not in ("rule_order",) else None,
             "hosts": [h.name for h in await affected_hosts(route, db, obj, host=host, payload=payload)]}
 
@@ -841,6 +899,10 @@ def summary_of(route: Route, obj, host: OpnsenseHost | None = None, payload: Any
     if route.kind == "network_batch" and payload is not None:
         body = payload if isinstance(payload, dict) else payload.model_dump()
         params.update({"count": len(body.get("items") or []), "source": body.get("source") or "api", "label": (body.get("label") or "")[:120]})
+    if route.kind == "guarded_change" and payload is not None:
+        body = payload if isinstance(payload, dict) else payload.model_dump()
+        change = body.get("change") or {}
+        params.update({"object": change.get("type") or "rule", "change": change.get("op")})
     return {"code": f"approvals.summary.{route.key}", "params": params}
 
 

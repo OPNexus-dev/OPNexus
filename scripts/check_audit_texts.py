@@ -16,6 +16,7 @@ import json
 import pathlib
 import re
 import sys
+import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP = ROOT / "backend" / "app"
@@ -23,11 +24,12 @@ HELPERS = {"_audit", "audit", "_event", "audit_view", "audit_personal_view"}
 UUID = "00000000-0000-4000-8000-000000000000"
 
 # Words that appear as action="..." / status="..." elsewhere (log fields, argparse, wire payloads of the firewall) and are never shown as an audit entry.
-NOT_AUDIT_ACTIONS = {"", "/", ",", "Block", "alert", "store_true", "blocked", "invalid_after_variables", "missing_cert", "missing_variable", "not_applicable",
+NOT_AUDIT_ACTIONS = {"", "/", ",", "Block", "alert", "store_true", "blocked", "invalid_after_variables", "missing_cert", "missing_variable", "not_applicable", "variable_conflict",
                      "later", "retained", "link_renewed", "muted", "probe", "adopt", "rules_update", "add", "set", "del",
                      "failed", "ok", "no name", "submitted"}
 NOT_AUDIT_KINDS = set()
-NOT_AUDIT_STATUS = {"confirmed_permanent", "fail", "fehlt auf einem Knoten", "forbidden", "none", "resolved", "reverted_unhealthy", "uncertain"}
+NOT_AUDIT_STATUS = {"confirmed_permanent", "fail", "fehlt auf einem Knoten", "forbidden", "none", "resolved", "reverted_unhealthy", "uncertain",
+                    "split", "stopped"}      # the two: states of a Guarded Change rollout row, not results of an audit entry
 
 
 def flatten(node, prefix=""):
@@ -68,21 +70,25 @@ def literal_ids():
     return actions, statuses, kinds
 
 
-def dict_literal(tree, name):
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
-            return ast.literal_eval(node.value)
-    raise SystemExit(f"{name} not found in auth_middleware.py")
+def middleware_audit_event():
+    """``audit_event`` of auth_middleware itself (the function and the tables it reads are plain Python), so this check cannot drift from it."""
+    tree = ast.parse((APP / "auth_middleware.py").read_text(encoding="utf-8"))
+    names = {"_SECURITY_KINDS", "_COLLECTIONS", "_KINDS", "_REVERT_KINDS", "_UUID_SEGMENT", "_is_uuid", "_security_event", "audit_event"}
+    nodes = [n for n in tree.body
+             if (isinstance(n, ast.FunctionDef) and n.name in names)
+             or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in n.targets))]
+    space = {"re": re, "uuid": uuid}
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), "auth_middleware.py", "exec"), space)  # noqa: S102 - our own source file
+    missing = names - set(space)
+    if missing:
+        raise SystemExit(f"not found in auth_middleware.py: {', '.join(sorted(missing))}")
+    return space["audit_event"]
 
 
 def route_actions():
-    """(action, route) for every write route, the way auth_middleware.AuthMiddleware.dispatch derives it."""
-    source = (APP / "auth_middleware.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    kinds = dict_literal(tree, "kinds")
-    security = dict_literal(tree, "_SECURITY_KINDS")
-    collections = dict_literal(tree, "_COLLECTIONS")
-    result = {}
+    """(action, route) for every write route, the way auth_middleware.AuthMiddleware.dispatch derives it, and the kinds derived with them."""
+    audit_event = middleware_audit_event()
+    result, kinds = {}, {}
     for path in (APP / "routers").glob("*.py"):
         mod = ast.parse(path.read_text(encoding="utf-8"))
         prefixes = {}
@@ -102,40 +108,16 @@ def route_actions():
                 prefix = prefixes.get(dec.func.value.id, "")
                 full = (prefix if prefix.startswith("/api") else "/api" + prefix) + dec.args[0].value
                 method = dec.func.attr.upper()
-                parts = re.sub(r"\{[^}]*\}", UUID, full).strip("/").split("/")
-                if len(parts) < 2 or full.endswith(("/preview", "/carp-preview", "/revisions", "/import/plan", "/network/exists")) or full == "/api/settings/dashboard":
+                concrete = re.sub(r"\{[^}]*\}", UUID, full.replace("{kind}", "rule"))
+                if len(concrete.strip("/").split("/")) < 2 or full.endswith(("/preview", "/carp-preview", "/revisions", "/import/plan", "/network/exists", "/start-notes")) \
+                        or full == "/api/settings/dashboard":
                     continue
-                if parts[1] in security:
-                    ids = [p for p in parts[2:] if re.fullmatch(r"[0-9a-f-]{36}", p)]
-                    tail = parts[-1]
-                    if parts[1] == "auth":
-                        action = "/".join(parts[2:])
-                    elif method == "POST" and parts[1] == "approvals" and len(parts) == 2:
-                        action = "approval_requested"
-                    elif method == "DELETE":
-                        action = "delete"
-                    elif ids and tail != UUID:
-                        action = tail
-                    elif method in ("PUT", "PATCH"):
-                        action = "edit"
-                    elif not ids and tail not in collections and len(parts) > 2:
-                        action = tail
-                    else:
-                        action = "create"
-                    action = action[:40]
-                else:
-                    kind = kinds.get(parts[1])
-                    if not kind:
-                        continue
-                    if kind == "ids_profile" and len(parts) > 2 and parts[2] == "profiles":
-                        parts = parts[:2] + parts[3:]
-                    elif kind == "ids_profile" and len(parts) > 2 and parts[2] == "rollouts":
-                        kind, parts = "ids_rollout", parts[:2] + parts[3:]
-                    action = "delete" if method == "DELETE" else parts[-1] if len(parts) > 3 else "edit" if method in ("PUT", "PATCH") else "create"
-                    if action == UUID:
-                        continue                  # a path ending in an id has no action word of its own (the entry is a create/edit/delete of the object)
-                result.setdefault(action, f"{method} {full}")
-    return result
+                _, kind, event = audit_event(concrete, method)
+                if not kind:
+                    continue
+                result.setdefault(event["action"], f"{method} {full}")
+                kinds.setdefault(kind, f"{method} {full}")
+    return result, kinds
 
 
 def main():
@@ -159,7 +141,10 @@ def main():
         if re.fullmatch(r"[a-z0-9_]+\.(add|set|del)", action) and f"network.kinds.{action.rsplit('.', 1)[0]}" in en:
             continue
         problems.append(f"audit action '{action}' (written in {where}) has no text audit.action.{action}")
-    for action, route in sorted(route_actions().items()):
+    derived, derived_kinds = route_actions()
+    for kind, route in derived_kinds.items():
+        kinds.setdefault(kind, route)
+    for action, route in sorted(derived.items()):
         if action in NOT_AUDIT_ACTIONS or known("audit.action", action):
             continue
         problems.append(f"audit action '{action}' (derived from the route {route}) has no text audit.action.{action}")

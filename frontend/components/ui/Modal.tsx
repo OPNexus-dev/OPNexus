@@ -12,6 +12,8 @@ interface ModalProps {
   children: ReactNode;
   /** Wider dialog for lists and tables. */
   wide?: boolean;
+  /** Even wider (forms with a row of many fields, detail views with tables). */
+  extraWide?: boolean;
   /** Below 640 px the dialog sits at the bottom edge as a sheet (filters, short choices on a phone). */
   sheet?: boolean;
   /**
@@ -21,7 +23,7 @@ interface ModalProps {
   confirmDiscard?: boolean;
 }
 
-export function Modal({ title, onClose, children, wide = false, sheet = false, confirmDiscard = true }: ModalProps) {
+export function Modal({ title, onClose, children, wide = false, extraWide = false, sheet = false, confirmDiscard = true }: ModalProps) {
   const titleId = useId();
   const { t } = useLanguage();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -118,7 +120,7 @@ export function Modal({ title, onClose, children, wide = false, sheet = false, c
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`flex max-h-[90vh] outline-none w-full ${wide ? "max-w-2xl" : "max-w-lg"} flex-col border border-slate-200 bg-white p-5 shadow-xl sm:p-6 ${sheet ? "max-w-none rounded-t-2xl sm:max-w-lg sm:rounded-2xl" : "rounded-2xl"}`}
+        className={`flex max-h-[90vh] outline-none w-full ${extraWide ? "max-w-5xl" : wide ? "max-w-2xl" : "max-w-lg"} flex-col border border-slate-200 bg-white p-5 shadow-xl sm:p-6 ${sheet ? "max-w-none rounded-t-2xl sm:max-w-lg sm:rounded-2xl" : "rounded-2xl"}`}
       >
         <div className="mb-4 flex shrink-0 items-center justify-between">
           {/* First in the DOM (so it is not the last stop of the Tab cycle after Cancel/Save), shown at the right by `order`. */}

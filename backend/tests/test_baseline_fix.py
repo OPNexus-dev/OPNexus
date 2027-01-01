@@ -313,7 +313,8 @@ async def test_the_fix_is_audited_without_a_value(client, respx_mock):
     async with SessionLocal() as db:
         event = (await db.scalars(select(AuditEvent).where(AuditEvent.action == "baseline.fix"))).one()
     assert event.entity_id == body["fix_id"] and event.host_id == str(host_id) and event.status == "ok"
-    assert event.details["actions"] == [{"kind": "alias", "deployment_id": body["results"][0]["deployment_id"], "status": "pending", "written": True}]
+    assert event.details["actions"] == [{"kind": "alias", "deployment_id": body["results"][0]["deployment_id"], "status": "pending", "written": True,
+                                         "deployed_at": body["results"][0]["deployed_at"]}]
     assert TABLE["alias"][8] not in str(event.details) and "203.0.113" not in str(event.details)
 
 

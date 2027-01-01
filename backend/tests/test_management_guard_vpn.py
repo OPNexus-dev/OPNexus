@@ -1,18 +1,22 @@
 """R12 G10: a VPN has no way back, so a change to a tunnel that carries the management traffic (a management source lies on
 the far side of it) or whose answer cannot be told is refused until acknowledged."""
+import ipaddress
 import uuid
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from sqlalchemy import select
 
 from app.database import SessionLocal
 from app.models.ipsec_tunnel_deployment import IpsecTunnelDeployment
-from app.services import opnsense_client, vpn_management_guard
+from app.services import deploy_flow, opnsense_client, vpn_management_guard
 from app.services.rule_analysis import context as ctx_mod
 from tests.test_ipsec import _tunnel_payload as _ipsec
 from tests.test_openvpn import _instance_payload as _ovpn
 from tests.test_rule_analysis_api import FW, _mock_fw
 from tests.test_rules import _create_host
+from tests.test_vpn_deploy_durability import KINDS, _patch_writes
 from tests.test_wireguard import _tunnel_payload as _wg
 
 ADMIN_PC = "10.20.30.50"
@@ -189,3 +193,44 @@ async def test_wireguard_and_openvpn_ask_the_same_question(client, respx_mock, m
     assert (await client.get(f"/api/openvpn/instances/{ov.json()['id']}/management-check")).json()["risk"] == "blocks"
     harmless = await client.post("/api/openvpn/instances", json=_ovpn([host["id"]], description="other", server_network="10.8.0.0/24"))
     assert (await client.get(f"/api/openvpn/instances/{harmless.json()['id']}/management-check")).json()["risk"] == "none"
+
+
+# ── the question is asked again under the retaken lock (1.48 review, E4 for VPNs) ──
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", list(KINDS))
+@pytest.mark.parametrize("firewalls", [1, 2])
+async def test_the_answer_that_changed_before_the_first_write_stops_the_deploy(client, respx_mock, monkeypatch, name, firewalls):
+    """The request's check says "no"; before the deploy writes (its intent commit gave the lock up) the answer has changed.
+    One firewall: refused, nothing written, no row left. Two: the first has it, the second says why it has not."""
+    kind = KINDS[name]
+    respx_mock.get(url__regex=r".*/get_vip_status").mock(return_value=httpx.Response(200, json={"rows": []}))
+    hosts = [await _create_host(client, f"fw-{n}", f"https://vpn{n}.test") for n in range(firewalls)]
+    made = await client.post(kind.api, json=kind.payload([h["id"] for h in hosts]))
+    assert made.status_code == 201, made.text
+    async with SessionLocal() as db:
+        far = vpn_management_guard.far_side_networks(name, await db.get(kind.model, uuid.UUID(made.json()["id"])))
+    inside = str(ipaddress.ip_network(far[0], strict=False).network_address)
+    mocks = _patch_writes(monkeypatch, kind, cancel_at_later_call=False)
+    for attr in ("ensure_ipsec_enabled", "ensure_wireguard_enabled", "reconfigure_ipsec", "reconfigure_openvpn", "reconfigure_wireguard"):
+        monkeypatch.setattr(opnsense_client, attr, AsyncMock(return_value={}))
+    monkeypatch.setattr(opnsense_client, "search_openvpn_instances", AsyncMock(return_value={"rows": []}))
+    asked = []
+
+    async def seen_from(host):
+        asked.append(host.name)
+        # the request's own check (once per firewall) and the check before every write but the last firewall's: not in the tunnel
+        return "203.0.113.200" if len(asked) <= 2 * firewalls - 1 else inside
+    monkeypatch.setattr(opnsense_client, "own_source_address", seen_from)
+
+    answer = await client.post(f"{kind.api}/{made.json()['id']}/deploy", json={"preview_token": await _token(client, kind.api[5:], made.json())})
+    async with SessionLocal() as db:
+        rows = (await db.scalars(select(kind.deployment_model))).all()
+    written = mocks[kind.create_calls[0][0]].await_count
+    if firewalls == 1:
+        assert answer.status_code == 409 and answer.json()["detail"]["code"] == "MANAGEMENT_PATH_AT_RISK", answer.text
+        assert written == 0 and rows == []
+    else:
+        assert answer.status_code == 200, answer.text
+        assert written == 1 and sorted(r.status for r in rows) == ["error", "success"]
+        assert next(r for r in rows if r.status == "error").message == deploy_flow.REFUSED_LATE

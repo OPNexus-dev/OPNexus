@@ -21,9 +21,13 @@ from app.models.host import OpnsenseHost
 from app.models.port_forward import PortForwardRule
 from app.models.port_forward_deployment import PortForwardDeployment
 from app.services.audit_service import tracked_rollback
-from app.services import opnsense_client, variables_service
-from app.services.deploy_flow import push_to_host, reassert_push
+from app.services import opnsense_client, sync_link, variables_service
+from app.services.deploy_flow import HostPush, push_hosts, reassert_push
 from app.services.opnsense_client import OpnsenseAmbiguousError, OpnsenseAPIError
+
+
+async def _no_prepare() -> None:
+    return None
 
 
 def _now() -> datetime:
@@ -51,7 +55,17 @@ def _base_payload(rule: PortForwardRule) -> dict:
     }
 
 
+RELINK_NOTE = "Die HA-Synchronisation hatte die Regel ersetzt; OPNexus hat die Kopie von {source} verknüpft und aktualisiert."
+
+
 async def _deploy_to_host(db: AsyncSession, rule: PortForwardRule, host: OpnsenseHost) -> PortForwardDeployment:
+    planned = await _plan_host(db, rule, host)
+    return await planned.push(db) if isinstance(planned, HostPush) else planned
+
+
+async def _plan_host(db: AsyncSession, rule: PortForwardRule, host: OpnsenseHost) -> PortForwardDeployment | HostPush:
+    """What has to happen on this firewall: the finished deployment when nothing is to be written, else the write and apply.
+    Reads only (the HA sync re-link moves the row to the copy's UUID, before anything is written)."""
     payload = _build_payload(rule, host)
     existing = await db.scalar(
         select(PortForwardDeployment).where(
@@ -69,10 +83,14 @@ async def _deploy_to_host(db: AsyncSession, rule: PortForwardRule, host: Opnsens
     if existing and existing.status in ("pending", "revert_failed"):
         return existing
 
-    prior_uuid = existing.opnsense_port_forward_uuid if existing else None
-    prior_live_payload = existing.last_payload if existing else None
+    resolved = await sync_link.resolve_uuid(db, sync_link.PORT_FORWARD, rule.id, host, existing.opnsense_port_forward_uuid if existing else None)
+    if resolved.relinked_from:
+        existing = await sync_link.relink(db, sync_link.PORT_FORWARD, rule, host, existing, resolved)
+    prior_uuid = resolved.uuid
+    # A rule that is no longer on the node is created again; what the revert then restores is "no rule", not the old content.
+    prior_live_payload = existing.last_payload if existing and not resolved.gone else None
 
-    async def write(uuid_):
+    async def write(uuid_, _wire):
         if uuid_:
             await opnsense_client.set_port_forward_rule(host, uuid_, payload)
             return uuid_
@@ -82,13 +100,14 @@ async def _deploy_to_host(db: AsyncSession, rule: PortForwardRule, host: Opnsens
             raise OpnsenseAmbiguousError("Firewall hat keine Regel-UUID zurückgegeben; Stand manuell prüfen")
         return new_uuid
 
-    deployment = await push_to_host(
-        db, existing=existing, uuid_attr="opnsense_port_forward_uuid",
-        make=lambda **fields: PortForwardDeployment(port_forward_id=rule.id, host_id=host.id, **fields),
+    rule_id, host_id = rule.id, host.id
+    return HostPush(
+        host=host, existing=existing, uuid_attr="opnsense_port_forward_uuid",
+        make=lambda **fields: PortForwardDeployment(port_forward_id=rule_id, host_id=host_id, **fields),
         prior_uuid=prior_uuid, prior_live_payload=prior_live_payload, payload=payload,
-        write=write, apply=lambda: opnsense_client.apply_port_forward(host),
+        prepare=_no_prepare, write=write, apply=lambda: opnsense_client.apply_port_forward(host),
+        note=RELINK_NOTE.format(source=resolved.relinked_from) if resolved.relinked_from else None,
     )
-    return deployment
 
 
 
@@ -109,18 +128,24 @@ async def deploy_port_forward(db: AsyncSession, rule: PortForwardRule, hosts: li
     hosts = variables_service.applicable_hosts(_build_payload, rule, hosts)  # hosts without the interface role take no part
     await ensure_no_maintenance(db, hosts)
     variables_service.ensure_resolvable(_build_payload, rule, hosts)  # before anything is written
-    deployments = [await _deploy_to_host(db, rule, host) for host in hosts]
-    await db.flush()
-    for host, deployment in zip(hosts, deployments):
-        if deployment.status != "pending":
-            continue
-        try:
-            await reassert_after_managed_change(db, host, {_build_payload(rule, host)["interface"]})
-        except OpnsenseAPIError as exc:
-            deployment.status = "error"
-            deployment.message = f"Port Forward wurde übernommen, Hierarchie-Reihenfolge aber nicht bestätigt: {exc}"
-            # The change is live: keep the revert deadline so an unconfirmed result is still undone.
-    await db.commit()
+    async def prefetch(host):
+        if host.cluster_name:                              # the plan reads the list of a cluster node (re-link)
+            await opnsense_client.search_port_forward_rules(host)
+
+    async with push_hosts(db, hosts, lambda host: _plan_host(db, rule, host), prefetch) as deployments:
+        await db.flush()
+        by_host = {host.id: host for host in hosts}
+        for deployment in deployments:
+            host = by_host[deployment.host_id]
+            if deployment.status != "pending":
+                continue
+            try:
+                await reassert_after_managed_change(db, host, {_build_payload(rule, host)["interface"]})
+            except OpnsenseAPIError as exc:
+                deployment.status = "error"
+                deployment.message = f"Port Forward wurde übernommen, Hierarchie-Reihenfolge aber nicht bestätigt: {exc}"
+                # The change is live: keep the revert deadline so an unconfirmed result is still undone.
+        await db.commit()
     return deployments
 
 
@@ -148,7 +173,8 @@ async def sweep_expired_port_forward_deployments(db: AsyncSession) -> list[PortF
             PortForwardDeployment.status.in_(("pending", "error")), PortForwardDeployment.revert_deadline <= _now()
         )
     )
-    expired = list(result.scalars().all())
+    from app.services.host_maintenance_service import without_held
+    expired = await without_held(db, list(result.scalars().all()))
     touched: list[PortForwardDeployment] = []
 
     for deployment in expired:
@@ -169,8 +195,10 @@ async def undeploy_port_forward(db: AsyncSession, rule: PortForwardRule) -> None
         host = await db.get(OpnsenseHost, deployment.host_id)
         if host and deployment.opnsense_port_forward_uuid:
             try:
-                await opnsense_client.del_port_forward_rule(host, deployment.opnsense_port_forward_uuid)
-                await opnsense_client.apply_port_forward(host)
+                uuid_ = (await sync_link.follow(db, sync_link.PORT_FORWARD, deployment, host)).uuid
+                if uuid_:
+                    await opnsense_client.del_port_forward_rule(host, uuid_)
+                    await opnsense_client.apply_port_forward(host)
             except OpnsenseAPIError as exc:
                 deployment.status = "error"
                 deployment.message = str(exc)
@@ -190,14 +218,20 @@ async def revert_deployment(db: AsyncSession, deployment: PortForwardDeployment)
         await db.delete(deployment)
         return True
     try:
+        resolved = await sync_link.follow(db, sync_link.PORT_FORWARD, deployment, host)
+        uuid_ = resolved.uuid
         if deployment.previous_payload is None:
-            if deployment.opnsense_port_forward_uuid:
-                await opnsense_client.del_port_forward_rule(host, deployment.opnsense_port_forward_uuid)
+            if uuid_:
+                await opnsense_client.del_port_forward_rule(host, uuid_)
                 await opnsense_client.apply_port_forward(host)
             await db.delete(deployment)
         else:
-            await opnsense_client.set_port_forward_rule(host, deployment.opnsense_port_forward_uuid, deployment.previous_payload)
-            await opnsense_client.apply_port_forward(host)
+            # A rule that is gone from the node by itself has nothing to restore the old content on; a later deploy creates it again.
+            if resolved.gone:
+                deployment.opnsense_port_forward_uuid = None
+            else:
+                await opnsense_client.set_port_forward_rule(host, uuid_, deployment.previous_payload)
+                await opnsense_client.apply_port_forward(host)
             deployment.last_payload = deployment.previous_payload
             deployment.status = "reverted"
             deployment.message = None

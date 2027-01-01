@@ -37,6 +37,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Tags,
+  Ban,
   Tag,
   Users,
   Waypoints,
@@ -57,7 +58,8 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { forgetPermissions, usePermissions } from "@/lib/usePermissions";
 import { useApprovalNav } from "@/lib/approvalNav";
 import { useBlueprintNav } from "@/lib/blueprintNav";
-import { Menu } from "lucide-react";
+import { useGuardedChangeNav } from "@/lib/guardedChangeNav";
+import { Lock, Menu } from "lucide-react";
 import { NavDrawer } from "@/components/NavDrawer";
 import { IconButton } from "@/components/ui/IconButton";
 import { badgeToneClasses } from "@/components/ui/Badge";
@@ -68,7 +70,15 @@ import { OPEN_COMMAND_PALETTE_EVENT } from "@/lib/events";
 import { useLanguage } from "@/components/LanguageProvider";
 import { PresentationToggle } from "@/components/Presentation";
 
-export type NavItem = { href: string; label: string; icon: typeof Network; keywords?: string[]; /** Reachable by search and from the settings page, but not listed in the menus (docs/DESIGN-UI-2026-11.md E5). */ hideInNav?: boolean };
+export type NavItem = {
+  href: string; label: string; icon: typeof Network; keywords?: string[];
+  /** Reachable by search and as a link on its area's pages, but not listed in the menus (docs/DESIGN-UI-2026-11.md E5). */
+  hideInNav?: boolean;
+  /** Addresses outside `href` that belong to this entry (the other pages of its area): the entry is the current one there too. */
+  owns?: string[];
+  /** The name in the menus when it differs from the name of the page behind `href` ("Routing" leads to "Gateways"). */
+  labelKey?: string;
+};
 export type NavGroup = { key: string; label: string; icon: typeof Network; items: NavItem[] };
 
 // keywords catch searches that use a different word than the page's own
@@ -79,12 +89,24 @@ export type NavGroup = { key: string; label: string; icon: typeof Network; items
 export const navGroups: NavGroup[] = [
   {
     key: "overview",
-    label: "Übersicht",
+    label: "Flotte",
     icon: Network,
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, keywords: ["Startseite", "Home", "Offene Aktionen", "Sicherheitswarnungen", "Fleet-Status"] },
-      { href: "/hosts", label: "Hosts", icon: Network, keywords: ["Firewalls", "OPNsense-Instanzen"] },
+      { href: "/hosts", label: "Firewalls", icon: Network, keywords: ["Firewalls", "Hosts", "OPNsense-Instanzen"] },
       { href: "/cluster", label: "Cluster", icon: Layers, keywords: ["CARP", "Hochverfügbarkeit", "Failover", "HA", "Master", "Backup"] },
+      {
+        href: "/updates",
+        label: "Updates", owns: ["/rollouts"],
+        icon: RefreshCw,
+        keywords: ["Firmware", "OPNsense-Updates", "Pakete", "Wartung", "Neustart erforderlich", "Versionen"],
+      },
+      {
+        href: "/rollouts",
+        label: "Rollouts", hideInNav: true,
+        icon: Waves,
+        keywords: ["Update-Ringe", "Canary", "Wellen", "Rollout", "Wartungsfenster", "Firmware-Rollout", "Pilot", "Health-Gate", "Ringe"],
+      },
     ],
   },
   {
@@ -93,12 +115,14 @@ export const navGroups: NavGroup[] = [
     icon: Shield,
     items: [
       { href: "/rules", label: "Regeln", icon: Shield, keywords: ["Firewall-Regeln", "Filter"] },
-      { href: "/analysis", label: "Regel-Analyse", icon: ScanSearch, keywords: ["Welche Regel", "Welche Regel trifft", "Pfad", "Simulation", "Firewall-Regel prüfen", "Paket-Test", "Rule match", "Which rule", "Rule analysis", "Packet path", "Trace", "Bereinigung", "ungenutzte Regeln", "verdeckte Regeln", "doppelte Regeln", "Shadow", "Regelverlauf", "Cleanup", "Unused rules", "Shadowed rules", "Duplicate rules", "Rule history"] },
-      { href: "/policy-hierarchy", label: "Policy-Hierarchie", icon: GitBranch, keywords: ["Pre-Rules", "Post-Rules", "Vererbung", "Inheritance", "Hierarchische Policies"] },
-      { href: "/groups", label: "Gruppen", icon: FolderTree, keywords: ["Gerätegruppen", "Device Groups"] },
-      { href: "/aliases", label: "Aliase", icon: Tags, keywords: ["Netzwerk-Objekte", "Netzwerkgruppen"] },
-      { href: "/categories", label: "Kategorien", icon: Tag, keywords: ["Categories", "Kategorie", "Regel-Kategorien", "Labels", "Etiketten", "Farbe"] },
       { href: "/nat", label: "NAT", icon: ArrowLeftRight, keywords: ["Port Forward", "Portweiterleitung", "1:1 NAT", "Outbound NAT", "NPTv6", "NPT", "IPv6 prefix translation", "Prefix-Übersetzung", "Masquerade"] },
+      { href: "/aliases", label: "Aliase", icon: Tags, keywords: ["Netzwerk-Objekte", "Netzwerkgruppen"] },
+      { href: "/groups", label: "Gruppen", owns: ["/policy-hierarchy", "/categories"], icon: FolderTree, keywords: ["Gerätegruppen", "Device Groups"] },
+      { href: "/policy-hierarchy", label: "Policy-Hierarchie", hideInNav: true, icon: GitBranch, keywords: ["Pre-Rules", "Post-Rules", "Vererbung", "Inheritance", "Hierarchische Policies"] },
+      { href: "/categories", label: "Kategorien", hideInNav: true, icon: Tag, keywords: ["Categories", "Kategorie", "Regel-Kategorien", "Labels", "Etiketten", "Farbe"] },
+      { href: "/blocklist", label: "Sperrliste", icon: Ban, keywords: ["Sperren", "IP sperren", "Adresse sperren", "Block list", "Block IP", "Angreifer", "Notfall"] },
+      { href: "/ids", label: "IDS/IPS", icon: ScanSearch, keywords: ["IDS", "IPS", "Suricata", "Einbruchserkennung", "Einbruchsschutz", "Intrusion detection", "Intrusion prevention", "Profil", "Profile", "Regelsätze", "Rule sets", "Signatur", "Signature"] },
+      { href: "/analysis", label: "Analyse", icon: ScanSearch, keywords: ["Welche Regel", "Welche Regel trifft", "Pfad", "Simulation", "Firewall-Regel prüfen", "Paket-Test", "Rule match", "Which rule", "Rule analysis", "Packet path", "Trace", "Bereinigung", "ungenutzte Regeln", "verdeckte Regeln", "doppelte Regeln", "Shadow", "Regelverlauf", "Cleanup", "Unused rules", "Shadowed rules", "Duplicate rules", "Rule history"] },
     ],
   },
   {
@@ -106,13 +130,13 @@ export const navGroups: NavGroup[] = [
     label: "Netzwerk",
     icon: Cable,
     items: [
-      { href: "/network/interfaces", label: "Schnittstellen", icon: Cable, keywords: ["Interfaces", "IP-Adressen", "WAN", "LAN", "Zuweisung"] },
-      { href: "/network/vlans", label: "VLANs", icon: Layers, keywords: ["VLAN-Tag", "802.1q"] },
+      { href: "/network/interfaces", label: "Schnittstellen", owns: ["/network/vlans", "/network/devices"], icon: Cable, keywords: ["Interfaces", "IP-Adressen", "WAN", "LAN", "Zuweisung"] },
+      { href: "/network/vlans", label: "VLANs", hideInNav: true, icon: Layers, keywords: ["VLAN-Tag", "802.1q"] },
+      { href: "/network/devices", label: "Geräte", hideInNav: true, icon: Boxes, keywords: ["LAGG", "Link Aggregation", "Bridge", "Brücke", "Loopback", "GRE", "Tunnel"] },
       { href: "/network/vips", label: "Virtuelle IPs", icon: Tags, keywords: ["CARP-VIP", "IP-Alias", "VHID"] },
-      { href: "/network/gateways", label: "Gateways", icon: Router, keywords: ["Standard-Gateway", "Uplink"] },
-      { href: "/network/routes", label: "Routen", icon: Route, keywords: ["Routing", "Statische Routen"] },
+      { href: "/network/gateways", label: "Routing", owns: ["/network/routes"], labelKey: "nav.items.routing", icon: Router, keywords: ["Standard-Gateway", "Uplink"] },
+      { href: "/network/routes", label: "Routen", hideInNav: true, icon: Route, keywords: ["Routing", "Statische Routen"] },
       { href: "/network/dns", label: "DNS", icon: Globe, keywords: ["Unbound", "Host-Override", "Hostnamen"] },
-      // The sub-pages of DNS and DHCP (1.47, A-16): not in the menus (the page shows them as links), but found by the search with their own words.
       { href: "/network/dns/forwards", label: "DNS › Weiterleitungen", icon: Globe, hideInNav: true, keywords: ["Weiterleitung", "Weiterleitungen", "Forwarding", "Forwarder", "DNS over TLS", "DoT", "Domain-Weiterleitung", "Domain override"] },
       { href: "/network/dns/access", label: "DNS › Zugriff und Blocklisten", icon: Globe, hideInNav: true, keywords: ["Zugriffsliste", "Access list", "ACL", "Blockliste", "Blocklist", "DNSBL", "Werbeblocker", "Ad blocking"] },
       { href: "/network/dns/settings", label: "DNS › Einstellungen", icon: Globe, hideInNav: true, keywords: ["DNSSEC", "DNS64", "Rebind-Schutz", "Rebind protection", "dnsmasq", "Wer nutzt diese Firewall als DNS", "Who uses this firewall as DNS", "Kernauslastung"] },
@@ -123,22 +147,7 @@ export const navGroups: NavGroup[] = [
       { href: "/network/dhcp/service", label: "DHCP › Dienst", icon: Server, hideInNav: true, keywords: ["Relay", "DHCP-Relay", "Optionen", "Options", "PXE", "Netzwerk-Boot", "TFTP", "Control Agent", "DDNS", "Router Advertisement", "Lease-Zeit"] },
       { href: "/network/dhcp/ha", label: "DHCP › Hochverfügbarkeit", icon: Server, hideInNav: true, keywords: ["Hochverfügbarkeit", "High availability", "HA", "Kea-HA", "Failover", "Peer", "Partner", "Split-Brain"] },
       { href: "/addresses", label: "Adressen", icon: Network, keywords: ["IP-Adresse", "MAC-Adresse", "Wer hat die Adresse", "IPAM", "Adressübersicht", "Address overview", "Free address", "Freie Adresse", "Konflikt", "Lease suchen"] },
-      { href: "/network/devices", label: "Geräte", icon: Boxes, keywords: ["LAGG", "Link Aggregation", "Bridge", "Brücke", "Loopback", "GRE", "Tunnel"] },
       { href: "/network/compare", label: "Abgleich", icon: GitCompare, keywords: ["Vergleich", "Cluster", "HA", "Abweichung", "Drift", "Unterschiede"] },
-    ],
-  },
-  {
-    key: "hostsystem",
-    label: "Host-System",
-    icon: HardDrive,
-    items: [
-      { href: "/hostsystem/fleet", label: "Flotte", icon: LayoutGrid, keywords: ["Flottenmatrix", "Fleet settings", "Einstellungen vergleichen", "Abweichung", "Zeitzone", "NTP", "Hostname", "Benutzer", "Gruppen", "Kategorien", "Matrix"] },
-      { href: "/accounts", label: "Firewall-Konten", icon: UserCog, keywords: ["Benutzer", "Gruppen", "Rechte", "API-Schlüssel", "SSH", "SSH-Schlüssel", "2FA", "OTP", "Zweiter Faktor", "root-Passwort", "Offboarding", "Firewall accounts", "Users", "Groups", "Privileges", "API keys", "Second factor", "Passwort", "Konto", "Abgleich", "Übernehmen"] },
-      { href: "/hostsystem/tunables", label: "Tunables", icon: Sliders, keywords: ["sysctl", "Kernel", "kTLS", "Systemparameter"] },
-      { href: "/hostsystem/cron", label: "Cron", icon: Clock, keywords: ["Zeitplan", "Aufgaben", "Jobs", "geplante Aufgaben"] },
-      { href: "/hostsystem/syslog", label: "Syslog", icon: ScrollText, keywords: ["Remote-Logging", "Log-Ziel", "Logserver"] },
-      { href: "/hostsystem/snapshots", label: "Snapshots", icon: Camera, keywords: ["ZFS", "Boot-Umgebung", "Sicherung vor Änderung"] },
-      { href: "/hostsystem/diagnostics", label: "Diagnose", icon: Activity, keywords: ["Ping", "Traceroute", "Port prüfen", "Portprobe", "DNS-Abfrage", "Erreichbarkeit", "Fehlersuche"] },
     ],
   },
   {
@@ -146,27 +155,35 @@ export const navGroups: NavGroup[] = [
     label: "VPN",
     icon: KeyRound,
     items: [
-      { href: "/ipsec", label: "IPsec-VPN", icon: KeyRound, keywords: ["Site-to-Site", "PSK", "Pre-Shared Key", "Tunnel"] },
+      { href: "/vpn/overview", label: "Übersicht", icon: Network, keywords: ["VPN-Übersicht", "Karte", "Topologie", "Diagramm", "Gegenstelle", "Tunnelübersicht", "Sternnetz", "VPN overview", "Map", "Topology", "Diagram", "Counterpart", "Remote site", "Management-Tunnel"] },
+      { href: "/ipsec", label: "IPsec", icon: KeyRound, keywords: ["Site-to-Site", "PSK", "Pre-Shared Key", "Tunnel"] },
       { href: "/openvpn", label: "OpenVPN", icon: Cable, keywords: ["Server", "Client", "TLS-Auth", "TLS-Crypt"] },
       { href: "/wireguard", label: "WireGuard", icon: Waypoints, keywords: ["Peer", "Tunnel", "Endpoint"] },
-      { href: "/vpn/overview", label: "Übersicht", icon: Network, keywords: ["VPN-Übersicht", "Karte", "Topologie", "Diagramm", "Gegenstelle", "Tunnelübersicht", "Sternnetz", "VPN overview", "Map", "Topology", "Diagram", "Counterpart", "Remote site", "Management-Tunnel"] },
+      { href: "/certificates", label: "Zertifikate", icon: ShieldCheck, keywords: ["TLS", "SSL", "Let's Encrypt", "ACME", "Trust-Store", "CA"] },
     ],
   },
   {
-    key: "certificates",
-    label: "Zertifikate",
-    icon: ShieldCheck,
-    items: [{ href: "/certificates", label: "Zertifikate", icon: ShieldCheck, keywords: ["TLS", "SSL", "Let's Encrypt", "ACME", "Trust-Store", "CA"] }],
+    key: "hostsystem",
+    label: "Firewall-System",
+    icon: HardDrive,
+    items: [
+      { href: "/hostsystem/fleet", label: "Grundeinstellungen", owns: ["/hostsystem/tunables", "/hostsystem/cron", "/hostsystem/syslog", "/hostsystem/rollouts"], icon: LayoutGrid, keywords: ["Flottenmatrix", "Fleet settings", "Einstellungen vergleichen", "Abweichung", "Zeitzone", "NTP", "Hostname", "Benutzer", "Gruppen", "Kategorien", "Matrix"] },
+      { href: "/hostsystem/tunables", label: "Tunables", hideInNav: true, icon: Sliders, keywords: ["sysctl", "Kernel", "kTLS", "Systemparameter"] },
+      { href: "/hostsystem/cron", label: "Cron", hideInNav: true, icon: Clock, keywords: ["Zeitplan", "Aufgaben", "Jobs", "geplante Aufgaben"] },
+      { href: "/hostsystem/syslog", label: "Syslog", hideInNav: true, icon: ScrollText, keywords: ["Remote-Logging", "Log-Ziel", "Logserver"] },
+      { href: "/accounts", label: "Konten", icon: UserCog, keywords: ["Benutzer", "Gruppen", "Rechte", "API-Schlüssel", "SSH", "SSH-Schlüssel", "2FA", "OTP", "Zweiter Faktor", "root-Passwort", "Offboarding", "Firewall accounts", "Users", "Groups", "Privileges", "API keys", "Second factor", "Passwort", "Konto", "Abgleich", "Übernehmen"] },
+      { href: "/plugins", label: "Plugins", icon: Puzzle, keywords: ["Plugin", "Plugins", "Pakete", "Packages", "Plugin-Inventar", "Plugin inventory", "Installieren", "Install", "Sperren", "Lock", "HA-Vergleich", "Partner"] },
+      { href: "/hostsystem/snapshots", label: "Snapshots", icon: Camera, keywords: ["ZFS", "Boot-Umgebung", "Sicherung vor Änderung"] },
+      { href: "/hostsystem/diagnostics", label: "Diagnose", icon: Activity, keywords: ["Ping", "Traceroute", "Port prüfen", "Portprobe", "DNS-Abfrage", "Erreichbarkeit", "Fehlersuche"] },
+    ],
   },
   {
     key: "monitoring",
-    label: "Monitoring",
+    label: "Überwachung",
     icon: ScrollText,
     items: [
       { href: "/logs", label: "Logs", icon: ScrollText, keywords: ["Firewall-Logs", "Geblockt", "Blocked", "Top Ports"] },
       { href: "/security", label: "Sicherheitslage", icon: ShieldAlert, keywords: ["Compliance", "Härtung", "Score", "Regel-Hygiene", "Any-Any", "SSH", "Sicherheit", "Prüfung"] },
-      { href: "/plugins", label: "Plugins", icon: Puzzle, keywords: ["Plugin", "Plugins", "Pakete", "Packages", "Plugin-Inventar", "Plugin inventory", "Installieren", "Install", "Sperren", "Lock", "HA-Vergleich", "Partner"] },
-      { href: "/ids", label: "IDS/IPS", icon: ScanSearch, keywords: ["IDS", "IPS", "Suricata", "Einbruchserkennung", "Einbruchsschutz", "Intrusion detection", "Intrusion prevention", "Profil", "Profile", "Regelsätze", "Rule sets", "Signatur", "Signature"] },
       { href: "/baselines", label: "Basislinien", icon: FileCheck, keywords: ["Baseline", "Baselines", "Abweichung", "Drift", "Soll-Stand", "Sollzustand", "Konfiguration vergleichen", "Configuration drift", "Deviation", "Reference state", "Nachtlauf"] },
       { href: "/reports", label: "Berichte", icon: CalendarClock, keywords: ["Bericht", "Berichte", "Report", "Reports", "Zeitplan", "Schedule", "Scheduled report", "E-Mail-Bericht", "Versand", "PDF", "Drucken", "Print", "CSV", "Rezertifizierung", "Recertification", "Compliance-Bericht"] },
       { href: "/reports/recertification", label: "Berichte › Rezertifizierung", icon: CalendarClock, hideInNav: true, keywords: ["Rezertifizierung", "Recertification", "Regelprüfung", "Rule review", "Überfällig", "Overdue", "Druckansicht", "Print view", "PDF"] },
@@ -176,21 +193,9 @@ export const navGroups: NavGroup[] = [
   },
   {
     key: "system",
-    label: "System",
+    label: "Verwaltung",
     icon: Settings,
     items: [
-      {
-        href: "/updates",
-        label: "Update Center",
-        icon: RefreshCw,
-        keywords: ["Firmware", "OPNsense-Updates", "Pakete", "Wartung", "Neustart erforderlich", "Versionen"],
-      },
-      {
-        href: "/rollouts",
-        label: "Rollouts",
-        icon: Waves,
-        keywords: ["Update-Ringe", "Canary", "Wellen", "Rollout", "Wartungsfenster", "Firmware-Rollout", "Pilot", "Health-Gate", "Ringe"],
-      },
       {
         href: "/settings",
         label: "Einstellungen",
@@ -215,9 +220,15 @@ export const navGroups: NavGroup[] = [
       },
       {
         href: "/users",
-        label: "Benutzer",
+        label: "Benutzer & Rollen",
         icon: Users,
         keywords: ["User", "Accounts", "Rollen", "Rechte", "Read-Only", "Nur-Lesen", "Admin-Rolle", "Passwort zurücksetzen"],
+      },
+      {
+        href: "/tokens",
+        label: "API-Tokens",
+        icon: KeyRound,
+        keywords: ["API", "Token", "Bearer", "Prometheus", "Metriken", "Automatisierung", "CI", "Skript", "MCP", "Schlüssel"],
       },
       {
         href: "/overlay",
@@ -232,12 +243,6 @@ export const navGroups: NavGroup[] = [
         keywords: ["YAML", "GitOps", "Git", "Export", "Import", "IaC", "Infrastructure as Code", "CI", "Sicherung", "Wiederherstellung", "Configuration as code", "apply", "dry-run", "Prune"],
       },
       {
-        href: "/tokens",
-        label: "API-Tokens",
-        icon: KeyRound,
-        keywords: ["API", "Token", "Bearer", "Prometheus", "Metriken", "Automatisierung", "CI", "Skript", "MCP", "Schlüssel"],
-      },
-      {
         href: "/setup",
         label: "Einrichtung",
         icon: ListChecks,
@@ -249,7 +254,7 @@ export const navGroups: NavGroup[] = [
 ];
 
 /**
- * The page of the four-eyes approvals (R18). It is NOT part of `navGroups`: it only appears (as the last page of the overview group) while the duty is
+ * The page of the four-eyes approvals (R18). It is NOT part of `navGroups`: it only appears (as the last page of the fleet group) while the duty is
  * on or requests are open, so with the duty off the menus, the sub navigation and the command palette are exactly what they were before.
  */
 export const approvalsNavItem: NavItem = {
@@ -260,10 +265,16 @@ export const approvalsNavItem: NavItem = {
 };
 
 /**
- * The page of the blueprints (R20): a new firewall from a blueprint. Like the approvals it is NOT part of `navGroups`: it is appended to the policy
+ * The page of the blueprints (R20): a new firewall from a blueprint. Like the approvals it is NOT part of `navGroups`: it is appended to the fleet
  * group only while the switch "Blueprints" (Settings) is on and the account may read the policies. With the switch off the menus, the sub navigation
  * and the command palette are exactly what they were before.
  */
+/**
+ * Guarded Change (beta). Like the blueprints it is NOT part of `navGroups`: it is appended to the policy group only while the switch
+ * "Guarded Change" (Settings, default off) is on and the account may read the policies. Off = the menus are what they were before.
+ */
+export const guardedChangeNavItem: NavItem = { href: "/guarded-change", label: "Guarded Change (Beta)", icon: ShieldCheck, keywords: ["Geschützte Änderung", "Verkehrstest", "Rückrollen", "Guarded change", "Traffic test", "Rollback"] };
+
 export const blueprintsNavItem: NavItem = {
   href: "/blueprints",
   label: "Blueprints",
@@ -280,6 +291,16 @@ export function NavCount({ count, className }: { count: number; className?: stri
 /** i18n key for a nav item: "/network/vlans" -> nav.items.network-vlans (a slash would read as a nested path). */
 export function navLabelKey(href: string): string {
   return `nav.items.${href.slice(1).replace(/\//g, "-")}`;
+}
+
+/** The name of an entry in the menus and the command palette. */
+export function navItemLabelKey(item: Pick<NavItem, "href" | "labelKey">): string {
+  return item.labelKey ?? navLabelKey(item.href);
+}
+
+/** True when pathname belongs to the entry: its page, something below it, or another page of its area. */
+export function isActiveNav(pathname: string | null | undefined, item: Pick<NavItem, "href" | "owns">): boolean {
+  return matchesNav(pathname, item.href) || !!item.owns?.some((href) => matchesNav(pathname, href));
 }
 
 /** True when pathname is the nav item's page or below it ("/hostsystem/x" must NOT match "/hosts"). */
@@ -301,7 +322,7 @@ export function Nav() {
 
   const groups = useVisibleNavGroups();
   const approvals = useApprovalNav();
-  const activeGroup = groups.find((g) => g.items.some((i) => matchesNav(pathname, i.href))) ?? null;
+  const activeGroup = groups.find((g) => g.items.some((i) => isActiveNav(pathname, i))) ?? null;
   const subItems = activeGroup ? activeGroup.items.filter((i) => !i.hideInNav) : [];
   const closeMenu = useCallback(() => setMenuOpen(false), []);
 
@@ -318,9 +339,11 @@ export function Nav() {
     router.push("/login");
   }
 
+  const roleLabel = customRole ? t("nav.readOnlyCustom", { role: customRole }) : t("nav.readOnly");
+
   return (
     <header className="border-b border-slate-200 bg-white print:hidden">
-      <div className="mx-auto flex max-w-[120rem] items-center gap-x-3 px-3 py-2.5 sm:px-6">
+      <div className="mx-auto flex max-w-[120rem] items-center gap-x-3 px-3 py-2.5 sm:px-6 lg:max-xl:gap-x-2">
         {compact && (
           <IconButton
             icon={Menu}
@@ -336,20 +359,21 @@ export function Nav() {
           <Logo className="h-6 w-auto sm:h-7" />
         </Link>
         {!compact && (
-          <nav aria-label={t("nav.mainNavigation")} className="flex min-w-0 gap-0.5">
+          <nav aria-label={t("nav.mainNavigation")} className="flex shrink-0 gap-0.5 lg:max-xl:gap-0">
             {groups.map(({ key, icon: Icon, items }) => {
               const active = activeGroup?.key === key;
+              const first = items.find((i) => !i.hideInNav) ?? items[0];
               return (
                 <Link
                   key={key}
-                  href={items[0].href}
+                  href={first.href}
                   aria-current={active ? "true" : undefined}
                   className={clsx(
-                    "flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors",
+                    "flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors lg:max-xl:px-2",
                     active ? "bg-brand-50 text-brand-600" : "text-slate-600 hover:bg-slate-100"
                   )}
                 >
-                  <Icon size={16} aria-hidden="true" className="hidden min-[1280px]:block" />
+                  <Icon size={16} aria-hidden="true" className={clsx("hidden", readOnly ? "min-[1440px]:block" : "min-[1280px]:block")} />
                   {t(`nav.groups.${key}`)}
                   {key === "overview" && approvals.count > 0 && <span aria-hidden="true" data-testid="approvals-dot" className="h-2 w-2 rounded-full bg-[rgb(var(--tone-warning-text))]" />}
                 </Link>
@@ -357,12 +381,15 @@ export function Nav() {
             })}
           </nav>
         )}
+        {/* The badge gives way, never the menu: it is cut with an ellipsis, and where the seven groups fill the row
+            (1024 to 1279 px) only the lock is left, with the words for screen readers and as the tooltip. */}
         {readOnly && (
           <span
-            title={t("nav.readOnlyDescription")}
-            className="ml-auto shrink-0 rounded-full bg-flame-50 px-2.5 py-1 text-xs font-medium text-flame-800"
+            title={`${roleLabel}. ${t("nav.readOnlyDescription")}`}
+            className="ml-auto flex min-w-0 items-center rounded-full bg-flame-50 px-2.5 py-1 text-xs font-medium text-flame-800 lg:max-xl:shrink-0 lg:max-xl:px-1.5"
           >
-            {customRole ? t("nav.readOnlyCustom", { role: customRole }) : t("nav.readOnly")}
+            <Lock size={14} aria-hidden="true" className="hidden lg:max-xl:block" />
+            <span className="truncate lg:max-xl:sr-only">{roleLabel}</span>
           </span>
         )}
         <button
@@ -408,8 +435,9 @@ export function Nav() {
             <div className="min-w-0 flex-1">
               <ScrollRow activeKey={pathname ?? ""} className="gap-0.5 sm:gap-1">
                 <nav aria-label={t("nav.subNavigation")} className="flex items-center gap-0.5 sm:gap-1">
-                  {subItems.map(({ href, icon: Icon }) => {
-                    const active = matchesNav(pathname, href);
+                  {subItems.map((item) => {
+                    const { href, icon: Icon } = item;
+                    const active = isActiveNav(pathname, item);
                     return (
                       <Link
                         key={href}
@@ -421,7 +449,7 @@ export function Nav() {
                         )}
                       >
                         <Icon size={14} aria-hidden="true" />
-                        {t(navLabelKey(href))}
+                        {t(navItemLabelKey(item))}
                         {href === approvalsNavItem.href && <NavCount count={approvals.count} />}
                       </Link>
                     );
@@ -439,7 +467,7 @@ export function Nav() {
           onClose={closeMenu}
           pathname={pathname}
           username={username}
-          roleLabel={readOnly ? (customRole ? t("nav.readOnlyCustom", { role: customRole }) : t("nav.readOnly")) : undefined}
+          roleLabel={readOnly ? roleLabel : undefined}
           onLogout={handleLogout}
         />
       )}
@@ -455,17 +483,17 @@ export function useVisibleNavGroups(): NavGroup[] {
   const held = usePermissions();
   const approvals = useApprovalNav();
   const blueprints = useBlueprintNav();
+  const guarded_change = useGuardedChangeNav();
   return useMemo(() => {
-    // With the approval duty off (and nothing open) and the blueprint switch off this is the list of every release before R18, entry for entry.
-    const withApprovals = approvals.visible
-      ? navGroups.map((g) => (g.key === "overview" ? { ...g, items: [...g.items, approvalsNavItem] } : g))
-      : navGroups;
-    const base = blueprints.visible
-      ? withApprovals.map((g) => (g.key === "policy" ? { ...g, items: [...g.items, blueprintsNavItem] } : g))
-      : withApprovals;
+    // With the approval duty off (and nothing open) and both switches off the list is navGroups, entry for entry.
+    const append = (list: NavGroup[], key: string, item: NavItem) => list.map((g) => (g.key === key ? { ...g, items: [...g.items, item] } : g));
+    let base = navGroups;
+    if (blueprints.visible) base = append(base, "overview", blueprintsNavItem);
+    if (approvals.visible) base = append(base, "overview", approvalsNavItem);
+    if (guarded_change.visible) base = append(base, "policy", guardedChangeNavItem);
     if (!held.loaded || !held.known) return base;
     return base
       .map((g) => ({ ...g, items: g.items.filter((i) => { const need = navPermission(i.href); return !need || held.permissions.has(need); }) }))
-      .filter((g) => g.items.length > 0);
-  }, [held, approvals.visible, blueprints.visible]);
+      .filter((g) => g.items.some((i) => !i.hideInNav));
+  }, [held, approvals.visible, blueprints.visible, guarded_change.visible]);
 }

@@ -6,7 +6,7 @@ const replace = vi.fn();
 let me: () => Promise<unknown>;
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock("next/navigation", () => ({ usePathname: () => pathname, useRouter: () => ({ replace, push: () => {} }) }));
-vi.mock("@/components/Nav", () => ({ Nav: () => <nav data-testid="nav" />, approvalsNavItem: { href: "/approvals" }, blueprintsNavItem: { href: "/blueprints" }, navGroups: [], matchesNav: () => false, navLabelKey: () => "x" }));
+vi.mock("@/components/Nav", () => ({ Nav: () => <nav data-testid="nav" />, approvalsNavItem: { href: "/approvals" }, blueprintsNavItem: { href: "/blueprints" }, guardedChangeNavItem: { href: "/guarded-change" }, navGroups: [], matchesNav: () => false, isActiveNav: () => false, navLabelKey: () => "x" }));
 vi.mock("@/components/CommandPalette", () => ({ CommandPalette: () => null }));
 vi.mock("@/components/LoginInfoBanner", () => ({ LoginInfoBanner: () => null }));
 vi.mock("@/components/UpdateBanner", () => ({ UpdateBanner: () => null }));
@@ -92,6 +92,21 @@ describe("AuthGate (B-6: only the server's no ends the session)", () => {
       expect(screen.getByRole("alert")).toBeInTheDocument();
       expect(screen.getByText("common.authUnreachable")).toBeInTheDocument();
       expect(screen.queryByText("content")).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("tells apart an application that does not answer and a connection that cannot be made", async () => {
+    const cases: [unknown, string, string][] = [
+      [new ApiError(502, "x", "BACKEND_UNAVAILABLE"), "common.authUnreachableBackendTitle", "common.authUnreachableBackend"],
+      [new ApiError(0, "x", "NETWORK_UNREACHABLE"), "common.authUnreachableNetworkTitle", "common.authUnreachableNetwork"],
+    ];
+    for (const [failure, title, text] of cases) {
+      me = () => Promise.reject(failure);
+      const view = render(<AuthGate><p>content</p></AuthGate>);
+      await flush();
+      expect(screen.getByText(title)).toBeInTheDocument();
+      expect(screen.getByText(text)).toBeInTheDocument();
       view.unmount();
     }
   });

@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import permissions, runtime_settings
+from app.client_address import forwarded_client
 from app.errors import ErrorCode, api_error
 from app.config import settings
 from app.database import get_db
@@ -46,13 +47,10 @@ def has_session_cookie(request: Request) -> bool:
 
 def client_ip(request: Request) -> str:
     if settings.trust_proxy_headers:
-        forwarded = request.headers.get("x-forwarded-for")
+        # Only the entry the proxy itself appended (app.client_address); the left entries are the client's own words.
+        forwarded = forwarded_client(request.headers.getlist("x-forwarded-for"))
         if forwarded:
-            # First entry is the original client; a trusted proxy
-            # overwrites (not appends blindly to) this header, so this
-            # is safe only under the condition documented on the config
-            # flag itself.
-            return forwarded.split(",")[0].strip()
+            return forwarded
     return request.client.host if request.client else "unknown"
 
 
@@ -77,20 +75,10 @@ def _clear_session_cookie(response: Response) -> None:
         response.delete_cookie(key=SECURE_COOKIE_NAME, path="/", secure=True, httponly=True, samesite="lax")
 
 
-def _check_account_budget(user: AdminUser, action: str) -> None:
-    """429 once too many failed password/code attempts piled up for this account
-    and action (see auth_service.account_throttle)."""
-    wait = auth_service.account_throttle.retry_after(str(user.id), action)
-    if wait > 0:
-        raise api_error(status.HTTP_429_TOO_MANY_REQUESTS, ErrorCode.TOO_MANY_LOGIN_ATTEMPTS, wait=wait)
-
-
-def _account_failure(user: AdminUser, action: str) -> None:
-    auth_service.account_throttle.record_failure(str(user.id), action)
-
-
-def _account_success(user: AdminUser, action: str) -> None:
-    auth_service.account_throttle.reset(str(user.id), action)
+def account_attempt(user: AdminUser, action: str):
+    """Reserve one password/code attempt for this account and action (see auth_service.account_throttle); 429 once too many
+    failed or are being checked. Use as ``with account_attempt(...) as attempt:`` and call ``attempt.fail()``/``.succeed()``."""
+    return auth_service.account_throttle.reserve(str(user.id), action)
 
 
 async def resolve_user(request: Request, db: AsyncSession) -> AdminUser:
@@ -130,30 +118,31 @@ class ChangePasswordRequest(BaseModel):
 async def login(payload: LoginRequest, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
     ip = client_ip(request)
 
-    wait = auth_service.throttle.retry_after(ip, payload.username)
-    if wait > 0:
-        raise api_error(status.HTTP_429_TOO_MANY_REQUESTS, ErrorCode.TOO_MANY_LOGIN_ATTEMPTS, wait=wait)
+    with auth_service.throttle.reserve(ip, payload.username) as attempt:
+        user = await auth_service.authenticate(db, payload.username, payload.password)
+        if user is None:
+            attempt.fail()
+            logger.info("Failed login for '%s' from %s", payload.username, ip)
+            raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.UNGUELTIGER_BENUTZERNAME_ODER_PASSWORT)
 
-    user = await auth_service.authenticate(db, payload.username, payload.password, ip, finalize=False)
-    if user is None:
-        auth_service.throttle.record_failure(ip, payload.username)
-        logger.info("Failed login for '%s' from %s", payload.username, ip)
-        raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.UNGUELTIGER_BENUTZERNAME_ODER_PASSWORT)
+        verified_hash = user.password_hash
+        second_factor_checked = bool(user.totp_enabled)  # the state this login is decided on; create_session re-checks it
+        if second_factor_checked:
+            # Only revealed after the password was correct, so it cannot be used
+            # to find out which usernames exist or have 2FA.
+            if not payload.totp_code:
+                raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.TOTP_REQUIRED)
+            with auth_service.code_throttle.reserve(auth_service.code_budget(user), auth_service.LOGIN_CODE) as code_attempt:
+                if not await _accept_second_factor(db, user, payload.totp_code):
+                    code_attempt.fail()
+                    attempt.fail()
+                    logger.info("Failed second factor for '%s' from %s", payload.username, ip)
+                    raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.TOTP_INVALID)
+                code_attempt.succeed()
+        verified_hash = await auth_service.upgrade_password_hash(db, user, payload.password, verified_hash)
+        await auth_service.finalize_login(db, user, ip)
+        attempt.succeed()
 
-    verified_hash = user.password_hash
-    second_factor_checked = bool(user.totp_enabled)  # the state this login is decided on; create_session re-checks it
-    if second_factor_checked:
-        # Only revealed after the password was correct, so it cannot be used
-        # to find out which usernames exist or have 2FA.
-        if not payload.totp_code:
-            raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.TOTP_REQUIRED)
-        if not await _accept_second_factor(db, user, payload.totp_code):
-            auth_service.throttle.record_failure(ip, payload.username)
-            logger.info("Failed second factor for '%s' from %s", payload.username, ip)
-            raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.TOTP_INVALID)
-    await auth_service.finalize_login(db, user, ip)
-
-    auth_service.throttle.reset(ip, payload.username)
     failed_since_last_login = auth_service.throttle.pop_failures_since_success(payload.username)
     token, expires_at = await auth_service.create_session(
         db, user, user_agent=request.headers.get("User-Agent"), ip_address=ip, verified_hash=verified_hash,
@@ -218,7 +207,10 @@ class TotpDisableRequest(BaseModel):
 
 @router.get("/2fa")
 async def totp_status(user: AdminUser = Depends(current_user)):
-    return {"enabled": user.totp_enabled, "recovery_codes_left": len(user.totp_recovery_hashes or [])}
+    state = {"enabled": user.totp_enabled, "recovery_codes_left": len(user.totp_recovery_hashes or [])}
+    if runtime_settings.value("require_second_factor") and user.auth_source == "local":
+        state["mandatory"] = True
+    return state
 
 
 @router.post("/2fa/setup")
@@ -228,11 +220,11 @@ async def totp_setup(payload: TotpSetupRequest, user: AdminUser = Depends(curren
     active until /2fa/enable proves the authenticator works."""
     if user.totp_enabled:
         raise api_error(status.HTTP_409_CONFLICT, ErrorCode.TOTP_ALREADY_ENABLED)
-    _check_account_budget(user, "2fa-setup")
-    if not await auth_service.verify_password_async(user.password_hash, payload.password):
-        _account_failure(user, "2fa-setup")
-        raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.AKTUELLES_PASSWORT_IST_FALSCH)
-    _account_success(user, "2fa-setup")
+    with account_attempt(user, "2fa-setup") as attempt:
+        if not await auth_service.verify_password_async(user.password_hash, payload.password):
+            attempt.fail()
+            raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.AKTUELLES_PASSWORT_IST_FALSCH)
+        attempt.succeed()
     secret = totp_service.generate_secret()
     totp_service.save_secret(user.id, secret, pending=True)
     return {"secret": secret, "otpauth_uri": totp_service.otpauth_uri(user.username, secret)}
@@ -245,17 +237,17 @@ async def totp_enable(
 ):
     if user.totp_enabled:
         raise api_error(status.HTTP_409_CONFLICT, ErrorCode.TOTP_ALREADY_ENABLED)
-    _check_account_budget(user, "2fa-enable")
-    pending = totp_service.read_secret(user.id, pending=True)
-    if not pending:
-        raise api_error(status.HTTP_409_CONFLICT, ErrorCode.TOTP_SETUP_MISSING)
-    step = totp_service.verify_code(pending, payload.code)
-    if step is None:
-        # Not reset by a fresh /2fa/setup: recreating the pending enrolment
-        # must not hand out a new guessing budget.
-        _account_failure(user, "2fa-enable")
-        raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.TOTP_INVALID)
-    _account_success(user, "2fa-enable")
+    with account_attempt(user, "2fa-enable") as attempt:
+        pending = totp_service.read_secret(user.id, pending=True)
+        if not pending:
+            raise api_error(status.HTTP_409_CONFLICT, ErrorCode.TOTP_SETUP_MISSING)
+        step = totp_service.verify_code(pending, payload.code)
+        if step is None:
+            # Not reset by a fresh /2fa/setup: recreating the pending enrolment
+            # must not hand out a new guessing budget.
+            attempt.fail()
+            raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.TOTP_INVALID)
+        attempt.succeed()
     # Same row lock as create_session: a sign-in that decided "no second factor needed" is ordered before or after this.
     await db.execute(select(AdminUser.id).where(AdminUser.id == user.id).with_for_update())
     plain, hashes = totp_service.new_recovery_codes()
@@ -277,14 +269,16 @@ async def totp_disable(
 ):
     if not user.totp_enabled:
         raise api_error(status.HTTP_409_CONFLICT, ErrorCode.TOTP_NOT_ENABLED)
-    _check_account_budget(user, "2fa-disable")
-    if not await auth_service.verify_password_async(user.password_hash, payload.password):
-        _account_failure(user, "2fa-disable")
-        raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.AKTUELLES_PASSWORT_IST_FALSCH)
-    if not await _accept_second_factor(db, user, payload.code):
-        _account_failure(user, "2fa-disable")
-        raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.TOTP_INVALID)
-    _account_success(user, "2fa-disable")
+    if runtime_settings.value("require_second_factor") and user.auth_source == "local":
+        raise api_error(status.HTTP_409_CONFLICT, ErrorCode.SECOND_FACTOR_MANDATORY)
+    with account_attempt(user, "2fa-disable") as attempt:
+        if not await auth_service.verify_password_async(user.password_hash, payload.password):
+            attempt.fail()
+            raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.AKTUELLES_PASSWORT_IST_FALSCH)
+        if not await _accept_second_factor(db, user, payload.code):
+            attempt.fail()
+            raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.TOTP_INVALID)
+        attempt.succeed()
     totp_service.delete_secrets(user.id)
     user.totp_enabled = False
     user.totp_recovery_hashes = None
@@ -324,13 +318,19 @@ async def me(request: Request, response: Response, db: AsyncSession = Depends(ge
         return {"authenticated": True, "username": user.username, "role": user.role, "role_name": await _role_name(db, user.role), "permissions": sorted(held),
                 "read_only": permissions.read_only(held), "via": "token", "scope": api_token.scope, "token_name": api_token.name}
     token = session_token(request)
-    user = await auth_service.resolve_session(db, token)
+    user = await auth_service.resolve_session(db, token, activity=auth_service.counts_as_activity(request))
     if user is None:
         return {"authenticated": False}
+    idle = auth_service.idle_timeout()
+    if idle is not None:
+        response.headers[auth_service.IDLE_HEADER] = str(int(idle.total_seconds()))
     # What this account may do (frontends show or grey out controls by it; the server decides again on every request).
     held = await permission_service.role_permissions(db, user.role)
-    return {"authenticated": True, "username": user.username, "role": user.role, "role_name": await _role_name(db, user.role),
-            "permissions": sorted(held), "read_only": permissions.read_only(held)}
+    state = {"authenticated": True, "username": user.username, "role": user.role, "role_name": await _role_name(db, user.role),
+             "permissions": sorted(held), "read_only": permissions.read_only(held)}
+    if auth_service.second_factor_missing(user):
+        state["second_factor_setup_required"] = True      # the web interface then shows the set-up page and nothing else
+    return state
 
 
 @router.post("/change-password")
@@ -341,11 +341,11 @@ async def change_password(
     db: AsyncSession = Depends(get_db),
     user: AdminUser = Depends(current_user),
 ):
-    _check_account_budget(user, "change-password")
-    if not await auth_service.verify_password_async(user.password_hash, payload.current_password):
-        _account_failure(user, "change-password")
-        raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.AKTUELLES_PASSWORT_IST_FALSCH)
-    _account_success(user, "change-password")
+    with account_attempt(user, "change-password") as attempt:
+        if not await auth_service.verify_password_async(user.password_hash, payload.current_password):
+            attempt.fail()
+            raise api_error(status.HTTP_401_UNAUTHORIZED, ErrorCode.AKTUELLES_PASSWORT_IST_FALSCH)
+        attempt.succeed()
     if payload.new_password == payload.current_password:
         raise api_error(status.HTTP_400_BAD_REQUEST, ErrorCode.DAS_NEUE_PASSWORT_MUSS_SICH_VOM_AKTUELLEN_UNTERSCHEIDEN)
 

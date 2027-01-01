@@ -58,6 +58,8 @@ LABELS_EN = {
     "cert_expiry": "Certificate expiring",
     "rule_drift": "Rule drift in the cluster",
     "revert_failed": "Rollback failed",
+    "blocklist_expiry": "Expired block not lifted",
+    "guarded_change_attention": "Guarded Change: rollback not proven or conflict open",
     "maintenance_unknown": "Maintenance result unclear",
     "fleet_job_attention": "Plugin job waits for a decision",
     "carp_split_brain": "CARP state critical",
@@ -82,6 +84,8 @@ LABELS_EN = {
     "ha_sync_stale": "High availability: secrets sync outdated",
     "ha_split_brain": "High availability: two primaries (split brain)",
     "ha_agent_down": "High availability: agent not responding",
+    "proxy_change_reverted": "Change of addresses or ports reverted",
+    "proxy_change_failed": "Reverting a change of addresses or ports failed",
     "approval_pending": "Approval request",
     "approvals_disabled": "Approval duty switched off",
     "alarm_muted": "Mute changed",
@@ -114,14 +118,24 @@ KEYS_EN = {
     "lesezugriff": "read_access", "endpunkt": "endpoint", "fehlendes_recht": "missing_privilege",
     "gesamt_gb": "total_gb", "dauer_min": "duration_min", "schwelle_min": "threshold_min",
     "stumm_beendet": "mute_ended",
+    "adressen": "addresses", "versuche": "attempts",
     # the checks of monitor_checks and the compliance / disk checks write these in German (live test B, F9)
-    "dienst": "service", "befund": "finding", "beispiele": "examples", "belegt_prozent": "used_percent", "frei_gb": "free_gb",
+    "werte": "values", "dienst": "service", "befund": "finding", "beispiele": "examples", "belegt_prozent": "used_percent", "frei_gb": "free_gb",
 }
 
 # Whole values (hints, states, labels, severities).
 VALUES_EN = {
     "Dies ist eine Testbenachrichtigung von OPNexus.": "This is a test notification from OPNexus.",
+    "Die Firewall zeigt nach dem Schreiben nicht den erwarteten Inhalt": "After writing, the firewall does not show the expected content",
+    "Eine unbestätigte Änderung an der Sperrliste ist auf dieser Firewall noch offen": "An unconfirmed change of the block list is still open on this firewall",
+    "Eine abgelaufene Sperre ließ sich auf dieser Firewall nicht aufheben, die Adresse ist dort weiter gesperrt. OPNexus versucht es weiter. Unter Sperrliste und beim Alias OPNexus_Blocklist nachsehen; ein offener oder fehlgeschlagener Rollout muss zuerst erledigt werden.":
+        "An expired block could not be lifted on this firewall, the address is still blocked there. OPNexus keeps trying. Look at the block list and at the alias OPNexus_Blocklist; an open or failed rollout has to be settled first.",
     MUTE_ENDED_TEXT: "The mute has ended and the problem is still open.",
+    'Guarded Change: Frist überschritten, Rückbau auf der Firewall nicht nachgewiesen. Firewall prüfen (fremde Konfigurationssperre? nicht erreichbar?).': 'Guarded Change: deadline passed, rollback on the firewall not proven. Check the firewall (foreign configuration lock? unreachable?).',
+    'Guarded Change: Konflikt oder Fehlschlag wartet auf nachgewiesene manuelle Auflösung; die Schreibsperre der Firewall bleibt bis dahin.': "Guarded Change: conflict or failure waits for a verified manual resolution; the firewall's write lock stays until then.",
+    'Guarded Change: ohne Nachweis freigegeben, Firewall antwortet nicht. Schreibsperre bleibt bis zum Abgleich mit dem Firewall-Journal.': "Guarded Change: released without proof, the firewall does not answer. The write lock stays until the firewall journal is reconciled.",
+    'Guarded Change: späterer Firewall-Alarm, Schutzzustand nicht nachgewiesen. Schreibsperre bis zur erneuten Prüfung durch die Firewall.': "Guarded Change: later firewall alarm, protection state not proven. Write lock until the firewall verifies it again.",
+    'Guarded Change: späterer Firewall-Alarm (nur Hinweis).': "Guarded Change: later firewall alarm (notice only).",
     # rule order / cleanup
     "Reihenfolge: Das automatische Zurücksetzen einer verschobenen Regel ist fehlgeschlagen. Die Reihenfolge auf der Firewall prüfen und in OPNexus erneut zurücknehmen.":
         "Order: automatically resetting a moved rule failed. Check the order on the firewall and revert it again in OPNexus.",
@@ -134,8 +148,8 @@ VALUES_EN = {
     "Bereinigung: Der Ausgang beim Löschen/Wiederherstellen ist unklar. Mit „Erneut prüfen“ nachlesen.":
         "Cleanup: the outcome of deleting/restoring is unclear. Use \"Check again\" to find out.",
     # server disk
-    "Platz schaffen (z. B. alte Images mit 'docker image prune', Log-Obergrenze unter Einstellungen › Logs senken) oder die Platte vergrößern. Läuft sie voll, bleibt die Datenbank stehen.":
-        "Free up space (e.g. old images with 'docker image prune', lower the log limit under Settings › Logs) or enlarge the disk. If it fills up, the database stops.",
+    "Platz schaffen (z. B. alte Images mit 'docker image prune', Log-Obergrenze unter Einstellungen › Log-Erfassung senken) oder die Platte vergrößern. Läuft sie voll, bleibt die Datenbank stehen.":
+        "Free up space (e.g. old images with 'docker image prune', lower the log limit under Settings › Log intake) or enlarge the disk. If it fills up, the database stops.",
     # DHCP pool (P2-08)
     "Der Adressbereich ist fast voll: neue Geräte bekommen bald keine Adresse mehr. Den Bereich vergrößern, einen weiteren anlegen oder die alten Leases prüfen.":
         "The address pool is almost full: new devices will soon get no address. Enlarge the pool, add another one or check the old leases.",
@@ -182,6 +196,12 @@ VALUES_EN = {
     "Der Standby holt WAL nicht ab. Bei Überschreiten der Obergrenze geht der Slot verloren und der Standby muss neu aufgebaut werden.":
         "The standby is not fetching WAL. If the limit is exceeded the slot is lost and the standby has to be rebuilt.",
     "kein Walsender": "no WAL sender",
+    # addresses and ports of OPNexus (1.48)
+    "keine Bestätigung von der neuen Adresse": "no confirmation from the new address",
+    "Prüfung fehlgeschlagen": "the check failed",
+    "Updater neu gestartet": "the updater was restarted",
+    "An der Konsole prüfen: docker compose logs proxy, dann 'opnexus proxy status'.":
+        "Check at the console: docker compose logs proxy, then 'opnexus proxy status'.",
     "fehlt": "missing",
     "verloren (Obergrenze überschritten)": "lost (limit exceeded)",
     # states and labels

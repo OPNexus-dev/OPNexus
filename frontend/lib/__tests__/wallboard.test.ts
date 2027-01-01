@@ -23,6 +23,11 @@ describe("alarm levels", () => {
     expect(problemSeverity({ problem_type: "cert_expiry", context: { status: "expiring" } })).toBe("warning");
   });
 
+  it("an open Guarded Change alarm is critical and has its own text", () => {
+    expect(knownProblemTypes()).toContain("guarded_change_attention");
+    expect(problemSeverity({ problem_type: "guarded_change_attention", context: {} })).toBe("critical");
+  });
+
   it("every type with a level has a text in both languages", () => {
     for (const type of knownProblemTypes()) {
       expect((en.wallboard.problem as Record<string, string>)[type], `en ${type}`).toBeTruthy();

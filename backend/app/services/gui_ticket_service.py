@@ -34,7 +34,7 @@ from app.errors import ErrorCode
 from app.models.gui_access import GuiAccessSettings, GuiSession, GuiTicket
 from app.models.host import OpnsenseHost
 from app.models.user import AdminUser, Session
-from app.services import audit_service, firewall_url, overlay_service
+from app.services import audit_service, auth_service, firewall_url, overlay_service
 
 TICKET_TTL = timedelta(seconds=30)
 # 20 s: a switch-off, logout or role change must end a gateway session within 30 s of the change, and
@@ -243,12 +243,14 @@ async def issue_ticket(db: AsyncSession, *, user: AdminUser, session_token: str,
 async def _live_check(db: AsyncSession, row: GuiAccessSettings, session_hash: str, user_id, host_id,
                       slot: int) -> tuple[str | None, AdminUser | None, OpnsenseHost | None]:
     session = await db.scalar(select(Session).where(Session.token_hash == session_hash))
-    if session is None or session.expires_at <= _now() or session.user_id != user_id:
+    if session is None or not auth_service.session_live(session) or session.user_id != user_id:
         return "session", None, None
     user = await db.get(AdminUser, user_id)
     from app.services import permission_service
     if user is None or "hosts.gui" not in await permission_service.role_permissions(db, user.role):
         return "role", user, None
+    if auth_service.second_factor_missing(user):
+        return "second_factor", user, None
     if not row.enabled:
         return "disabled", user, None
     if not settings.cookie_secure or not gateway_configured():
@@ -342,7 +344,7 @@ async def _finish(db: AsyncSession, gs: GuiSession, reason: str) -> None:
 
 
 async def revalidate(db: AsyncSession, *, gui_session_id: uuid.UUID, session_hash: str,
-                     target_fp: str | None = None) -> dict:
+                     target_fp: str | None = None, active: bool = False) -> dict:
     gs = await db.get(GuiSession, gui_session_id)
     if gs is None or not secrets.compare_digest(gs.session_hash, session_hash):
         return {"ok": False, "reason": "unknown"}
@@ -361,6 +363,8 @@ async def revalidate(db: AsyncSession, *, gui_session_id: uuid.UUID, session_has
     if reason is not None:
         await _finish(db, gs, reason)
         return {"ok": False, "reason": reason}
+    if active:    # somebody works in the firewall's interface: the OPNexus session behind it is in use (only after the check above)
+        await auth_service.touch_session(db, gs.session_hash)
     gs.last_checked_at = _now()
     await db.commit()
     return {"ok": True, **_timing(row, gs.started_at)}

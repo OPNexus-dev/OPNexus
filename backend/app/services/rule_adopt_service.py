@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.host import OpnsenseHost
 from app.models.rule import FirewallRule
 from app.models.rule_deployment import RuleDeployment
-from app.services import adopt_link_service, category_adopt_service, opnsense_client
+from app.services import adopt_link_service, category_adopt_service, opnsense_client, rule_family
 from app.services.adopt_common import NotAdoptable, NotFoundOnHost, clean, interface_role_for, on, roles_matching  # noqa: F401  (NotAdoptable is re-exported for routers/rules.py)
 from app.services.policy_service import revision
 from app.services.rule_deploy_service import _build_payload
@@ -57,8 +57,12 @@ def reasons_not_adoptable(row: dict, managed_uuids: set[str]) -> list[str]:
         reasons.append("direction_unsupported")
     if _clean(row.get("action")) not in ("pass", "block", "reject"):
         reasons.append("action_unsupported")
-    if _clean(row.get("ipprotocol")) not in ("inet", "inet6"):
+    if _clean(row.get("ipprotocol")) not in ("inet", "inet6", rule_family.HYBRID):
         reasons.append("ipprotocol_unsupported")
+    if rule_family.hybrid_literal({key: _clean(row.get(key)) for key in ("ipprotocol", *rule_family.FIELDS)}):
+        reasons.append("hybrid_literal_address")
+    if rule_family.icmp6_conflict(_clean(row.get("ipprotocol")), _clean(row.get("protocol"))):
+        reasons.append("icmp6_family")
     if not _clean(row.get("description")):
         reasons.append("no_description")
     return reasons
@@ -118,7 +122,9 @@ async def list_unmanaged(db: AsyncSession, host: OpnsenseHost) -> list[dict]:
         matches, similar = category_adopt_service.refine(matches, similar, row)    # an exact twin with other categories is only a hint
         result.append({
             "matches": [adopt_link_service.describe(LINK_SPEC, m) for m in matches],
-            "similar": [adopt_link_service.describe(LINK_SPEC, m) for m in similar],
+            # a rule of the same description that differs in nothing but the categories can be linked once the operator says which side counts
+            "similar": [{**adopt_link_service.describe(LINK_SPEC, m), **({} if reasons else category_adopt_service.link_choices(m, row, category_names, ("categories",)))}
+                        for m in similar],
             "linkable": any(not m.busy for m in matches) and not reasons,
             "uuid": _clean(row.get("uuid")),
             "description": _clean(row.get("description")),
@@ -127,6 +133,7 @@ async def list_unmanaged(db: AsyncSession, host: OpnsenseHost) -> list[dict]:
             "interface_roles": roles_matching(host, _clean(row.get("interface"))),
             "direction": _clean(row.get("direction")),
             "action": _clean(row.get("action")),
+            "ipprotocol": _clean(row.get("ipprotocol")),
             "protocol": _clean(row.get("protocol")) or "any",
             "source_net": _clean(row.get("source_net")) or "any",
             "source_port": _clean(row.get("source_port")),
@@ -142,8 +149,10 @@ async def list_unmanaged(db: AsyncSession, host: OpnsenseHost) -> list[dict]:
     return result
 
 
-async def adopt(db: AsyncSession, host: OpnsenseHost, rule_uuid: str, link_to=None, interface_role: str | None = None) -> FirewallRule:
-    """Takes the rule over as a new central rule, or - with `link_to` - links it to that existing rule."""
+async def adopt(db: AsyncSession, host: OpnsenseHost, rule_uuid: str, link_to=None, interface_role: str | None = None,
+                rows: list[dict] | None = None, categories_from: str | None = None) -> FirewallRule:
+    """Takes the rule over as a new central rule, or - with `link_to` - links it to that existing rule. ``categories_from`` ("central" | "firewall"): which
+    side counts when the categories of the two differ."""
     if link_to is not None:
         existing = await db.scalar(select(RuleDeployment).where(
             RuleDeployment.host_id == host.id, RuleDeployment.opnsense_rule_uuid == rule_uuid))
@@ -152,7 +161,8 @@ async def adopt(db: AsyncSession, host: OpnsenseHost, rule_uuid: str, link_to=No
                 return await db.get(FirewallRule, link_to)  # second click: already linked
             raise NotAdoptable(["already_managed"])
     managed = await _managed_uuids(db, host)
-    row = next((r for r in await _live_rows(host) if _clean(r.get("uuid")) == rule_uuid), None)
+    rows = await _live_rows(host) if rows is None else rows     # the assistant reads once for all its rules
+    row = next((r for r in rows if _clean(r.get("uuid")) == rule_uuid), None)
     if row is None:
         raise RuleNotFoundOnHost(rule_uuid)
     reasons = reasons_not_adoptable(row, managed)
@@ -161,7 +171,8 @@ async def adopt(db: AsyncSession, host: OpnsenseHost, rule_uuid: str, link_to=No
     if link_to is not None:
         target = await db.get(FirewallRule, link_to)
         extra = category_adopt_service.link_diff(target, row) if target is not None else []
-        linked = await adopt_link_service.link(db, LINK_SPEC, host, link_to, rule_uuid, _values(row), extra_diff=extra)
+        linked = await adopt_link_service.link(db, LINK_SPEC, host, link_to, rule_uuid, _values(row), extra_diff=extra, categories_from=categories_from,
+                                              firewall_categories=lambda: category_adopt_service.firewall_categories(db, host, row))
         await category_adopt_service.register_linked(db, host, linked, row)
         return linked
 

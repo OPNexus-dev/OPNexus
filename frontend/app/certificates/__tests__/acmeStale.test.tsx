@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // answer says "error" does not get a green toast.
 configure({ asyncUtilTimeout: 3000 });
 const mocks = vi.hoisted(() => ({ toast: vi.fn(), sign: vi.fn(), listRequests: vi.fn(), pushRequest: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useSearchParams: () => new URLSearchParams("tab=acme") }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/certificates/acme", useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock("@/components/ui/Confirm", () => ({ useConfirm: () => () => Promise.resolve(true) }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: (...a: unknown[]) => mocks.toast(...a) }) }));
@@ -43,7 +43,6 @@ beforeEach(() => {
 
 async function openIssue() {
   render(<ApprovalProvider><CertificatesPage /></ApprovalProvider>);
-  fireEvent.click(await screen.findByRole("tab", { name: "certs.tabAcme" }));
   fireEvent.click(await screen.findByRole("button", { name: /certs\.issueNow/ }));
   fireEvent.click(await screen.findByRole("button", { name: "acme.warningUnderstood" }));
 }
@@ -74,7 +73,6 @@ describe("ACME actions (RV15b M9)", () => {
   it("a push whose answer says error gets a red toast", async () => {
     mocks.pushRequest.mockResolvedValue(request({ status: "error", message: "refused" }));
     render(<ApprovalProvider><CertificatesPage /></ApprovalProvider>);
-    fireEvent.click(await screen.findByRole("tab", { name: "certs.tabAcme" }));
     fireEvent.click((await screen.findAllByRole("button", { name: /^certs\.push$|certs\.push\b/ })).at(-1)!);
     await waitFor(() => expect(mocks.toast).toHaveBeenCalled());
     expect(mocks.toast.mock.calls[0][1]).toBe("danger");

@@ -20,7 +20,7 @@ MAX_LINES = 20
 MAX_LINE_CHARS = 200
 MAX_EXCERPT_CHARS = 4000
 
-_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://\S+")
+_URL = re.compile(r"(?<![A-Za-z0-9+.\-])([0-9+.\-]*)([A-Za-z][A-Za-z0-9+.\-]*://\S+)")       # tried only where a word starts; group 1 stays
 _LONG = re.compile(r"[A-Za-z0-9+/=_\-]{24,}")
 
 _NOT_FOUND = ("no packages available to install matching", "no packages matching", "unable to find", "no such package", "package not found")
@@ -54,7 +54,7 @@ def excerpt(log: str, known_secrets: tuple[str, ...] = ()) -> list[str]:
     lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
     out: list[str] = []
     for line in lines[-MAX_LINES:]:
-        line = _URL.sub("<url>", line)
+        line = _URL.sub(r"\1<url>", line)
         line = _LONG.sub("<redacted>", line)
         if firmware_log_service.leftover(line, known_secrets):
             line = firmware_log_service.REMOVED_LINE

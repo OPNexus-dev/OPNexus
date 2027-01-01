@@ -7,7 +7,7 @@ const mounted = vi.fn();
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 const router = { replace: vi.fn(), push: vi.fn() };   // one object: a new router on every render would restart the sign-in check every time
 vi.mock("next/navigation", () => ({ usePathname: () => pathname, useRouter: () => router }));
-vi.mock("@/components/Nav", () => ({ Nav: () => <nav />, approvalsNavItem: { href: "/approvals" }, blueprintsNavItem: { href: "/blueprints" }, navGroups: [], matchesNav: () => false, navLabelKey: () => "x" }));
+vi.mock("@/components/Nav", () => ({ Nav: () => <nav />, approvalsNavItem: { href: "/approvals" }, blueprintsNavItem: { href: "/blueprints" }, guardedChangeNavItem: { href: "/guarded-change" }, navGroups: [], matchesNav: () => false, isActiveNav: () => false, navLabelKey: () => "x" }));
 vi.mock("@/components/CommandPalette", () => ({ CommandPalette: () => null }));
 vi.mock("@/components/LoginInfoBanner", () => ({ LoginInfoBanner: () => null }));
 vi.mock("@/components/UpdateBanner", () => ({ UpdateBanner: () => null }));

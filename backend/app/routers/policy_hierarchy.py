@@ -22,7 +22,7 @@ from app.schemas.policy_hierarchy import (
     PolicyHierarchyRuleRead,
 )
 from app.services.policy_hierarchy_deploy_service import _build_payload as _payload_for
-from app.services import audit_service, management_guard, rule_management_guard_service, variables_service
+from app.services import audit_service, live_state_service, management_guard, rule_management_guard_service, variables_service
 from app.services.opnsense_client import OpnsenseAPIError
 from app.services.policy_hierarchy_deploy_service import (
     confirm_hierarchy_rule,
@@ -291,10 +291,25 @@ async def delete_rule(rule_id: uuid.UUID, acknowledge_management_risk: bool = Fa
     await db.commit()
 
 
+@router.get("/rules/{rule_id}/live-state")
+async def rule_live_state(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Read-only, a SEPARATE call next to the preview: see ``GET /rules/{rule_id}/live-state``."""
+    # not _load_rule: no write lock is held while firewalls are read
+    rule = await db.get(PolicyHierarchyRule, rule_id, options=_rule_load_options(), populate_existing=True)
+    if not rule:
+        raise api_error(404, ErrorCode.REGEL_NICHT_GEFUNDEN)
+    groups = await _load_all_groups(db)
+    await db.commit()      # nor a database connection
+    return await live_state_service.hierarchy_rule_state(db, rule, effective_hosts(rule, groups))
+
+
 @router.get("/rules/{rule_id}/preview")
 async def preview_rule(rule_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     rule = await _load_rule(db, rule_id)
-    return preview(rule, await _load_all_groups(db))
+    all_groups = await _load_all_groups(db)
+    plan = preview(rule, all_groups)
+    checked_deploy.add_deploy_blocks(plan, checked_deploy.HIERARCHY_RULE.payload_builder, rule, [h for h in effective_hosts(rule, all_groups) if h.enabled])
+    return plan
 
 
 @router.get("/rules/{rule_id}/revisions")

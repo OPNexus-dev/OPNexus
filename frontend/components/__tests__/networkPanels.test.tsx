@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setViewport } from "@/test/viewport";
 import { DhcpPage } from "@/test/dhcp";
@@ -53,6 +53,30 @@ describe("DhcpPanel (sub-pages)", () => {
     expect(screen.getByText("192.0.2.100-192.0.2.199")).toBeInTheDocument();
     expect(screen.getByText("192.0.2.60")).toBeInTheDocument();
     await screen.findByText("network.dhcp.service.dnsmasq");   // let the service bar settle
+  });
+
+  it("sorts the lists by address, network, host name and MAC address; the order of the firewall stays until asked", async () => {
+    const host = (uuid: string, name: string, ip: string, hwaddr: string) => ({ uuid, host: name, domain: "", ip, hwaddr, lease_time: "", description: "" });
+    const network: HostNetwork = {
+      ...base,
+      dhcp_hosts: [host("h1", "host-c", "2001:db8::100", "00:00:5e:00:53:1a"), host("h2", "host-a", "192.0.2.100", "00:00:5e:00:53:09"), host("h3", "host-b", "192.0.2.20,2001:db8::1", "00:00:5e:00:53:0a")],
+      kea_subnets: ["2001:db8:10::/64", "192.0.2.0/24", "2001:db8:9::/64"].map((subnet, i) => ({ uuid: `s${i}`, subnet, pools: "", routers: "", dns_servers: "", description: "" })),
+    };
+    render(<DhcpPage network={network} onChange={vi.fn()} readOnly={false} sub="assignments" />);
+    await screen.findByText("network.dhcp.service.dnsmasq");
+    const table = (testId: string) => within(screen.getByTestId(testId));
+    const names = (testId: string) => table(testId).getAllByRole("rowheader").map((c) => c.textContent);
+    const sortBy = (testId: string, name: RegExp) => fireEvent.click(within(table(testId).getByRole("columnheader", { name })).getByRole("button"));
+    expect(names("dhcp-dnsmasq-hosts")).toEqual(["host-c", "host-a", "host-b"]);
+    sortBy("dhcp-dnsmasq-hosts", /field\.ip/);
+    expect(names("dhcp-dnsmasq-hosts")).toEqual(["host-b", "host-a", "host-c"]);
+    sortBy("dhcp-dnsmasq-hosts", /field\.hwaddr/);
+    expect(names("dhcp-dnsmasq-hosts")).toEqual(["host-a", "host-b", "host-c"]);
+    sortBy("dhcp-dnsmasq-hosts", /field\.host$/);
+    expect(names("dhcp-dnsmasq-hosts")).toEqual(["host-a", "host-b", "host-c"]);
+    expect(names("dhcp-kea-subnets")).toEqual(["2001:db8:10::/64", "192.0.2.0/24", "2001:db8:9::/64"]);
+    sortBy("dhcp-kea-subnets", /field\.subnet/);
+    expect(names("dhcp-kea-subnets")).toEqual(["192.0.2.0/24", "2001:db8:9::/64", "2001:db8:10::/64"]);
   });
 
   it("gives each Kea subnet a row action DDNS that opens the DDNS dialog of that subnet (1.46 V2a), disabled for a reader", async () => {

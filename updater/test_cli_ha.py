@@ -1357,13 +1357,14 @@ class ReviewFixes(Harness):
     def test_a_restore_does_not_take_the_ha_state_or_the_gate_profile_from_the_backup(self):
         self.env(ENV_BASE + "COMPOSE_PROFILES=gui\n")
         backup = self.tmp / "backup.env"
-        backup.write_text(ENV_HA.format(role="primary", node="a") + "COMPOSE_PROFILES=updater,ha,gui\nGUI_PORTS=9441-9444\n")
+        backup.write_text(ENV_HA.format(role="primary", node="a") + "COMPOSE_PROFILES=updater,ha,gui\nGUI_PORTS=9441-9444\nCOOKIE_SECURE=false\n")
         r = self.run_body(f"merge_env_from_backup '{backup}' 1")
         self.assertEqual(r.returncode, 0, r.stderr)
         for key in ("HA_ROLE", "HA_NODE", "HA_VIP", "COMPOSE_FILE"):
             self.assertIsNone(self.env_value(key), key)
         self.assertEqual(self.env_value("COMPOSE_PROFILES"), "updater,gui")   # `ha` is dropped, the rest is the old behaviour
-        self.assertEqual(self.env_value("GUI_PORTS"), "9441-9444")
+        self.assertEqual(self.env_value("COOKIE_SECURE"), "false")
+        self.assertIsNone(self.env_value("GUI_PORTS"))                        # ports belong to the server (1.48)
 
     # R14 ------------------------------------------------------------------------
     def test_the_state_file_is_written_in_one_step_so_a_failure_leaves_the_env_untouched_and_a_retry_works(self):

@@ -101,16 +101,20 @@ async def callback(request: Request, code: str = "", state: str = "", error: str
     cfg = await oidc_service.get_settings(db)
     if not oidc_service.configured(cfg):
         return _login_error("disabled")
+    # Only the cookie name of this deployment counts (on HTTPS never the plain one); no cookie never matches.
+    cookie = request.cookies.get(state_cookie_name(), "")
+    bound = bool(cookie) and secrets.compare_digest(cookie.encode(), state.encode())
     try:
         if error or not code or not state:
             raise oidc_service.OidcError("provider", "Anbieter meldet " + (_printable(error) if error else "keinen Code"))
-        # Only the cookie name of this deployment counts (on HTTPS never the plain one); no cookie never matches.
-        bound = request.cookies.get(state_cookie_name(), "")
-        if not bound or not secrets.compare_digest(bound.encode(), state.encode()):
+        if not bound:
             raise oidc_service.OidcError("state", "Der Anmeldeversuch gehört nicht zu diesem Browser")
         user = await oidc_service.complete(db, cfg, code, state)
     except oidc_service.OidcError as exc:
-        auth_service.throttle.record_failure(ip, "oidc")
+        # Without the state cookie of this browser the request proves nothing about anybody: any web page can make a browser send it,
+        # so it must not count towards the lockout of this address.
+        if bound:
+            auth_service.throttle.record_failure(ip, "oidc")
         logger.warning("OIDC sign-in refused (%s): %s", exc.code, exc)
         return _login_error(exc.code)
     auth_service.throttle.reset(ip, "oidc")

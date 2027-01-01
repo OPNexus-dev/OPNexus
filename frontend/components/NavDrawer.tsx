@@ -8,7 +8,7 @@ import { useLanguage } from "@/components/LanguageProvider";
 import { IconButton } from "@/components/ui/IconButton";
 import { Logo } from "@/components/Logo";
 import { PresentationToggle } from "@/components/Presentation";
-import { approvalsNavItem, matchesNav, NavCount, navLabelKey, useVisibleNavGroups } from "@/components/Nav";
+import { approvalsNavItem, isActiveNav, NavCount, navItemLabelKey, useVisibleNavGroups } from "@/components/Nav";
 import { useApprovalNav } from "@/lib/approvalNav";
 import { docsPathFor, docsUrl } from "@/lib/docs";
 import { OPEN_COMMAND_PALETTE_EVENT } from "@/lib/events";
@@ -100,8 +100,9 @@ export function NavDrawer({
               <div key={group.key} className="mb-3">
                 <h2 className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">{t(`nav.groups.${group.key}`)}</h2>
                 <ul>
-                  {items.map(({ href, icon: Icon }) => {
-                    const active = matchesNav(pathname, href);
+                  {items.map((item) => {
+                    const { href, icon: Icon } = item;
+                    const active = isActiveNav(pathname, item);
                     return (
                       <li key={href}>
                         <Link
@@ -114,7 +115,7 @@ export function NavDrawer({
                           )}
                         >
                           <Icon size={16} aria-hidden="true" />
-                          {t(navLabelKey(href))}
+                          {t(navItemLabelKey(item))}
                           {href === approvalsNavItem.href && <NavCount count={approvals.count} className="ml-auto" />}
                         </Link>
                       </li>
@@ -125,9 +126,11 @@ export function NavDrawer({
             );
           })}
         </nav>
-        <div className="flex items-center justify-between gap-2 border-t border-slate-200 px-3 py-3 text-xs text-slate-500">
-          <div className="min-w-0">
-            {username && <p className="truncate font-medium text-slate-700">{username}{roleLabel ? ` · ${roleLabel}` : ""}</p>}
+        {/* The account has a line of its own: beside the two buttons the drawer left the user name room for one letter. */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-3 py-3 text-xs text-slate-500">
+          <div className="min-w-0 basis-full">
+            {username && <p className="truncate font-medium text-slate-700" title={username}>{username}</p>}
+            {roleLabel && <p className="truncate text-slate-700" title={roleLabel}>{roleLabel}</p>}
             <p>{t("common.versionLabel", { version: APP_VERSION, codename: APP_CODENAME })}</p>
           </div>
           <a href={docsUrl(language, docsPathFor(pathname))} target="_blank" rel="noopener noreferrer" className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-slate-600 hover:bg-slate-100">

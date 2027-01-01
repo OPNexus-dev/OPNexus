@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, false
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, String, Text, false
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -31,6 +31,10 @@ class FirewallAlias(Base):
     # Newline-separated entries, matching OPNsense's own wire format for
     # this field (verified live via GET .../alias/searchItem).
     content: Mapped[str] = mapped_column(Text, default="")
+    # 1.48 N1. ``proto`` = the address families of a GeoIP alias ("IPv4,IPv6"; ASN aliases: the same, or empty for no setting), ``update_days`` = how often the firewall
+    # fetches a URL table again (days, may be a fraction). Empty/None for every other type: nothing is sent to the firewall.
+    proto: Mapped[str] = mapped_column(String(16), default="", server_default="")
+    update_days: Mapped[float | None] = mapped_column(Float, nullable=True)
     description: Mapped[str] = mapped_column(String(255), default="")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     # Categories (1.47, B-1b): see FirewallRule.categories_managed.
@@ -46,6 +50,11 @@ class FirewallAlias(Base):
     policy_hierarchy_group_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("policy_hierarchy_groups.id", ondelete="SET NULL"), nullable=True
     )
+
+    @property
+    def searchable_content(self) -> str:
+        """What the search may match (and rank by): nothing for the URL types, their addresses may carry a token."""
+        return "" if self.type in ("url", "urltable") else self.content
 
     targets: Mapped[list["OpnsenseHost"]] = relationship("OpnsenseHost", secondary=alias_targets)
     groups: Mapped[list["DeviceGroup"]] = relationship("DeviceGroup", secondary=alias_groups)

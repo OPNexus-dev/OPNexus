@@ -362,10 +362,26 @@ async def test_connection_test(client, respx_mock):
 
 
 @pytest.mark.asyncio
-async def test_failed_callbacks_are_throttled(client, anon_client, respx_mock):
+async def test_callbacks_without_the_state_cookie_do_not_lock_the_address_out(client, anon_client, respx_mock):
+    """Any web page can make a browser send these (an image tag is enough): they must not take SSO away from anybody."""
     await _configure(client)
     results = [_error(await anon_client.get("/api/auth/oidc/callback", params={"code": "x", "state": f"s{i}"})) for i in range(12)]
-    assert "throttled" in results
+    results += [_error(await anon_client.get("/api/auth/oidc/callback")) for _ in range(12)]
+    assert "throttled" not in results
+    query = await _start(anon_client, respx_mock)
+    resp, _ = await _callback(anon_client, respx_mock, query)
+    assert resp.headers["location"] == "/dashboard"
+
+
+@pytest.mark.asyncio
+async def test_failed_callbacks_of_this_browser_are_throttled(client, anon_client, respx_mock):
+    await _configure(client)
+    results = []
+    for _ in range(12):
+        query = await _start(anon_client, respx_mock)
+        respx_mock.post(f"{ISSUER}/token").mock(return_value=httpx.Response(400, json={"error": "invalid_grant"}))
+        results.append(_error(await anon_client.get("/api/auth/oidc/callback", params={"code": "abc", "state": query["state"]})))
+    assert results[0] == "token" and results[-1] == "throttled"
 
 
 @pytest.mark.asyncio

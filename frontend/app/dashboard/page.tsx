@@ -113,7 +113,7 @@ export default function DashboardPage() {
         />
       ) : (
         <>
-          {(layout === null || summary === null) ? (
+          {(layout === null || summary === null) ? !error && (
             <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
               {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-[68px]" />)}
             </div>
@@ -129,7 +129,8 @@ export default function DashboardPage() {
             </p>
           )}
 
-          {layout === null ? (
+          {/* A first load that failed: the message and "try again" above say it, no loading bars below it. */}
+          {error && summary === null ? null : layout === null ? (
             <div className="grid items-start gap-4 lg:grid-cols-2">
               {[0, 1].map((i) => <Card key={i} className="min-w-0 p-5"><Skeleton className="h-16" /></Card>)}
             </div>

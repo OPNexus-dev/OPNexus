@@ -139,6 +139,8 @@ async def test_sweep_reverts_redeploy_by_restoring_previous_payload(client, resp
     old_payload = {"description": "old", "action": "pass"}
     new_payload = {"description": "new", "action": "block"}
 
+    respx_mock.get("https://fw1.test/api/firewall/filter/searchRule").mock(      # a rollback looks for the rule first
+        return_value=httpx.Response(200, json={"rows": [{"uuid": "existing-uuid"}]}))
     set_route = respx_mock.post("https://fw1.test/api/firewall/filter/setRule/existing-uuid").mock(
         return_value=httpx.Response(200, json={"result": "saved"})
     )
@@ -213,6 +215,8 @@ def _patch_rule_calls(monkeypatch, *, apply_results):
     monkeypatch.setattr(opnsense_client, "set_rule", calls["set"])
     monkeypatch.setattr(opnsense_client, "del_rule", calls["delete"])
     monkeypatch.setattr(opnsense_client, "apply", calls["apply"])
+    # a rollback looks for the rule before it writes it back
+    monkeypatch.setattr(opnsense_client, "search_rules", AsyncMock(return_value={"rows": [{"uuid": "rule-uuid-1"}, {"uuid": "existing-uuid"}]}))
     return calls
 
 

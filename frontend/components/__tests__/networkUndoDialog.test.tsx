@@ -36,6 +36,7 @@ vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }
 
 import { NetworkChangeModal } from "@/components/NetworkChangeModal";
 import type { NetworkAction, NetworkKind } from "@/lib/api";
+import { networkFormReady } from "@/test/networkDialog";
 
 const field = (value: string) => ({ value, options: null as null });
 const row = (f: string, before: string | null, after: string | null) => ({ field: f, before, after });
@@ -73,7 +74,7 @@ describe("Undo in the result", () => {
   it("after an add: opens the review of the delete of the created object (its uuid from the answer); the acknowledgement still has to be given", async () => {
     mock.template = { host: field(""), ip: field("") };
     open("dhcp_host", "add", { preset: { host: "host-a", ip: "192.0.2.50" } });
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     mock.plan = { changes: [row("host", null, "host-a")] };
     fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
     // now the preview of the counter-change brings a risk
@@ -140,7 +141,7 @@ describe("Undo in the result", () => {
     fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
     mock.template = { host: field("") };
     fireEvent.click(await screen.findByRole("button", { name: "network.change.undo" }));
-    fireEvent.click(await screen.findByRole("button", { name: "network.change.toPreview" }));
+    fireEvent.click(await networkFormReady());
     mock.plan = { changes: [row("host", null, "host-a")] };
     fireEvent.click(await screen.findByRole("button", { name: "network.change.apply" }));
     expect(await screen.findByRole("button", { name: "network.change.undo" })).toBeInTheDocument();

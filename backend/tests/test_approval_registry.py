@@ -18,22 +18,23 @@ from app.services import approval_registry as registry
 
 PERMISSION_OF = {(m, p): perm for m, p, perm, _ in TABLE}
 G = set(registry.BY_ROUTE)
-LISTS = {"way_back": registry.WAY_BACK, "operational": registry.OPERATIONAL, "central": registry.CENTRAL, "exempt": registry.EXEMPT}
+LISTS = {"way_back": registry.WAY_BACK, "operational": registry.OPERATIONAL, "central": registry.CENTRAL, "exempt": registry.EXEMPT,
+         "guarded_change_beta": registry.GUARDED_CHANGE_BETA}
 NETWORK = ("POST", "/api/hosts/{host_id}/network/changes")
 
 
-def test_there_are_63_gated_routes_with_unique_keys():
-    assert len(registry.ROUTES) == 63 == len(registry.BY_KEY) == len(registry.BY_ROUTE)
+def test_there_are_64_gated_routes_with_unique_keys():
+    assert len(registry.ROUTES) == 64 == len(registry.BY_KEY) == len(registry.BY_ROUTE)    # 63 of 1.48 + guarded_change.start
     per_area = {}
     for route in registry.ROUTES:
         per_area[route.key.split(".")[0]] = per_area.get(route.key.split(".")[0], 0) + 1
     assert per_area == {"rules": 4, "aliases": 3, "port_forward": 3, "one_to_one": 3, "npt": 3, "categories": 3, "outbound_nat": 3, "hierarchy": 4, "order": 1, "ipsec": 3,
-                        "openvpn": 3, "wireguard": 3, "certificates": 2, "acme_accounts": 3, "acme_requests": 3, "network": 2, "ha_sync": 1, "dhcp_lease": 1, "plugin_jobs": 1, "ids_profile": 3, "ids_rollouts": 1, "setting_rollouts": 1, "baseline": 1, "fw_groups": 2, "fw_accounts": 6}
+                        "openvpn": 3, "wireguard": 3, "certificates": 2, "acme_accounts": 3, "acme_requests": 3, "network": 2, "ha_sync": 1, "dhcp_lease": 1, "plugin_jobs": 1, "ids_profile": 3, "ids_rollouts": 1, "setting_rollouts": 1, "baseline": 1, "fw_groups": 2, "fw_accounts": 6, "guarded_change": 1}
 
 
 def test_every_kind_of_the_register_has_exactly_one_area():
-    """Q-1: the table kind -> area is EQUAL to the kinds of the register (a stale entry shows up too), the two network kinds take the area of the body."""
-    kinds = {route.kind for route in registry.ROUTES} - {"network", "network_batch"}
+    """Q-1: the table kind -> area is EQUAL to the kinds of the register (a stale entry shows up too), the two network kinds and Guarded Change take the area of the body."""
+    kinds = {route.kind for route in registry.ROUTES} - {"network", "network_batch", "guarded_change"}
     assert kinds == set(registry.AREA_OF_KIND), sorted(kinds ^ set(registry.AREA_OF_KIND))
     assert set(registry.AREA_OF_KIND.values()) <= set(registry.APPROVAL_AREAS)
     assert registry.AREA_OF_KIND["npt"] == registry.AREA_OF_KIND["one_to_one"] == registry.AREA_OF_KIND["category"] == "policy"
@@ -51,7 +52,8 @@ def test_every_network_kind_has_exactly_one_area():
     assert {k for k, a in registry.NETWORK_KIND_AREA.items() if a == "system"} == {"tunable", "cron_job", "syslog_destination"}
 
 
-BODIES = {"network": {"kind": "vlan", "action": "add", "fields": {}}, "network_batch": {"items": [{"kind": "dns_host", "action": "add", "fields": {}}]}}
+BODIES = {"network": {"kind": "vlan", "action": "add", "fields": {}}, "network_batch": {"items": [{"kind": "dns_host", "action": "add", "fields": {}}]},
+          "guarded_change": {"change": {"op": "delete", "uuid": "0" * 36}}}
 
 
 def test_area_of_every_route_is_known():
@@ -67,7 +69,7 @@ def test_the_area_of_each_register_route_is_the_documented_one():
     expected = {}
     for key, route in registry.BY_KEY.items():
         prefix = key.split(".")[0]
-        expected[key] = ("policy" if prefix in ("rules", "aliases", "port_forward", "one_to_one", "npt", "categories", "outbound_nat", "hierarchy", "order", "baseline")
+        expected[key] = ("policy" if prefix in ("rules", "aliases", "port_forward", "one_to_one", "npt", "categories", "outbound_nat", "hierarchy", "order", "baseline", "guarded_change")
                          else "vpn" if prefix in ("ipsec", "openvpn", "wireguard")
                          else "certificates" if prefix in ("certificates", "acme_accounts", "acme_requests")
                          else "plugins" if prefix == "plugin_jobs"
@@ -106,6 +108,24 @@ def test_area_of_reads_a_request_model_like_a_dict():
     network, batch = registry.BY_KEY["network.execute"], registry.BY_KEY["network.batch_execute"]
     assert registry.area_of(network, NetworkChangeRequest(kind="vlan", action="add", fields={})) == "network"
     assert registry.areas_of(batch, NetworkBatchRequest(items=[NetworkBatchItem(kind="dns_host", action="add")])) == frozenset({"network"})
+
+
+def test_the_guarded_change_route_follows_the_type_of_the_change_in_the_body():
+    start = registry.BY_KEY["guarded_change.start"]
+    for change, areas in (({"op": "add", "rule": {}}, {"policy"}), ({"type": "alias"}, {"policy"}), ({"type": "route"}, {"network"}),
+                          ({"type": "wireguard_peer"}, {"vpn"}), ({"type": "vip"}, {"network"}),
+                          ({"type": "changeset", "parts": [{"op": "add"}, {"type": "gateway"}]}, {"policy", "network"}),
+                          ({"type": "neu"}, {None}), ({"type": "changeset", "parts": []}, {None}), ({"type": ["route"]}, {None})):
+        assert registry.areas_of(start, {"change": change}) == frozenset(areas), change
+    for body in (None, {}, {"change": "x"}):
+        assert registry.areas_of(start, body) == frozenset({None}), body
+
+
+def test_every_guarded_change_change_type_has_an_area():
+    """A change type added to the Guarded Change check without an area here is red (an unknown one would be the strictest case)."""
+    from app.services.guarded_change import service as gc_service
+    types = set(gc_service.TYPE_VALIDATORS)      # every type besides the filter rule; any other is refused (_validate_change)
+    assert len(types) >= 7 and types <= set(registry.GUARDED_CHANGE_TYPE_AREA), types - set(registry.GUARDED_CHANGE_TYPE_AREA)
 
 
 def test_available_areas_are_the_ones_with_routes():
@@ -193,7 +213,7 @@ def test_a_route_that_asks_for_a_body_or_query_field_names_only_fields_the_endpo
 
 _WRITES = re.compile(
     r"^(deploy_\w+|undeploy_\w+|push_\w+|revert_\w+|reassert_\w+|move_rule\w*|register_account|sign_certificate_request|delete_certificate\w*|delete_account|scramble_password|remove_otp|revoke_api_key|remove_from_host"
-    r"|network_change_service\.execute|network_batch_service\.execute(_leased)?|ha_sync_restart_service\.execute|kea_lease_delete_service\.execute|opnsense_client\.(add|set|del|apply|reconfigure|move|toggle|reboot|upgrade|install|flush|restart|start|stop|import|restore|create|delete)\w*)$")
+    r"|network_change_service\.execute|create_operation|create_rollout|network_batch_service\.execute(_leased)?|ha_sync_restart_service\.execute|kea_lease_delete_service\.execute|opnsense_client\.(add|set|del|apply|reconfigure|move|toggle|reboot|upgrade|install|flush|restart|start|stop|import|restore|create|delete)\w*)$")
 _CLIENT_NAMES = ("client", "opnsense_client", "c")
 
 

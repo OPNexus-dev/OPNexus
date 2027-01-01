@@ -106,8 +106,10 @@ async def test_alias_candidates_mark_system_unsupported_and_nested(client, respx
         alias_row("ok_nets", "network", "10.0.0.0/8\n192.168.0.0/16"),
         alias_row("ok_ports", "port", "8080\n9000:9010"),
         alias_row("ok_group", "networkgroup", "ok_nets\n__lan_network"),
-        alias_row("a_url", "url", "https://example.org/list.txt", updatefreq="1"),
-        alias_row("geo", "geoip", "DE", proto="IPv4"),
+        alias_row("a_url", "urljson", "https://example.org/list.json", updatefreq="1"),
+        alias_row("geo", "authgroup", "admins"),
+        alias_row("t_url", "urltable", "https://example.org/list.txt", updatefreq="1"),
+        alias_row("t_geo", "geoip", "DE", proto="IPv4"),
         alias_row("uses_url", "host", "a_url"),
         alias_row("uses_hosts", "host", "ok_hosts\n10.9.9.3"),
         alias_row("asn_v4", "asn", "64496", proto="IPv4"),
@@ -120,7 +122,7 @@ async def test_alias_candidates_mark_system_unsupported_and_nested(client, respx
 
     for name in ("bogons", "sshlockout", "__lan_network"):
         assert by[name]["reasons"] == ["system"] and not by[name]["adoptable"]
-    for name in ("ok_hosts", "ok_nets", "ok_ports", "off"):
+    for name in ("ok_hosts", "ok_nets", "ok_ports", "off", "t_url", "t_geo"):   # URL tables and GeoIP since 1.48
         assert by[name]["adoptable"] is True and by[name]["reasons"] == []
     assert by["off"]["enabled"] is False
     # __lan_network is OPNsense's own and fine; ok_nets is a live alias that is not managed yet
@@ -131,7 +133,7 @@ async def test_alias_candidates_mark_system_unsupported_and_nested(client, respx
     assert by["uses_url"]["reasons"] == ["references_unmanaged_alias"]
     assert by["uses_url"]["reason_details"]["references_unmanaged_alias"] == "a_url"
     assert by["uses_url"]["bulk_adoptable"] is False  # its target can never be adopted
-    assert by["asn_v4"]["reasons"] == ["proto_set"]
+    assert by["asn_v4"]["reasons"] == [] and by["asn_v4"]["adoptable"] is True     # the IP version of an ASN alias is stored since 1.48
     assert by["bad name"]["reasons"] == ["name_invalid"]
 
 
@@ -227,7 +229,7 @@ async def test_adopt_all_aliases_orders_dependencies_and_reports_skipped(client,
     _search(respx_mock, "alias/searchItem", SYSTEM_ALIASES + [
         alias_row("outer", "host", "inner"),
         alias_row("inner", "host", "10.0.0.1"),
-        alias_row("a_url", "url", "https://example.org/x"),
+        alias_row("a_url", "urljson", "https://example.org/x"),
         alias_row("uses_url", "host", "a_url"),
         alias_row("plain", "port", "443"),
     ])

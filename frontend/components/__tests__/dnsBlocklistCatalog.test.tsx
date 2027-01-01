@@ -28,6 +28,7 @@ vi.mock("@/components/LanguageProvider", () => ({
 import { DnsBlocklistCatalog, filterCatalog } from "@/components/network/DnsBlocklistCatalog";
 import { NetworkChangeModal } from "@/components/NetworkChangeModal";
 import { addCatalogUrls, DnsBlocklistCatalogEntry } from "@/lib/dns";
+import { networkFormReady } from "@/test/networkDialog";
 
 const row = (id: string, name: string, over: Partial<DnsBlocklistCatalogEntry> = {}): DnsBlocklistCatalogEntry => ({
   id, name, url: `https://lists.example.test/${id}.txt`, description: { en: `English ${name}`, de: `Deutsch ${name}` }, license: "GPL-3.0",
@@ -135,7 +136,7 @@ describe("in the dialog of a blocklist policy", () => {
   it("is offered next to the field of the addresses only, and the chosen addresses go through the normal preview", async () => {
     template.current = Object.fromEntries(["enabled", "description", "lists", "blocklists", "type"].map((n) => [n, { value: "", options: null }]));
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_dnsbl" action="add" onClose={() => {}} onDone={() => {}} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     expect(screen.getAllByTestId("dnsbl-catalog")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "network.dns.catalog.open" }));
     await screen.findByTestId("catalog-two");
@@ -152,7 +153,7 @@ describe("in the dialog of a blocklist policy", () => {
   it("is not offered for any other kind", async () => {
     template.current = Object.fromEntries(["enabled", "name", "networks", "action", "description"].map((n) => [n, { value: "", options: null }]));
     render(<NetworkChangeModal hostId="h1" hostName="fw-a" kind="dns_acl" action="add" onClose={() => {}} onDone={() => {}} />);
-    await screen.findByRole("button", { name: "network.change.toPreview" });
+    await networkFormReady();
     expect(screen.queryByTestId("dnsbl-catalog")).toBeNull();
   });
 });

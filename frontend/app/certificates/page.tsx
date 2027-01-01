@@ -14,7 +14,8 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Spinner } from "@/components/ui/Spinner";
-import { Tabs } from "@/components/ui/Tabs";
+import { AreaNav } from "@/components/AreaNav";
+import { areaViewOf } from "@/lib/subpages";
 import { useToast } from "@/components/ui/Toast";
 import {
   AcmeAccount,
@@ -26,7 +27,7 @@ import {
   ManagedCertificate,
 } from "@/lib/api";
 import { Pencil, Plus, RefreshCw, Rocket, ShieldCheck, Trash2 } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useReadOnlyFor } from "@/lib/useReadOnly";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -73,7 +74,8 @@ function CertificatesContent() {
   const router = useRouter();
   const params = useSearchParams();
   const certFilter = params.get("cert") ?? "";
-  const [tab, setTab] = useState<Tab>(certFilter ? "trust" : "live");
+  // /certificates (on the firewalls), /certificates/trust (trust store), /certificates/acme
+  const tab = areaViewOf("certificates", usePathname()) as Tab;
   const [hosts, setHosts] = useState<Host[] | null>(null);
   const [byHost, setByHost] = useState<Record<string, HostCertState>>({});
   const [error, setError] = useState<string | null>(null);
@@ -288,17 +290,7 @@ function CertificatesContent() {
       <PageHeader
         title={t("certs.title")}
         info={t("certs.subtitle")}
-        tabs={
-          <Tabs
-            items={[
-              { key: "live", label: t("certs.tabLive") },
-              { key: "trust", label: t("certs.tabTrust") },
-              { key: "acme", label: t("certs.tabAcme") },
-            ]}
-            active={tab}
-            onChange={(key) => setTab(key as Tab)}
-          />
-        }
+        tabs={<AreaNav area="certificates" active={tab} />}
       />
 
       {tab === "live" && (
@@ -338,7 +330,7 @@ function CertificatesContent() {
           {erroredHosts.length > 0 && (
             <div className="mt-3 space-y-1">
               {erroredHosts.map((host) => (
-                <p key={host.id} className="text-sm text-red-500" title={byHost[host.id]?.error ?? undefined}>
+                <p key={host.id} className="text-sm text-red-700" title={byHost[host.id]?.error ?? undefined}>
                   {t("certs.hostUnavailable", { host: host.name })}
                 </p>
               ))}
@@ -358,7 +350,7 @@ function CertificatesContent() {
               <Plus size={16} /> {t("certs.newCert")}
             </Button>
             {(!hosts || hosts.length === 0) && <p className="mt-2 text-sm text-slate-500">{t("certs.createHostFirst")}</p>}
-            {certFilter && <Button variant="ghost" onClick={() => router.push("/certificates")}>{t("certs.showAll")}</Button>}
+            {certFilter && <Button variant="ghost" onClick={() => router.push("/certificates/trust")}>{t("certs.showAll")}</Button>}
           </div>
           <fieldset disabled={readOnly} className="contents">
           <div className="space-y-3">

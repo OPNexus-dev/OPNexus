@@ -1,9 +1,9 @@
 import { act, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 let held: string[] | null;
 const replace = vi.fn();
-const calls: Record<string, ReturnType<typeof vi.fn>> = {};
+const calls: Record<string, Mock<(...args: unknown[]) => unknown>> = {};
 let dashboardAnswer: () => Promise<unknown>;
 let problemsAnswer: () => Promise<unknown>;
 
@@ -315,7 +315,7 @@ describe("a read that does not answer", () => {
   it("is cancelled after 15 seconds and counts as failed: the numbers stay, the chain of reads goes on with a longer pause, the banner comes after about a minute", async () => {
     const signals: AbortSignal[] = [];
     let hang = false;
-    calls.dashboard = vi.fn((options?: RequestInit) => { if (options?.signal) signals.push(options.signal); });
+    calls.dashboard = vi.fn((options?: unknown) => { const signal = (options as RequestInit | undefined)?.signal; if (signal) signals.push(signal); });
     dashboardAnswer = () => (hang ? new Promise(() => {}) : Promise.resolve(summary));   // a backend that takes the request and never answers
     render(<WallboardPage />);
     await flush();

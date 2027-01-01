@@ -3,7 +3,8 @@
 The settings pages keep a password, a signing key or a client secret write-only: saving the page without typing it again means "keep it". That
 must not hold when the same save moves the target (another mail server, another webhook address, another identity provider, another S3
 endpoint): the kept secret would be handed to whoever the new target is. In that case the save is refused with a named sentence and nothing is
-changed; the person types the secret again (or clears it) and saves once more. Nothing is cleared silently.
+changed; the person types the secret again (or clears it) and saves once more. Nothing is cleared silently. The same holds for the API secret
+of a firewall and its address (routers/hosts.py).
 """
 from urllib.parse import urlsplit
 
@@ -29,6 +30,6 @@ def same_text(a: str | None, b: str | None) -> bool:
 
 
 def refuse_kept_secret(kind: str, *, target_changed: bool, secret_stored: bool, typed: bool, cleared: bool) -> None:
-    """Raises the 422 when a stored secret would be kept for a changed target. ``kind``: smtp, webhook, oidc, s3 or channel."""
+    """Raises the 422 when a stored secret would be kept for a changed target. ``kind``: smtp, webhook, oidc, s3, channel or host."""
     if target_changed and secret_stored and not typed and not cleared:
         raise api_error(422, ErrorCode.SECRET_NEEDED_FOR_NEW_TARGET, kind=kind)

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,6 +38,7 @@ import { CleanupSettings } from "@/components/CleanupSettings";
 import { GitExportSection } from "@/components/GitExportSection";
 import { GuiAccessSection } from "@/components/GuiAccessSection";
 import { OidcSection } from "@/components/OidcSection";
+import { GovernanceSwitches } from "@/components/GovernanceSwitches";
 import { OpnexusUpdateSection } from "@/components/OpnexusUpdateSection";
 import { RolesSection } from "@/components/RolesSection";
 import { SystemSettingsSection } from "@/components/SystemSettingsSection";
@@ -63,6 +64,11 @@ async function runScenario(s: Scenario) {
   s.get.mockResolvedValue(s.first);
   render(s.ui);
   await waitFor(() => expect(s.field()).toBeInTheDocument());
+  // the field exists before the server's first answer is applied: typing before that answer would be overwritten by it
+  // (the form is then not dirty and Save stays disabled - a rare race that made "Backups" fail now and then)
+  await waitFor(() => expect(s.get).toHaveBeenCalled());
+  await act(async () => { await Promise.resolve(); });
+  await waitFor(() => expect(s.field()).toBeEnabled());   // forms that disable their fields until the answer is applied
   const save = s.save ?? (() => fireEvent.click(screen.getByRole("button", { name: "common.save" })));
 
   // 1. a save carries the version the form was filled from; a refusal shows the notice and keeps the input
@@ -194,12 +200,21 @@ describe("Settings forms send their version and report a conflict (R23)", () => 
   });
 });
 
+// The field is there before the server's first answer is applied; typing earlier would be overwritten by that answer
+// (form not dirty, Save disabled - the rare failure of "a save without a known version sends none"). The fields sit in a
+// fieldset that is disabled until the answer is applied (the default 15 equals the fixture, so the value proves nothing).
+async function loadedIdleField() {
+  const field = await waitFor(() => screen.getAllByRole("spinbutton")[0]);
+  await waitFor(() => expect(field).toBeEnabled());
+  return field;
+}
+
 describe("Settings forms without a version stay usable (older server)", () => {
   it("a save without a known version sends none", async () => {
     m.getGuiAccess.mockResolvedValue({ ...gui("x", 15), version: undefined });
     m.updateGuiAccess.mockResolvedValue(gui("v2", 20));
     render(<GuiAccessSection />);
-    fireEvent.change(await waitFor(() => screen.getAllByRole("spinbutton")[0]), { target: { value: "20" } });
+    fireEvent.change(await loadedIdleField(), { target: { value: "20" } });
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
     await waitFor(() => expect(m.updateGuiAccess).toHaveBeenCalledTimes(1));
     expect(m.updateGuiAccess.mock.calls[0][0]).not.toHaveProperty("expected_version");
@@ -209,7 +224,7 @@ describe("Settings forms without a version stay usable (older server)", () => {
     m.getGuiAccess.mockResolvedValue(gui("v1", 15));
     m.updateGuiAccess.mockRejectedValue(generic());
     render(<GuiAccessSection />);
-    fireEvent.change(await waitFor(() => screen.getAllByRole("spinbutton")[0]), { target: { value: "20" } });
+    fireEvent.change(await loadedIdleField(), { target: { value: "20" } });
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
     expect(await screen.findByTestId("edit-conflict")).toHaveTextContent("editConflict.unknown");
   });
@@ -218,7 +233,7 @@ describe("Settings forms without a version stay usable (older server)", () => {
     m.getGuiAccess.mockResolvedValue(gui("v1", 15));
     m.updateGuiAccess.mockRejectedValue(new ApiError(500, "boom", "SOMETHING_BROKE"));
     render(<GuiAccessSection />);
-    fireEvent.change(await waitFor(() => screen.getAllByRole("spinbutton")[0]), { target: { value: "20" } });
+    fireEvent.change(await loadedIdleField(), { target: { value: "20" } });
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
     expect(await screen.findByText("err:SOMETHING_BROKE")).toBeInTheDocument();
     expect(screen.queryByTestId("edit-conflict")).toBeNull();
@@ -228,7 +243,7 @@ describe("Settings forms without a version stay usable (older server)", () => {
     m.getGuiAccess.mockResolvedValue(gui("v1", 15));
     m.updateGuiAccess.mockResolvedValueOnce(gui("v2", 20)).mockResolvedValueOnce(gui("v3", 25));
     render(<GuiAccessSection />);
-    fireEvent.change(await waitFor(() => screen.getAllByRole("spinbutton")[0]), { target: { value: "20" } });
+    fireEvent.change(await loadedIdleField(), { target: { value: "20" } });
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
     await waitFor(() => expect(m.updateGuiAccess).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByRole("button", { name: "common.save" })).toBeDisabled());   // answer applied, form clean again
@@ -245,7 +260,7 @@ describe("Duty switches and cleanup lists share one governance object", () => {
     m.getOidcSettings.mockResolvedValue(oidc("o1", "SSO"));
     m.getGovernance.mockResolvedValue(governance("g1"));
     m.updateGovernance.mockRejectedValueOnce(conflict());
-    render(<OidcSection />);
+    render(<GovernanceSwitches part="duties" />);
     const toggle = (await screen.findByLabelText("sso.operatorsDeploy")) as HTMLInputElement;
     await waitFor(() => expect(toggle.checked).toBe(true));
     fireEvent.click(toggle);
@@ -266,7 +281,7 @@ describe("Duty switches and cleanup lists share one governance object", () => {
     m.getOidcSettings.mockResolvedValue(oidc("o1", "SSO"));
     m.getGovernance.mockResolvedValue(governance("g1"));
     m.setRequireDeployComment.mockResolvedValue({ ...governance("g2"), require_deploy_comment: true });
-    render(<OidcSection />);
+    render(<GovernanceSwitches part="duties" />);
     const toggle = (await screen.findByLabelText("sso.requireComment")) as HTMLInputElement;
     await waitFor(() => expect(m.getGovernance).toHaveBeenCalled());
     fireEvent.click(toggle);
@@ -278,7 +293,7 @@ describe("Duty switches and cleanup lists share one governance object", () => {
     m.getGovernance.mockResolvedValue(governance("g1"));
     m.updateGovernance.mockResolvedValue({ ...governance("g2"), operators_may_deploy: false });
     m.updateCleanupSettings.mockResolvedValue(governance("g3", ["10.0.0.0/8"]));
-    render(<><OidcSection /><CleanupSettings /></>);
+    render(<><GovernanceSwitches part="duties" /><CleanupSettings /></>);
     const toggle = (await screen.findByLabelText("sso.operatorsDeploy")) as HTMLInputElement;
     const sources = await waitFor(() => screen.getByDisplayValue("172.16.0.0/12"));
     fireEvent.click(toggle);
@@ -295,7 +310,7 @@ describe("Duty switches and cleanup lists share one governance object", () => {
     m.getGovernance.mockResolvedValue(governance("g1"));
     m.updateCleanupSettings.mockResolvedValue(governance("g2", ["10.0.0.0/8"]));
     m.updateGovernance.mockResolvedValue({ ...governance("g3"), operators_may_deploy: false });
-    render(<><OidcSection /><CleanupSettings /></>);
+    render(<><GovernanceSwitches part="duties" /><CleanupSettings /></>);
     const toggle = (await screen.findByLabelText("sso.operatorsDeploy")) as HTMLInputElement;
     const sources = await waitFor(() => screen.getByDisplayValue("172.16.0.0/12"));
     fireEvent.change(sources, { target: { value: "10.0.0.0/8" } });
@@ -312,7 +327,7 @@ describe("Duty switches and cleanup lists share one governance object", () => {
     m.getGovernance.mockResolvedValueOnce(governance("g0")).mockResolvedValue(governance("g1"));   // the duty section loaded later than the lists
     m.updateGovernance.mockResolvedValue({ ...governance("g2"), operators_may_deploy: false });
     m.updateCleanupSettings.mockRejectedValue(conflict());
-    render(<><CleanupSettings /><OidcSection /></>);
+    render(<><CleanupSettings /><GovernanceSwitches part="duties" /></>);
     const toggle = (await screen.findByLabelText("sso.operatorsDeploy")) as HTMLInputElement;
     const sources = await waitFor(() => screen.getByDisplayValue("172.16.0.0/12"));
     await waitFor(() => expect(m.getGovernance).toHaveBeenCalledTimes(2));

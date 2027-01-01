@@ -136,34 +136,36 @@ export function DataTable<T>({
   // A card shows its high columns; the compact list only the first two non-primary columns (high first), the rest goes to "Details".
   const shownInItem = showCards ? high : [...high, ...hiddenAtTablet].slice(0, 2);
 
+  const sortSelect = (
+    <label className="flex min-w-0 max-w-full items-center gap-2">
+      <span className="shrink-0">{t("common.sortBy")}</span>
+      <select
+        className="min-h-9 min-w-0 max-w-full flex-1 rounded-lg border border-slate-300 bg-white px-2 text-sm [@media(pointer:coarse)]:min-h-11"
+        value={current ? `${current.key}:${current.dir}` : ""}
+        onChange={(e) => {
+          const [key, dir] = e.target.value.split(":");
+          const next = key ? ({ key, dir } as Sort) : null;
+          if (onSortChange) onSortChange(next); else setInnerSort(next);
+        }}
+      >
+        <option value="">{t("common.sortDefault")}</option>
+        {sortOptions.flatMap((c) => [
+          <option key={`${c.key}:asc`} value={`${c.key}:asc`}>{c.header} ({t("common.sortAscending")})</option>,
+          <option key={`${c.key}:desc`} value={`${c.key}:desc`}>{c.header} ({t("common.sortDescending")})</option>,
+        ])}
+      </select>
+    </label>
+  );
+
   if (showCards || showList) {
     return (
       <div>
         {(selection || (showCards && sortOptions.length > 0)) && (
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+          <div className={clsx("mb-2 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600", bare && "px-4 pt-3")}>
             {selection && (
               <SelectAll checked={allSelected} indeterminate={someSelected} label={selection.selectAllLabel ?? t("common.selectAll")} onChange={toggleAll} />
             )}
-            {showCards && sortOptions.length > 0 && (
-              <label className="flex min-w-0 max-w-full items-center gap-2">
-                <span className="shrink-0">{t("common.sortBy")}</span>
-                <select
-                  className="min-h-9 min-w-0 max-w-full flex-1 rounded-lg border border-slate-300 bg-white px-2 text-sm [@media(pointer:coarse)]:min-h-11"
-                  value={current ? `${current.key}:${current.dir}` : ""}
-                  onChange={(e) => {
-                    const [key, dir] = e.target.value.split(":");
-                    const next = key ? ({ key, dir } as Sort) : null;
-                    if (onSortChange) onSortChange(next); else setInnerSort(next);
-                  }}
-                >
-                  <option value="">{t("common.sortDefault")}</option>
-                  {sortOptions.flatMap((c) => [
-                    <option key={`${c.key}:asc`} value={`${c.key}:asc`}>{c.header} ({t("common.sortAscending")})</option>,
-                    <option key={`${c.key}:desc`} value={`${c.key}:desc`}>{c.header} ({t("common.sortDescending")})</option>,
-                  ])}
-                </select>
-              </label>
-            )}
+            {showCards && sortOptions.length > 0 && sortSelect}
           </div>
         )}
         <ul aria-label={label} className={clsx(showList ? "divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white" : "space-y-3")}>
@@ -241,7 +243,7 @@ export function DataTable<T>({
   const rowHeaderKey = rowHeader ? titleColumn?.key : undefined;
   const colCount = tableColumns.length + (selection ? 1 : 0) + (actions ? 1 : 0) + (expandable ? 1 : 0);
 
-  return (
+  const table = (
     <div className={clsx("bg-white", !bare && "overflow-hidden rounded-2xl border border-slate-200 shadow-sm")}>
       <ScrollRow layout="block" label={label} hint={scrollHint} hintPosition={scrollHintPosition} fadeFrom="from-[rgb(var(--surface))]" className={bare ? undefined : "rounded-2xl"}>
         <table className="w-full text-left text-sm">
@@ -326,6 +328,14 @@ export function DataTable<T>({
           </tbody>
         </table>
       </ScrollRow>
+    </div>
+  );
+  // A tablet folds medium and low columns into "Details": a sortable one among them has no header button, so the select is shown too.
+  if (!hiddenInDetail.some((c) => c.sortable)) return table;
+  return (
+    <div>
+      <div className={clsx("mb-2 flex justify-end text-sm text-slate-600", bare && "px-4 pt-3")}>{sortSelect}</div>
+      {table}
     </div>
   );
 }

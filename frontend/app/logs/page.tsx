@@ -20,7 +20,8 @@ import { groupHostsByCluster } from "@/lib/clusters";
 import { shortenMiddle } from "@/lib/format";
 import { useLanguage } from "@/components/LanguageProvider";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Ban, ChevronLeft, ChevronRight } from "lucide-react";
+import { useCan } from "@/lib/usePermissions";
 import { useEffect, useMemo, useState } from "react";
 
 import { Loading } from "@/components/ui/Loading";
@@ -63,7 +64,9 @@ function RankedBars({
   items,
   colorClass,
   emptyLabel,
+  action,
 }: {
+  action?: (value: string) => React.ReactNode;
   title: string;
   items: { value: string; count: number }[];
   colorClass: string;
@@ -88,6 +91,7 @@ function RankedBars({
                 />
               </span>
               <span className="w-16 shrink-0 text-right tabular-nums text-slate-500">{item.count.toLocaleString(locale)}</span>
+              {action?.(item.value)}
             </li>
           ))}
         </ul>
@@ -104,6 +108,7 @@ export default function LogsPage() {
   const [action, setAction] = useState("");
   const [iface, setIface] = useState("");
   const [protocol, setProtocol] = useState("");
+  const canBlock = useCan("policy.write");
   const [srcIp, setSrcIp] = useState("");
   const [dstIp, setDstIp] = useState("");
   const [port, setPort] = useState("");
@@ -239,6 +244,7 @@ export default function LogsPage() {
               items={stats.top_blocked_sources}
               colorClass="bg-red-500"
               emptyLabel={t("logs.noBlocked")}
+              action={canBlock ? (value) => <BlockLink address={value} /> : undefined}
             />
             <RankedBars
               title={t("logs.topPorts")}
@@ -308,6 +314,7 @@ export default function LogsPage() {
                   <>
                     <FilterLink value={entry.source_net} onPick={setSrcIp} label={t("logs.filterBy", { value: entry.source_net ?? "" })} />
                     {entry.source_port ? <>:<FilterLink value={entry.source_port} onPick={setPort} label={t("logs.filterBy", { value: entry.source_port })} /></> : ""}
+                    {canBlock && entry.source_net && <BlockLink address={entry.source_net} />}
                   </>
                 ),
               },
@@ -357,6 +364,19 @@ export default function LogsPage() {
         )}
       </Card>
     </div>
+  );
+}
+
+/** Opens the block form of the block list with this address filled in (nothing is blocked by the click). */
+function BlockLink({ address }: { address: string }) {
+  const { t } = useLanguage();
+  if (!/^[0-9a-fA-F:.]+(\/\d{1,3})?$/.test(address)) return null;
+  const label = t("logs.block", { address });
+  return (
+    <Link href={`/blocklist/new?address=${encodeURIComponent(address)}`} title={label} aria-label={label} data-inline-target
+      className="ml-1 inline-flex shrink-0 rounded p-1 align-middle text-slate-400 hover:bg-red-50 hover:text-red-600 focus-visible:outline focus-visible:outline-2">
+      <Ban size={13} />
+    </Link>
   );
 }
 

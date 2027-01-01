@@ -24,8 +24,9 @@ from app.errors import ErrorCode, api_error
 from app.models.host import OpnsenseHost
 from app.models.policy_hierarchy_rule_deployment import PolicyHierarchyRuleDeployment
 from app.models.rule_order import OPEN_STATUSES, RuleOrderChange
-from app.services import opnsense_client
+from app.services import opnsense_client, write_lock
 from app.services.opnsense_client import OpnsenseAPIError
+from app.services.guarded_change import gate as guarded_change_gate
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +133,10 @@ async def _combined(check) -> dict:
     return management_guard.combine([await check])
 
 
+REFUSED_LATE = "Nicht verschoben: Zusammen mit einer gleichzeitigen Änderung hätte dies den Verwaltungsweg zur Firewall unterbrochen."
+
+
+@write_lock.watched
 async def move_rule(db: AsyncSession, host: OpnsenseHost, *, actor: str, rule_uuid: str, before_uuid: str | None,
                     acknowledge_management_risk: bool = False) -> RuleOrderChange | None:
     """Move ``rule_uuid`` directly before ``before_uuid`` (None = to the end of its group). Returns None if it already
@@ -173,6 +178,16 @@ async def move_rule(db: AsyncSession, host: OpnsenseHost, *, actor: str, rule_uu
     await db.flush()
     await db.commit()  # intent first: from here on a crash leaves a pending change the sweeper takes back
     await policy_lock(db)
+    if not acknowledge_management_risk and not await write_lock.nobody_else_wrote():
+        # The commit gave the lock up: a push may have got in since the check (1.48 review E4). Ask again before anything moves.
+        try:
+            await management_guard.checked(
+                lambda: _combined(rule_management_guard_service.check_move(db, host, rule_uuid, before_uuid, fresh=True)), False)
+        except Exception:
+            change.status, change.revert_deadline, change.finished_at = "failed", None, _now()
+            change.message = REFUSED_LATE
+            await db.commit()
+            raise
     try:
         await _place(host, rule_uuid, before_uuid, group)
     except OpnsenseAPIError as exc:
@@ -227,6 +242,7 @@ async def _restore(db: AsyncSession, host: OpnsenseHost, change: RuleOrderChange
         return False
 
 
+@guarded_change_gate.taking_back
 async def revert_host(db: AsyncSession, host: OpnsenseHost) -> list[RuleOrderChange]:
     """Take every open move of the host back, newest first. Returns the changes that were handled."""
     from app.services.policy_service import policy_lock
@@ -265,6 +281,8 @@ async def sweep_expired_order_changes(db: AsyncSession) -> list[RuleOrderChange]
     await policy_lock(db)
     host_ids = set((await db.scalars(select(RuleOrderChange.host_id).where(
         RuleOrderChange.status == "pending", RuleOrderChange.revert_deadline <= _now()))).all())
+    from app.services.host_maintenance_service import held_host_ids
+    host_ids -= await held_host_ids(db)      # taking a move back ends with an apply: it stays due
     touched = []
     for host_id in host_ids:
         host = await db.get(OpnsenseHost, host_id)

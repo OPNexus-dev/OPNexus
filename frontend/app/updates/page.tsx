@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadError } from "@/components/ui/LoadError";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ScrollRow } from "@/components/ui/ScrollRow";
 import { Badge, BadgeTone } from "@/components/ui/Badge";
@@ -10,7 +11,9 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
-import { Tabs } from "@/components/ui/Tabs";
+import { usePathname } from "next/navigation";
+import { AreaNav } from "@/components/AreaNav";
+import { areaViewOf } from "@/lib/subpages";
 import { FirmwareAuditPanel } from "@/components/updates/FirmwareAuditPanel";
 import { InfoTip, Tooltip } from "@/components/ui/Tooltip";
 import { useToast } from "@/components/ui/Toast";
@@ -135,7 +138,8 @@ export default function UpdatesPage() {
   const toast = useToast();
   const mounted = useRef(true);
   const automaticCheckStarted = useRef(false);
-  const [tab, setTab] = useState<"firmware" | "audit">("firmware");
+  // /updates (firmware) or /updates/audit (package check)
+  const tab = areaViewOf("updates", usePathname()) === "audit" ? "audit" : "firmware";
   const [hosts, setHosts] = useState<Host[] | null>(null);
   const [details, setDetails] = useState<Record<string, HostUpdateData>>({});
   const [pageError, setPageError] = useState<string | null>(null);
@@ -403,7 +407,7 @@ export default function UpdatesPage() {
           <Tooltip content={t("updates.tipRefreshView")}><Button variant="ghost" disabled={refreshing || bulkChecking} onClick={() => void loadFleet()}><RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />{t("updates.refreshView")}</Button></Tooltip>
           </>
         }
-        tabs={<Tabs items={[{ key: "firmware", label: t("updates.tab.firmware") }, { key: "audit", label: t("updates.tab.audit") }]} active={tab} onChange={(k) => setTab(k as "firmware" | "audit")} />}
+        tabs={<AreaNav area="updates" active={tab} />}
       />
 
       <WriteLockNote permission="maintenance.plan" what={t("permissionLock.what.updates")} />
@@ -419,7 +423,7 @@ export default function UpdatesPage() {
       </div>
 
       <div className="space-y-3">
-        {hosts === null && <Card className="flex items-center justify-center gap-2 p-10 text-sm text-slate-400"><Spinner size={16} />{t("updates.fleetLoading")}</Card>}
+        {hosts === null && !pageError && <Card className="flex items-center justify-center gap-2 p-10 text-sm text-slate-400"><Spinner size={16} />{t("updates.fleetLoading")}</Card>}
         {hosts?.length === 0 && <EmptyState icon={Server} title={t("drift.noHosts")} />}
         {hosts?.map((host) => {
           const detail = details[host.id];

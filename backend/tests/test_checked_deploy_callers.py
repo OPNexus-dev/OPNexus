@@ -47,3 +47,11 @@ def test_only_named_modules_use_a_non_request_origin():
                 continue
             assert rel in ORIGIN_ALLOWED, f"{rel}:{call.lineno} uses a non-request origin and is not in ORIGIN_ALLOWED"
     assert seen >= 1
+
+
+def test_only_the_expiry_job_lifts_entries_without_a_request():
+    """1.48 N2: the block list's expiry job writes without a request (no approval), and only what LIFTS expired blocks:
+    ``alias_deploy_service.lift_on_host`` checks that itself. Nothing else may use it."""
+    callers = {path.relative_to(APP).as_posix() for path in APP.rglob("*.py") for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+               if isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", None)) == "lift_on_host"}
+    assert callers == {"services/blocklist_service.py"}

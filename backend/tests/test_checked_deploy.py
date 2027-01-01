@@ -310,11 +310,12 @@ async def test_strict_and_the_acknowledgement_reach_the_guard_of_every_kind_that
     async def no_twins(db, kind, entity, hosts):      # RV30: the look for an identical object on the firewall has its own tests (test_firewall_twins.py)
         return hosts
     monkeypatch.setattr(checked_deploy.firewall_twin_service, "link_or_refuse", no_twins)
-    host = type("H", (), {"enabled": True, "name": "fw1"})()
+    monkeypatch.setattr(checked_deploy, "require_manual_mode", settled)      # outbound NAT
+    host = type("H", (), {"enabled": True, "name": "fw1", "id": uuid.uuid4(), "policy_hierarchy_group_id": uuid.uuid4()})()
     for name, kind in checked_deploy.KINDS.items():
         if kind.guard is None:
             continue
-        entity = type("E", (), {"deployments": [], "interface": "lan", "source_net": None, "destination_net": None, "source_port": None,
+        entity = type("E", (), {"deployments": [], "ipprotocol": "inet", "protocol": "TCP", "type": "host", "interface": "lan", "source_net": None, "destination_net": None, "source_port": None,
                                 "destination_port": None, "target": None, "external": None})()
 
         async def load(db, i, entity=entity):
@@ -344,22 +345,25 @@ def _calls(node):
 
 
 def test_the_checks_stand_in_the_order_the_routes_always_had_and_the_push_is_last():
-    function = _function("services/checked_deploy.py", "deploy_checked")
+    # since 1.48 the checks up to the guards are ``prepare_checked`` (the bulk rollout of rules uses them too), which ``deploy_checked`` calls first
+    prepare, function = _function("services/checked_deploy.py", "prepare_checked"), _function("services/checked_deploy.py", "deploy_checked")
+    assert _calls(function)[0][0] == "prepare_checked"
     first = {}
-    for name, line in _calls(function):
+    for name, line in _calls(prepare) + _calls(function):
         first.setdefault(name, line)
-    chain = ["_comment_required", "load", "preview", "gate", "role_targets", "require_manual_mode", "_ensure_equal_on_all", "ensure_aliases_settled",
+    chain = ["checked_comment", "load", "preview", "gate", "role_targets", "require_manual_mode", "_ensure_equal_on_all", "ensure_aliases_settled",
              "enforce_alias", "checked", "get", "link_or_refuse", "deploy", "clear_ack", "refresh"]
     lines = [first[c] for c in chain]
     assert lines == sorted(lines), dict(zip(chain, lines))
     # the token and the open-deployment checks sit between the gate and the target firewalls (statement order, read from the source)
     source = (APP_DIR / "services/checked_deploy.py").read_text()
-    order = [source.index(s) for s in ("await gate(entity)", "preview_token != plan", "d.status in (\"pending\", \"revert_failed\")", "kind.hosts_of(",
+    start = source.index("async def prepare_checked")      # the read-ahead above it asks the same questions early
+    order = [source.index(s, start) for s in ("await gate(entity)", "preview_token != plan", "d.status in (\"pending\", \"revert_failed\")", "kind.hosts_of(",
                                        "role_targets(kind.payload_builder", "kind.manual_mode", "_ensure_equal_on_all(targets", "ensure_aliases_settled(db, pushed",
                                        "capacity_check.enforce_alias", "management_guard.checked(", "firewall_twin_service.link_or_refuse(", "kind.deploy(db, entity, to_push)")]
     assert order == sorted(order)
     # nothing but the push writes: the only calls that can reach a firewall are the checks (reads) and kind.deploy
-    assert [n for n, _ in _calls(function) if n.startswith(("deploy_", "push_", "add_", "set_", "del_", "apply", "reconfigure"))] == []
+    assert [n for n, _ in _calls(prepare) + _calls(function) if n.startswith(("deploy_", "push_", "add_", "set_", "del_", "apply", "reconfigure"))] == []
 
 
 def test_every_route_goes_through_the_checked_deploy_and_none_pushes_by_itself():
@@ -395,7 +399,8 @@ def test_each_kind_is_used_by_exactly_one_route_and_the_table_says_what_each_che
     assert set(checked_deploy.KINDS) == {"rule", "alias", "port_forward", "one_to_one", "npt", "category", "outbound_nat", "hierarchy_rule"}
     K = checked_deploy
     assert [k.name for k in K.KINDS.values() if k.capacity] == ["alias"]                              # R19: aliases only
-    assert [k.name for k in K.KINDS.values() if k.guard is None] == ["category", "outbound_nat"]       # R12 guard: every kind but outbound NAT, as before - and the category (no traffic, no management path)
+    assert [k.name for k in K.KINDS.values() if k.guard is None] == ["category"]       # R12 guard: every kind but the category (no traffic, no management path)
+    assert [k.name for k in K.KINDS.values() if k.guard_needs_hierarchy] == ["outbound_nat"]       # outbound NAT only re-orders hierarchy rules
     assert [k.name for k in K.KINDS.values() if k.manual_mode] == ["outbound_nat"]
     assert [k.name for k in K.KINDS.values() if k.takes_comment] == ["rule"] and [k.name for k in K.KINDS.values() if k.clears_ack] == ["rule"]
     assert [k.name for k in K.KINDS.values() if not k.fields] == ["alias", "category"]                # no interface/alias equality for aliases and categories

@@ -182,7 +182,8 @@ async def deploy(instance_id: uuid.UUID, approval: OpenVpnDeployApproval, db: As
     if not hosts:
         raise api_error(400, ErrorCode.INSTANZ_HAT_KEINE_ZIEL_HOSTS)
     await vpn_management_guard.refuse_unless_acknowledged(db, "openvpn", instance, hosts, approval.acknowledge_management_risk)
-    await deploy_instance(db, instance, hosts)
+    with vpn_management_guard.asked_again_before_writing(db, "openvpn", instance, approval.acknowledge_management_risk):
+        await deploy_instance(db, instance, hosts)
     await db.refresh(instance, attribute_names=["deployments"])
     for d in instance.deployments:
         await db.refresh(d, attribute_names=["host"])

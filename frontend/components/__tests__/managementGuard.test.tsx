@@ -1,13 +1,13 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 const host = (name: string, risk: string, sure = true) => ({ host_id: `id-${name}`, host_name: name, status: "ok", risk, opnexus_address_known: true, findings: risk === "blocks" ? [{ who: "opnexus", port: 443, interface: "lan", verdict: "block", sure }] : [] });
 const check = (risk: string, names = ["fw-a"]) => ({ risk, hosts: names.map((n) => host(n, risk)) });
 
-let single: ReturnType<typeof vi.fn>;
-let together: ReturnType<typeof vi.fn>;
-let previewRule: ReturnType<typeof vi.fn>;
-let bulkDeploy: ReturnType<typeof vi.fn>;
+let single: Mock<(id: string) => Promise<unknown>>;
+let together: Mock<(ids: string[]) => Promise<unknown>>;
+let previewRule: Mock<(id: string) => Promise<unknown>>;
+let bulkDeploy: Mock<(...args: unknown[]) => unknown>;
 let singleByRule: Record<string, ReturnType<typeof check>>;
 vi.mock("@/lib/api", () => ({
   api: {

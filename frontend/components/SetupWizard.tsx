@@ -12,6 +12,7 @@ import { Stepper } from "@/components/ui/Stepper";
 import { useToast } from "@/components/ui/Toast";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { api, AppSettings, Host } from "@/lib/api";
+import { docsUrl } from "@/lib/docs";
 import clsx from "clsx";
 import { ArrowLeft, ArrowRight, Bell, Check, DownloadCloud, ExternalLink, Shield, ShieldCheck } from "lucide-react";
 import Link from "next/link";
@@ -263,7 +264,7 @@ function FirewallStep({ hosts, onHostsChanged }: { hosts: Host[] | null; onHosts
 }
 
 function DoneStep({ hosts, settings }: { hosts: Host[] | null; settings: AppSettings | null }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [twofa, setTwofa] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -276,8 +277,8 @@ function DoneStep({ hosts, settings }: { hosts: Host[] | null; settings: AppSett
 
   const next: { href: string; icon: typeof Shield; key: string; params?: Record<string, string | number> }[] = [
     { href: "/rules", icon: Shield, key: "rules", params: { seconds } },
-    { href: "/settings#notifications", icon: Bell, key: "notify" },
-    { href: "/settings#opnexus-update", icon: DownloadCloud, key: "update" },
+    { href: "/settings/notifications", icon: Bell, key: "notify" },
+    { href: "/settings/updates", icon: DownloadCloud, key: "update" },
   ];
 
   return (
@@ -310,7 +311,7 @@ function DoneStep({ hosts, settings }: { hosts: Host[] | null; settings: AppSett
           <InfoTip text={t("setup.done.backupHelp")} size={13} className="ml-1 align-middle" />
         </p>
         <p className="text-sm text-slate-500">
-          <a href="https://opnexus.dev/docs/cli/" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sky-700 hover:underline">
+          <a href={docsUrl(language, "/cli/")} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sky-700 hover:underline">
             {t("setup.done.docs")} <ExternalLink size={13} aria-hidden="true" />
           </a>
         </p>

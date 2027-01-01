@@ -64,7 +64,7 @@ async def _usage(db: AsyncSession, host: OpnsenseHost) -> dict[str, list[dict]]:
             label = getattr(entity, "description", None) or getattr(entity, "name", None) or str(entity.id)
             for name in variables_service.names_in_payload(service._base_payload(entity)):
                 used.setdefault(name, []).append({"kind": kind, "id": str(entity.id), "label": label})
-    # Hierarchy rules reach the hosts through the group tree; only their interface can hold a role.
+    # Hierarchy rules reach the hosts through the group tree.
     from app.models.policy_hierarchy_group import PolicyHierarchyGroup
     from app.models.policy_hierarchy_rule import PolicyHierarchyRule
     from app.services import policy_hierarchy_deploy_service, policy_hierarchy_service

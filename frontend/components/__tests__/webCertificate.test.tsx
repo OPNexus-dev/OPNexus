@@ -1,14 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 const INFO = { subject: "CN=lab", issuer: "CN=Lab CA", not_after: "2030-01-01T00:00:00Z", days_left: 900, names: ["IP:10.0.0.5", "DNS:opnexus.lan"], fingerprint: "AA:BB:CC", uncovered: [] as string[] };
 const internal = { mode: "auto", source: "all" as const, custom_not_served: false, ...INFO, subject: "CN=OPNexus", issuer: "CN=Caddy Local Authority" };
 const own = { ...internal, mode: "custom", source: "custom" as const, subject: "CN=lab", issuer: "CN=Lab CA" };
 
-let webCert: ReturnType<typeof vi.fn>;
-let webCertCheck: ReturnType<typeof vi.fn>;
-let webCertInstall: ReturnType<typeof vi.fn>;
-let webCertRemove: ReturnType<typeof vi.fn>;
+let webCert: Mock<(...args: unknown[]) => unknown>;
+let webCertCheck: Mock<(...args: unknown[]) => unknown>;
+let webCertInstall: Mock<(...args: unknown[]) => unknown>;
+let webCertRemove: Mock<(...args: unknown[]) => unknown>;
 let confirmAnswer = true;
 vi.mock("@/lib/api", () => ({
   api: {

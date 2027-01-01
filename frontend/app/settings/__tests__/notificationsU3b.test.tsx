@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { hasUnsaved } from "@/lib/unsavedGuard";
 
-// U3b B2 + B4 + B5 on the real settings page: a role without the right to read the notification settings gets ONE readable note (no requests, no toasts, no invented
+// U3b B2 + B4 + B5 on the real notification page of the settings: a role without the right to read the notification settings gets ONE readable note (no requests, no toasts, no invented
 // defaults); "Test webhook" tests the values in the form (unsaved), and leaving a section with input that is not saved asks first.
 const m = vi.hoisted(() => ({
   settings: vi.fn(), notificationSettings: vi.fn(), testNotification: vi.fn(), logSettings: vi.fn(),
@@ -38,7 +39,7 @@ const serverSettings = {
   alert_confirm_samples: 3, resource_confirm_samples: 5, poll_interval_seconds: 300, version: "v1",
 };
 
-let SettingsPage: typeof import("../page").default;
+let SettingsArea: typeof import("@/components/settings/SettingsArea").SettingsArea;
 beforeEach(async () => {
   window.scrollTo = () => {};
   for (const fn of Object.values(m)) fn.mockReset();
@@ -48,14 +49,13 @@ beforeEach(async () => {
   m.notificationSettings.mockResolvedValue({ ...serverSettings });
   m.logSettings.mockResolvedValue({});
   m.testNotification.mockResolvedValue({ success: true });
-  SettingsPage = (await import("../page")).default;
+  SettingsArea = (await import("@/components/settings/SettingsArea")).SettingsArea;
 });
 
 describe("Settings > Notifications for a role that may not read them (U3b B2)", () => {
   it("shows one readable note, asks the server for nothing and shows no form of made-up values", async () => {
     held.permissions = new Set(["settings.read", "hosts.read"]);
-    window.history.replaceState(null, "", "/#notifications");
-    render(<SettingsPage />);
+    render(<SettingsArea slug="notifications" />);
     const note = await screen.findByText(/Notification settings and channels/);
     expect(note.closest("[role],[data-permission],div")).not.toBeNull();
     expect(screen.getAllByText(/Notification settings and channels/)).toHaveLength(1);
@@ -67,10 +67,10 @@ describe("Settings > Notifications for a role that may not read them (U3b B2)", 
 });
 
 describe("Test webhook uses the form (U3b B4)", () => {
-  beforeEach(() => { held.permissions = new Set(["settings.read", "settings.write", "notifications.read", "notifications.write", "system_settings.read"]); window.history.replaceState(null, "", "/#notifications"); });
+  beforeEach(() => { held.permissions = new Set(["settings.read", "settings.write", "notifications.read", "notifications.write", "system_settings.read"]); });
 
   it("sends the typed address, never the saved one, and no secret unless one was typed", async () => {
-    render(<SettingsPage />);
+    render(<SettingsArea slug="notifications" />);
     const url = await screen.findByDisplayValue("https://saved.example.com/hook");
     fireEvent.change(url, { target: { value: "https://draft.example.com/new" } });
     await userEvent.click(screen.getByRole("button", { name: "Test webhook" }));
@@ -80,11 +80,11 @@ describe("Test webhook uses the form (U3b B4)", () => {
 });
 
 describe("The result of a test sits next to the button that was pressed (RV3)", () => {
-  beforeEach(() => { held.permissions = new Set(["settings.read", "settings.write", "notifications.read", "notifications.write", "system_settings.read"]); window.history.replaceState(null, "", "/#notifications"); });
+  beforeEach(() => { held.permissions = new Set(["settings.read", "settings.write", "notifications.read", "notifications.write", "system_settings.read"]); });
 
   it("puts the green line into the webhook block, and the red one for the failed e-mail test into the e-mail block", async () => {
     m.notificationSettings.mockResolvedValue({ ...serverSettings, email_enabled: true });
-    render(<SettingsPage />);
+    render(<SettingsArea slug="notifications" />);
     await screen.findByDisplayValue("https://saved.example.com/hook");
     const webhookButton = screen.getByRole("button", { name: "Test webhook" });
     await userEvent.click(webhookButton);
@@ -99,25 +99,17 @@ describe("The result of a test sits next to the button that was pressed (RV3)", 
   });
 });
 
-describe("Leaving a settings area with unsaved input (U3b B5)", () => {
-  beforeEach(() => { held.permissions = new Set(["settings.read", "settings.write", "notifications.read", "notifications.write", "system_settings.read", "settings.view", "system.status"]); window.history.replaceState(null, "", "/#notifications"); });
+// Leaving a page with unsaved input asks first: the form says that it holds some (the question itself is asked for every link, lib/unsavedGuard).
+describe("A settings page with unsaved input (U3b B5)", () => {
+  beforeEach(() => { held.permissions = new Set(["settings.read", "settings.write", "notifications.read", "notifications.write", "system_settings.read"]); });
 
-  it("asks 'Discard your changes?' and stays when the answer is no", async () => {
-    confirmSpy.mockResolvedValue(false);
-    render(<SettingsPage />);
+  it("says so while something is typed and not saved", async () => {
+    render(<SettingsArea slug="notifications" />);
     const url = await screen.findByDisplayValue("https://saved.example.com/hook");
+    expect(hasUnsaved()).toBe(false);
     fireEvent.change(url, { target: { value: "https://saved.example.com/hook2" } });
-    await userEvent.click(screen.getByRole("button", { name: "Backup & export" }));
-    await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
-    expect(confirmSpy.mock.calls[0][0]).toContain("Discard your changes?");
-    expect(screen.queryByTestId("BackupSettingsSection")).toBeNull();
-  });
-
-  it("leaves without asking when nothing was changed", async () => {
-    render(<SettingsPage />);
-    await screen.findByDisplayValue("https://saved.example.com/hook");
-    await userEvent.click(screen.getByRole("button", { name: "Backup & export" }));
-    expect(await screen.findByTestId("BackupSettingsSection")).toBeInTheDocument();
-    expect(confirmSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(hasUnsaved()).toBe(true));
+    fireEvent.change(url, { target: { value: "https://saved.example.com/hook" } });
+    await waitFor(() => expect(hasUnsaved()).toBe(false));
   });
 });

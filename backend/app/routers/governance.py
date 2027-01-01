@@ -36,6 +36,8 @@ class GovernanceRead(BaseModel):
     operators_may_deploy: bool
     require_deploy_comment: bool = False
     blueprints_enabled: bool = False       # R20: new firewall from a blueprint (menu entry and host action), default off
+    guarded_change_enabled: bool = False       # Guarded Change (beta) shown in the web interface; default off (never stops a running guard)
+    guarded_change_experimental_enabled: bool = False   # Guarded Change's experimental change types may be started; default off
     cleanup_max_rules: int = 10
     cleanup_delete_min_days: int = 7
     # The list itself is shown to admins only; everybody else sees just whether it is set.
@@ -60,6 +62,8 @@ class GovernanceUpdate(BaseModel):
     operators_may_deploy: bool | None = None
     require_deploy_comment: bool | None = None
     blueprints_enabled: bool | None = None
+    guarded_change_enabled: bool | None = None
+    guarded_change_experimental_enabled: bool | None = None
     cleanup_max_rules: int | None = None
     cleanup_delete_min_days: int | None = None
     cleanup_management_sources: list[str] | None = None
@@ -111,7 +115,8 @@ def clean_management_ports(values) -> list[int]:
 def version_of(row: GovernanceSettings) -> str:
     return edit_version.version_of(
         operators_may_deploy=bool(row.operators_may_deploy), require_deploy_comment=bool(row.require_deploy_comment),
-        blueprints_enabled=bool(row.blueprints_enabled),
+        blueprints_enabled=bool(row.blueprints_enabled), guarded_change_enabled=bool(row.guarded_change_enabled),
+        guarded_change_experimental_enabled=bool(row.guarded_change_experimental_enabled),
         cleanup_max_rules=row.cleanup_max_rules or 10, cleanup_delete_min_days=row.cleanup_delete_min_days or 7,
         cleanup_management_sources=list(row.cleanup_management_sources or []), cleanup_management_ports=sorted(row.cleanup_management_ports or []),
         rule_lifecycle_enabled=bool(row.rule_lifecycle_enabled), rule_review_interval_days=row.rule_review_interval_days or 365,
@@ -124,6 +129,8 @@ def _read(row: GovernanceSettings, administrator: bool) -> GovernanceRead:
     ports = list(row.cleanup_management_ports or [])
     return GovernanceRead(
         version=version_of(row), operators_may_deploy=row.operators_may_deploy, require_deploy_comment=bool(row.require_deploy_comment), blueprints_enabled=bool(row.blueprints_enabled),
+        guarded_change_enabled=bool(row.guarded_change_enabled),
+        guarded_change_experimental_enabled=bool(row.guarded_change_experimental_enabled),
         cleanup_max_rules=row.cleanup_max_rules or 10, cleanup_delete_min_days=row.cleanup_delete_min_days or 7,
         cleanup_management_sources=sources if administrator else [],
         cleanup_management_sources_configured=bool(sources),
@@ -200,6 +207,20 @@ async def update(payload: GovernanceUpdate, request: Request, db: AsyncSession =
             kind="settings", action="cleanup_settings", status="accepted", entity_id="governance",
             message="Blueprints eingeschaltet" if payload.blueprints_enabled else "Blueprints ausgeschaltet",
             details={"blueprints_enabled": payload.blueprints_enabled}))
+    if payload.guarded_change_enabled is not None and payload.guarded_change_enabled != bool(row.guarded_change_enabled):
+        row.guarded_change_enabled = payload.guarded_change_enabled
+        db.add(audit_service.make_event(
+            kind="settings", action="settings", status="accepted", entity_id="governance",
+            message="Guarded Change eingeblendet" if payload.guarded_change_enabled else "Guarded Change ausgeblendet",
+            details={"guarded_change_enabled": payload.guarded_change_enabled}))
+    if payload.guarded_change_experimental_enabled is not None and \
+            payload.guarded_change_experimental_enabled != bool(row.guarded_change_experimental_enabled):
+        row.guarded_change_experimental_enabled = payload.guarded_change_experimental_enabled
+        db.add(audit_service.make_event(
+            kind="settings", action="settings", status="accepted", entity_id="governance",
+            message="Experimentelle Guarded-Change-Änderungsarten eingeschaltet" if payload.guarded_change_experimental_enabled
+            else "Experimentelle Guarded-Change-Änderungsarten ausgeschaltet",
+            details={"guarded_change_experimental_enabled": payload.guarded_change_experimental_enabled}))
     if changes:
         db.add(audit_service.make_event(
             kind="settings", action="cleanup_settings", status="accepted", entity_id="governance",

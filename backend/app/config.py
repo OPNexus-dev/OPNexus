@@ -147,13 +147,17 @@ class Settings(BaseSettings):
     login_ip_max_attempts: int = 20
     login_window_seconds: int = 300
     login_lockout_seconds: int = 300
+    # Two optional sign-in rules, both off by default. They are set in the web interface (Settings > Sign-in, app/runtime_settings.py);
+    # docker-compose.yml does not pass them in as server variables.
+    session_idle_timeout: int = 0   # seconds without user input after which a browser session ends; 0 = off
+    require_second_factor: bool = False   # local accounts without a second factor may only set one up
     # Off by default: request.client.host is the actual TCP peer, safe to
     # trust with no proxy in front. Behind a reverse proxy (see README's
     # "Produktivbetrieb"), that peer is the proxy itself, collapsing every
     # real client onto one IP for the login-throttle bucket — set this to
-    # true ONLY when the proxy is trusted to always set/overwrite
+    # true ONLY when the proxy is trusted to always set or append to
     # X-Forwarded-For itself (every proxy setup in the README's example
-    # does). Never enable this if the app is reachable directly (no
+    # does). Only the LAST entry of that header is used (app.client_address). Never enable this if the app is reachable directly (no
     # proxy) — any client could then spoof the header to dodge the
     # per-IP lockout entirely.
     trust_proxy_headers: bool = False
@@ -168,6 +172,8 @@ class Settings(BaseSettings):
 
     # ── Deploy lockout protection ────────────────────────────────────
     deploy_confirm_window_seconds: int = 180
+    # 1.48: how many firewalls a rule or alias rollout writes to at the same time (1 = one after the other, as before)
+    deploy_parallel_firewalls: int = 8
     # 1.47 B-2a: firewall accounts that the guard of the firewall accounts protects like the account OPNexus itself uses (monitoring, another tool's API user), comma separated
     fw_accounts_protected: str = ""
 
@@ -198,6 +204,8 @@ class Settings(BaseSettings):
     # notifications' is acceptable — this is the same call the log page
     # already makes on-demand today, just automated.
     log_poll_min_interval_seconds: int = 10
+    # File system whose free space pauses the firewall-log ingest when it runs low (services/disk_guard.py).
+    disk_guard_path: str = "/"
 
     # ── IPsec VPN management ────────────────────────────────────────────
     # Pre-shared-key secrets, one file per tunnel id — same convention as
@@ -229,6 +237,8 @@ class Settings(BaseSettings):
     # deliberately kept minimal (see resource_monitor_service.py).
     resource_poll_interval_seconds: int = 60
     resource_sample_retention_days: int = 30
+    # Every sample is kept this long; older ones are thinned to one per 15 minutes until the retention above removes them.
+    resource_sample_detail_days: int = 7
 
     # ── Trust-Store + ACME certificate management ────────────────────────
     # Private-key material for action="import" ManagedCertificate rows,

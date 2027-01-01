@@ -10,9 +10,10 @@ const NAMES: Record<string, string> = {
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock("next/navigation", () => ({ usePathname: () => pathname, useRouter: () => ({ replace: () => {}, push: () => {} }) }));
 vi.mock("@/components/Nav", () => ({
-  Nav: () => <nav />, approvalsNavItem: { href: "/approvals" }, blueprintsNavItem: { href: "/blueprints" },
-  navGroups: [{ items: [{ href: "/network/dns" }, { href: "/network/vlans" }] }],
+  Nav: () => <nav />, approvalsNavItem: { href: "/approvals" }, blueprintsNavItem: { href: "/blueprints" }, guardedChangeNavItem: { href: "/guarded-change" },
+  navGroups: [{ items: [{ href: "/network/dns" }, { href: "/network/vlans" }, { href: "/hostsystem/fleet", owns: ["/hostsystem/rollouts"] }] }],
   matchesNav: (p: string, h: string) => p === h || p.startsWith(h + "/"),
+  isActiveNav: (p: string, i: { href: string; owns?: string[] }) => [i.href, ...(i.owns ?? [])].some((h) => p === h || p.startsWith(h + "/")),
   navLabelKey: (href: string) => `nav.items.${href.slice(1).replace(/\//g, "-")}`,
 }));
 vi.mock("@/components/CommandPalette", () => ({ CommandPalette: () => null }));
@@ -58,5 +59,9 @@ describe("AuthGate: browser title of a sub-page", () => {
 
   it("leaves the title of a page without sub-pages as it was", async () => {
     expect(await titleAt("/network/vlans")).toBe("VLANs · OPNexus");
+  });
+
+  it("names a page of another address after the menu entry whose area it belongs to", async () => {
+    expect(await titleAt("/hostsystem/rollouts")).toBe("fleetSettings.tabs.rollouts · nav.items.hostsystem-fleet · OPNexus");
   });
 });

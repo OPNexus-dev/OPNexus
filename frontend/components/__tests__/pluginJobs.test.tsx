@@ -38,7 +38,7 @@ import { PluginsPanel } from "@/components/plugins/PluginsPanel";
 import { FleetJobDialog, pluginRiskText } from "@/components/plugins/FleetJobDialog";
 import { JobsPanel, resultText } from "@/components/plugins/JobsPanel";
 import { CataloguePicker } from "@/components/plugins/CataloguePicker";
-import { canUndo, inverseAction, isLiveJob, itemsByWave, jobProgress, missingComparedTo, missingTargets, partnerOf, pluginTabFromQuery, withPartners } from "@/lib/plugins";
+import { canUndo, inverseAction, isLiveJob, itemsByWave, jobProgress, missingComparedTo, missingTargets, partnerOf, withPartners } from "@/lib/plugins";
 
 const host = (id: string, name: string, over: Partial<PluginFleet["hosts"][number]> = {}) =>
   ({ host_id: id, host_name: name, cluster_name: "pair", status: "ok" as const, privilege: null, fetched_at: null, installed: 1, ...over });
@@ -113,8 +113,6 @@ describe("helpers of the plugin jobs", () => {
     expect(isLiveJob(j)).toBe(false);
     expect(inverseAction("install")).toBe("remove");
     expect(inverseAction("unlock")).toBe("lock");
-    expect(pluginTabFromQuery("jobs")).toBe("jobs");
-    expect(pluginTabFromQuery("x")).toBe("plugins");
   });
 
   it("writes the codes a block carries as words, with the parameters that are codes written out", () => {

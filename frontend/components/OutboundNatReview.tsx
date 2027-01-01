@@ -19,6 +19,7 @@ import { useEffect, useState } from "react";
 import { Loading } from "@/components/ui/Loading";
 import { reviewValue } from "@/lib/reviewValue";
 import { natFieldLabel } from "@/lib/natReview";
+import { deployMessageClass } from "@/lib/deployMessage";
 function display(value: unknown): string { return value == null || value === "" ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value); }
 
 
@@ -94,7 +95,7 @@ export function OutboundNatReview({ rule, mode, onClose, onDeployed, onRestore, 
       {plan.hosts.map(h => <div key={h.host_id} className="rounded-xl border border-slate-200 p-3">
         <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{h.host_name}</strong><span className={reviewActionClass(twinActionKey(twins, h.host_id, h.action))}>{t(`review.actions.${twinActionKey(twins, h.host_id, h.action)}`)}</span></div>
         <FirewallTwinNote twin={twinOf(twins, h.host_id)} />
-        {h.message && <p className="mt-2 break-words text-sm text-red-700">{ts(h.message)}</p>}
+        {h.message && <p className={`mt-2 break-words text-sm ${deployMessageClass(h.message)}`}>{ts(h.message)}</p>}
         {h.can_remove && <WriteLock permission="policy.deploy"><Button className="mt-3" variant="danger" disabled={busy || loading || !canDeploy} onClick={() => act(h, "remove")}>{t("review.removeFromHost")}</Button></WriteLock>}
         {h.can_retry_rollback && <WriteLock permission="policy.deploy"><Button className="mt-3" variant="secondary" disabled={busy || loading || !canDeploy} onClick={() => act(h, "rollback")}>{t("review.retryRollback")}</Button></WriteLock>}
         {(h.action === "disabled" || (h.action === "retained" && !h.can_remove && !h.can_retry_rollback)) && <p className="mt-2 text-sm text-slate-500">{t("review.actionsRequireHost")} <Link className="text-sky-700 underline" href={`/hosts/${h.host_id}`}>{t("review.viewHost")}</Link></p>}

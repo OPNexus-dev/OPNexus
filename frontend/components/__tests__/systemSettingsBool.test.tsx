@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // P2-08 (1.44 Phase 2): a switch among the settings of Settings > Operation (kind "bool"): shown as a checkbox, saved as true or false (never as text).
-const m = vi.hoisted(() => ({ systemSettings: vi.fn(), saveSystemSettings: vi.fn() }));
+const m = vi.hoisted(() => ({ systemSettings: vi.fn(), saveSystemSettings: vi.fn(), sampleStorage: vi.fn() }));
 vi.mock("@/lib/api", async () => ({ ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")), api: m }));
 const lang = vi.hoisted(() => ({ t: (key: string) => key, locale: "en-GB", language: "en", errorMessage: (e: unknown) => `err:${(e as Error).message}` }));
 vi.mock("@/components/LanguageProvider", () => ({ useLanguage: () => lang }));
@@ -22,6 +22,7 @@ const answer = (enabled: boolean, source: "default" | "ui", percent = 90) => ({
 beforeEach(() => {
   m.systemSettings.mockReset();
   m.saveSystemSettings.mockReset();
+  m.sampleStorage.mockReset().mockResolvedValue(null);   // the monitoring group also says what the samples take
 });
 
 describe("a switch among the system settings", () => {

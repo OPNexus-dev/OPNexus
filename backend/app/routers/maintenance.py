@@ -328,7 +328,7 @@ async def execute(host_id: uuid.UUID, payload: Execute, request: Request, db: As
     if op.action in ('update','major_update'):
         # B-8: the firewall keeps only the log of its LAST firmware action; the leader loop copies it while the job runs.
         await firmware_log_service.open_run(db,host,op.action,request.state.user.username,op.id,state.get('version'))
-    firmware_read_cache.invalidate(host.id)     # the firewall changes what it reports: the next status read asks it again
+    firmware_read_cache.invalidate(host.id, installs=True)     # the firewall changes what it reports: the next status read asks it again
     try:
         result=await action_fn(host)
         op.status='submitted';op.message=done

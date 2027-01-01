@@ -18,6 +18,7 @@ import { categoryCell } from "@/lib/categoryAssign";
 import { useCategories } from "@/lib/useCategories";
 import { useLanguage } from "@/components/LanguageProvider";
 import { FirewallTwinNote } from "@/components/FirewallTwinNote";
+import { LiveStateHint } from "@/components/LiveStateHint";
 import { twinActionKey, twinBlocks, twinOf, useFirewallTwins, reviewActionClass } from "@/lib/firewallTwins";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -25,6 +26,8 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Loading } from "@/components/ui/Loading";
 import { reviewValue } from "@/lib/reviewValue";
+import { GeoIpStatusNote } from "@/components/GeoIpFields";
+import { deployMessageClass } from "@/lib/deployMessage";
 export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onChanged }: {
   alias: PolicyAlias; mode: "preview" | "history"; onClose: () => void;
   onDeployed: () => void; onChanged: () => void; onRestore: (snapshot: PolicyAliasCreate) => void;
@@ -38,6 +41,8 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
   const [busy, setBusy] = useState(false);
   const [guard, setGuard] = useState<ManagementGuardState>(NO_GUARD);
   const onGuard = useCallback((state: ManagementGuardState) => setGuard(state), []);
+  const [liveDiffers, setLiveDiffers] = useState(false);
+  const [liveCompared, setLiveCompared] = useState(false);
   const [capacity, setCapacity] = useState<CapacityState>(NO_CAPACITY);
   const onCapacity = useCallback((state: CapacityState) => setCapacity(state), []);
   const toast = useToast();
@@ -49,7 +54,8 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
   const needsApproval = approval.requires(plan?.hosts.filter((h) => h.action !== "disabled").map((h) => h.host_id), "policy");
   const categories = useCategories();
   const cell = (field: string, value: string | null) => (field === "categories" ? categoryCell(value, categories.byId) : reviewValue(t, field, value, value ?? undefined));
-  const fieldLabel = (field: string) => (`fields.${field}` !== t(`fields.${field}`) ? t(`fields.${field}`) : field);
+  // "proto" of an alias is its IP version (GeoIP, ASN), not the protocol of other objects: no entry in the shared field names.
+  const fieldLabel = (field: string) => (field === "proto" ? t("asnAlias.versions") : `fields.${field}` !== t(`fields.${field}`) ? t(`fields.${field}`) : field);
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -99,16 +105,18 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
     {notice && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
     {!loading && <Button variant="ghost" disabled={busy} onClick={() => { setError(null); setPlan(null); setReload(n => n + 1); }}>{t("review.reload")}</Button>}
     {plan && <div className="space-y-4">
-      <p className="text-sm text-slate-500">{ts(plan.basis)}</p>
+      {plan.basis && !(liveCompared && plan.hosts.length > 0) && <p className="text-sm text-slate-500">{ts(plan.basis)}</p>}
       {plan.warnings.map(w => <p key={w} className="rounded-lg bg-flame-50 p-3 text-sm text-flame-800">{ts(w)}</p>)}
       {(plan.category_blocks ?? []).map((b) => <p key={`${b.code}-${JSON.stringify(b.params)}`} role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{t(`network.blocks.${b.code}`, (b.params ?? {}) as Record<string, string | number>)}</p>)}
       {/* The capacity warning belongs above the long change lists: below them it sits off screen (V-10). */}
       {plan.can_deploy && <CapacityHint check={() => api.aliasCapacityCheck(alias.id)} checkKey={`${alias.id}:${plan.token}`} onChange={onCapacity} />}
+      {plan.geoip && <GeoIpStatusNote rows={plan.geoip} />}
+      {mode === "preview" && plan.hosts.length > 0 && <LiveStateHint kind="alias" check={() => api.aliasLiveState(alias.id)} checkKey={`${alias.id}:${plan.token}:${reload}`} onChange={setLiveDiffers} onCompared={setLiveCompared} />}
       {plan.hosts.length === 0 && <div className="space-y-2"><p className="text-sm text-slate-500">{t("review.alias.noTargets")}</p><Button onClick={() => onRestore(alias)}>{t("review.assignTargets")}</Button></div>}
       {plan.hosts.map(h => <div key={h.host_id} className="rounded-xl border border-slate-200 p-3">
         <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{h.host_name}</strong><span className={reviewActionClass(twinActionKey(twins, h.host_id, h.action))}>{t(`review.actions.${twinActionKey(twins, h.host_id, h.action)}`)}</span></div>
         <FirewallTwinNote twin={twinOf(twins, h.host_id)} />
-        {h.message && <p className="mt-2 break-words text-sm text-red-700">{ts(h.message)}</p>}
+        {h.message && <p className={`mt-2 break-words text-sm ${deployMessageClass(h.message)}`}>{ts(h.message)}</p>}
         {h.can_remove && <WriteLock permission="policy.deploy"><Button className="mt-3" variant="danger" disabled={busy || loading || !canDeploy} onClick={() => act(h, "remove")}>{t("review.removeFromHost")}</Button></WriteLock>}
         {h.can_retry_rollback && <WriteLock permission="policy.deploy"><Button className="mt-3" variant="secondary" disabled={busy || loading || !canDeploy} onClick={() => act(h, "rollback")}>{t("review.retryRollback")}</Button></WriteLock>}
         {(h.action === "disabled" || (h.action === "retained" && !h.can_remove && !h.can_retry_rollback)) && <p className="mt-2 text-sm text-slate-500">{t("review.actionsRequireHost")} <Link className="text-sky-700 underline" href={`/hosts/${h.host_id}`}>{t("review.viewHost")}</Link></p>}
@@ -116,7 +124,7 @@ export function AliasReview({ alias, mode, onClose, onDeployed, onRestore, onCha
           {h.changes.map(c => <tr key={c.field} className="border-t border-slate-100"><td className="break-words py-2 pr-2">{fieldLabel(c.field)}</td><td className="pr-2 align-top"><LongLines className="break-words whitespace-pre-wrap text-slate-500" text={cell(c.field, c.before) || "—"} /></td><td className="align-top"><LongLines className="break-words whitespace-pre-wrap text-blue-800" text={cell(c.field, c.after) || "—"} /></td></tr>)}
         </tbody></table>}
       </div>)}
-      {!plan.can_deploy && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
+      {!plan.can_deploy && !liveDiffers && plan.hosts.length > 0 && plan.hosts.every(h => h.action === "unchanged") && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("review.allInSync")}</p>}
       {plan.can_deploy && <ManagementGuardHint kind="alias" check={() => api.aliasManagementCheck(alias.id)} checkKey={`${alias.id}:${plan.token}`} onChange={onGuard} />}
       {plan.can_deploy && <div className="space-y-2"><WriteLock permission="policy.deploy"><Button disabled={busy || loading || twinBlocks(twins) || guardPending(guard) || capacityBlocks(capacity) || !canDeploy} onClick={push} loading={busy}>{busy ? t(needsApproval ? "approvals.requesting" : "review.pushing") : t(needsApproval ? "approvals.requestButton" : "review.deployNow")}</Button></WriteLock><p className="flex items-center gap-1.5 text-xs text-slate-500">{t(needsApproval ? "approvals.pushShort" : "review.pushShort")}<InfoTip text={t("review.alias.pushInfo")} size={13} /></p></div>}
     </div>}

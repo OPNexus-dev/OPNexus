@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
-let setVariables: ReturnType<typeof vi.fn>;
-let updateWindow: ReturnType<typeof vi.fn>;
+let setVariables: Mock<(...args: unknown[]) => unknown>;
+let updateWindow: Mock<(...args: unknown[]) => unknown>;
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   return {

@@ -1,0 +1,44 @@
+[
+ {
+  "name": "S1: the intent of the parallel push is not committed before the first write",
+  "file": "app/services/deploy_flow.py",
+  "old": "    await db.commit()          # gives up policy_lock: the session lock below takes over",
+  "new": "    await db.rollback()",
+  "tests": "tests/test_deploy_parallel.py -k intent_is_committed_before"
+ },
+ {
+  "name": "S2: the workers are released to apply before the UUID is committed (order swapped)",
+  "file": "app/services/deploy_flow.py",
+  "old": "            await db.commit()\n            for row in quiet:",
+  "new": "            for waiting in recorded:\n                waiting.set_result(None)\n            await asyncio.sleep(0.5)\n            await db.commit()\n            for row in quiet:",
+  "tests": "tests/test_deploy_parallel.py -k intent_is_committed_before"
+ },
+ {
+  "name": "S5: no session lock",
+  "file": "app/services/write_lock.py",
+  "old": "        await conn.execute(text(\"SELECT pg_advisory_lock(:key)\"), {\"key\": KEY})",
+  "new": "        await conn.execute(text(\"SELECT :key\"), {\"key\": KEY})",
+  "tests": "tests/test_deploy_parallel.py -k confirm_wait_for_a_running_push"
+ },
+ {
+  "name": "the confirmation windows are not started again",
+  "file": "app/services/deploy_flow.py",
+  "old": "            row.revert_deadline, row._skip_audit = deadline, True",
+  "new": "            row._skip_audit = True",
+  "tests": "tests/test_deploy_parallel.py -k slowest_firewall"
+ },
+ {
+  "name": "the reads shared before the push stay in use after it",
+  "file": "app/services/checked_deploy.py",
+  "old": "            with opnsense_client.operation_reads(False):",
+  "new": "            with opnsense_client.operation_reads():",
+  "tests": "tests/test_deploy_parallel.py -k read_after_the_push"
+ },
+ {
+  "name": "a row changed in the gap is written anyway",
+  "file": "app/services/deploy_flow.py",
+  "old": "        elif (row.status, row.last_payload, row.revert_deadline, getattr(row, item.job.uuid_attr)) != item.intent:",
+  "new": "        elif False:",
+  "tests": "tests/test_deploy_parallel.py -k confirmation_in_the_gap"
+ }
+]

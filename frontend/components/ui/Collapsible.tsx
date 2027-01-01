@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { ReactNode, useId, useState } from "react";
+import { ReactNode, useEffect, useId, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 
 /**
@@ -10,22 +10,31 @@ import { Badge } from "@/components/ui/Badge";
  * without opening it.
  */
 export function Collapsible({
+  id,
   title,
   count,
   defaultOpen = false,
   className,
   children,
 }: {
+  /** Anchor of the section: a link ending in #<id> (a security finding) finds it opened. */
+  id?: string;
   title: string;
   count?: number | null;
   defaultOpen?: boolean;
   className?: string;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(() => defaultOpen || (!!id && typeof window !== "undefined" && window.location.hash === `#${id}`));
   const panelId = useId();
+  // A link from another page (Next sets the address after the first render): open and show the section it names.
+  useEffect(() => {
+    if (!id || window.location.hash !== `#${id}`) return;
+    setOpen(true);
+    document.getElementById(id)?.scrollIntoView?.();
+  }, [id]);
   return (
-    <section className={className}>
+    <section id={id} className={className}>
       <button
         type="button"
         aria-expanded={open}

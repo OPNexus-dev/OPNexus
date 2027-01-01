@@ -14,7 +14,7 @@ const lang = vi.hoisted(() => ({
   errorMessage: (e: unknown) => `err:${(e as { code?: string }).code ?? (e as Error).message}`,
 }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useParams: () => ({ id: "h1" }), usePathname: () => "/hosts/h1" }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useParams: () => ({ id: "h1" }), usePathname: () => "/hosts/h1/backups" }));
 vi.mock("@/lib/api", async () => ({ ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")), api: m }));
 const toastShow = vi.hoisted(() => vi.fn());
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: toastShow }) }));
@@ -31,7 +31,8 @@ vi.mock("@/components/BlueprintHostBits", () => ({ BlueprintRunHint: () => null 
 vi.mock("@/components/baselines/HostBaselineLink", () => ({ HostBaselineLink: () => null }));
 vi.mock("@/components/RestoreWizard", () => ({ RestoreWizard: ({ backupId }: { backupId: string }) => <div data-testid="restore-wizard">{backupId}</div> }));
 
-import HostDetailPage from "../page";
+import { HostShell } from "@/components/host/HostShell";
+import BackupsPage from "../backups/page";
 import { forgetPermissions } from "@/lib/usePermissions";
 
 const backups = [
@@ -56,10 +57,10 @@ beforeEach(() => {
 describe("backups on the firewall page", () => {
   it("an account without the right to prepare host changes sees Back up now and Restore locked, with the reason", async () => {
     held(["hosts.read", "backups.read"]);
-    render(<HostDetailPage />);
-    const backupNow = await screen.findByRole("button", { name: "hostDetail.backupNow" });
+    render(<HostShell><BackupsPage /></HostShell>);
+    expect(await screen.findAllByRole("group", { name: /hostDetail.lockBackup/ })).toHaveLength(1);      // the account's rights arrive with their own answer
+    const backupNow = screen.getByRole("button", { name: "hostDetail.backupNow" });
     expect(backupNow).toBeDisabled();
-    expect(await screen.findAllByRole("group", { name: /hostDetail.lockBackup/ })).toHaveLength(1);
     const restores = screen.getAllByRole("button", { name: "hostDetail.restore" });
     expect(restores).toHaveLength(3);
     restores.forEach((b) => expect(b).toBeDisabled());
@@ -69,7 +70,7 @@ describe("backups on the firewall page", () => {
   });
 
   it("with the right both work", async () => {
-    render(<HostDetailPage />);
+    render(<HostShell><BackupsPage /></HostShell>);
     fireEvent.click(await screen.findByRole("button", { name: "hostDetail.backupNow" }));
     await waitFor(() => expect(m.triggerHostBackup).toHaveBeenCalledWith("h1"));
     fireEvent.click(screen.getAllByRole("button", { name: "hostDetail.restore" })[0]);
@@ -78,7 +79,7 @@ describe("backups on the firewall page", () => {
 
   it("RV7: a finished Back up now says so in a toast (the new row is far below the button); a failed one does not", async () => {
     toastShow.mockReset();
-    render(<HostDetailPage />);
+    render(<HostShell><BackupsPage /></HostShell>);
     fireEvent.click(await screen.findByRole("button", { name: "hostDetail.backupNow" }));
     await waitFor(() => expect(toastShow).toHaveBeenCalledWith("hostDetail.backupDone", "success"));
     toastShow.mockReset();
@@ -89,7 +90,7 @@ describe("backups on the firewall page", () => {
   });
 
   it("two chosen backups are compared, older first whatever the order they were picked in", async () => {
-    render(<HostDetailPage />);
+    render(<HostShell><BackupsPage /></HostShell>);
     fireEvent.click(await screen.findByRole("button", { name: "hostDetail.compare" }));
     const dialog = await screen.findByRole("dialog");
     const [first, second] = within(dialog).getAllByRole("combobox");
@@ -101,7 +102,7 @@ describe("backups on the firewall page", () => {
   });
 
   it("the same backup twice cannot be compared", async () => {
-    render(<HostDetailPage />);
+    render(<HostShell><BackupsPage /></HostShell>);
     fireEvent.click(await screen.findByRole("button", { name: "hostDetail.compare" }));
     const dialog = await screen.findByRole("dialog");
     const [first, second] = within(dialog).getAllByRole("combobox");
@@ -112,7 +113,7 @@ describe("backups on the firewall page", () => {
   });
 
   it("the row button still compares with the previous backup", async () => {
-    render(<HostDetailPage />);
+    render(<HostShell><BackupsPage /></HostShell>);
     fireEvent.click((await screen.findAllByRole("button", { name: "hostDetail.changes" }))[0]);
     await waitFor(() => expect(m.getBackupDiff).toHaveBeenCalledWith("h1", "b2.xml", "b3.xml"));
     expect(await screen.findByText("backupDiff.title")).toBeInTheDocument();
@@ -120,7 +121,7 @@ describe("backups on the firewall page", () => {
 
   it("offers no comparison for a single backup", async () => {
     m.listHostBackups.mockResolvedValue([backups[0]]);
-    render(<HostDetailPage />);
+    render(<HostShell><BackupsPage /></HostShell>);
     await screen.findByRole("button", { name: "hostDetail.backupNow" });
     expect(screen.queryByRole("button", { name: "hostDetail.compare" })).toBeNull();
   });

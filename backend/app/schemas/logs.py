@@ -66,6 +66,13 @@ class LogSettingsRead(BaseModel):
     used_bytes: int = 0
     entries: int = 0
     oldest_at: datetime | None = None
+    newest_at: datetime | None = None
+    # What the entries of one day need at the current rate (from the stored entries); None while there is less than an hour of them.
+    bytes_per_day: int | None = None
+    # Free space of the disk the database lives on, and whether the ingest is paused because of it (services/disk_guard.py).
+    disk_free_bytes: int | None = None
+    disk_total_bytes: int | None = None
+    ingest_paused: bool = False
     version: str = ""      # R23: send it back as ``expected_version``; filled by the router
 
 

@@ -84,6 +84,15 @@ def _protos(value: str) -> set[str] | None:
     return {norm_proto(p) for p in value.split("/") if p}
 
 
+def _protos_for(protocol: str, ipprotocol: str) -> set[str] | None:
+    """``_protos`` of a rule: OPNsense loads "ICMP" as ipv6-icmp (58) on the inet6 line, so for that line it is not protocol 1."""
+    protos = _protos(protocol)
+    family = str(ipprotocol or "").strip().lower()
+    if protos is None or "1" not in protos or family not in ("inet6", "inet46"):
+        return protos
+    return (protos if family == "inet46" else protos - {"1"}) | {"58"}
+
+
 def _pf_interfaces(lines: list[PfLine], ctx: Context) -> tuple[set[str], bool] | None:
     devices = {(line.on_device, line.on_negated) for line in lines}
     if any(device is None for device, _ in devices):
@@ -114,7 +123,7 @@ def normalize_row(row: dict, ctx: Context) -> NormRule:
         action=(str(row.get("action") or "").lower() or None),
         quick=None, interfaces=set(), if_not=_truthy(row.get("interfacenot")),
         direction=(str(row.get("direction") or "in").lower() or "in"),
-        af=_af(row.get("ipprotocol")), protos=_protos(row.get("protocol")),
+        af=_af(row.get("ipprotocol")), protos=_protos_for(row.get("protocol"), row.get("ipprotocol")),
         src=_endpoint(row, "source"), dst=_endpoint(row, "destination"),
         sport=str(row.get("source_port") or "").strip(), dport=str(row.get("destination_port") or "").strip(),
         tag=str(row.get("tag") or ""), tagged=str(row.get("tagged") or ""),

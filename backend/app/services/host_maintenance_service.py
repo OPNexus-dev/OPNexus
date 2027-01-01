@@ -6,15 +6,18 @@ import asyncio
 import hashlib
 import json
 from datetime import datetime, timezone
-from app.errors import ErrorCode, api_error
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.database import side_engine
+from app.errors import ErrorCode, api_error
 from app.models import OpnsenseHost, RuleDeployment, AliasDeployment, PortForwardDeployment, OneToOneDeployment, OutboundNatDeployment, NptDeployment, CategoryDeployment
 from app.models.fw_account import FwAccountDeployment, FwGroupDeployment
 from app.models.host_operation import HostOperation
 from app.models.ids_profile import IdsProfileDeployment
 from app.models.restore_operation import RestoreOperation
 from app.services import opnsense_client as client, backup_store, carp_maintenance_window_service, firmware_read_cache
-from app.services.deploy_flow import unsettled
+from app.services.opnsense_client import OpnsenseAPIError
+from app.services.deploy_flow import HELD_BLOCKS_RELOAD, HELD_PREFIX, releasing_held, unsettled
 from app.services.host_status_service import get_statuses
 
 DEPLOYMENTS = (RuleDeployment, AliasDeployment, PortForwardDeployment, OneToOneDeployment, OutboundNatDeployment, NptDeployment, CategoryDeployment, IdsProfileDeployment, FwGroupDeployment, FwAccountDeployment)
@@ -94,6 +97,45 @@ async def ensure_no_open_cleanup_on(db, model, condition):
     ids = set((await db.scalars(select(model.host_id).where(condition))).all())
     hosts = [h for h in [await db.get(OpnsenseHost, i) for i in ids] if h is not None]
     await ensure_no_open_cleanup(db, hosts)
+    await ensure_nothing_held_back(db, hosts)
+
+
+async def ensure_nothing_held_back(db, hosts):
+    """1.48 review E2: a refused change that could not be taken out of a firewall's configuration would go live with the next apply of
+    anybody. Until its rollback went through, nothing else is applied there (the rollback itself does not ask this)."""
+    ids = set()
+    for host in hosts:
+        ids.update(h.id for h in await peers(db, host))
+    if not ids:
+        return
+    held = await db.scalar(select(OpnsenseHost.name).join(RuleDeployment, RuleDeployment.host_id == OpnsenseHost.id).where(
+        RuleDeployment.host_id.in_(ids), RuleDeployment.status.in_(("error", "revert_failed")), RuleDeployment.message.startswith(HELD_PREFIX)).limit(1))
+    if held:
+        raise api_error(409, ErrorCode.FIREWALL_HOLDS_UNAPPLIED_CHANGE, host=held)
+
+
+def _held_rows(*columns):
+    return select(*columns).where(RuleDeployment.status.in_(("error", "revert_failed")), RuleDeployment.message.startswith(HELD_PREFIX))
+
+
+async def held_host_ids(db) -> set:
+    """The firewalls with a held-back change. The revert sweeps of the other kinds leave theirs due: they end with a reload of the filter."""
+    return set((await db.scalars(_held_rows(RuleDeployment.host_id))).all())
+
+
+async def without_held(db, deployments: list) -> list:
+    held = await held_host_ids(db) if deployments else set()
+    return [d for d in deployments if d.host_id not in held]
+
+
+async def ensure_reload_allowed(host):
+    """Backstop for everything that does not ask ``ensure_nothing_held_back`` first (a retry of another kind's rollback, say): every
+    request that reloads the packet filter (also an alias reconfigure, seen live on 26.7) comes through here. Its own connection: the
+    caller may be a worker without a database session, or hold the write lock."""
+    async with AsyncSession(side_engine) as db:
+        held = set((await db.scalars(_held_rows(RuleDeployment.id).where(RuleDeployment.host_id == host.id))).all())
+    if held - releasing_held.get():
+        raise OpnsenseAPIError(HELD_BLOCKS_RELOAD)
 
 
 async def ensure_no_maintenance(db, hosts, *, cleanup=True):
@@ -105,6 +147,7 @@ async def ensure_no_maintenance(db, hosts, *, cleanup=True):
         raise api_error(409, ErrorCode.OPEN_HOST_MAINTENANCE_BLOCKS_DEPLOY)
     if ids and await db.scalar(select(RestoreOperation.id).where(RestoreOperation.host_id.in_(ids), RestoreOperation.status.in_(RESTORE_OPEN)).limit(1)):
         raise api_error(409, ErrorCode.OPEN_RESTORE_BLOCKS_DEPLOY)
+    await ensure_nothing_held_back(db, hosts)
     if cleanup and ids:
         await ensure_no_open_cleanup(db, hosts)
         # An unconfirmed (or failed-to-revert) change of the rule ORDER: a deploy now would build on a position that may be

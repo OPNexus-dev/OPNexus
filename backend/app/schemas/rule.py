@@ -7,13 +7,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas import _checks
 from app.schemas.adopt import LinkTarget
 from app.schemas.rule_lifecycle import RuleLifecycleRead
+from app.services.rule_family import refuse_icmp6, refuse_literal
 
 
 class RuleCreate(BaseModel):
     description: str = Field(min_length=1, max_length=255)
     interface: str = Field(min_length=1, max_length=64)
     direction: Literal["in", "out"] = "in"
-    ipprotocol: Literal["inet", "inet6"] = "inet"
+    ipprotocol: Literal["inet", "inet6", "inet46"] = "inet"
     protocol: str = Field(default="any", min_length=1, max_length=16)
     action: Literal["pass", "block", "reject"] = "pass"
     source_net: str = Field(default="any", min_length=1, max_length=128)
@@ -36,6 +37,12 @@ class RuleCreate(BaseModel):
             raise ValueError("Feld darf nicht nur Leerzeichen enthalten")
         return value.strip()
 
+    @field_validator("description", "protocol", "source_net", "source_port", "destination_net", "destination_port")
+    @classmethod
+    def whole_placeholders(cls, value):
+        from app.services.variables_service import refuse_malformed_placeholder
+        return refuse_malformed_placeholder(cls, value)
+
     @field_validator("interface")
     @classmethod
     def interface_or_role(cls, value):
@@ -56,6 +63,9 @@ class RuleCreate(BaseModel):
         if not _checks.net_field_ok(value):
             raise ValueError("Ziel: Erlaubt sind any, ein Alias- oder Schnittstellenname, eine IP-Adresse oder ein Netz wie 192.0.2.0/24")
         return value
+
+    _no_literal_for_both_families = field_validator("source_net", "destination_net")(refuse_literal)
+    _icmp6_for_ipv6_only = field_validator("protocol")(refuse_icmp6)
 
     @field_validator("source_port")
     @classmethod
@@ -149,6 +159,28 @@ class BulkDeployRequest(BaseModel):
     comment: str | None = Field(default=None, max_length=500)   # one comment for the whole bulk deploy
 
 
+class BulkDeleteItem(BaseModel):
+    rule_id: uuid.UUID
+    acknowledge_management_risk: bool = False
+
+
+class BulkDeleteRequest(BaseModel):
+    items: list[BulkDeleteItem] = Field(min_length=1, max_length=BULK_LIMIT)
+    keep_on_firewalls: bool = False      # let go of the rules: the central ones go, nothing is sent to a firewall
+
+
+class BulkDeleteRuleResult(BaseModel):
+    rule_id: uuid.UUID
+    status: Literal["deleted", "failed"]
+    error: dict | None = None
+
+
+class BulkDeleteResult(BaseModel):
+    results: list[BulkDeleteRuleResult]
+    deleted: int
+    failed: int
+
+
 class BulkConfirmRequest(BaseModel):
     rule_ids: list[uuid.UUID] = Field(min_length=1, max_length=BULK_LIMIT)
 
@@ -158,6 +190,8 @@ class AdoptRequest(BaseModel):
     # Link to this existing central rule instead of creating a new one (services/adopt_link_service.py).
     link_to: uuid.UUID | None = None
     rule_uuid: str = Field(min_length=1, max_length=64)
+    # Linking a rule whose categories differ: which side counts.
+    categories_from: Literal["central", "firewall"] | None = None
     # Store the new central rule with this interface role instead of the identifier (the host must have assigned it to that interface).
     interface_role: str | None = Field(default=None, max_length=40, pattern=r"^IF_[A-Z0-9][A-Z0-9_]{0,36}$")
 
@@ -170,6 +204,7 @@ class UnmanagedRule(BaseModel):
     interface_roles: list[str] = Field(default_factory=list)  # roles this host has assigned to that interface
     direction: str
     action: str
+    ipprotocol: str = ""
     protocol: str
     source_net: str
     source_port: str

@@ -23,6 +23,7 @@ const asked: string[] = [];
 const shown: [string, string?][] = [];
 const calls = { updateRule: vi.fn(), createRule: vi.fn(), saveRuleLifecycle: vi.fn(), setRuleExpiry: vi.fn(), recertifyRule: vi.fn(), ruleLifecycleReport: vi.fn() };
 
+let pathname = "/rules";
 let searchParams = new URLSearchParams();        // one object for as long as the URL does not change, as the real hook gives
 const lang = vi.hoisted(() => ({
   t: (key: string, params?: Record<string, unknown>) => (params ? `${key} ${JSON.stringify(params)}` : key),
@@ -30,7 +31,7 @@ const lang = vi.hoisted(() => ({
   errorMessage: (e: unknown) => `err:${(e as { code?: string }).code ?? (e as Error).message}`,
 }));
 vi.mock("@/components/LanguageProvider", () => ({ useLanguage: () => lang }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useSearchParams: () => searchParams }));
+vi.mock("next/navigation", () => ({ usePathname: () => pathname, useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useSearchParams: () => searchParams }));
 vi.mock("@/components/ui/Confirm", () => ({ useConfirm: () => (text: string) => { asked.push(text); return Promise.resolve(confirmAnswer); } }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: (m: string, tone?: string) => shown.push([m, tone]) }) }));
 vi.mock("@/lib/api", async () => {
@@ -69,12 +70,13 @@ async function ready(width = 1440) {
   setViewport(width, { coarse: width < 700 });
   render(<RulesPage />);
   await screen.findByText("Alpha");
-  await waitFor(() => expect(screen.getAllByRole("tab").length).toBeGreaterThan(0));
+  await waitFor(() => expect(screen.getByRole("link", { name: "rules.live" })).toBeInTheDocument());
 }
 
 beforeEach(() => {
   forgetPermissions(); forgetRuleLifecycle();
   document.body.replaceChildren();
+  pathname = "/rules";
   searchParams = new URLSearchParams();
   localStorage.clear();
   held = ALL; governance = ON; confirmAnswer = true; asked.length = 0; shown.length = 0;
@@ -95,7 +97,7 @@ beforeEach(() => {
 describe("rule lifecycle on: list", () => {
   it("shows the tab, the badges of the rules that have data, and nothing for a rule without", async () => {
     await ready();
-    expect(screen.getByRole("tab", { name: "ruleLifecycle.tab" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "ruleLifecycle.tab" })).toHaveAttribute("href", "/rules/lifecycle");
     const badge = (name: string) => within(rowOf(name)).queryByTestId("lifecycle-badges");
     expect(badge("Alpha")).toHaveTextContent("ruleLifecycle.badge.overdue");
     expect(badge("Bravo")).toHaveTextContent("ruleLifecycle.badge.due");
@@ -182,18 +184,13 @@ describe("rule lifecycle on: list", () => {
     expect(calls.recertifyRule).not.toHaveBeenCalled();
   });
 
-  it("the tab opens the report", async () => {
-    await ready();
-    fireEvent.click(screen.getByRole("tab", { name: "ruleLifecycle.tab" }));
-    await waitFor(() => expect(calls.ruleLifecycleReport).toHaveBeenCalledWith("all"));
-    expect(screen.getByTestId("lifecycle-report")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^rules\.new$/ })).toBeNull();     // the list's own actions are for the list
-  });
-
-  it("a link with ?tab=lifecycle opens it directly", async () => {
-    searchParams = new URLSearchParams("tab=lifecycle");
+  it("its own page shows the report", async () => {
+    pathname = "/rules/lifecycle";
     render(<RulesPage />);
+    await waitFor(() => expect(calls.ruleLifecycleReport).toHaveBeenCalledWith("all"));
     expect(await screen.findByTestId("lifecycle-report")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^rules\.new$/ })).toBeNull();     // the list's own actions are for the list
+    expect(screen.getByRole("link", { name: "ruleLifecycle.tab" })).toHaveAttribute("aria-current", "page");
   });
 });
 
@@ -229,6 +226,8 @@ describe("rule editor", () => {
     await ready();
     fireEvent.click(screen.getAllByRole("button", { name: /^rules\.new$/ })[0]);
     await screen.findByRole("button", { name: /rules\.saveDraft/ });
+    // A new rule has no source and destination until they are chosen (1.48 S3).
+    for (const field of [/natReview\.field\.source/, /natReview\.field\.destination/]) fireEvent.change(screen.getByRole("textbox", { name: field }), { target: { value: "any" } });
   };
 
   it("has the section 'Lifecycle', closed at first", async () => {
@@ -410,14 +409,14 @@ describe("the older card layout", () => {
 });
 
 describe("switching off again", () => {
-  it("everything disappears when the server says the feature is off (and the tab URL falls back to the list)", async () => {
-    searchParams = new URLSearchParams("tab=lifecycle");
+  it("everything disappears when the server says the feature is off (and the address of its page falls back to the list)", async () => {
+    pathname = "/rules/lifecycle";
     governance = { ...ON, rule_lifecycle_enabled: false };
     rules = rules.map((r) => ({ ...r, lifecycle: null }));
     setViewport(1440);
     render(<RulesPage />);
     await screen.findByText("Alpha");
-    expect(screen.queryByRole("tab", { name: "ruleLifecycle.tab" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "ruleLifecycle.tab" })).toBeNull();
     expect(screen.queryByTestId("lifecycle-report")).toBeNull();
     expect(screen.queryByTestId("lifecycle-badges")).toBeNull();
     expect(screen.queryByRole("button", { name: /ruleLifecycle\.chip/ })).toBeNull();
@@ -460,7 +459,7 @@ describe("accessibility", () => {
       items: [{ rule_id: "a", description: "Alpha", interface: "lan", action: "pass", enabled: true, targets: ["fw1"], owner: "net-team", ticket: null, review_on: day(3), reviewed_at: null, reviewed_by: null,
         expires_at: null, auto_disable: false, expiry_state: "none", reason: null, review_state: "due", expiring: false, expired: false, updated_at: null }],
     }));
-    searchParams = new URLSearchParams("tab=lifecycle");
+    pathname = "/rules/lifecycle";
     render(<RulesPage />);
     await screen.findByText("Alpha");
     expect(await violations()).toEqual([]);

@@ -21,7 +21,7 @@ a documented v1 gap, not an oversight.
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request
-from sqlalchemy import select
+from sqlalchemy import select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -58,7 +58,7 @@ from app.models.resource_sample import HostResourceSample
 from app.services import gateway_health_service, notification_settings_service
 from app.services.fleet_job_runner import ATTENTION, OPEN
 from app.services.host_maintenance_service import OPERATION_LABELS
-from app.services.host_status_service import get_statuses
+from app.services.host_status_service import get_statuses_bounded
 from app.services.monitor_checks import STALE_AFTER
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -85,6 +85,10 @@ async def _rule_actions(db: AsyncSession) -> list[PendingAction]:
     ]
 
 
+# the page of each NAT type in the web interface
+NAT_PAGES = {"port-forward": "/nat", "one-to-one": "/nat/one-to-one", "npt": "/nat/npt", "outbound-nat": "/nat/outbound"}
+
+
 async def _nat_actions(
     db: AsyncSession, deployment_model, rule_model, fk_attr: str, kind: str, nat_type: str
 ) -> list[PendingAction]:
@@ -101,7 +105,7 @@ async def _nat_actions(
         PendingAction(
             kind=kind, status=dep.status, entity_name=description, host_name=host_name,
             message=dep.message, created_at=dep.deployed_at,
-            link=f"/nat?type={nat_type}&rule={getattr(dep, fk_attr)}",
+            link=f"{NAT_PAGES[nat_type]}?rule={getattr(dep, fk_attr)}",
         )
         for dep, description, host_name in rows
     ]
@@ -161,7 +165,7 @@ async def _stuck_host_operations(db: AsyncSession) -> list[PendingAction]:
         PendingAction(
             kind="host_operation", status=op.status,
             entity_name=OPERATION_LABELS.get(op.action, op.action), host_name=op.host_name,
-            message=op.message, created_at=op.created_at, link=f"/hosts/{op.host_id}",
+            message=op.message, created_at=op.created_at, link=f"/hosts/{op.host_id}/maintenance",
         )
         for op in rows
     ]
@@ -177,7 +181,7 @@ async def _fleet_job_actions(db: AsyncSession) -> list[PendingAction]:
         actions.append(PendingAction(
             kind="fleet_job", status="paused", entity_name=str((job.subject or {}).get("plugin") or (job.subject or {}).get("profile_name") or job.kind),
             host_name=", ".join(names[:3]) + (" …" if len(names) > 3 else "") if names else "-", message=None,
-            created_at=job.step_at or job.created_at, link=f"/ids/rollouts?job={job.id}" if job.kind == "ids_rollout" else f"/plugins?tab=jobs&job={job.id}",
+            created_at=job.step_at or job.created_at, link=f"/ids/rollouts?job={job.id}" if job.kind == "ids_rollout" else f"/plugins/jobs?job={job.id}",
         ))
     return actions
 
@@ -206,7 +210,7 @@ async def _carp_auto_revert_actions(db: AsyncSession) -> list[PendingAction]:
         actions.append(PendingAction(
             kind="carp_auto_revert", status=window.status, entity_name="CARP-Wartungsmodus",
             host_name=window.host_name, message=message, created_at=window.entered_at,
-            link=f"/hosts/{window.host_id}",
+            link=f"/hosts/{window.host_id}/maintenance",
         ))
     return actions
 
@@ -273,15 +277,21 @@ async def _sample_readings_by_host(db: AsyncSession, hosts, muted: set[str]) -> 
     gateways: dict = {}
     denied: dict = {}
     now = datetime.now(timezone.utc)
+    # One query for all firewalls (it was one per firewall): the newest sample of each, over the index (host_id, sampled_at).
+    newest = (
+        select(HostResourceSample.sampled_at, HostResourceSample.raw["gateways"].as_json().label("gateways"),
+               HostResourceSample.raw["denied"].as_json().label("denied"))
+        .where(HostResourceSample.host_id == OpnsenseHost.id)
+        .order_by(HostResourceSample.sampled_at.desc())
+        .limit(1)
+        .lateral()
+    )
+    rows = {r[0]: r[1:] for r in (await db.execute(
+        select(OpnsenseHost.id, newest.c.sampled_at, newest.c.gateways, newest.c.denied).join(newest, true())
+        .where(OpnsenseHost.id.in_([h.id for h in hosts]))
+    )).all()}
     for host in hosts:
-        row = (
-            await db.execute(
-                select(HostResourceSample.sampled_at, HostResourceSample.raw["gateways"].as_json(), HostResourceSample.raw["denied"].as_json())
-                .where(HostResourceSample.host_id == host.id)
-                .order_by(HostResourceSample.sampled_at.desc())
-                .limit(1)
-            )
-        ).first()
+        row = rows.get(host.id)
         if row is None or now - row[0] > STALE_AFTER:
             continue
         if row[1] is not None:
@@ -323,7 +333,9 @@ def _one_row_per_operation(rows):
 @router.get("", response_model=DashboardSummary)
 async def summary(request: Request, db: AsyncSession = Depends(get_db)):
     hosts = (await db.scalars(select(OpnsenseHost).order_by(OpnsenseHost.name))).all()
-    statuses = await get_statuses(hosts)
+    # Like the list of firewalls (RV19 F-A3): the start page never waits for a slow or dead firewall; that one is answered from its
+    # last completed probe ("unknown" without one) while the probe goes on in the background.
+    statuses = await get_statuses_bounded(hosts)
     muted = set((await notification_settings_service.get_settings(db)).gateway_alert_muted or [])
     gateways, denied = await _sample_readings_by_host(db, hosts, muted)
     host_summaries = [

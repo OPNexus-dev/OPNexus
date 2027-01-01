@@ -11,7 +11,7 @@ type Translate = (key: string) => string;
 
 /** The names of the switches of the payloads that are rolled out (rule, alias, category, NAT, VPN and account payloads); a dotted name ("server.enabled", "child.enabled") counts by its last part. */
 export const FLAG_FIELDS: ReadonlySet<string> = new Set([
-  "enabled", "disabled", "log", "quick", "source_not", "destination_not", "not", "auto", "disableroutes", "debug",
+  "enabled", "disabled", "verify_tls", "log", "quick", "source_not", "destination_not", "not", "auto", "disableroutes", "debug",
   // the other switches of a rule, a NAT rule and a DNS entry that the baseline comparison lists field by field (RV21b F-9)
   "interfacenot", "disablereplyto", "allowopts", "nosync", "nopfsync", "addptr", "nordr", "nobinat", "tcpflags_any",
   // RV23: "received-on-not" (rule), "counters" (alias: collect statistics) and the like, the "All fields" of the baseline comparison

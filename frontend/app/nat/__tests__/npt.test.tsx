@@ -1,4 +1,4 @@
-import { configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 configure({ asyncUtilTimeout: 1500 });
@@ -17,7 +17,8 @@ const rule = (over: Record<string, unknown> = {}) => ({
   workflow_counts: { targets: 1, active_targets: 1, changes: 0, pending: 0, errors: 0, retained: 0 }, deployments: [dep("success")], ...over,
 });
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useSearchParams: () => new URLSearchParams(search) }));
+let pathname = "/nat";
+vi.mock("next/navigation", () => ({ usePathname: () => pathname, useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), useSearchParams: () => new URLSearchParams(search) }));
 vi.mock("@/components/ui/Confirm", () => ({ useConfirm: () => () => Promise.resolve(true) }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ show: () => {} }) }));
 vi.mock("@/lib/api", async () => {
@@ -49,42 +50,30 @@ import NptPanel from "@/components/NptPanel";
 
 beforeEach(() => {
   forgetPermissions(); resetApprovalStore(); setViewport(1440);
-  search = ""; held = ["hosts.read", "policy.read", "policy.write", "policy.deploy"];
+  search = ""; pathname = "/nat"; held = ["hosts.read", "policy.read", "policy.write", "policy.deploy"];
   listNpts.mockReset(); listNpts.mockResolvedValue([rule()]);
   previewNpt.mockReset(); nptEvents.mockReset(); nptRevisions.mockReset(); nptEvents.mockResolvedValue([]); nptRevisions.mockResolvedValue([]);
 });
 
-describe("the NPTv6 tab of the NAT page (1.47, B-6)", () => {
-  it("is the fifth tab, between Outbound NAT and the live drift", () => {
+describe("the NPTv6 page of NAT (1.47 B-6, an address of its own since 1.48)", () => {
+  it("is linked between Outbound NAT and the live comparison, each with its own address", () => {
     render(<NatPage />);
-    const names = screen.getAllByRole("tab").map((t) => t.textContent);
-    expect(names).toEqual(["nat.tab.port_forward", "nat.tab.one_to_one", "nat.tab.outbound_nat", "nat.tab.npt", "nat.liveDrift"]);
+    const links = within(screen.getByRole("navigation", { name: "areaNav.label" })).getAllByRole("link");
+    expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([["nat.tab.port_forward", "/nat"], ["nat.tab.one_to_one", "/nat/one-to-one"],
+      ["nat.tab.outbound_nat", "/nat/outbound"], ["areaNav.npt", "/nat/npt"], ["nat.liveDrift", "/nat/live"]]);
   });
 
-  it("does not load NPTv6 rules until the tab is opened, then loads them", async () => {
+  it("does not load NPTv6 rules on another NAT page", async () => {
     render(<NatPage />);
     await new Promise((r) => setTimeout(r, 50));
     expect(listNpts).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("tab", { name: "nat.tab.npt" }));
-    expect(await screen.findByText("LAN prefix")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "nat.tab.npt" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("opens straight on the tab for ?type=npt (a search hit or an approval link)", async () => {
-    search = "type=npt&rule=n1";
+  it("opens its list at /nat/npt, also for ?rule= (a search hit or an approval link)", async () => {
+    pathname = "/nat/npt"; search = "rule=n1";
     render(<NatPage />);
-    expect(screen.getByRole("tab", { name: "nat.tab.npt" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: "areaNav.npt" })).toHaveAttribute("aria-current", "page");
     expect(await screen.findByText("LAN prefix")).toBeInTheDocument();
-  });
-
-  it("is reachable with the keyboard: ArrowRight from Outbound NAT moves to NPTv6", () => {
-    search = "type=outbound-nat";
-    render(<NatPage />);
-    const outbound = screen.getByRole("tab", { name: "nat.tab.outbound_nat" });
-    outbound.focus();
-    fireEvent.keyDown(outbound, { key: "ArrowRight" });
-    expect(screen.getByRole("tab", { name: "nat.tab.npt" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "nat.tab.npt" })).toHaveFocus();
   });
 });
 
@@ -230,17 +219,5 @@ describe("a roll-out that was taken back stays visible (U25) and the history lis
     await waitFor(() => expect(events.textContent).toContain("nat.npt.event.rollback.removed"));
     expect(events.textContent).toContain("nat.npt.event.deploy.pending");
     expect(events.textContent).toContain("nat.npt.event.byAuto");
-  });
-});
-
-describe("the open tab is in the address (U28)", () => {
-  it("opening NPTv6 writes ?type=npt, the first tab writes the plain page address", async () => {
-    const spy = vi.spyOn(window.history, "replaceState");
-    render(<NatPage />);
-    fireEvent.click(screen.getByRole("tab", { name: "nat.tab.npt" }));
-    expect(spy.mock.calls.map((c) => c[2])).toContain("/nat?type=npt");
-    fireEvent.click(screen.getByRole("tab", { name: "nat.tab.port_forward" }));
-    expect(spy.mock.calls.map((c) => c[2])).toContain("/nat?type=port-forward");
-    spy.mockRestore();
   });
 });

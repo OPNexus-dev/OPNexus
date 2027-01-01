@@ -19,6 +19,7 @@ import httpx
 import pytest
 from sqlalchemy import select, text
 
+from app.config import settings
 from app.database import Base, SessionLocal, engine
 from app.errors import ErrorCode, api_error
 from app.models.host_operation import HostOperation
@@ -36,8 +37,16 @@ DATETIME_RE = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?([+-]\d\d:\d
 SKIP_TABLES = {"admin_users", "auth_sessions", "user_sessions", "login_attempts"}
 # Fields that 1.47 (B-1b) ADDED to the answers and rows of rules and aliases (categories). The record below was taken before they existed; everything else - the
 # answers, the calls to the firewall, the audit entries, every other column and row - must still be byte for byte what it was.
-ADDED_KEYS = {"categories_managed", "category_ids"}
+# 1.48 (N1) added "proto" and "update_days" to aliases; both are empty for the types of this record.
+ADDED_KEYS = {"categories_managed", "category_ids", "proto", "update_days"}
 VOLATILE_COLUMNS = {"duration_ms", "duration", "latency_ms", "created_at", "updated_at", "revert_deadline", "last_login_at", "last_seen_at"}
+
+
+@pytest.fixture(autouse=True)
+def _one_firewall_after_the_other(monkeypatch):
+    """The record is the behaviour of one firewall after the other. 1.48 writes several at once for rules and aliases unless the setting says 1: with 1
+    it must still be exactly this record. The parallel way is compared with this one in tests/test_deploy_parallel.py."""
+    monkeypatch.setattr(settings, "deploy_parallel_firewalls", 1)
 
 
 # ── the six kinds ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -86,6 +95,10 @@ class Firewalls:
 
     def answer(self, request):
         path, method = request.url.path, request.method
+        if path.endswith("/api/guardedchange/service/info"):
+            # Guarded Change (Beta 1.5): the read-only cross-installation lock check before a write. The golden record was taken
+            # before Guarded Change existed - answer like a firewall without the plugin and keep the check out of the record.
+            return httpx.Response(404, json={"errorMessage": "Endpoint not found"})
         body = request.content.decode() if request.content else ""
         self.calls.append([method, str(request.url).split("//", 1)[1], json.loads(body) if body.startswith(("{", "[")) else body])
         if path.endswith("get_vip_status"):
@@ -170,7 +183,7 @@ class Trace:
 
 
 def _is_db(value):
-    return type(value).__name__ in ("AsyncSession", "Session")
+    return type(value).__name__ in ("AsyncSession", "AppSession", "Session")
 
 
 def install_trace(monkeypatch, firewalls, kind, *, canned=None):
@@ -260,9 +273,13 @@ async def dump_tables(labels):
     out = {}
     async with engine.connect() as conn:
         for table in Base.metadata.sorted_tables:
-            if table.name in SKIP_TABLES:
+            if table.name in SKIP_TABLES or table.name.startswith("guarded_change_"):     # Guarded Change's own tables: newer than the record
                 continue
             rows = [dict(r) for r in (await conn.execute(select(table))).mappings().all()]
+            if table.name == "audit_events":     # 1.48 (security review, OPX-06): a hierarchy request has an entry of its own; checked in test_secreview_audit.py.
+                rows = [r for r in rows if not str((r["details"] or {}).get("path", "")).startswith("/api/policy-hierarchy/")]   # left out before labels are handed out
+            if table.name == "governance_settings":                       # Guarded Change's switches: newer than the record,
+                rows = [{k: v for k, v in r.items() if not k.startswith("guarded_change_")} for r in rows]   # not part of any deploy
             if not rows:
                 continue
             labels.peek = True
@@ -510,11 +527,8 @@ async def run_bulk(client, respx_mock, monkeypatch, key):
                 raise api_error(409, ErrorCode.UPSTREAM_REJECTED, reason="approval")
         canned = {"gate": gate}
     elif key == "bulk_guard_blocks_second_acknowledged":
-        seen = {"n": 0}
-
-        def check(*a, **k):
-            seen["n"] += 1
-            return _blocks()() if seen["n"] == 2 else {"hosts": [], "risk": "none"}
+        def check(db, rule, hosts, **k):      # by rule, not by call: the guard is asked twice per deploy (1.48 review E4)
+            return _blocks()() if rule.description == "second" else {"hosts": [], "risk": "none"}
         canned = {"check_rule": check}
         body = {"items": [items[0], {**items[1], "acknowledge_management_risk": True}]}
     elif key == "bulk_duplicate_items_and_comment":

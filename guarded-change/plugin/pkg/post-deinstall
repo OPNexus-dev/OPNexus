@@ -1,0 +1,16 @@
+#!/bin/sh
+# os-guarded-change-alpha POST_DEINSTALL. Journals and alerts in /conf/guardedchange are kept on purpose (audit trail);
+# delete the directory by hand when no longer needed.
+LOG=/var/log/guardedchange/pkg.log
+echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') post-deinstall $1" >> "$LOG"
+# /var/run/guardedchange (dead-man pid files) and the runtime guard of an open operation are deliberately NOT removed:
+# an open operation stays guarded after the package is gone (see gc_guard.runtime_install).
+# runtime bytecode caches are not package files: remove exactly them, then the (now empty) script directory
+rm -rf /usr/local/opnsense/scripts/guardedchange/__pycache__
+rmdir /usr/local/opnsense/scripts/guardedchange 2>/dev/null || true
+# new/removed ACL privileges (page-guardedchange-*) become visible only after OPNsense's ACL cache is invalidated
+/usr/local/bin/php -r 'require_once("legacy_bindings.inc"); (new \OPNsense\Core\ACL())->invalidateCache();' >> "$LOG" 2>&1
+R=/usr/local/opnsense/scripts/firmware/register.php
+if [ -x "$R" ]; then "$R" remove os-guarded-change-alpha >> "$LOG" 2>&1; fi
+if [ -f /usr/local/etc/rc.d/configd ]; then /usr/local/etc/rc.d/configd restart >> "$LOG" 2>&1; fi
+exit 0

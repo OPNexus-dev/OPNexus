@@ -15,7 +15,7 @@ from app.database import get_db
 from app.errors import ErrorCode, api_error
 from app.models.api_token import ApiToken
 from app.models.user import AdminUser
-from app.routers.auth import _account_failure, _account_success, _check_account_budget, current_user
+from app.routers.auth import account_attempt, current_user
 from app.schemas.api_token import ApiTokenCreate, ApiTokenCreated, ApiTokenRead, TokenScope
 from app.services import api_token_service, approval_service, auth_service, permission_service
 
@@ -46,11 +46,11 @@ async def create_token(
 ):
     if payload.scope.value not in permissions.allowed_scopes(await permission_service.role_permissions(db, user.role)):
         raise api_error(403, ErrorCode.API_TOKEN_SCOPE_TOO_HIGH)
-    _check_account_budget(user, "create-token")
-    if not await auth_service.verify_password_async(user.password_hash, payload.current_password):
-        _account_failure(user, "create-token")
-        raise api_error(401, ErrorCode.AKTUELLES_PASSWORT_IST_FALSCH)
-    _account_success(user, "create-token")
+    with account_attempt(user, "create-token") as attempt:
+        if not await auth_service.verify_password_async(user.password_hash, payload.current_password):
+            attempt.fail()
+            raise api_error(401, ErrorCode.AKTUELLES_PASSWORT_IST_FALSCH)
+        attempt.succeed()
     token, raw = await api_token_service.create(
         db, user, name=payload.name.strip(), scope=payload.scope.value, expires_in_days=payload.expires_in_days
     )

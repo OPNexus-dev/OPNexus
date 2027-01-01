@@ -39,6 +39,7 @@ from sqlalchemy import text
 
 from app.config import settings
 from app.database import SessionLocal, engine
+from app.services import write_lock
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,14 @@ class LeadershipLost(Exception):
 
 
 LoopFactory = Callable[[], Awaitable[None]]
+
+
+async def _in_background(factory: LoopFactory) -> None:
+    """A periodic loop: its acquisitions of the write lock do not count as "somebody acted" (``write_lock.quiet``)."""
+    with write_lock.quiet():
+        await factory()
+
+
 # What the partner's /api/health said: (role, epoch), or None if it could not be asked.
 PartnerView = tuple[str, int] | None
 PartnerProbe = Callable[[], Awaitable[PartnerView]]
@@ -61,8 +70,8 @@ HEALTH_DB_TIMEOUT = 1.0
 
 
 def http_partner(peer_ip: str, port: int | None = None) -> PartnerProbe | None:
-    """Probe of the partner node over HTTPS (certificate not verified: only role and epoch are read, and an attacker
-    who can forge them gains nothing a fenced process would not lose anyway). None if the address is no IP."""
+    """Probe of the partner node over HTTPS (certificate not verified: the link between the two nodes has to be a
+    trusted network). None if the address is no IP."""
     try:
         address = ipaddress.ip_address(peer_ip.strip())
     except ValueError:
@@ -242,7 +251,7 @@ class LeaderGate:
 
     def _start_loops(self) -> None:
         for name, factory in self._loops.items():
-            self._tasks[name] = asyncio.create_task(factory(), name=f"loop:{name}")
+            self._tasks[name] = asyncio.create_task(_in_background(factory), name=f"loop:{name}")
 
     async def _stop_loops(self) -> None:
         tasks, self._tasks = list(self._tasks.values()), {}
@@ -261,7 +270,7 @@ class LeaderGate:
                 continue
             logger.error("Background loop %s ended (%s), restarting", name,
                          type(exc).__name__ if exc else "without error")
-            self._tasks[name] = asyncio.create_task(self._loops[name](), name=f"loop:{name}")
+            self._tasks[name] = asyncio.create_task(_in_background(self._loops[name]), name=f"loop:{name}")
 
     # ── supervisor ───────────────────────────────────────────────────────
 

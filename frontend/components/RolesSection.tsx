@@ -19,8 +19,8 @@ import { useEffect, useState } from "react";
 
 const TIERS = ["read", "prepare", "deploy", "admin"] as const;
 
-/** Settings › Access › Roles: the roles there are and the permissions each one holds (R29). */
-export function RolesSection() {
+/** The roles there are and the permissions each one holds (R29). `headless`: the page around it already carries the heading. */
+export function RolesSection({ headless = false }: { headless?: boolean }) {
   const { t, errorMessage } = useLanguage();
   const toast = useToast();
   const confirmAction = useConfirm();
@@ -66,8 +66,8 @@ export function RolesSection() {
 
   return (
     <section id="roles" className="scroll-mt-4 space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-lg font-medium">{t("accessRoles.title")}<InfoTip text={t("accessRoles.intro")} /></h2>
+      <div className={`flex items-center gap-2 ${headless ? "justify-end" : "justify-between"}`}>
+        {!headless && <h2 className="flex items-center gap-2 text-lg font-medium">{t("accessRoles.title")}<InfoTip text={t("accessRoles.intro")} /></h2>}
         {canManage && (
           <Button type="button" onClick={() => setEditing({ role: null })}><Plus size={16} />{t("accessRoles.new")}</Button>
         )}

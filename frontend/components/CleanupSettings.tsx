@@ -54,11 +54,6 @@ export function CleanupSettings({ compact = false, onSaved }: { compact?: boolea
     api.getGovernance().then(apply).catch(() => {});
   }, []);
 
-  // Reached from the cleanup tab via /settings#cleanup: the section only exists once the page has loaded.
-  useEffect(() => {
-    if (!compact && settings && !notAdmin && window.location.hash === "#cleanup") document.getElementById("cleanup")?.scrollIntoView({ block: "start" });
-  }, [compact, settings, notAdmin]);
-
   const parsed = parseSources(sources);
   const sourceError = parsed.error === "invalid" ? t("cleanup.settings.sourcesInvalid", { value: parsed.bad ?? "" })
     : parsed.error === "everything" ? t("cleanup.settings.sourcesEverything", { value: parsed.bad ?? "" })

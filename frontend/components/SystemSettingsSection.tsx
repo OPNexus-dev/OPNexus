@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
 import { InfoTip } from "@/components/ui/Tooltip";
 import { useLanguage } from "@/components/LanguageProvider";
+import { SampleStorage } from "@/components/settings/SampleStorage";
 import { api, SystemSetting } from "@/lib/api";
 import { useEditConflict } from "@/lib/editConflict";
 import { useCan } from "@/lib/usePermissions";
@@ -15,6 +16,8 @@ import { RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 const GROUPS = ["security", "operation", "monitoring", "notifications", "integrations"] as const;
+/** Settings whose consequences are said under the field, not only in its tooltip. */
+const NOTED = new Set(["session_idle_timeout_minutes", "require_second_factor"]);
 
 type Draft = Record<string, string>;
 
@@ -36,12 +39,14 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
   const [draft, setDraft] = useState<Draft>({});
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [proxyUntrusted, setProxyUntrusted] = useState(false);
   const [clusters, setClusters] = useState<string[]>([]);       // the cluster names the list settings offer (one tick each)
   const [version, setVersion] = useState<string | undefined>(undefined);   // R23: fingerprint of the settings these drafts were filled from
   const { conflict, capture, clear } = useEditConflict();
 
-  function apply(body: { settings: SystemSetting[]; version?: string }) {
+  function apply(body: { settings: SystemSetting[]; version?: string; proxy_untrusted?: boolean }) {
     clear();
+    setProxyUntrusted(!!body.proxy_untrusted);
     setItems(body.settings);
     setDraft(draftOf(body.settings));
     setVersion(body.version);
@@ -145,6 +150,7 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
             <input type="checkbox" aria-label={label} disabled={locked} checked={value === "true"} onChange={(e) => set(e.target.checked ? "true" : "false")} />
             {t("settings.system.boolOn")}
           </label>
+          {NOTED.has(item.key) && <p className="mt-1 text-xs text-slate-500">{t(`settings.system.field.${item.key}.note`)}</p>}
           {reset && <div className="mt-1 flex justify-end">{reset}</div>}
         </div>
       );
@@ -242,6 +248,7 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
           {typeof item.default === "number" && t("settings.system.defaultIs", { value: item.default })}
           {bounds && ` · ${bounds}`}
         </span>
+        {NOTED.has(item.key) && <span className="mt-1 block text-xs text-slate-500">{t(`settings.system.field.${item.key}.note`)}</span>}
       </label>
     );
   }
@@ -267,7 +274,11 @@ export function SystemSettingsSection({ groups = GROUPS }: { groups?: readonly (
                   {t(`settings.system.group.${group}`)}
                   <InfoTip text={`${t(`settings.system.groupHint.${group}`)} ${t("settings.system.intro")}`} />
                 </h2>
+                {group === "security" && proxyUntrusted && (
+                  <p role="note" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{t("accountSecurity.proxyHint")}</p>
+                )}
                 <div className="grid gap-4 sm:grid-cols-2">{(byGroup[group] ?? []).map(field)}</div>
+                {group === "monitoring" && <SampleStorage reload={version} />}
                 {!readOnly && (
                   <div className="flex justify-end border-t border-slate-100 pt-4">
                     <Button type="submit" disabled={!dirty || saving !== null}>

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setViewport } from "@/test/viewport";
 import { DhcpPage } from "@/test/dhcp";
@@ -116,6 +116,31 @@ describe("LeasesCard", () => {
     expect(JSON.stringify({ ...window.sessionStorage })).not.toContain("00:00:5e");
     view.unmount();
     expect(screen.queryByText("host-a")).toBeNull();
+  });
+});
+
+describe("LeasesCard: sorting", () => {
+  const mixed = list([
+    lease({ address: "2001:db8::100", hostname: "host-d", mac: "00:00:5e:00:53:1a" }),
+    lease({ address: "192.0.2.100", hostname: "host-a", mac: "00:00:5e:00:53:09" }),
+    lease({ address: "2001:db8::9", hostname: "host-c", mac: "00:00:5e:00:53:0b" }),
+    lease({ address: "192.0.2.20", hostname: "", mac: "00:00:5e:00:53:0a" }),
+  ]);
+  const column = () => screen.getAllByRole("rowheader").map((c) => c.textContent);
+  const sortBy = (name: RegExp) => fireEvent.click(within(screen.getByRole("columnheader", { name })).getByRole("button"));
+
+  it("keeps the order of the server, and sorts addresses and MAC addresses by value on request", async () => {
+    held = ["hosts.leases"];
+    getDhcpLeases.mockResolvedValue(mixed);
+    render(<LeasesCard hostId="h1" />);
+    await screen.findByText("host-a");
+    expect(column()).toEqual(["2001:db8::100", "192.0.2.100", "2001:db8::9", "192.0.2.20"]);
+    sortBy(/col\.address/);
+    expect(column()).toEqual(["192.0.2.20", "192.0.2.100", "2001:db8::9", "2001:db8::100"]);
+    sortBy(/col\.mac/);
+    expect(column()).toEqual(["192.0.2.100", "192.0.2.20", "2001:db8::9", "2001:db8::100"]);
+    sortBy(/col\.hostname/);
+    expect(column()).toEqual(["192.0.2.100", "2001:db8::9", "2001:db8::100", "192.0.2.20"]);   // no name: last
   });
 });
 

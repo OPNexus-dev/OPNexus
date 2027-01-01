@@ -56,4 +56,12 @@ describe("AdoptRulesModal", () => {
     fireEvent.click((await screen.findAllByRole("button", { name: "rules.adopt.action" }))[1]);
     await waitFor(() => expect(shown).toHaveBeenCalledWith("rules.adopt.adopted", "success"));
   });
+
+  it("links a rule that differs only in its categories with the chosen side", async () => {
+    adoptRule.mockResolvedValue({ id: "r1", kept: [] });
+    listed = [rule({ similar: [{ id: "c1", name: "Tagged", targets: ["fw-b"], diff: [{ field: "categories", central: "Web", live: "Office" }], choose: ["categories"] }] })];
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "adopt.link.useFirewallCategories" }));
+    await waitFor(() => expect(adoptRule).toHaveBeenCalledWith("h1", "u1", "c1", undefined, "firewall"));
+  });
 });

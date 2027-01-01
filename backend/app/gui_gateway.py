@@ -39,6 +39,7 @@ import asyncio
 import hashlib
 import logging
 import os
+import re
 import secrets
 import ssl
 import time
@@ -49,6 +50,8 @@ from typing import Awaitable, Callable
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+
+from app.client_address import forwarded_client
 
 logger = logging.getLogger("gui_gateway")
 # httpx/httpcore log full request URLs (query strings) at INFO/DEBUG: never in this process.
@@ -87,6 +90,18 @@ _SECURITY_HEADERS = [
     (b"cross-origin-resource-policy", b"same-origin"),
     (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
 ]
+
+
+# OPNsense's widgets and tables fetch by GET or by POST to search/get endpoints, on their own, as long as a tab is open.
+_POLL_PATH = re.compile(r"^/api/[A-Za-z0-9_]+/[A-Za-z0-9_]+/(search|get)")
+
+
+def _user_action(method: str, path: str, headers: dict) -> bool:
+    """Did a person do this, as far as it can be told: a page opened by a click (the browser says so) or a change sent.
+    What the firewall's pages fetch by themselves is not: an open tab must not keep the OPNexus session alive."""
+    if headers.get("sec-fetch-user", "").strip() == "?1":
+        return True
+    return method not in ("GET", "HEAD", "OPTIONS") and not _POLL_PATH.match(path)
 
 
 def _sha(value: str) -> str:
@@ -135,6 +150,7 @@ class GatewaySession:
     absolute_deadline: float
     revalidate_every: float
     target_fp: str | None = None
+    user_acted: bool = False      # since the last re-check: reported to the backend (idle timeout of the OPNexus session)
     last_activity: float = field(default_factory=time.monotonic)
     next_check: float = 0.0
     jar: dict[str, str] = field(default_factory=dict)
@@ -161,9 +177,24 @@ class BackendClient:
     async def revalidate(self, gs: GatewaySession) -> dict:
         resp = await self._client.post("/internal/gui/revalidate",
                                        json={"gui_session_id": gs.gui_session_id, "session_hash": gs.session_hash,
-                                                    "target_fp": gs.target_fp})
+                                                    "target_fp": gs.target_fp, "active": gs.user_acted})
         resp.raise_for_status()
         return resp.json()
+
+    async def write_check(self, gs: GatewaySession, method: str, path: str) -> dict:
+        """Guarded Change write lock (backend decides). Raises httpx.HTTPError when the backend is unreachable."""
+        resp = await self._client.post("/internal/gui/write-check", json={
+            "gui_session_id": gs.gui_session_id, "session_hash": gs.session_hash, "method": method, "path": path[:2048]})
+        resp.raise_for_status()
+        return resp.json()
+
+    async def write_done(self, gs: GatewaySession, write_id: str) -> None:
+        """r6: release the in-flight mark of an allowed write (a Guarded Change start waits for it)."""
+        try:
+            await self._client.post("/internal/gui/write-done", json={
+                "gui_session_id": gs.gui_session_id, "session_hash": gs.session_hash, "write_id": write_id})
+        except httpx.HTTPError as exc:          # the mark expires on its own (GUI_WRITE_TTL)
+            logger.warning("Could not release a GUI write mark (%s)", type(exc).__name__)
 
     async def end(self, gs: GatewaySession, reason: str) -> None:
         try:
@@ -259,6 +290,10 @@ _TOO_MANY = _page("OPNexus", "Es laufen schon zu viele Firewall-Oberflächen gle
                   "Too many firewall interfaces are open at the same time. Try again later.")
 _REDEEMED = (b"<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url=/\">"
              b"<title>OPNexus</title></head><body><a href=\"/\">&rarr;</a></body></html>")
+_GUARDED_CHANGE_LOCKED = _page("OPNexus", "Auf dieser Firewall läuft ein Guarded-Change-Vorgang oder wartet auf Quittierung. Änderungen "
+                           "über OPNexus (auch über diese Oberfläche) sind bis dahin gesperrt; Ansehen geht weiter.",
+                           "A Guarded Change operation is open on this firewall or waits for acknowledgement. Changes through "
+                           "OPNexus (this interface included) are locked until then; viewing still works.")
 
 
 class GuiGateway:
@@ -370,8 +405,11 @@ class GuiGateway:
 
     async def _recheck(self, key: str, gs: GatewaySession) -> bool | None:
         """True = still valid, False = ended (dropped), None = backend unreachable (fail closed, keep for retry)."""
+        acted = gs.user_acted
         try:
             result = await self.backend.revalidate(gs)
+            if acted:
+                gs.user_acted = False
         except httpx.HTTPError as exc:
             logger.warning("GUI session re-check failed (%s)", type(exc).__name__)
             return None
@@ -451,6 +489,8 @@ class GuiGateway:
             if state is None:
                 return await self._respond(send, 503, _UNAVAILABLE)
         gs.last_activity = self.clock()
+        if _user_action(method, path, headers):
+            gs.user_acted = True
         return await self._proxy(scope, receive, send, headers, gs)
 
     async def _redeem(self, scope, headers, slot: int, send) -> int:
@@ -459,7 +499,7 @@ class GuiGateway:
         browser_session = self._cookies(headers.get("cookie", "")).get(OPNEXUS_SESSION_COOKIE, "")
         if not ticket or len(ticket) > 128 or not browser_session:
             return await self._respond(send, 403, _SESSION_GONE)
-        client_ip = (headers.get("x-forwarded-for", "").split(",")[0].strip() or None)
+        client_ip = forwarded_client([headers.get("x-forwarded-for", "")])      # the entry the bundled proxy wrote
         # Room first, before the ticket is burned: expired sessions go, running ones are never evicted.
         await self._clear_expired()
         if not self._has_room(_sha(browser_session), slot):
@@ -541,6 +581,24 @@ class GuiGateway:
         if login and self.limiter.blocked(gs.upstream_origin):
             return await self._respond(send, 429, _LOGIN_LOCKED)
 
+        write_id = None
+        if method not in ("GET", "HEAD") and not login:
+            # Guarded Change: no change through OPNexus' GUI access while an operation holds this firewall (fail closed)
+            raw = (scope.get("raw_path") or scope["path"].encode()).split(b"?", 1)[0].decode("latin-1")
+            try:
+                verdict = await self.backend.write_check(gs, method, raw)
+            except httpx.HTTPError:
+                return await self._respond(send, 503, _UNAVAILABLE)
+            if not verdict.get("allowed"):
+                return await self._respond(send, 423, _GUARDED_CHANGE_LOCKED)
+            write_id = verdict.get("write_id")
+        try:
+            return await self._forward(scope, send, headers, gs, method, body, login)
+        finally:
+            if write_id:
+                await self.backend.write_done(gs, write_id)
+
+    async def _forward(self, scope, send, headers: dict, gs: GatewaySession, method: str, body: bytes, login: bool) -> int:
         out_headers = {k: v for k, v in headers.items() if k in _FORWARD_REQUEST_HEADERS}
         out_headers["accept-encoding"] = "identity"
         if gs.jar:

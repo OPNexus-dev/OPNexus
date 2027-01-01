@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.rule import DeployApproval, DeploymentResult  # noqa: F401  (re-exported for routers/outbound_nat.py)
+from app.services.rule_family import refuse_icmp6
 
 
 class OutboundNatCreate(BaseModel):
@@ -31,6 +32,8 @@ class OutboundNatCreate(BaseModel):
         if not value.strip():
             raise ValueError("Feld darf nicht nur Leerzeichen enthalten")
         return value.strip()
+
+    _icmp6_for_ipv6_only = field_validator("protocol")(refuse_icmp6)
 
     @field_validator("interface")
     @classmethod

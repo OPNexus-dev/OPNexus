@@ -24,6 +24,10 @@ on:
         type: string
         default: ''
 
+# Die Jobs lesen nur den Quelltext.
+permissions:
+  contents: read
+
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -63,8 +67,24 @@ jobs:
         working-directory: frontend
       - run: npm run lint
         working-directory: frontend
-      # next build prüft auch die Typen.
+      # next build prüft auch die Typen (ohne die Testdateien, siehe frontend-tests).
       - run: npm run build
+        working-directory: frontend
+
+  # Typprüfung und Komponententests. Eigener Job, damit beides neben Lint und Build läuft; die Typprüfung erfasst
+  # auch die Testdateien (__tests__), die `next build` auslässt.
+  frontend-tests:
+    runs-on: ubuntu-latest
+    container: node:24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.ref }}
+      - run: npm ci --no-audit --no-fund
+        working-directory: frontend
+      - run: npm run typecheck
+        working-directory: frontend
+      - run: npm test
         working-directory: frontend
 
   # Schnelle Konsistenzprüfungen, die ohne Datenbank und Build auskommen.

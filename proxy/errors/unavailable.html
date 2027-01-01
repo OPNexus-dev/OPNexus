@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>OPNexus</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f8fafc; --fg:#0f172a; --muted:#475569; --card:#fff; --line:#e2e8f0; --accent:#b45309; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f172a; --fg:#f1f5f9; --muted:#94a3b8; --card:#1e293b; --line:#334155; --accent:#fbbf24; } }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px;
+         font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width:560px; width:100%; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:28px 28px 22px; }
+  h1 { margin:0 0 6px; font-size:1.25rem; }
+  .code { color:var(--accent); font-weight:600; font-size:.85rem; letter-spacing:.04em; }
+  p { margin:10px 0; color:var(--muted); }
+  ul { margin:8px 0 0; padding-left:1.2rem; color:var(--muted); font-size:.92rem; }
+  li { margin:4px 0; }
+  code { font:.85rem ui-monospace,SFMono-Regular,Menlo,monospace; background:rgba(100,116,139,.15); padding:1px 5px; border-radius:4px; }
+  .status { display:flex; align-items:center; gap:10px; margin-top:18px; font-size:.9rem; color:var(--muted); }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--accent); animation:pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity:.25; } }
+  button { margin-top:14px; font:inherit; padding:7px 14px; border-radius:8px; border:1px solid var(--line); background:transparent; color:var(--fg); cursor:pointer; }
+  body [lang="de"] { display:none; }
+  html[lang="de"] body [lang="de"] { display:revert; }
+  html[lang="de"] body [lang="en"] { display:none; }
+</style>
+</head>
+<body>
+<main role="alert">
+  <div class="code">OPNexus</div>
+
+  <div lang="en">
+    <h1>OPNexus is temporarily unavailable</h1>
+    <p>The web server is reachable, but the OPNexus application behind it is not answering. It may be restarting, being updated, or its database is not available.</p>
+    <p>This page checks again every few seconds and reloads by itself as soon as OPNexus is back. Your firewalls are not affected: they keep running with their current configuration.</p>
+    <ul>
+      <li>Just updated or restarted? Give it a minute.</li>
+      <li>Still there after a few minutes? On the OPNexus server run <code>docker compose ps</code> and <code>docker compose logs --tail 50 backend postgres</code>, and check free disk space with <code>df -h</code> (a full disk stops the database).</li>
+    </ul>
+  </div>
+
+  <div lang="de">
+    <h1>OPNexus ist vorübergehend nicht verfügbar</h1>
+    <p>Der Webserver antwortet, aber die OPNexus-Anwendung dahinter nicht. Vermutlich startet sie gerade neu, wird aktualisiert oder ihre Datenbank ist nicht verfügbar.</p>
+    <p>Diese Seite prüft alle paar Sekunden erneut und lädt von selbst neu, sobald OPNexus wieder da ist. Deine Firewalls sind nicht betroffen: sie laufen mit ihrer aktuellen Konfiguration weiter.</p>
+    <ul>
+      <li>Gerade aktualisiert oder neu gestartet? Dann eine Minute warten.</li>
+      <li>Nach einigen Minuten immer noch da? Auf dem OPNexus-Server <code>docker compose ps</code> und <code>docker compose logs --tail 50 backend postgres</code> ausführen und den freien Speicherplatz mit <code>df -h</code> prüfen (eine volle Platte stoppt die Datenbank).</li>
+    </ul>
+  </div>
+
+  <div class="status"><span class="dot"></span>
+    <span lang="en">Checking again in <b class="n">10</b> s …</span><span lang="de">Neuer Versuch in <b class="n">10</b> s …</span>
+  </div>
+  <button type="button" id="retry"><span lang="en">Check now</span><span lang="de">Jetzt prüfen</span></button>
+</main>
+<script>
+(function () {
+  try {
+    var l = localStorage.getItem('opnexus-language');
+    if (l !== 'de' && l !== 'en') { var n = (navigator.languages && navigator.languages[0]) || navigator.language || ''; l = n.toLowerCase().indexOf('de') === 0 ? 'de' : 'en'; }
+    document.documentElement.lang = l;
+  } catch (e) {}
+  var left = 10, nodes = document.querySelectorAll('.n');
+  function tick() { for (var i = 0; i < nodes.length; i++) nodes[i].textContent = left; }
+  function check() {
+    left = 10; tick();
+    fetch('/api/health', { cache: 'no-store', credentials: 'omit' }).then(function (r) {
+      if (r.ok) location.reload();
+    }).catch(function () {});
+  }
+  document.getElementById('retry').addEventListener('click', check);
+  setInterval(function () { left -= 1; if (left <= 0) check(); else tick(); }, 1000);
+})();
+</script>
+</body>
+</html>

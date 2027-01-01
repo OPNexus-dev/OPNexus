@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.services.firewall_url import validate_base_url
 
@@ -28,6 +28,47 @@ class HostCreate(BaseModel):
         return validate_base_url(value)
 
 
+class HostCredentials(BaseModel):
+    """New API key and secret of an existing host. Both are tried against the firewall before anything is stored."""
+
+    api_key: str = Field(min_length=1, max_length=255)
+    api_secret: str = Field(min_length=1, max_length=1024)
+
+    @field_validator("api_key", "api_secret")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be blank")
+        return value.strip()
+
+
+class HostConnectionTest(HostCredentials):
+    """Address, key and certificate settings of a firewall that is not added yet: tried, never stored."""
+
+    base_url: str = Field(min_length=1, max_length=255)
+    verify_tls: bool = True
+    tls_ca_pem: str | None = Field(default=None, max_length=32768)
+
+    @field_validator("base_url")
+    @classmethod
+    def _base_url_is_safe(cls, value: str) -> str:
+        return validate_base_url(value)
+
+
+class ConnectionRight(BaseModel):
+    name: str  # name of the privilege in OPNsense
+    state: Literal["ok", "missing", "unknown"]
+
+
+class HostConnectionTestResult(BaseModel):
+    reachable: Literal["ok", "failed"]
+    certificate: Literal["ok", "unchecked", "failed", "skipped"]
+    credentials: Literal["ok", "failed", "unknown", "skipped"]
+    rights: list[ConnectionRight]
+    reason: Literal["unreachable", "tls", "credentials", "forbidden", "other"] | None
+    can_connect: bool
+
+
 class TlsProbeRequest(BaseModel):
     base_url: str = Field(min_length=1, max_length=255)
 
@@ -46,12 +87,15 @@ class TlsProbeResult(BaseModel):
 
 class HostUpdate(BaseModel):
     """Partial update — everything optional, only provided fields change.
-    Credential rotation (api_key/api_secret) isn't included yet; delete +
-    recreate is still the way to rotate a host's API key for now."""
+    A new API key and secret at the same address go through PUT /hosts/{id}/api-credentials (HostCredentials); here they
+    belong to a change of the address."""
 
     name: str | None = Field(default=None, min_length=1, max_length=120)
-    # New address of the firewall, e.g. after its management IP was changed.
+    # New address of the firewall, e.g. after its management IP was changed. Another scheme, host, port or path needs
+    # api_key and api_secret.
     base_url: str | None = Field(default=None, min_length=1, max_length=255)
+    api_key: str | None = Field(default=None, min_length=1, max_length=255)
+    api_secret: str | None = Field(default=None, min_length=1, max_length=1024)
     verify_tls: bool | None = None
     tls_ca_pem: str | None = Field(default=None, max_length=32768)
     clear_tls_pin: bool = False
@@ -66,6 +110,19 @@ class HostUpdate(BaseModel):
     @classmethod
     def _base_url_is_safe(cls, value: str | None) -> str | None:
         return validate_base_url(value) if value is not None else None
+
+    @field_validator("api_key", "api_secret")
+    @classmethod
+    def _not_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("must not be blank")
+        return value.strip() if value is not None else None
+
+    @model_validator(mode="after")
+    def _key_and_secret_together(self):
+        if (self.api_key is None) != (self.api_secret is None):
+            raise ValueError("api_key and api_secret belong together")
+        return self
 
 
 class HostRead(BaseModel):
@@ -97,6 +154,7 @@ class LiveRule(BaseModel):
     action_label: str
     direction: str
     direction_label: str
+    ipprotocol: str | None = None      # inet, inet6 or inet46 ("IPv4+IPv6")
     interface: str | None
     interface_label: str | None
     protocol: str | None
@@ -125,6 +183,7 @@ class AliasOption(BaseModel):
     description: str
     content: str
     enabled: bool
+    managed: bool = False      # OPNexus deploys this alias to the firewall: it is changed on the alias page
 
 
 class HostBackup(BaseModel):

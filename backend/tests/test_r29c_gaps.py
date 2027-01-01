@@ -438,7 +438,7 @@ def test_the_skipped_text_is_known_to_the_frontend_translation_table():
 def test_the_central_permission_table_is_unchanged_in_shape():
     """The catalogue and the three built-in roles keep their shape: 47 permissions of 1.42, the three of the approvals (R18), policy.recertify (R22) and hosts.leases (R31)."""
     assert permissions.TIERS == ("read", "prepare", "deploy", "admin")
-    assert len(permissions.CATALOGUE) == len(permissions.ALL) == 61   # 47 + approvals.read/request/decide (R18) + policy.recertify (R22) + hosts.leases (R31, 1.44) + notifications.ack (A5, 1.46) + backups.baseline (A-3, 1.47) + hosts.accounts (A-7, 1.47) + reports.read/reports.plan (A-8, 1.47) + ids.write/ids.deploy (B-3, 1.47) + accounts.write/accounts.deploy (B-2a, 1.47)
+    assert len(permissions.CATALOGUE) == len(permissions.ALL) == 64   # 47 + approvals.read/request/decide (R18) + policy.recertify (R22) + hosts.leases (R31, 1.44) + notifications.ack (A5, 1.46) + backups.baseline (A-3, 1.47) + hosts.accounts (A-7, 1.47) + reports.read/reports.plan (A-8, 1.47) + ids.write/ids.deploy (B-3, 1.47) + accounts.write/accounts.deploy (B-2a, 1.47) + guarded_change.read/write/operate (1.48)
     assert permissions.builtin_permissions("admin", operators_may_deploy=True) == permissions.ALL
     read = permissions.builtin_permissions("read_only", operators_may_deploy=True)
     for needed in ("hosts.read", "policy.read", "vpn.read", "certificates.read", "maintenance.read", "audit.read"):

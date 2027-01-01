@@ -42,6 +42,7 @@ from app.services.network_kinds_core import ip as _ip
 from app.services.network_kinds_core import network as _network
 from app.services.network_kinds_core import risk as _risk
 from app.services.opnsense_client import OpnsenseAPIError, OpnsenseForbiddenError
+from app.services.guarded_change import gate as guarded_change_gate
 # The kinds of DNS and DHCP live in their own modules (1.44 Phase 2, P2-00). The names below stay importable from here, as before the split.
 from app.services.network_kinds_dhcp import (  # noqa: F401
     DHCP_KINDS, DHCP_SYNC_ITEMS, KEA_AUTOCOLLECT_FIELDS, RANGE_KINDS, RESERVATION_FIELDS, RESOLVE_SECONDS, _assess_dhcp_lockout, _ips, _macs, _own_macs,
@@ -764,6 +765,7 @@ def _keep_after_backup(host: OpnsenseHost, data: bytes | None) -> None:
         logger.warning("Could not keep the backup after the change of %s", host.name)
 
 
+@guarded_change_gate.taking_back
 async def _revert_unhealthy(host: OpnsenseHost, kind: str, action: str, uuid: str | None, new_uuid: str | None, plan: dict, send: dict, audit: dict, details: dict,
                             backup_id: str, reason: str) -> None:
     """The API of the firewall shows damage after a runtime tunable was applied (``tunable_health``): write the old state back, apply, look again. ALWAYS raises: 502

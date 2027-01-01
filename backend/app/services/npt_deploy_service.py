@@ -10,8 +10,12 @@ from app.models.host import OpnsenseHost
 from app.models.npt import NptDeployment, NptRule
 from app.services import npt_link, npt_prefix, opnsense_client, variables_service
 from app.services.audit_service import tracked_rollback
-from app.services.deploy_flow import REVERTED_MESSAGE, push_to_host, reassert_push
+from app.services.deploy_flow import HostPush, REVERTED_MESSAGE, push_hosts, reassert_push
 from app.services.opnsense_client import OpnsenseAmbiguousError, OpnsenseAPIError
+
+
+async def _no_prepare() -> None:
+    return None
 
 
 def _now() -> datetime:
@@ -48,6 +52,13 @@ def ensure_prefixes_after_variables(rule: NptRule, hosts: list[OpnsenseHost]) ->
 
 
 async def _deploy_to_host(db: AsyncSession, rule: NptRule, host: OpnsenseHost) -> NptDeployment:
+    planned = await _plan_host(db, rule, host)
+    return await planned.push(db) if isinstance(planned, HostPush) else planned
+
+
+async def _plan_host(db: AsyncSession, rule: NptRule, host: OpnsenseHost) -> NptDeployment | HostPush:
+    """What has to happen on this firewall: the finished deployment when nothing is to be written, else the write and apply.
+    Reads only (the HA sync re-link moves the row to the copy's UUID, before anything is written)."""
     payload = _build_payload(rule, host)
     existing = await db.scalar(
         select(NptDeployment).where(NptDeployment.npt_id == rule.id, NptDeployment.host_id == host.id)
@@ -70,7 +81,7 @@ async def _deploy_to_host(db: AsyncSession, rule: NptRule, host: OpnsenseHost) -
     # A rule that is no longer on the node is created again; what the revert then restores is "no rule", not the old content.
     prior_live_payload = existing.last_payload if existing and prior_uuid else None
 
-    async def write(uuid_):
+    async def write(uuid_, _wire):
         if uuid_:
             await opnsense_client.set_npt_rule(host, uuid_, payload)
             return uuid_
@@ -80,15 +91,14 @@ async def _deploy_to_host(db: AsyncSession, rule: NptRule, host: OpnsenseHost) -
             raise OpnsenseAmbiguousError("Firewall hat keine Regel-UUID zurückgegeben; Stand manuell prüfen")
         return new_uuid
 
-    deployment = await push_to_host(
-        db, existing=existing, uuid_attr="opnsense_npt_uuid",
-        make=lambda **fields: NptDeployment(npt_id=rule.id, host_id=host.id, **fields),
+    rule_id, host_id = rule.id, host.id
+    return HostPush(
+        host=host, existing=existing, uuid_attr="opnsense_npt_uuid",
+        make=lambda **fields: NptDeployment(npt_id=rule_id, host_id=host_id, **fields),
         prior_uuid=prior_uuid, prior_live_payload=prior_live_payload, payload=payload,
-        write=write, apply=lambda: opnsense_client.apply_npt(host),
+        prepare=_no_prepare, write=write, apply=lambda: opnsense_client.apply_npt(host),
+        note=RELINK_NOTE.format(source=resolved.relinked_from) if resolved.relinked_from else None,
     )
-    if resolved.relinked_from and deployment.status == "pending":
-        deployment.message = RELINK_NOTE.format(source=resolved.relinked_from)
-    return deployment
 
 
 
@@ -110,18 +120,23 @@ async def deploy_npt(db: AsyncSession, rule: NptRule, hosts: list[OpnsenseHost])
     await ensure_no_maintenance(db, hosts)
     variables_service.ensure_resolvable(_build_payload, rule, hosts)  # before anything is written
     ensure_prefixes_after_variables(rule, hosts)
-    deployments = [await _deploy_to_host(db, rule, host) for host in hosts]
-    await db.flush()
-    for host, deployment in zip(hosts, deployments):
-        if deployment.status != "pending":
-            continue
-        try:
-            await reassert_after_managed_change(db, host, {_build_payload(rule, host)["interface"]})
-        except OpnsenseAPIError as exc:
-            deployment.status = "error"
-            deployment.message = f"NPTv6 wurde übernommen, Hierarchie-Reihenfolge aber nicht bestätigt: {exc}"
-            # The change is live: keep the revert deadline so an unconfirmed result is still undone.
-    await db.commit()
+    async def prefetch(host):
+        await opnsense_client.search_npt_rules(host)        # the plan reads the list of each firewall (re-link)
+
+    async with push_hosts(db, hosts, lambda host: _plan_host(db, rule, host), prefetch) as deployments:
+        await db.flush()
+        by_host = {host.id: host for host in hosts}
+        for deployment in deployments:
+            host = by_host[deployment.host_id]
+            if deployment.status != "pending":
+                continue
+            try:
+                await reassert_after_managed_change(db, host, {_build_payload(rule, host)["interface"]})
+            except OpnsenseAPIError as exc:
+                deployment.status = "error"
+                deployment.message = f"NPTv6 wurde übernommen, Hierarchie-Reihenfolge aber nicht bestätigt: {exc}"
+                # The change is live: keep the revert deadline so an unconfirmed result is still undone.
+        await db.commit()
     return deployments
 
 
@@ -149,7 +164,8 @@ async def sweep_expired_npt_deployments(db: AsyncSession) -> list[NptDeployment]
             NptDeployment.status.in_(("pending", "error")), NptDeployment.revert_deadline <= _now()
         )
     )
-    expired = list(result.scalars().all())
+    from app.services.host_maintenance_service import without_held
+    expired = await without_held(db, list(result.scalars().all()))
     touched: list[NptDeployment] = []
 
     for deployment in expired:

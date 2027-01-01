@@ -1,7 +1,7 @@
 import { renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
-let me: ReturnType<typeof vi.fn>;
+let me: Mock<(...args: unknown[]) => unknown>;
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   return { ...actual, api: { me: (...a: unknown[]) => me(...a) } };
@@ -33,11 +33,11 @@ describe("menu follows the permissions of the signed-in account (R29b)", () => {
     expect(navPermission("/certificates")).toBe("certificates.read");
     expect(navPermission("/plugins")).toBe("hosts.read");
     const keys = result.current.map((g) => g.key);
-    expect(keys).not.toContain("policy");
-    expect(keys).not.toContain("vpn");
-    expect(keys).not.toContain("certificates");
-    const monitoring = result.current.find((g) => g.key === "monitoring");
-    expect(monitoring?.items.map((i) => i.href)).toEqual(["/logs", "/plugins", "/ids", "/audit"]);      // not /security: no security.read; /plugins (1.46) needs hosts.read
+    expect(keys).not.toContain("vpn");                                              // no vpn.read, no certificates.read
+    const listed = (key: string) => result.current.find((g) => g.key === key)?.items.filter((i) => !i.hideInNav).map((i) => i.href);
+    expect(listed("policy")).toEqual(["/ids"]);                                     // IDS/IPS stands with the policy and needs hosts.read only
+    expect(listed("monitoring")).toEqual(["/logs", "/audit"]);                      // not /security: no security.read
+    expect(listed("hostsystem")).toContain("/plugins");
     expect(hrefs(result.current)).toContain("/hosts");
     expect(hrefs(result.current)).toContain("/dashboard");                          // GET /api/dashboard needs hosts.read
     expect(hrefs(result.current)).not.toContain("/updates");

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Guarded Change alpha: at shutdown/reboot, give the reserved space of a rollback back if the disk is short, so that
+# OPNsense's own boot has room to rewrite its files. Deletes only Guarded Change's own reserve files. The work runs in a
+# child that is polled for 15 s and then left behind - a shutdown is never held up.
+S=/usr/local/opnsense/scripts/guardedchange/gc_stop.py
+[ -f "$S" ] || exit 0
+/usr/local/bin/python3 "$S" </dev/null >/dev/null 2>&1 &
+p=$!
+n=0
+while [ "$n" -lt 75 ]; do
+	kill -0 "$p" 2>/dev/null || exit 0
+	sleep 0.2
+	n=$((n + 1))
+done
+kill -9 "$p" 2>/dev/null
+exit 0

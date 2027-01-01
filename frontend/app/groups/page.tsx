@@ -4,6 +4,7 @@ import { useDirty } from "@/lib/useDirty";
 import { useEditConflict } from "@/lib/editConflict";
 import { ConflictNotice } from "@/components/ui/ConflictNotice";
 import { FilterBar } from "@/components/ui/FilterBar";
+import { AreaNav } from "@/components/AreaNav";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useConfirm } from "@/components/ui/Confirm";
 import { Suspense, useEffect, useState } from "react";
@@ -94,7 +95,7 @@ function GroupsContent() {
   const selectedGroup = groups.find(g => g.id === groupFilter);
   const visibleGroups = groups.filter(g => (!groupFilter || g.id === groupFilter) && `${g.name} ${g.description}`.toLowerCase().includes(search.toLowerCase()));
   return <div>
-    <PageHeader title={selectedGroup ? t("groups.titleNamed", { name: selectedGroup.name }) : t("groups.title")} info={t("groups.subtitle")} actions={<WriteLock permission="policy.write"><Button disabled={readOnly} onClick={() => edit(null)}><Plus size={16} />{t("groups.new")}</Button></WriteLock>} />
+    <PageHeader title={selectedGroup ? t("groups.titleNamed", { name: selectedGroup.name }) : t("groups.title")} info={t("groups.subtitle")} tabs={<AreaNav area="groups" active="groups" />} actions={<WriteLock permission="policy.write"><Button disabled={readOnly} onClick={() => edit(null)}><Plus size={16} />{t("groups.new")}</Button></WriteLock>} />
     {!loading && !error && <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
       {[ [t("groups.statGroups"), groups.length], [t("groups.statHosts"), new Set(groups.flatMap(g => g.host_ids)).size], [t("groups.statRules"), rules.filter(r => r.target_group_ids.length > 0).length], [t("groups.statAliases"), aliases.filter(a => a.target_group_ids.length > 0).length] ].map(([label, count]) => <Card key={label} className="p-4"><p className="text-sm text-slate-500">{label}</p><p className="mt-1 text-2xl font-semibold text-slate-800">{count}</p></Card>)}
     </div>}

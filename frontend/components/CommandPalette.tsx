@@ -1,12 +1,14 @@
 "use client";
 
-import { navLabelKey, useVisibleNavGroups } from "@/components/Nav";
+import { navItemLabelKey, useVisibleNavGroups } from "@/components/Nav";
+import { settingsHref, settingsLabelKey, visibleSettingsPages } from "@/lib/settingsPages";
+import { usePermissions } from "@/lib/usePermissions";
 import { useBlueprintNav } from "@/lib/blueprintNav";
 import { useLanguage } from "@/components/LanguageProvider";
 import { api, Host, SearchHit } from "@/lib/api";
 import { OPEN_COMMAND_PALETTE_EVENT } from "@/lib/events";
 import clsx from "clsx";
-import { CornerDownLeft, Loader2, Network, Search, Shield, Tag, Waypoints, KeyRound, GitBranch, Layers, Rocket, Globe, Puzzle, ShieldAlert, UserCog } from "lucide-react";
+import { CornerDownLeft, Loader2, Network, Search, Shield, Tag, Waypoints, KeyRound, GitBranch, Layers, Rocket, Globe, Puzzle, Settings, ShieldAlert, UserCog } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -95,7 +97,7 @@ export function CommandPalette() {
     () =>
       groups.flatMap((group) =>
         group.items.map((item) => {
-          const label = t(navLabelKey(item.href));
+          const label = t(navItemLabelKey(item));
           const groupLabel = t(`nav.groups.${group.key}`);
           return {
             key: `nav:${item.href}`,
@@ -109,6 +111,15 @@ export function CommandPalette() {
         })
       ),
     [t, groups]
+  );
+  // Every page of the settings is found by its own name and words, not only "Settings".
+  const held = usePermissions();
+  const settingsItems: PaletteItem[] = useMemo(
+    () => visibleSettingsPages(held).map((page) => ({
+      key: `nav:${settingsHref(page.slug)}`, href: settingsHref(page.slug), label: t(settingsLabelKey(page.slug)), hint: t("nav.items.settings"),
+      icon: Settings, keywords: [...page.keywords], category: "navigation" as const,
+    })),
+    [held, t]
   );
   // R20: "Set up a firewall" (the blueprint wizard) is its own entry while blueprints are switched on; with the switch off the list is unchanged.
   const blueprints = useBlueprintNav();
@@ -222,8 +233,8 @@ export function CommandPalette() {
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [...withBlueprintEntry, ...hostItems];
-    return [...rankAndFilter(withBlueprintEntry, q), ...rankAndFilter(hostItems, q), ...remoteItems];
-  }, [query, withBlueprintEntry, hostItems, remoteItems]);
+    return [...rankAndFilter([...withBlueprintEntry, ...settingsItems], q), ...rankAndFilter(hostItems, q), ...remoteItems];      // the settings pages only when searched for
+  }, [query, withBlueprintEntry, settingsItems, hostItems, remoteItems]);
 
   useEffect(() => {
     setActiveIndex(0);

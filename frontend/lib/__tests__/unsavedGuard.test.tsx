@@ -75,7 +75,7 @@ describe("UnsavedLinkGuard", () => {
     return (
       <>
         <a href="/rules">Rules</a>
-        <a href="/settings#x">Same page</a>
+        <a href="/prefs#x">Same page</a>
         <a href="https://example.org/">Other site</a>
         <a href="/audit" target="_blank">New tab</a>
         <UnsavedLinkGuard />
@@ -103,7 +103,7 @@ describe("UnsavedLinkGuard", () => {
   });
 
   it("leaves links to the same page, to other sites and to a new tab alone", async () => {
-    window.history.replaceState(null, "", "/settings");
+    window.history.replaceState(null, "", "/prefs");
     render(<Page />);
     for (const label of ["Same page", "Other site", "New tab"]) {
       await userEvent.click(screen.getByText(label));
@@ -112,18 +112,18 @@ describe("UnsavedLinkGuard", () => {
   });
 
   it("resets the forms of the page after Discard when the link only changes the query of the same page (RV3, R8)", async () => {
-    window.history.replaceState(null, "", "/settings?search=a");
+    window.history.replaceState(null, "", "/prefs?search=a");
     ask.confirm.mockResolvedValue(true);
     const key = renderHook(() => useDiscardResetKey());
     const first = key.result.current;
-    render(<><Page /><a href="/settings">Query only</a></>);
+    render(<><Page /><a href="/prefs">Query only</a></>);
     await userEvent.click(screen.getByText("Query only"));
-    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/settings"));
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/prefs"));
     expect(key.result.current).not.toBe(first);
   });
 
   it("does not reset the forms when the link goes to another page", async () => {
-    window.history.replaceState(null, "", "/settings");
+    window.history.replaceState(null, "", "/prefs");
     ask.confirm.mockResolvedValue(true);
     const key = renderHook(() => useDiscardResetKey());
     const first = key.result.current;

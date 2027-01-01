@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 from app.errors import ErrorCode, api_error
 from app.database import get_db
 from app.services import approval_gate
+from app.services import sync_link
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup, PortForwardRevision
 from app.services import checked_deploy, firewall_twin_service, rule_management_guard_service, variables_service
@@ -217,8 +218,10 @@ async def remove_previous_target(rule_id: uuid.UUID, host_id: uuid.UUID, approva
     await ensure_no_open_cleanup(db, [deployment.host])  # a rule cleanup (1.31) owns the firewall: no other writes
     from app.services import opnsense_client
     try:
-        await opnsense_client.del_port_forward_rule(deployment.host, deployment.opnsense_port_forward_uuid)
-        await opnsense_client.apply_port_forward(deployment.host)
+        uuid_ = (await sync_link.follow(db, sync_link.PORT_FORWARD, deployment, deployment.host)).uuid
+        if uuid_:        # None: already gone from the firewall (HA sync)
+            await opnsense_client.del_port_forward_rule(deployment.host, uuid_)
+            await opnsense_client.apply_port_forward(deployment.host)
     except OpnsenseAPIError as exc:
         deployment.status = "error"
         deployment.message = str(exc)

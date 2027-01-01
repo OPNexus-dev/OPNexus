@@ -1,12 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 const stored = {
   syslog_enabled: true, syslog_host: "syslog.lan", syslog_port: 514, syslog_protocol: "udp" as const,
   webhook_enabled: false, webhook_url: null, webhook_signing_secret_set: false,
   last_success_at: null, last_error: null, last_error_at: null,
 };
-let update: ReturnType<typeof vi.fn>;
+let update: Mock<(body: Record<string, unknown>) => Promise<unknown>>;
 vi.mock("@/lib/api", () => ({
   api: {
     getAuditExport: () => Promise.resolve({ ...stored }),

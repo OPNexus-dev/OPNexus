@@ -139,7 +139,7 @@ EXPECTED_AREA_BY_PREFIX: tuple[tuple[str, str], ...] = (
 def test_every_register_route_has_the_area_its_path_says():
     walked = []
     for route in registry.ROUTES:
-        if route.kind in registry.NETWORK_KINDS:                 # the area of a network change is the kind in its body (test below)
+        if route.kind in registry.NETWORK_KINDS or route.kind == "guarded_change":   # the area is the kind of change in the body (tested below and in test_approval_registry)
             continue
         expected = next((area for prefix, area in EXPECTED_AREA_BY_PREFIX if route.path.startswith(prefix)), None)
         assert expected is not None, f"{route.key} ({route.path}): add its path to EXPECTED_AREA_BY_PREFIX"

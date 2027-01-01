@@ -15,9 +15,11 @@ import { Loading } from "@/components/ui/Loading";
 import { WriteLockNote } from "@/components/ui/WriteLock";
 import { PermissionLock, useMissingPermission } from "@/components/ui/PermissionLock";
 import { api, Host } from "@/lib/api";
+import { useBreakpoint } from "@/lib/useBreakpoint";
 import { Unmanaged } from "@/lib/fwAccounts";
 import { usePermitted } from "@/lib/usePermissions";
 import { useReadOnlyFor } from "@/lib/useReadOnly";
+import { useRequestSeq } from "@/lib/useRequestSeq";
 
 export default function AdoptAccountsPage() {
   const { t } = useLanguage();
@@ -44,6 +46,7 @@ function AdoptContent() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const phone = useBreakpoint() === "phone";
 
   useEffect(() => {
     if (mayRead !== true) return;
@@ -51,13 +54,15 @@ function AdoptContent() {
   }, [mayRead, errorMessage]);
 
   // keepError: the refresh after a failed adopt must not wipe the error that explains the failure (a stale tab: "already managed", RV33).
+  const nextRead = useRequestSeq();
   const read = useCallback(async (id: string, keepError = false) => {
-    if (!id) { setData(null); return; }
+    const current = nextRead();
+    if (!id) { setData(null); setLoading(false); return; }
     setLoading(true); if (!keepError) setError(null);
-    try { setData(await api.fwAccountsUnmanaged(id)); setPicked([]); }
-    catch (e) { setData(null); setError(errorMessage(e, "accounts.adopt.loadFailed")); }
-    finally { setLoading(false); }
-  }, [errorMessage]);
+    try { const next = await api.fwAccountsUnmanaged(id); if (current()) { setData(next); setPicked([]); } }
+    catch (e) { if (current()) { setData(null); setError(errorMessage(e, "accounts.adopt.loadFailed")); } }
+    finally { if (current()) setLoading(false); }
+  }, [errorMessage, nextRead]);
   useEffect(() => { if (hostId && mayRead === true) read(hostId); }, [hostId, mayRead, read]);
 
   const rows: (Pick & { adoptable: boolean; reasons: string[]; detail: string; central: boolean })[] = [
@@ -89,6 +94,19 @@ function AdoptContent() {
   }
 
   const lock = t("accounts.lock.write");
+  type Row = (typeof rows)[number];
+  // The cells of one entry, shared by the table and by the cards of a phone (a table would scroll sideways there and hide the row's button).
+  const pickBox = (r: Row) => <input type="checkbox" className={phone ? "mt-1 h-5 w-5 shrink-0" : undefined} aria-label={t("accounts.adopt.pickOne", { name: r.name })} disabled={!r.adoptable || busy}
+    checked={picked.includes(keyOf(r))} onChange={() => setPicked((cur) => (cur.includes(keyOf(r)) ? cur.filter((x) => x !== keyOf(r)) : [...cur, keyOf(r)]))} />;
+  const kindText = (r: Row) => (r.kind === "user" ? t("accounts.adopt.kindUser") : t("accounts.adopt.kindGroup"));
+  const facts = (r: Row) => <>{r.detail || "—"}{r.central && r.adoptable && <Badge tone="info" className="ml-1">{t("accounts.adopt.linkExisting")}</Badge>}</>;
+  const reasons = (r: Row) => (r.reasons.length === 0 ? <Badge tone="success">{t("accounts.adopt.possible")}</Badge>
+    : <ul className="space-y-0.5">{r.reasons.map((reason) => <li key={reason} className="text-slate-700">{t(`accounts.adopt.reasons.${reason}`)}</li>)}</ul>);
+  const takeButton = (r: Row) => (
+    <PermissionLock missing={lacksWrite} text={lock}>
+      <Button variant="outline" disabled={readOnly || !!lacksWrite || busy || !r.adoptable} onClick={() => adopt([r])} aria-label={t("accounts.adopt.one", { name: r.name })}>{t("adopt.button")}</Button>
+    </PermissionLock>
+  );
   return (
     <div>
       <AccountsHeader current="adopt" title={t("accounts.adopt.title")} info={t("accounts.adopt.subtitle")} />
@@ -100,7 +118,7 @@ function AdoptContent() {
           <div className="flex flex-wrap items-end gap-3">
             <div className="min-w-[14rem]">
               <label htmlFor="adopt-host" className="mb-1 block text-sm font-medium text-slate-700">{t("accounts.adopt.host")}</label>
-              <Select id="adopt-host" value={hostId} onChange={(e) => setHostId(e.target.value)}>
+              <Select id="adopt-host" value={hostId} disabled={busy} onChange={(e) => { setHostId(e.target.value); setData(null); setPicked([]); }}>
                 <option value="">{t("accounts.adopt.chooseHost")}</option>
                 {hosts.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
               </Select>
@@ -122,6 +140,26 @@ function AdoptContent() {
                   <Button variant="outline" disabled={readOnly || !!lacksWrite || busy || adoptable.length === 0} onClick={adoptAll}>{t("accounts.adopt.all")}</Button>
                 </PermissionLock>
               </div>
+              {phone ? (
+                <ul aria-label={t("accounts.adopt.title")} className="space-y-3">
+                  {rows.map((r) => (
+                    <li key={keyOf(r)} className="rounded-2xl border border-slate-200 p-4 text-sm">
+                      <div className="flex items-start gap-3">
+                        {pickBox(r)}
+                        <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                          <p className="font-medium text-slate-900">{r.name}</p>
+                          <dl className="mt-2 grid grid-cols-[auto,minmax(0,1fr)] gap-x-3 gap-y-1">
+                            <dt className="text-slate-500">{t("accounts.adopt.kind")}</dt><dd>{kindText(r)}</dd>
+                            <dt className="text-slate-500">{t("accounts.adopt.facts")}</dt><dd className="min-w-0 text-slate-600">{facts(r)}</dd>
+                            <dt className="text-slate-500">{t("accounts.adopt.reason")}</dt><dd className="min-w-0">{reasons(r)}</dd>
+                          </dl>
+                        </div>
+                      </div>
+                      <div className="mt-3 flex justify-end border-t border-slate-100 pt-3">{takeButton(r)}</div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
@@ -137,25 +175,18 @@ function AdoptContent() {
                   <tbody>
                     {rows.map((r) => (
                       <tr key={keyOf(r)} className="border-b border-slate-100 align-top last:border-0">
-                        <td className="px-3 py-3"><input type="checkbox" aria-label={t("accounts.adopt.pickOne", { name: r.name })} disabled={!r.adoptable || busy} checked={picked.includes(keyOf(r))}
-                          onChange={() => setPicked((cur) => (cur.includes(keyOf(r)) ? cur.filter((x) => x !== keyOf(r)) : [...cur, keyOf(r)]))} /></td>
+                        <td className="px-3 py-3">{pickBox(r)}</td>
                         <th scope="row" className="px-3 py-3 text-left font-medium"><span className="break-all">{r.name}</span></th>
-                        <td className="px-3 py-3">{r.kind === "user" ? t("accounts.adopt.kindUser") : t("accounts.adopt.kindGroup")}</td>
-                        <td className="px-3 py-3 text-slate-600">{r.detail || "—"}{r.central && r.adoptable && <Badge tone="info" className="ml-1">{t("accounts.adopt.linkExisting")}</Badge>}</td>
-                        <td className="px-3 py-3">
-                          {r.reasons.length === 0 ? <Badge tone="success">{t("accounts.adopt.possible")}</Badge>
-                            : <ul className="space-y-0.5">{r.reasons.map((reason) => <li key={reason} className="text-slate-700">{t(`accounts.adopt.reasons.${reason}`)}</li>)}</ul>}
-                        </td>
-                        <td className="px-3 py-3 text-right">
-                          <PermissionLock missing={lacksWrite} text={lock}>
-                            <Button variant="outline" disabled={readOnly || !!lacksWrite || busy || !r.adoptable} onClick={() => adopt([r])} aria-label={t("accounts.adopt.one", { name: r.name })}>{t("adopt.button")}</Button>
-                          </PermissionLock>
-                        </td>
+                        <td className="px-3 py-3">{kindText(r)}</td>
+                        <td className="px-3 py-3 text-slate-600">{facts(r)}</td>
+                        <td className="px-3 py-3">{reasons(r)}</td>
+                        <td className="px-3 py-3 text-right">{takeButton(r)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+              )}
             </>
           )}
         </Card>

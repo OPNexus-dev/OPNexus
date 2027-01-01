@@ -52,10 +52,35 @@ def test_client_ip_ignores_forwarded_header_by_default(monkeypatch):
     assert client_ip(req) == "9.9.9.9"
 
 
-def test_client_ip_uses_forwarded_header_when_trusted(monkeypatch):
+@pytest.mark.parametrize("header,expected", [
+    ("1.2.3.4", "1.2.3.4"),                             # the bundled proxy: one entry
+    ("203.0.113.66, 1.2.3.4", "1.2.3.4"),               # an appending proxy: the left entry is what the client sent
+    ("2001:db8::5", "2001:db8::5"),
+    ("203.0.113.66, [2001:db8::5]:4711", "2001:db8::5"),
+    ("203.0.113.66, 1.2.3.4:4711", "1.2.3.4"),
+    ("1.2.3.4, not-an-address", "10.0.0.5"),            # nothing usable: the peer
+])
+def test_client_ip_uses_the_entry_the_proxy_appended(monkeypatch, header, expected):
     monkeypatch.setattr(settings, "trust_proxy_headers", True)
-    req = _make_request({"x-forwarded-for": "1.2.3.4, 10.0.0.5"}, client_host="10.0.0.5")
-    assert client_ip(req) == "1.2.3.4"
+    assert client_ip(_make_request({"x-forwarded-for": header}, client_host="10.0.0.5")) == expected
+
+
+def test_client_ip_takes_the_last_header_line(monkeypatch):
+    monkeypatch.setattr(settings, "trust_proxy_headers", True)
+    request = Request({"type": "http", "client": ("10.0.0.5", 1),
+                       "headers": [(b"x-forwarded-for", b"203.0.113.66"), (b"x-forwarded-for", b"1.2.3.4")]})
+    assert client_ip(request) == "1.2.3.4"
+
+
+@pytest.mark.asyncio
+async def test_a_made_up_forwarded_entry_does_not_escape_the_lockout(anon_client, monkeypatch):
+    monkeypatch.setattr(settings, "trust_proxy_headers", True)
+    answers = []
+    for i in range(settings.login_max_attempts + 1):
+        resp = await anon_client.post("/api/auth/login", json={"username": settings.admin_username, "password": "wrong"},
+                                      headers={"X-Forwarded-For": f"198.51.100.{i}, 192.0.2.7"})
+        answers.append(resp.status_code)
+    assert answers == [401] * settings.login_max_attempts + [429]
 
 
 @pytest.mark.asyncio

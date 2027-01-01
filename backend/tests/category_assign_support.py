@@ -23,6 +23,9 @@ class Firewall:
         self.add_rule = respx_mock.post(f"{base}/api/firewall/filter/addRule").mock(return_value=httpx.Response(200, json={"result": "saved", "uuid": f"{uuid_prefix}-rule"}))
         self.set_rule = respx_mock.post(url__regex=rf"{base}/api/firewall/filter/setRule/.*").mock(return_value=httpx.Response(200, json={"result": "saved"}))
         respx_mock.post(f"{base}/api/firewall/filter/apply").mock(return_value=httpx.Response(200, json={"status": "ok"}))
+        # a rollback looks for the rule before it writes it back
+        respx_mock.get(f"{base}/api/firewall/filter/searchRule").mock(side_effect=lambda req: httpx.Response(200, json={
+            "rows": [{"uuid": f"{uuid_prefix}-rule"}] if self.add_rule.called else []}))
         self.add_alias = respx_mock.post(f"{base}/api/firewall/alias/addItem").mock(return_value=httpx.Response(200, json={"result": "saved", "uuid": f"{uuid_prefix}-alias"}))
         self.set_alias = respx_mock.post(url__regex=rf"{base}/api/firewall/alias/setItem/.*").mock(return_value=httpx.Response(200, json={"result": "saved"}))
         respx_mock.post(f"{base}/api/firewall/alias/reconfigure").mock(return_value=httpx.Response(200, json={"status": "ok"}))

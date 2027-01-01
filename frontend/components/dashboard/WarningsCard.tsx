@@ -69,7 +69,7 @@ export function WarningsCard({ warnings }: { warnings: WarningsData }) {
                     </Link>
                   )}
                   {problem.problem_type.startsWith("ha_") && (
-                    <Link href="/settings#ha" className="touch-pad flex items-center justify-between gap-3 hover:underline">
+                    <Link href="/settings/ha" className="touch-pad flex items-center justify-between gap-3 hover:underline">
                       <span className="min-w-0 truncate font-medium text-slate-900">{t(`dashboard.haLine.${problem.problem_type}`)}</span>
                       <Badge tone="danger" className="shrink-0">{t("dashboard.alert.ha")}</Badge>
                     </Link>
@@ -91,7 +91,7 @@ export function WarningsCard({ warnings }: { warnings: WarningsData }) {
                     </Link>
                   )}
                   {problem.problem_type === "server_disk" && (
-                    <Link href="/settings" className="touch-pad flex items-center justify-between gap-3 hover:underline">
+                    <Link href="/settings/logs" className="touch-pad flex items-center justify-between gap-3 hover:underline">
                       <span className="min-w-0 truncate font-medium text-slate-900">
                         {t("dashboard.serverDiskLine", { pct: String(problem.context.belegt_prozent), free: String(problem.context.frei_gb) })}
                       </span>

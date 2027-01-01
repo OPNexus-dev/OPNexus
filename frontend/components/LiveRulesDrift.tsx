@@ -15,6 +15,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/components/ui/Toast";
 import { api, Host, HostOrder, OrderChange, OrderRow } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageProvider";
+import { wordText } from "@/lib/reviewValue";
 import { groupHostsByCluster } from "@/lib/clusters";
 import { useReadOnly } from "@/lib/useReadOnly";
 import clsx from "clsx";
@@ -31,6 +32,7 @@ import { usePollWhile } from "@/lib/usePollWhile";
 // content fingerprint. Keep it identical to backend/app/services/rule_drift_service.py or the UI and the notifications
 // disagree about what counts as a difference.
 function fingerprint(rule: OrderRow): string {
+  const family = rule.ipprotocol && rule.ipprotocol !== "inet" ? [rule.ipprotocol] : [];
   return [
     rule.description,
     rule.interface ?? "",
@@ -41,6 +43,7 @@ function fingerprint(rule: OrderRow): string {
     rule.destination_net,
     rule.destination_port ?? "",
     rule.action,
+    ...family,
   ].join("|");
 }
 
@@ -432,9 +435,9 @@ export function LiveRulesDrift({ onEditRule, onRulesChanged }: Props = {}) {
                             </td>
                             <td className="px-2 py-2 text-slate-500">{row.sample.interface_label ?? "—"}</td>
                             <td className="px-2 py-2 text-slate-500">
-                              {row.sample.protocol_label ? `${row.sample.protocol_label} ` : ""}{row.sample.source_net}{row.sample.source_port ? `:${row.sample.source_port}` : ""} → {row.sample.destination_net}{row.sample.destination_port ? `:${row.sample.destination_port}` : ""}
+                              {wordText(t, "ipprotocol", row.sample.ipprotocol)} · {row.sample.protocol_label ? `${row.sample.protocol_label} ` : ""}{row.sample.source_net}{row.sample.source_port ? `:${row.sample.source_port}` : ""} → {row.sample.destination_net}{row.sample.destination_port ? `:${row.sample.destination_port}` : ""}
                             </td>
-                            <td className="px-2 py-2 text-slate-500">{row.sample.action_label}</td>
+                            <td className="px-2 py-2 text-slate-500">{wordText(t, "action", row.sample.action) ?? row.sample.action_label}</td>
                             {unit.hosts.length > 1 && unit.hosts.map((h) => (
                               <td key={h.id} className="px-2 py-2">
                                 {row.presentOn.has(h.id) ? <Check size={16} className="text-emerald-500" aria-label={t("rules.order.present")} /> : <X size={16} className="text-red-400" aria-label={t("rules.order.absent")} />}

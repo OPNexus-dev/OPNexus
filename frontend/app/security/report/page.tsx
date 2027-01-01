@@ -48,7 +48,7 @@ export default function SecurityReportPage() {
       {hosts === null && !error && <p className="text-sm text-slate-500">{t("common.loading")}</p>}
       {hosts?.length === 0 && <p className="text-sm text-slate-500">{t("security.neverChecked")}</p>}
       {hosts && hosts.length > 0 && (
-        <table className="mb-8 w-full text-left text-sm">
+        <table className="mb-8 w-full text-left text-sm [&_th]:pr-3 [&_td]:pr-3">
           <thead className="border-b border-slate-300 text-xs uppercase tracking-wide text-slate-500">
             <tr>
               <th className="py-2 font-medium">{t("overlay.colName")}</th>

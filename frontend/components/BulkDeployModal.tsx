@@ -111,7 +111,7 @@ export function BulkDeployModal({ rules: initialRules, onClose, onDone }: { rule
           {loaded.map(({ rule, plan, error: loadError }) => {
             const eligible = !!plan?.can_deploy;
             // A rule that is already in sync is not a problem: a calm badge, not the one of a rule that cannot be rolled out (RV18a, O2).
-            const inSync = !!plan && !eligible && plan.warnings.length === 0 && !loadError;
+            const inSync = !!plan && !eligible && plan.warnings.length === 0 && !plan.deploy_blocks && !loadError;
             return (
               <div key={rule.id} className={`rounded-xl border p-3 ${eligible ? "border-slate-200" : "border-slate-100 opacity-80"}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -119,7 +119,8 @@ export function BulkDeployModal({ rules: initialRules, onClose, onDone }: { rule
                   {!eligible && <Badge tone="neutral">{t(inSync ? "rules.bulk.inSync" : "rules.bulk.notDeployable")}</Badge>}
                 </div>
                 {loadError && <p className="mt-2 text-sm text-red-700">{t("rules.bulk.previewFailed", { error: loadError })}</p>}
-                {plan && !eligible && plan.warnings.length === 0 && <p className="mt-2 text-sm text-slate-500">{t("rules.bulk.noChange")}</p>}
+                {plan && !eligible && plan.warnings.length === 0 && !plan.deploy_blocks && <p className="mt-2 text-sm text-slate-500">{t("rules.bulk.noChange")}</p>}
+                {(plan?.deploy_blocks ?? []).map((b) => <p key={`${b.code}-${JSON.stringify(b.params)}`} role="alert" className="mt-2 rounded-lg bg-red-50 p-2 text-sm text-red-800">{t(`errors.${b.code}`, b.params)}</p>)}
                 {plan && plan.warnings.map((w) => <p key={w} className="mt-2 rounded-lg bg-flame-50 p-2 text-sm text-flame-800">{ts(w)}</p>)}
                 {plan && eligible && <>
                   <ul className="mt-2 space-y-1 text-sm">

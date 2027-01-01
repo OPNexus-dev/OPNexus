@@ -11,7 +11,7 @@ afterwards says "unchanged" and a later rollout updates the one object on every 
 A central object is an EXACT match when every field OPNexus manages is equal after the object's
 {{VARIABLE}} placeholders are replaced with this host's values (variables_service.resolve). An object with
 the same identity (alias name / rule description) but different content is only shown as a hint with the
-differing fields and is NEVER linked automatically.
+differing fields and is NEVER linked automatically. For the content of an alias "equal" means the same entries in any order (alias_content.py).
 
 Callers hold policy_lock (same serialisation as adopting), which also makes a repeated link idempotent.
 """
@@ -25,7 +25,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models.host import OpnsenseHost
 from app.models.policy import DeviceGroup
-from app.services import variables_service
+from app.services import alias_content, alias_secrets, category_wire, variables_service
 from app.services.adopt_common import HostAlreadyHasObject, LinkTargetBusy, LinkTargetChanged, LinkTargetNotFound
 from app.services.policy_hierarchy_target_service import hydrate_hierarchy_targets
 from app.services.policy_service import effective_hosts
@@ -66,12 +66,18 @@ def diff_fields(obj, values: dict, host: OpnsenseHost) -> list[dict]:
     """Fields in which the central object (resolved for `host`) differs from the live `values`."""
     raw = {key: getattr(obj, key) for key in values}
     try:
-        central = variables_service.resolve(raw, host)
+        central = variables_service.resolve(raw, host, variables_service.list_fields(obj))
     except variables_service.MissingVariables as exc:
         # Cannot be compared (and could not be deployed to this host either): report, never match.
         return [{"field": "variables", "central": ", ".join(exc.missing[host.name]), "live": ""}]
     return [{"field": key, "central": _show(central[key]), "live": _show(values[key])}
-            for key in values if _norm(central[key]) != _norm(values[key])]
+            for key in values if not _equal(key, central[key], values[key])]
+
+
+def _equal(key: str, central, live) -> bool:
+    if key == "content":      # aliases: the order of the entries has no meaning (alias_content)
+        return alias_content.same(central, live)
+    return _norm(central) == _norm(live)
 
 
 def _options(spec: LinkSpec):
@@ -111,13 +117,21 @@ def describe(spec: LinkSpec, match: Match) -> dict:
         "id": match.obj.id,
         "name": getattr(match.obj, spec.identity),
         "targets": [h.name for h in effective_hosts(match.obj)],
-        "diff": match.diff,
+        # an address with a token stays hidden in the comparison too
+        "diff": [{**d, "central": alias_secrets.mask_content(d["central"]), "live": alias_secrets.mask_content(d["live"])} if d["field"] == "content" else d
+                 for d in match.diff],
+        "busy": match.busy,
     }
 
 
-async def link(db: AsyncSession, spec: LinkSpec, host: OpnsenseHost, object_id, remote_uuid: str, values: dict, extra_diff: list[dict] | None = None):
+async def link(db: AsyncSession, spec: LinkSpec, host: OpnsenseHost, object_id, remote_uuid: str, values: dict, extra_diff: list[dict] | None = None,
+               description_from: str | None = None, categories_from: str | None = None, firewall_categories: Callable | None = None):
     """Links the live object `remote_uuid` (whose normalised fields are `values`, read fresh by the caller)
-    to the central object `object_id`. Returns it; a repeated call for the same pair changes nothing."""
+    to the central object `object_id`. Returns it; a repeated call for the same pair changes nothing.
+
+    A description (aliases) or categories (aliases and filter rules) that differ are accepted when the operator said which side counts (``description_from`` /
+    ``categories_from``, "central" or "firewall"). ``firewall_categories`` gives the central categories that stand for the ones the live object carries (created where missing;
+    raises when OPNexus cannot represent them); it is only called when a choice about the categories is needed and everything else allows the link."""
     obj = (await db.execute(
         select(spec.model).where(spec.model.id == object_id).options(*_options(spec))
         .execution_options(populate_existing=True)
@@ -134,8 +148,24 @@ async def link(db: AsyncSession, spec: LinkSpec, host: OpnsenseHost, object_id, 
     if any(d.status in BUSY_STATUSES for d in obj.deployments):
         raise LinkTargetBusy(str(object_id))
     changed = diff_fields(obj, values, host) + list(extra_diff or [])     # extra_diff: what a plain field comparison cannot see (the categories, B-1b)
-    if changed:
+    # Only fields the operator may decide about differ (aliases, filter rules), and each has a decision: "firewall" takes the live value over into the central object,
+    # "central" keeps it and records what the firewall holds, so the next preview shows that change and a rollback of it restores what is there now.
+    chosen = {"description": description_from, "categories": categories_from if firewall_categories else None}
+    if any(not chosen.get(d["field"]) for d in changed):
         raise LinkTargetChanged(changed)
+    record: dict = {}       # recorded instead of the central value: what the firewall holds
+    for field in (d["field"] for d in changed):
+        if field == "description":
+            if description_from == "firewall":
+                obj.description = values["description"]
+            else:
+                record["description"] = values["description"]
+        else:
+            theirs = await firewall_categories()
+            if categories_from == "firewall":
+                obj.categories = sorted(theirs, key=lambda c: c.name.lower())
+            else:
+                record[category_wire.KEY] = category_wire.categories_value(c.id for c in theirs)
 
     if host.id not in {h.id for h in effective_hosts(obj)}:
         obj.targets.append(host)
@@ -143,9 +173,10 @@ async def link(db: AsyncSession, spec: LinkSpec, host: OpnsenseHost, object_id, 
     obj.updated_at = datetime.now(timezone.utc)
     await db.flush()
     spec.revision(db, obj, f"Mit {host.name} verknüpft")
+    payload = {**spec.payload(obj, host), **record}
     db.add(spec.deployment(**{
         spec.fk: obj.id, "host_id": host.id, "status": "success", "message": LINK_MESSAGE,
-        spec.uuid_attr: remote_uuid, "last_payload": spec.payload(obj, host), "previous_payload": None,
+        spec.uuid_attr: remote_uuid, "last_payload": payload, "previous_payload": None,
     }))
     await db.flush()
     return obj
